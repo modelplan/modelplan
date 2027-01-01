@@ -24,8 +24,8 @@
 // Shaped data and ticks (v1.1 calendar): a running plugin with `derive` gets its reading shaped here from the display
 // data the page rendered, through its own `accept`, unless the host pushes readings for it. A running plugin with
 // `nextDeadline` names its next redraw; the view reports the earliest to the host, whose `tick` redraws it.
-import type {WireCockpitData,WireRow} from '../generated/wire.js';
-import {pluginInputs} from './display/plugin-inputs.js';
+import type {DeckModel} from './deck-model.js';
+import type {PluginDisplayInputs} from './display/plugin-inputs.js';
 import {PLUGIN_TOKENS,PluginRegistry,screenShortText,type CockpitPlugin,type PluginCell,type PluginContext,type PluginDrawContext,type PluginLocale,type PluginWords} from './plugin-registry.js';
 import {builtinPlugins} from './plugin-builtins.js';
 import {pluginLayout,type LayoutPage,type PluginLayout} from './plugin-layout.js';
@@ -48,14 +48,6 @@ export interface PluginScreenInfo {
 export function pluginWords(locale:PluginLocale,key:string,vars?:Readonly<Record<string,string|number>>):PluginWords {
   const full=ht(locale,key,vars),shortKey=key+'Short',short=ht(locale,shortKey,vars);
   return {full,short:short===shortKey?full:short};
-}
-const DETECTED=new Set<WireRow['state']>(['needs_action','needs_consent','needs_keychain']);
-const NOT_CONNECTED=new Set<WireRow['state']>(['off']);
-const MENU_ROWS=5;
-/** '+' menu rows: tools the engine found but that have no connected account, detected ones first. */
-export function connectableRows(data:WireCockpitData|null):{row:WireRow;detected:boolean}[] {
-  const rows=(data?.projection.rows??[]).filter(row=>row.kind==='tool'&&row.accounts.length===0);
-  return [...rows.filter(r=>DETECTED.has(r.state)).map(row=>({row,detected:true})),...rows.filter(r=>NOT_CONNECTED.has(r.state)).map(row=>({row,detected:false}))].slice(0,MENU_ROWS);
 }
 const el=<K extends keyof HTMLElementTagNameMap>(tag:K,className?:string,text?:string)=>{const e=document.createElement(tag);if(className)e.className=className;if(text!==undefined)e.textContent=text;return e;};
 /** A text box that takes its short form when the long one does not fit (prototype-engine fit()). */
@@ -115,7 +107,7 @@ function drawCell(cell:PluginCell|undefined,row:number):HTMLElement {
   const words=[cell.tag.full,typeof cell.value==='number'?String(Math.round(cell.value))+(cell.unit??''):cell.big??'',cell.side?.full??'',cell.subline?.text.full??''].filter(Boolean).join(' · ');
   box.setAttribute('aria-label',words);return box;
 }
-export interface MenuOptions {readonly data:WireCockpitData|null;readonly locale:PluginLocale;readonly mark:(vendorKey:string|null)=>string|null;readonly connect:()=>boolean}
+export interface MenuOptions {readonly locale:PluginLocale;readonly mark:(vendorKey:string|null)=>string|null;readonly connect:()=>boolean}
 export interface PluginHost {
   readonly registry:PluginRegistry;
   state():PluginState;
@@ -148,7 +140,7 @@ export interface PluginHost {
   /** Plugins currently running (for tests and diagnostics). */
   running():string[];
   /** The display data the page rendered, at the host's time: running plugins with `derive` get their shaped reading. */
-  display(data:WireCockpitData|null,now:number):void;
+  display(model:Pick<DeckModel,'plugins'|'now'|'at'>|null,now:number):void;
   /** The host's deadline tick: running plugins are shaped and drawn again at `now`. */
   tick(now:number):void;
   /** The earliest redraw a running plugin asked for, or null. */
@@ -169,7 +161,8 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
   let state:PluginState=emptyPluginState,negotiated=false,visible=false,interactive=false,disposed=false,locale:PluginLocale='en';
   let repaint:(()=>void)|null=null,menu:HTMLElement|null=null,menuAnchor:HTMLElement|null=null,reported:string|null=null,screen:{id:string;box:HTMLElement;list:HTMLElement;area:HTMLElement;opening:boolean}|null=null;
   const readings=new Map<string,unknown>(),columns=new Map<string,HTMLElement>(),running=new Set<string>(),placed=new Set<string>(),hostFed=new Set<string>();
-  let shown:WireCockpitData|null=null,now=0;
+  let shown:Pick<DeckModel,'plugins'|'now'|'at'>|null=null,now=0;
+  let inputs:PluginDisplayInputs|undefined;
   // D323 custom draw: per-plugin view memory, the size each area was last drawn at, and one observer that draws an area
   // again when its size changes (a column is drawn before its table is attached, so the first real size arrives here).
   const memos=new Map<string,Record<string,unknown>>(),drawnAt=new WeakMap<HTMLElement,{id:string;w:number;h:number}>();
@@ -215,8 +208,14 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
   /** Shapes a running plugin's reading from the rendered display data (unless the host feeds it). */
   function derive(id:string):boolean {
     const plugin=registry.get(id);
-    if(plugin?.inputKind!=='calendar'||!plugin.derive||!shown||hostFed.has(id)||!running.has(id))return false;
-    const data=shown;let raw:unknown,ok=false;guard(()=>{raw=plugin.derive!(pluginInputs(data,now).calendar,now);ok=true;},undefined);
+    const model=shown;
+    if(plugin?.inputKind!=='calendar'||!plugin.derive||!model||hostFed.has(id)||!running.has(id))return false;
+    let raw:unknown,ok=false;
+    guard(()=>{
+      inputs ??= model.plugins();
+      raw=plugin.derive!(inputs.calendar,now);
+      ok=true;
+    },undefined);
     return ok&&take(plugin,raw);
   }
   // Sample S4 (#1104 PLG-A2): an open big screen is a surface of its own. With six subscription columns an unpinned
@@ -397,7 +396,7 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
     // Privacy barrier (clear, new view revision, waiting/empty; macrevc-844-2, macrev2-1104-2): readings, per-plugin draw
     // memory and host takeover go with the old view, so a cleared reading never comes back and the next display is shaped
     // afresh. A running plugin is sampled again by the host.
-    clearPlacement(){forget();shown=null;pending=null;placed.clear();columns.clear();readings.clear();memos.clear();hostFed.clear();closeMenu();closeScreen();reconcile();},
+    clearPlacement(){forget();shown=null;inputs=undefined;pending=null;placed.clear();columns.clear();readings.clear();memos.clear();hostFed.clear();closeMenu();closeScreen();reconcile();},
     hold(){
       // Called again while the engine rebuilds (focus already dropped): an earlier hold stays until it is used, focus
       // moves elsewhere (focusin) or the plugin is no longer placed.
@@ -424,12 +423,12 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
       if(!take(plugin,data))return false;
       hostFed.add(id);return true;
     },
-    display(data,at){
-      shown=data;now=at;
+    display(model,at){
+      shown=model && model.now!==at ? model.at(at) : model;inputs=undefined;now=at;
       for(const id of running)if(!derive(id)&&registry.get(id)?.nextDeadline){redrawColumn(id);if(screen?.id===id)drawScreen();}
     },
     tick(at){
-      now=at;
+      shown=shown?.at(at)??null;inputs=undefined;now=at;
       for(const id of running)if(!derive(id)&&registry.get(id)?.nextDeadline){redrawColumn(id);if(screen?.id===id)drawScreen();}
     },
     nextDeadline(){
@@ -448,12 +447,13 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
       if(menu&&menuAnchor===anchor){closeMenu();return true;}closeMenu();
       const w=(key:string)=>pluginWords(options.locale,key),m=popup(anchor,ht(options.locale,'plugin.addMenu'));
       m.append(fitted('pm-h',w('plugin.connect')));
-      for(const {row,detected} of connectableRows(options.data)){
-        const b=item('pm-connect',()=>{options.connect();});b.dataset.pmRow=row.id;
-        const src=options.mark(row.vendorKey),mark=el('span','pm-mark');mark.setAttribute('aria-hidden','true');
+      if(shown) inputs ??= shown.plugins();
+      for(const {id,vendorKey,name,detected} of (inputs?.connectable(options.locale)??[])){
+        const b=item('pm-connect',()=>{options.connect();});b.dataset.pmRow=id;
+        const src=options.mark(vendorKey),mark=el('span','pm-mark');mark.setAttribute('aria-hidden','true');
         if(src){const img=el('img');img.src=src;img.alt='';mark.append(img);}
         const state=fitted('pm-st'+(detected?' pm-det':''),w(detected?'plugin.detected':'plugin.notConnected'));
-        b.append(mark,el('span','pm-n',options.locale==='en'?row.name.en:row.name.zh),state,el('b','pm-go'+(detected?'':' dim'),w('plugin.connectGo').full));m.append(b);
+        b.append(mark,el('span','pm-n',name),state,el('b','pm-go'+(detected?'':' dim'),w('plugin.connectGo').full));m.append(b);
       }
       const more=item('pm-more',()=>{options.connect();});more.dataset.pmAll='';more.append(fitted('pm-n',w('plugin.allSubscriptions')));m.append(more);
       m.append(el('div','pm-sep'),fitted('pm-h',w('plugin.addPlugin')));
@@ -469,7 +469,7 @@ export function mountPluginHost(root:HTMLElement,report:PluginReports,registry=n
     onScreen(next){listener=next;},
     dismissScreen(){if(!screen)return false;closeScreen();return true;},
     running:()=>[...running],
-    dispose(){if(disposed)return;closeMenu();closeScreen();placed.clear();visible=false;reconcile();disposed=true;repaint=null;columns.clear();readings.clear();memos.clear();pending=null;hostFed.clear();shown=null;watch?.disconnect();document.removeEventListener('focusin',moved,true);document.removeEventListener('keydown',escape,true);hosts.delete(root);},
+    dispose(){if(disposed)return;closeMenu();closeScreen();placed.clear();visible=false;reconcile();disposed=true;repaint=null;columns.clear();readings.clear();memos.clear();pending=null;hostFed.clear();shown=null;inputs=undefined;watch?.disconnect();document.removeEventListener('focusin',moved,true);document.removeEventListener('keydown',escape,true);hosts.delete(root);},
   };
   hosts.set(root,host);
   return host;
