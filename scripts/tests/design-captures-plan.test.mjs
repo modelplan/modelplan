@@ -100,6 +100,24 @@ test("#4230 captures both Deck windows from release, with a timing record even f
   assert.doesNotMatch(swift, /HostedDesignCapture\(/);
 });
 
+test("#4248 captures the readers-off Settings pages and status menu in both finishes and languages", () => {
+  const result = plan("Design-captures: 4248-te-readers-off-native", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  assert.equal(scene.filter, "SettingsWindowCaptureTests/testHostedDesignCapture4248");
+  const harness = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
+  assert.ok(harness.includes("extension SettingsWindowCaptureTests"));
+  assert.ok(harness.includes("func testHostedDesignCapture4248()"));
+  const surfaces = ["settings-diag", "settings-subscriptions", "status-menu"];
+  const expected = [];
+  for (const finish of ["silver", "black"]) {
+    for (const locale of ["en-US", "zh-CN"]) {
+      for (const surface of surfaces) expected.push(`${surface}-readers-off-${finish}-${locale}.png`);
+    }
+  }
+  assert.deepEqual(scene.outputs, expected);
+});
+
 test("registry validation rejects unsafe or malformed entries", () => {
   const entry = registry.scenarios["settings-general"];
   const make = (patch) => ({ default: "x", scenarios: { x: { ...entry, ...patch } } });
@@ -1076,6 +1094,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
   assert.ok(source.includes("settings-subs-wallet-kept-"));
+  assert.ok(source.includes("settings-subs-codex-installed-"));
   assert.ok(source.includes("settings-subs-hidden-"));
   assert.ok(source.includes("settings-diag-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
@@ -1088,7 +1107,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
@@ -1305,7 +1324,7 @@ test("the reset arrival child processes run the pull request's captures without 
       ["card-arrived-announced", "card-arrived-confirmed", "card-arrived-earlier-day", "card-arrived-old-reading",
         "card-confirmed-cannot-tell"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
-      ["alerts-arrived", "quota-arrived"]],
+      ["alerts-arrived", "quota-arrived", "quota-arrived-ahead", "alerts-both-waiting", "quota-both-waiting"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);

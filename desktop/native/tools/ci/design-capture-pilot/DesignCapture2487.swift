@@ -2240,8 +2240,7 @@ extension G1SettingsJourneys {
             let notice = "document.querySelector('.te-top .te-where-empty')"
             let action = "document.querySelector('.te-lower [data-act=subscriptions]')"
             let today = locale == "en-US" ? "Nothing recorded today yet" : "还没有今天的记录"
-            let off = ["en": "Tool readers are disabled", "zh": "工具读取器已停用"]
-            let disabled = try XCTUnwrap(off[locale == "en-US" ? "en" : "zh"])
+            let disabled = WireCatalogue.summaryReadersOff(locale: locale)
             try await press("key-page-usage")
             try await waitDOM("\(count)?.textContent === '412.6K'")
             images.append(try await image("deck-unsubscribed-usage-today"))
@@ -2282,14 +2281,14 @@ extension G1SettingsJourneys {
             coordinator.updateAppearance(originalAppearance)
             coordinator.refresh()
             try await waitDOM("!!\(notice) && !document.querySelector('[data-role=te-all-hidden]')")
-            coordinator.readersOffText = off
+            coordinator.readersOff = true
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-usage"))
             try await press("key-page-where")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-where"))
-            coordinator.readersOffText = nil
+            coordinator.readersOff = false
 
             fixture = try edgeData("unsubscribed-nothing-today", clock: clock)
             coordinator.rangeState?.select(.today)
