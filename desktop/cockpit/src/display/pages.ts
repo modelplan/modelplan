@@ -16,7 +16,7 @@ import { historyConsentPending, historyWaiting, localCountUnit, localCountWindow
 import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
-import { summaryText } from './messages.js';
+import { summarySentence, summaryText } from './messages.js';
 
 export interface DisplayContext {
   readonly now: number;
@@ -39,7 +39,8 @@ export function displayPages(data?: WireCockpitData) {
   return {
     deliveredAt,
     tape: tapeInputs(data ?? {}),
-    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
+    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data),
+      sentence: (locale: string) => summarySentence(data, locale) },
     connected: () => !!data && hasConnected(data),
     /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
      *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */

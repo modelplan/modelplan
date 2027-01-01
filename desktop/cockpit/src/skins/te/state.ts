@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { HardwareTapeScroll } from '../../../generated/hardware.js';
-import type { Appearance, ShellState } from '../../bridge.js';
+import type { Appearance } from '../../bridge.js';
 import type { CockpitActions, DeckModel } from '../../deck-model.js';
 import type { DetectedTool } from '../../first-run-detection.js';
 import { INITIAL_RANGE } from '../../range.js';
@@ -91,7 +91,8 @@ export interface TE extends TapeState {
   glanceOffset?: number;
   /** The host's shell `busy` flag (native decides it: a slow read, or an engine restarting after a crash). Display only. */
   engineBusy: boolean;
-  readersOffText?: ShellState['readersOffText'];
+  /** The host's rows say that reading is off; the page may have no display that says so itself. */
+  readersOff?: boolean;
   modelID: string;
   /** #2119: the model the user pressed, kept while it is listed and over a close of the Deck; '' while the choice is automatic. */
   pickedModelID: string;

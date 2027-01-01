@@ -812,6 +812,35 @@ private actor SettingsSceneEngine: EngineClient {
         return images
     }
 
+    func drawReadersOffSettings(_ rows: WireRowsSnapshot, pane: String, key: String, finish: TEWindowFrame.Finish,
+                                locale: String, file: String, into folder: URL) async throws {
+        // The engine's readers_off scene has no rows. Supply the disabled subscription to the Settings editor.
+        let scenes = Scenes(now: Date(), rows: rows, tools: [], notices: [])
+        let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+        defer { app.settingsHost.suspend() }
+        _ = try await picture(app, pane: pane, key: key, scenes: scenes, prepare: { frame in
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.subscriptions = [SettingsSubscription(id: "codex", name: SettingsScopeConsentView.toolName("codex"),
+                                                          vendor: "openai", source: .readerDisabled, tool: "codex")]
+            editor.update(context: context)
+            if pane == "diagnostics" {
+                let text = WireCatalogue.summaryReadersOff(locale: locale)
+                try await self.wait(file) { self.says(text, in: frame) }
+            } else {
+                try await self.wait(file) { self.control("subscriptions.status.codex", in: frame) != nil }
+            }
+        }, file: file, into: folder)
+    }
+
+    func readersOffMenu(_ rows: WireRowsSnapshot, finish: TEWindowFrame.Finish, locale: String) async throws -> NSMenu {
+        let scenes = Scenes(now: Date(), rows: rows, tools: [], notices: [])
+        let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+        try await wait("readers off") { app.composition.store.snapshot.rows?.projection.rowsSummary.state == .readersOff }
+        app.renderMenu()
+        return try XCTUnwrap(app.liveStatusMenu)
+    }
+
     /// #4290: rows whose keys were refused, and what "Check the key" shows: the key field where the key is pasted in the app,
     /// and where the key is set for one that is not. The rows are a DeepSeek, a MiniMax and a paused Kimi Code key.
     func drawRejectedKeySettings(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {

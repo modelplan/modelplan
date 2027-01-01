@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { summaryReadersOff } from '../../../../generated/catalogue.js';
 import { leadName, leadRow, nameHTML } from '../label.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
@@ -230,7 +231,9 @@ function gapDetails(c: TE, now: number, visible: QuotaRow[], selected: QuotaRow 
 export function readersOffMessage(c: TE) {
   if (c.rows.length) return undefined;
   const summary = pagesFor(c.model).summary;
-  return summary?.state === 'readers_off' ? summary.text : c.readersOffText;
+  const { locale } = c.appearance;
+  if (summary?.state === 'readers_off') return summary.sentence(locale) ?? c.local(summary.text);
+  return c.readersOff ? summaryReadersOff(locale) : undefined;
 }
 
 /** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours; a limit
@@ -278,7 +281,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   // #2592: a kept reading after a failed read says why under its grey numbers, and offers the retry, like a failed one.
   if (selected && (selected.failed || keptAfterFailure(selected))) return unread(c, selected, now);
   const readersOff = readersOffMessage(c);
-  if (readersOff) return `<h2>${html(c.local(readersOff))}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
+  if (readersOff) return `<h2>${html(readersOff)}</h2><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   const hidden = !c.rows.length && pagesFor(c.model).hidden(c.detected);
   const hiddenBlock = (role: string, title: string, note: string) => `<h2 data-role="${role}">${title}</h2><p class="te-muted">${note}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   if (hidden === 'all') return hiddenBlock('te-all-hidden', teEdgeWords[c.appearance.locale].allHidden, teEdgeWords[c.appearance.locale].allHiddenNote);
