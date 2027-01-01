@@ -211,7 +211,7 @@ func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
 	}
 }
 
-func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
+func TestExpiredMCPCountAloneWarnsInGlance(t *testing.T) {
 	count := plan("zai", mcp(40, 9*day))
 	count.age = hour + time.Minute
 	s := at(project(count), now)
@@ -223,7 +223,7 @@ func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
 		t.Errorf("widget note = %+v, want %+v", s.Widget.Note, detail)
 	}
 	if s.Widget.Sentence != (rows.Text{}) {
-		t.Errorf("tucked strip = %+v, want silence for the unmarked reading", s.Widget.Sentence)
+		t.Errorf("unmarked strip spoke %+v", s.Widget.Sentence)
 	}
 }
 

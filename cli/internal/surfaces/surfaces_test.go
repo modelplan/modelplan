@@ -1384,8 +1384,8 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		{"two records", "2 条未读", "2 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
 		{"before the marks", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
-		{"only the count beside an expired reading", "1 条未读", "1 unread", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
-		{"count and marks beside an expired reading", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early",
+		{"only unread beside an expired reading", "1 条未读", "1 unread", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"records and marks beside an expired reading", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early",
 			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
@@ -1397,6 +1397,21 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 	s := at(project(claudeOK), now, func(in *Input) { in.Unread = []wire.UnreadRecord{record(time.Hour)} })
 	if s.NextChangeAt == nil || s.NextChangeAt.After(now.Add(time.Hour)) {
 		t.Errorf("next change %v", s.NextChangeAt)
+	}
+}
+
+func TestTuckedStripOmitsExpiryInKeptAndOldScenes(t *testing.T) {
+	for _, name := range []string{"failed_kept", "dense_old", "dense_kept_week"} {
+		s := sceneNamed(t, name)
+		if got := s.Surfaces.Widget.Sentence; got != (rows.Text{}) {
+			t.Errorf("%s: unmarked strip spoke %+v", name, got)
+		}
+		widget := at(s.Projection, now, func(in *Input) {
+			in.Unread = []wire.UnreadRecord{{SubscriptionRef: s.Surfaces.Widget.Rows[0].MemberID, ExpiresAt: now.Add(hour)}}
+		}).Widget
+		if got := widget.Sentence; got != text("1 条未读", "1 unread") {
+			t.Errorf("%s with one unread alert: got %+v", name, got)
+		}
 	}
 }
 

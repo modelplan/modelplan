@@ -936,8 +936,8 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
-// tucked follows the widget state with the unread count, and marks in cell order. cells are the members
-// with a tile of their own; tiles begins with what is drawn for them, in the same order.
+// tucked follows the widget state with the unread count and marks in cell order.
+// The first len(cells) tiles are the individual cells, in the same order.
 func tucked(cells []member, tiles []wire.SurfaceRow, open int) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {

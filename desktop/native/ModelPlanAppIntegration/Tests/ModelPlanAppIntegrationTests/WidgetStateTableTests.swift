@@ -876,10 +876,9 @@ import ModelPlanWire
             }
             let old = try await launch("strip-old", language: language, autoHide: true)
             let strip = try sliver(old)
-            let expected = language == .english ? "Widget (tucked away)" : "挂件（已收起）"
-            check("strip-old", language,
-                  strip.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil }
-                      && strip.accessibilityLabel() == expected)
+            let state = language == .english ? "Widget (tucked away)" : "挂件（已收起）"
+            check("strip-old", language, strip.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil }
+                  && strip.accessibilityLabel() == state)
             XCTAssertEqual(strip.teStrip?.marks, [], "an old reading has no mark")
             XCTAssertEqual(strip.teStrip?.unread, 0)
         }
