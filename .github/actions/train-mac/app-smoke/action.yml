@@ -62,9 +62,10 @@ runs:
         cache: false
     - name: Build smoke CLI archives from this commit
       env:
+        SOURCE_SHA: ${{ github.sha }}
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
-      run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/app-smoke/smoke-cli-archives"
+      run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_SHA" --out "$RUNNER_TEMP/app-smoke/smoke-cli-archives"
     - name: Package the actual Apple silicon app with unverified consent identity
       env:
         PACKAGE_MODE: --unverified
@@ -77,9 +78,10 @@ runs:
       run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/app-smoke/smoke-cli-archives" "$RUNNER_TEMP/app-smoke/smoke-neutral-build" "$PACKAGE_MODE"
     - name: Verify the smoke helper against this commit
       env:
+        SOURCE_SHA: ${{ github.sha }}
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
-      run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"
+      run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/app-smoke/smoke-neutral-build/ModelPlan.app" --source-sha "$SOURCE_SHA"
     - name: Assert packaged production wiring (known baseline failures remain red)
       env:
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}

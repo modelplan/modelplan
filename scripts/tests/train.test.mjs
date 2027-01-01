@@ -384,6 +384,11 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const stepConfig = train.jobs[job].steps.find((s) => s.name === step);
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
+    if (key === "desktop:app-smoke") {
+      for (const source of action.filter(s => s.run?.includes("$SOURCE_SHA"))) {
+        assert.equal(source.env.SOURCE_SHA, "${{ github.sha }}", source.name);
+      }
+    }
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
     assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
