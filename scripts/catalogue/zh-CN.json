@@ -3,6 +3,7 @@
   "glance.conditionalResetSeparator": "，官方预告 ",
   "glance.extraReset": " 额外重置",
   "rows.accountQuotaConclusionPreview": "账户额度结论预览",
+  "subscriptions.savedSignInPermission": "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。",
   "summary.readersOff": "读取已关闭",
   "usage.excludedKeySessions": "未计入这个 API 密钥：{count, plural, other {# 个 ZCode 会话}}。",
   "usage.excludedSessions": "未计入此账号：有 {count, plural, other {# 个会话}}无法确认归属。"
