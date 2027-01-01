@@ -1711,8 +1711,8 @@ private actor LifecycleEngine: EngineClient {
         }
 
         for (language, tucked, cockpit, settings, close) in [
-            (SettingsLanguage.english, "Quota Bar (tucked away)", "Open Deck", "Settings", "Close"),
-            (.chinese, "额度条（已收起）", "打开完整面板", "设置", "关闭"),
+            (SettingsLanguage.english, "Widget (tucked away)", "Open Deck", "Settings", "Close"),
+            (.chinese, "挂件（已收起）", "打开完整面板", "设置", "关闭"),
         ] {
             _ = try await editor.commit(SettingsB21Edit.language(language))
             try await wait({ dock.edgePresentation?.state == .sliver }, seconds: 4)
