@@ -349,9 +349,11 @@ func historyReadState(cache, tool string, a HistoryAccess) historyState {
 	return s
 }
 
+const historyCursorLimit = 256
+
 func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 	s := historyState{}
-	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > 256 || len(s.Entries) > 20000 {
+	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > historyCursorLimit || len(s.Entries) > 20000 {
 		s = historyState{SchemaVersion: 1}
 	}
 	if !historyCaptureAllowed(tool, a, s.Admission) {
@@ -869,6 +871,10 @@ func historyDiscover(root, tool string, stillValid func() bool) ([]string, bool,
 }
 
 func historyDiscoverOne(root, tool string, stillValid func() bool) ([]string, bool, error) {
+	return historyDiscoverUpTo(root, tool, stillValid, historyCursorLimit)
+}
+
+func historyDiscoverUpTo(root, tool string, stillValid func() bool, maxFiles int) ([]string, bool, error) {
 	if !historyDiscoveryAllowed(stillValid) {
 		return nil, false, errHistoryDiscoveryRevoked
 	}
@@ -877,7 +883,7 @@ func historyDiscoverOne(root, tool string, stillValid func() bool) ([]string, bo
 	}
 	// The session projection reads only the newest main files, so it may list
 	// more names than count history tracks; projectionWindow bounds the reads.
-	budget, maxFiles := 4096, 256
+	budget := 4096
 	if tool == projectionTool {
 		budget, maxFiles = projectionDiscoverEntries, projectionDiscoverFiles
 	}
@@ -1135,7 +1141,9 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if limited {
 		s.Availability = "partial"
 	}
-	if !limited && err == nil {
+	// At capacity the selected Grok files need every cursor, even on a
+	// partial walk. Retain captured rows but release unselected cursors.
+	if err == nil && (!limited || (tool == toolid.Grok && len(files) == historyCursorLimit)) {
 		live := map[string]bool{}
 		for _, rel := range files {
 			live[historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)] = true
@@ -1173,7 +1181,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		// Budget exhaustion ends count history's pass. The projection still
 		// confirms unchanged files and records what it could not read yet.
 		exhausted := s.BytesRead >= 32<<20 || (projection != nil && projection.records >= projectionRecordLimit)
-		if _, exists := s.Files[fileKey]; !exists && len(s.Files) >= 256 {
+		if _, exists := s.Files[fileKey]; !exists && len(s.Files) >= historyCursorLimit {
 			exhausted = true
 		}
 		if exhausted && projection == nil {

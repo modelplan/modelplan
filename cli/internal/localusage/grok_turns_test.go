@@ -179,6 +179,50 @@ func TestGrokAgentHostHistory(t *testing.T) {
 	check(360086)
 }
 
+const grokCursorLimitUsage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
+
+func TestGrokCombinedDiscoveryPreservesLegacyAtCursorLimit(t *testing.T) {
+	g := newGrokLayouts(t)
+	for i := 0; i < 128; i++ {
+		g.legacy = filepath.Join(g.root, "project", fmt.Sprintf("legacy-%03d", i))
+		g.writeLegacy(grokCursorLimitUsage)
+	}
+	g.writeAgent(grokCursorLimitUsage)
+	files, limited, err := discoverGrokHistory(g.root, g.a.StillValid)
+	if err != nil || !limited || len(files) != 256 {
+		t.Errorf("discovery: %d files, limited %t, error %v", len(files), limited, err)
+	}
+	for _, file := range files {
+		if strings.HasPrefix(file, grokAgentPrefix) {
+			t.Error("agent snapshot discovered after legacy files filled the limit")
+			break
+		}
+	}
+	for i := 0; i < 2; i++ {
+		r := RefreshHistory(context.Background(), "grok", g.root, g.cache, g.a, testNow.Add(time.Duration(i)*time.Hour))
+		state := historyReadProfile(g.cache, "grok", g.a)
+		if total := grokHistoryTotal(t, r); total != 128*30 || r.Availability != "partial" || len(state.Files) != 256 {
+			t.Errorf("refresh %d: total %d, availability %s, cursors %d", i+1, total, r.Availability, len(state.Files))
+		}
+		if i == 1 && r.BytesRead != 0 {
+			t.Errorf("unchanged files reread %d bytes", r.BytesRead)
+		}
+	}
+}
+
+func TestGrokLegacyTakesPriorityOverCachedAgentCursor(t *testing.T) {
+	g := newGrokLayouts(t)
+	g.writeLegacy(grokCursorLimitUsage)
+	g.writeAgent(grokCursorLimitUsage)
+	g.check("shared turn", map[string]int64{"grok-a": 30})
+	for i := 1; i < 128; i++ {
+		g.legacy = filepath.Join(g.root, "project", fmt.Sprintf("legacy-%03d", i))
+		g.writeLegacy(grokCursorLimitUsage)
+	}
+	g.check("legacy fills the cursor limit", map[string]int64{"grok-a": 128 * 30})
+	g.check("unchanged files", map[string]int64{"grok-a": 128 * 30})
+}
+
 func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 	a := historyTestAccess(t)
 	home, cache := t.TempDir(), t.TempDir()
@@ -215,7 +259,9 @@ func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
 		t.Fatal("could not seed version 6 cache")
 	}
 	fixtureFile(t, filepath.Join(agent, "updates.jsonl"), "{}\n")
-	refresh("agent excluded", testNow.Add(time.Hour))
+	if r := refresh("agent excluded", testNow.Add(time.Hour)); r.BytesRead != int64(len(usage)) {
+		t.Fatalf("expected only the agent snapshot to be reread, got %d bytes", r.BytesRead)
+	}
 	upgraded := RefreshHistory(context.Background(), "grok", root, oldCache, a, testNow.Add(time.Hour))
 	if got := grokHistoryTotal(t, upgraded); got != 30 || upgraded.Availability != "ok" {
 		t.Fatalf("version 6 upgrade: total %d, availability %s", got, upgraded.Availability)

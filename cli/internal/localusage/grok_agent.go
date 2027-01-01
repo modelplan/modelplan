@@ -21,7 +21,8 @@ func discoverGrokHistory(root string, valid func() bool) ([]string, bool, error)
 	if errors.Is(err, errHistoryDiscoveryRevoked) {
 		return nil, false, err
 	}
-	agents, agentLimited, agentErr := historyDiscoverOne(grokAgentRoot(root), "grok-agent", valid)
+	// Legacy summaries and usage files take priority in the shared cursor budget.
+	agents, agentLimited, agentErr := historyDiscoverUpTo(grokAgentRoot(root), "grok-agent", valid, historyCursorLimit-len(files))
 	if errors.Is(agentErr, errHistoryDiscoveryRevoked) {
 		return nil, false, agentErr
 	}
