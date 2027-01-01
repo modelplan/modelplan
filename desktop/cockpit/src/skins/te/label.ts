@@ -1,6 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { shortModelName } from '../../../shared/runtime/model-display.js';
 import type { QuotaRow } from './quota.js';
+
+export function labelCanvas(canvas = document.createElement('canvas')) {
+  return canvas.getContext('2d');
+}
+
+export function labelFont(weight: number | string, size: number, family: string) {
+  return `${weight} ${size}px ${family}`;
+}
+
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 

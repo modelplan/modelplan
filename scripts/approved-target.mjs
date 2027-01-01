@@ -519,7 +519,7 @@ function checkDesign(mode, problems, ...args) {
   if (mode === "off") return;
   const result = designSource(...args);
   if (mode === "on") problems.push(...result.problems);
-  else for (const problem of result.problems) console.log(`Design report: would refuse. ${problem}`);
+  else for (const problem of result.problems) console.error(`Design report: would refuse. ${problem}`);
   if (result.digest) console.log(result.digest);
   return result.digest;
 }

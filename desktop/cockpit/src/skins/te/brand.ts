@@ -1,13 +1,17 @@
 // SPDX-License-Identifier: MIT
 import { providerMarkFile, providerMarkInk } from '../../provider-marks.js';
+import { teProviderMonogram } from '../../../generated/catalogue.js';
 import { teParams } from '../../../generated/te-params.js';
+import { labelCanvas, labelFont } from './label.js';
 import { escapeHTML as html } from './tape.js';
 
 // Match DockVendorFallback.mark, ignoring the duplicate-account suffix.
 function initials(name: string) {
   if (!name) return '';
   const letters = [...(name.split(' · ')[0] ?? name)].filter(c => /[\p{L}\p{N}]/u.test(c)).slice(0, 2);
-  return letters.length ? letters[0]!.toUpperCase() + (letters[1] ?? '') : '?';
+  return teProviderMonogram(globalThis.document?.documentElement.lang || 'en', {
+    initial: letters[0]?.toUpperCase() ?? '?', second: letters[1] ?? '',
+  });
 }
 
 // Measure the actual drawing in a square, including the transparent margins of object-fit:contain.
@@ -17,14 +21,14 @@ const placements = new Map<string, { scale: number; x: number; y: number }>();
 function measure(mark: HTMLImageElement | HTMLCanvasElement) {
   const side = 256, canvas = mark instanceof HTMLCanvasElement ? mark : document.createElement('canvas');
   canvas.width = canvas.height = side;
-  const ctx = canvas.getContext('2d');
+  const ctx = labelCanvas(canvas);
   if (!ctx) return;
   if (mark instanceof HTMLImageElement) {
     const factor = side / Math.max(mark.naturalWidth, mark.naturalHeight);
     const w = mark.naturalWidth * factor, h = mark.naturalHeight * factor;
     ctx.drawImage(mark, (side - w) / 2, (side - h) / 2, w, h);
   } else {
-    ctx.font = `bold 128px ${getComputedStyle(mark).fontFamily}`;
+    ctx.font = labelFont(teParams.deckPrint.bold, side / 2, getComputedStyle(mark).fontFamily);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(mark.textContent!, side / 2, side / 2);
@@ -54,14 +58,16 @@ function measure(mark: HTMLImageElement | HTMLCanvasElement) {
 const pendingDisclosures = new WeakSet<HTMLDetailsElement>();
 
 export function fitBrands(root: Element) {
-  for (const mark of root.querySelectorAll<HTMLImageElement | HTMLCanvasElement>('.te-vendor > img, .te-vendor > canvas')) {
+  for (const slot of root.getElementsByClassName('te-vendor')) {
+    const mark = slot.firstElementChild;
+    if (!(mark instanceof HTMLImageElement || mark instanceof HTMLCanvasElement)) continue;
     if (mark.style.left) continue;
     const fit = () => {
       const pixels = (mark.parentElement?.offsetWidth ?? 0) * window.devicePixelRatio;
       // The disclosure can close between requesting the image and its load event.
       if (!pixels) {
-        const disclosure = mark.closest<HTMLDetailsElement>('details:not([open])');
-        if (disclosure && !pendingDisclosures.has(disclosure)) {
+        const disclosure = mark.closest('details');
+        if (disclosure && !disclosure.open && !pendingDisclosures.has(disclosure)) {
           pendingDisclosures.add(disclosure);
           disclosure.addEventListener('toggle', () => {
             pendingDisclosures.delete(disclosure);
@@ -97,6 +103,7 @@ export const brandLegend = (id: string, name: string): { icon?: string; detail?:
 
 export const brand = (id: string, name: string) => {
   const file = providerMarkFile(id);
-  const art = file ? `<img alt="" src="assets/brands/${file}">` : `<canvas>${html(initials(name))}</canvas>`;
-  return `<span class="te-vendor" aria-hidden="true">${art}</span>`;
+  return file
+    ? `<span class="te-vendor" aria-hidden="true"><img alt="" src="assets/brands/${file}"></span>`
+    : `<span class="te-vendor" aria-hidden="true"><canvas>${html(initials(name))}</canvas></span>`;
 };

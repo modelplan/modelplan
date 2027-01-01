@@ -8,7 +8,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 linkCompiledStudy();
 globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
 const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
 const { teUsageWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/usage.js');
 
 const now = Date.parse('2026-12-18T12:00:00Z');

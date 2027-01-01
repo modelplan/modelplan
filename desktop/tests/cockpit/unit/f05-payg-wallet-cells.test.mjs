@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
-const {quotaRowsHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {quotaRowsHTML}=await import('../quota-page-fixture.mjs');
 const {teQuotaWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 const {teCommonWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 
