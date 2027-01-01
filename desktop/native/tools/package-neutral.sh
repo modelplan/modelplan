@@ -4,7 +4,19 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/../../.." && pwd)
 native_root="$repo_root/desktop/native"
 app_package="$native_root/ModelPlanAppIntegration"
-archive_dir=${1:?Pass directory with pinned official CLI archives and checksums.txt}
+# Train admission and updater packaging must accept the same committed key.
+read_sparkle_key() {
+    update_key_file="$native_root/update/sparkle-public-key.txt"
+    if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
+    update_key=$(tr -d '[:space:]' < "$update_key_file")
+    if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
+}
+
+if [ "${1:-}" = --check-sparkle-key ]; then
+    read_sparkle_key
+    exit 0
+fi
+archive_dir=${1:?Pass directory with source CLI archives and checksums.txt}
 output_dir=${2:?Pass a new local output directory}
 identity_mode=release
 configuration=release
@@ -39,13 +51,10 @@ case "$updater" in
     1)
         update_feed=${MODELPLAN_UPDATE_FEED_URL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_FEED_URL}
         if [[ ! "$update_feed" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then echo 'Update feed must be a plain HTTPS URL' >&2; exit 1; fi
-        update_key_file="$native_root/update/sparkle-public-key.txt"
-        if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
-        update_key=$(tr -d '[:space:]' < "$update_key_file")
+        read_sparkle_key
         # #1393 P1-1: the channel a copy reads until its user picks one; a beta build keeps beta testers on the beta feed.
         update_channel=${MODELPLAN_UPDATE_CHANNEL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_CHANNEL (beta or stable)}
         case "$update_channel" in beta|stable) ;; *) echo 'MODELPLAN_UPDATE_CHANNEL must be beta or stable' >&2; exit 1 ;; esac
-        if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
         # Offer, never install silently; no system profile. Scheduled checks need no Sparkle prompt: the
         # General > "Check for updates automatically" toggle is the user's choice (Pulse/CodexBar pattern).
         update_plist="<key>SUFeedURL</key><string>$update_feed</string>
@@ -121,22 +130,8 @@ archive_dir=$(cd "$archive_dir" && pwd)
 output_dir=$(cd "$output_dir" && pwd)
 export CLANG_MODULE_CACHE_PATH="$output_dir/module-cache"
 export SWIFTPM_MODULECACHE_OVERRIDE="$output_dir/module-cache"
-# Both pinned CLI inputs still feed the existing consent-identity receipt; only arm64 is built and bundled.
+# Verify both inputs before compiling the Swift identity. Only arm64 ships.
 for architecture in arm64 x86_64; do
-    if [ "$architecture" = arm64 ]; then
-    if [ "$configuration" = debug ]; then
-        debug_defines=()
-        if [ "$3" = --e2e-journey ]; then debug_defines=(-Xswiftc -DMODELPLAN_E2E_JOURNEY); fi
-        swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
-            --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration debug \
-            --triple "$architecture-apple-macosx14.0" --jobs 2 --product ModelPlanCommunityApp \
-            ${debug_defines[@]+"${debug_defines[@]}"}
-    else
-    swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
-        --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration release \
-        --triple "$architecture-apple-macosx14.0" --jobs 2 --product ModelPlanCommunityApp
-    fi
-    fi
     archive_arch=$architecture
     if [ "$architecture" = x86_64 ]; then archive_arch=amd64; fi
     archive="modelplan_darwin_$archive_arch.tar.gz"
@@ -146,6 +141,25 @@ for architecture in arm64 x86_64; do
     mkdir "$output_dir/cli-$architecture"
     tar -xzf "$archive_dir/$archive" -C "$output_dir/cli-$architecture"
 done
+engine_flags=()
+if [ "$identity_mode" = release ]; then
+    python3 "$native_root/tools/distribution/source_cli.py" --prepare --subject "$repo_root" --sha "$public_source" --out "$output_dir"
+    engine_flags=(-Xswiftc -DMODELPLAN_APP_ENGINE)
+fi
+architecture=arm64
+    if [ "$configuration" = debug ]; then
+        debug_defines=()
+        if [ "$3" = --e2e-journey ]; then debug_defines=(-Xswiftc -DMODELPLAN_E2E_JOURNEY); fi
+        swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
+            --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration debug \
+            --triple "$architecture-apple-macosx14.0" --jobs 2 --product ModelPlanCommunityApp \
+            ${debug_defines[@]+"${debug_defines[@]}"}
+    else
+    swift build --package-path "$app_package" --scratch-path "$output_dir/build-$architecture" \
+        ${engine_flags[@]+"${engine_flags[@]}"} \
+        --cache-path "$output_dir/spm-cache" --disable-sandbox --configuration release \
+        --triple "$architecture-apple-macosx14.0" --jobs 2 --product ModelPlanCommunityApp
+    fi
 # Newer toolchains lay products out differently (build-arm64/out/Products/Release/ instead of
 # build-arm64/arm64-apple-macosx/release/), so ask SwiftPM where this build put them instead of guessing.
 bin_path=$(swift build --package-path "$app_package" --scratch-path "$output_dir/build-arm64" \
@@ -286,6 +300,7 @@ fi
 codesign --force --sign - --options runtime "$app/Contents/Helpers/modelplan"
 shasum -a 256 "$app/Contents/Helpers/modelplan" | awk '{print $1}' > "$app/Contents/Resources/modelplan.sha256"
 python3 "$native_root/tools/write-consent-bundle-identity.py" --mode "$identity_mode" --app "$app" --public-source "$public_source" \
+    --engine "$output_dir/engine.json" \
     --arm64-input "$output_dir/cli-arm64/modelplan_darwin_arm64/modelplan" \
     --x86-64-input "$output_dir/cli-x86_64/modelplan_darwin_amd64/modelplan"
 codesign --force --sign - --options runtime "$app"

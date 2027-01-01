@@ -164,6 +164,9 @@ elif name == 'npm':
         (out / 'bundle-manifest.json').write_text(json.dumps({'schemaVersion': 1, 'edition': edition, 'interfaceOnly': True,
                                                              'files': {'index.html': hashlib.sha256(page).hexdigest()}}))
 elif name == 'python3':
+    if args and args[0].endswith('/source_cli.py'):
+        assert '--prepare' in args
+        sys.exit(0)
     if args and args[0].endswith('/check-bundle-pins.py'):
         variable = 'PACKAGING_APP_PIN_EXIT' if '--app' in args else 'PACKAGING_PIN_EXIT'
         raise SystemExit(int(os.environ.get(variable, '0')))
@@ -232,6 +235,11 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         commands = self.fixture.commands()
         identity = next(i for i, c in enumerate(commands) if c['command'] == 'python3' and c['args'][0].endswith('/write-consent-bundle-identity.py'))
+        prepare = next(i for i, c in enumerate(commands) if c['command'] == 'python3' and c['args'][0].endswith('/source_cli.py'))
+        compile_app = next(i for i, c in enumerate(commands) if c['command'] == 'swift')
+        self.assertLess(prepare, compile_app)
+        self.assertIn('-DMODELPLAN_APP_ENGINE', commands[compile_app]['args'])
+        self.assertIn('--engine', commands[identity]['args'])
         seals = [(i, c['args'][-1]) for i, c in enumerate(commands)
                  if c['command'] == 'codesign' and '--force' in c['args']]
         self.assertEqual(len(seals), 2)
@@ -264,6 +272,8 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.assertFalse((resources / 'TE').exists())
         self.assertNotIn('CFBundleIconFile', (resources.parent / 'Info.plist').read_text())
         self.assertTrue((resources / 'THIRD-PARTY-TRADEMARKS.md').is_file())
+        self.assertEqual((resources / 'LICENSE.txt').read_bytes(), (self.fixture.repo / 'LICENSE').read_bytes())
+        self.assertTrue((resources / 'CLI-THIRD-PARTY-NOTICES.md').is_file())
         # The app accent is compiled into the bundle and named in Info.plist.
         self.assertTrue((resources / 'Assets.car').is_file())
         self.assertIn('<key>NSAccentColorName</key><string>AccentColor</string>', (resources.parent / 'Info.plist').read_text())

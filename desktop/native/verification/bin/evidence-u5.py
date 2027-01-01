@@ -17,7 +17,8 @@ def pinned(receipt):
         value=receipt.get(key)
         if not isinstance(value,str) or len(value)!=size or any(c not in '0123456789abcdef' for c in value):return False
     version=receipt.get('cliVersion')
-    return isinstance(version,str) and version.removeprefix('v')==SPEC['requiredNativeCLIVersion']
+    expected=SPEC['requiredNativeCLIVersion']+'+app.'+receipt['headSHA'][:12]
+    return isinstance(version,str) and version.removeprefix('v')==expected
 
 def qualify(receipt):
     if receipt.get('profile')!='synthetic':raise ValueError('synthetic profile required')
