@@ -1,0 +1,33 @@
+{
+  "id": "4164-te-count-cards",
+  "surfaces": [],
+  "filter": "DesignCapture3051/testHostedDesignCapture4164CountCards",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "card-states-count-only-silver-en-US.png",
+    "card-states-count-only-silver-zh-CN.png",
+    "card-states-count-only-black-en-US.png",
+    "card-states-count-only-black-zh-CN.png",
+    "card-states-count-only-old-silver-en-US.png",
+    "card-states-count-only-old-silver-zh-CN.png",
+    "card-states-count-only-old-black-en-US.png",
+    "card-states-count-only-old-black-zh-CN.png",
+    "card-states-count-only-failed-silver-en-US.png",
+    "card-states-count-only-failed-silver-zh-CN.png",
+    "card-states-count-only-failed-black-en-US.png",
+    "card-states-count-only-failed-black-zh-CN.png",
+    "card-states-count-tightest-silver-en-US.png",
+    "card-states-count-tightest-silver-zh-CN.png",
+    "card-states-count-tightest-black-en-US.png",
+    "card-states-count-tightest-black-zh-CN.png",
+    "card-states-count-used-up-silver-en-US.png",
+    "card-states-count-used-up-silver-zh-CN.png",
+    "card-states-count-used-up-black-en-US.png",
+    "card-states-count-used-up-black-zh-CN.png"
+  ],
+  "verifier": null
+}

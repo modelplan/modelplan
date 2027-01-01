@@ -11,6 +11,7 @@ package history
 import (
 	"encoding/json"
 	"errors"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -93,6 +94,81 @@ func (c Cycle) ObservedAt() time.Time {
 		return c.LastAt
 	}
 	return c.lastObservedAt
+}
+
+// PastQuotaWeeks summarises one subscription, plan and weekly window. AverageLeft
+// is absent when no week lasted.
+type PastQuotaWeeks struct {
+	State       string
+	Counted     int
+	RanOut      int
+	Lasted      int
+	AverageLeft *int
+}
+
+// PastQuotaWeeks uses the same newest closed cycles as the Deck. Open cycles
+// and older boundaries can reveal a reset inside a week without being counted.
+func (g PaceGroup) PastQuotaWeeks(limit int) PastQuotaWeeks {
+	result := PastQuotaWeeks{State: "unavailable"}
+	if g.Kind != "weekly" || g.Plan == "" || g.Plan == "unknown" || g.Status == "off" || g.Status == "unavailable" {
+		return result
+	}
+	var totalLeft float64
+	for i, c := range g.Cycles {
+		if !c.Closed {
+			continue
+		}
+		if limit <= 0 {
+			break
+		}
+		limit--
+		if !g.countableWeek(i) {
+			continue
+		}
+		result.Counted++
+		left := 100 - c.LastUsed
+		if math.Round(left) == 0 {
+			result.RanOut++
+		} else {
+			result.Lasted++
+			totalLeft += left
+		}
+	}
+	if result.Lasted > 0 {
+		average := int(math.Round(totalLeft / float64(result.Lasted)))
+		result.AverageLeft = &average
+	}
+	switch {
+	case result.Counted < 3:
+		result.State = "insufficient"
+	case result.RanOut == 0:
+		result.State = "none_ran_out"
+	case result.Lasted == 0:
+		result.State = "all_ran_out"
+	default:
+		result.State = "some_ran_out"
+	}
+	return result
+}
+
+func (g PaceGroup) countableWeek(i int) bool {
+	c := g.Cycles[i]
+	if c.HadDrop || c.Drops > 0 || c.Readings < 1 || c.LastObservedAt.IsZero() ||
+		math.IsNaN(c.LastUsed) || c.LastUsed < 0 || c.LastUsed > 100 || c.LastObservedAt.Before(c.FirstObservedAt) {
+		return false
+	}
+	untilReset := c.ResetsAt.Sub(c.LastObservedAt)
+	if untilReset < 0 || untilReset > GapLimit(g.Kind) {
+		return false
+	}
+	// A new window observed before this reset supersedes the old boundary.
+	if i > 0 && !g.Cycles[i-1].FirstObservedAt.IsZero() && g.Cycles[i-1].FirstObservedAt.Before(c.ResetsAt) {
+		return false
+	}
+	// A reset inside the nominal week cuts it short. Allow the same two
+	// minutes of reset jitter as PaceLedger.find.
+	const week = 7 * 24 * time.Hour
+	return i+1 == len(g.Cycles) || c.ResetsAt.Sub(g.Cycles[i+1].ResetsAt) >= week-2*time.Minute
 }
 
 const (

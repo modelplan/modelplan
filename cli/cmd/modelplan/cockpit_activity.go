@@ -12,6 +12,21 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
+// settleCockpitSpeeds fits each session's speed to the state it ends up with (#4254): an idle session has no value,
+// and a client that negotiated liveSpeedV1 gets the state on every session.
+func settleCockpitSpeeds(details *wire.CockpitDetails, negotiated bool) {
+	for i := range details.Sessions {
+		s := &details.Sessions[i]
+		running := s.State == "running"
+		if !running {
+			s.Rate = nil
+		}
+		if negotiated && (!running || s.LiveSpeed == nil || s.LiveSpeed.State == rows.LiveSpeedIdle) {
+			s.LiveSpeed = rows.NewLiveSpeed(running, nil, nil, nil)
+		}
+	}
+}
+
 // applyCockpitActivity keeps the rate, title and model from history when an
 // activity verdict names that same session. The Dock and cockpit then use
 // the same consent-fenced account verdict even before history catches up.
