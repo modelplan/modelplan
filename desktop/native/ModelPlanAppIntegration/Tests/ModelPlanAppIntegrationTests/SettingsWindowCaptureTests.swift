@@ -145,7 +145,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
     private func engineScenes(wallet: Bool = false, kept: Bool = false, named: String? = nil) throws -> Scenes {
-        let all = try schema("surfaces/scenes.json")
+        let all = try XCTUnwrap(JSONSerialization.jsonObject(with: SurfaceScenes.data()) as? [String: Any])
         let list = try XCTUnwrap(all["scenes"] as? [[String: Any]])
         let name = try named ?? WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
         let scene = try XCTUnwrap(list.first { $0["name"] as? String == name }, name)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { consentWaiting } from '../../generated/catalogue.js';
+import { consentWaiting, readingKeptForecast } from '../../generated/catalogue.js';
 import { announcedDate, effectiveAt } from '../calendar-data.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CautionItem } from '../caution.js';
@@ -80,6 +80,12 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
         const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
+    } else if (name && item.quota?.keptForecast && item.at != null) {
+      const label = item.quota.window[lang];
+      const word = words.windows[label] ?? label;
+      const window = locale === 'en' ? word.charAt(0).toUpperCase() + word.slice(1) : teQuotaNoun(locale, word, true);
+      const time = readTime(locale, item.at, now, shortTime);
+      sentence = name + ' ' + readingKeptForecast(locale, { window, pct: String(Math.round(item.quota.remaining)), time });
     } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
       // Nothing left has its own sentence, with the time it returns; anything left above that never reads as 0%.
@@ -118,7 +124,8 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
     const at = word ? sentence.indexOf(word) : -1;
     return {
       stable: item.stable, member: item.member, unreadID: item.unreadID, level: item.level, news: item.news,
-      sentence, explicitLink: !!item.resetName, linkStart: at, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang], date: date(item.at),
+      sentence, explicitLink: !!item.resetName, linkStart: at, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang],
+      date: item.quota?.keptForecast ? undefined : date(item.at),
     } as const;
   });
 }

@@ -7,7 +7,7 @@ import ModelPlanWire
 import XCTest
 @testable import ModelPlanAppIntegration
 
-/// The native Glance face over the scenes Go wrote for it (schema/app-cli/surfaces/scenes.json), at 368 x 424.
+/// The native Glance face over the scenes Go wrote for it (schema/app-cli/surfaces/scenes/), at 368 x 424.
 /// Set MODELPLAN_GLANCE_SCENE_OUTPUT to a folder to keep the pictures.
 @MainActor final class TEGlanceFaceTests: XCTestCase {
     private struct Fixture: Decodable {
@@ -28,7 +28,7 @@ import XCTest
     private static func fixture() throws -> Fixture {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(Fixture.self, from: read("schema/app-cli/surfaces/scenes.json"))
+        return try decoder.decode(Fixture.self, from: SurfaceScenes.data())
     }
 
     /// The Glance of the scene that shows a row of desktop/tests/shared/states/glance.json. Go holds each row's scene to

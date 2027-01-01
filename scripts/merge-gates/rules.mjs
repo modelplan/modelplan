@@ -11,7 +11,7 @@
 // the group commit (QUEUE_WORKFLOWS) tests "PR + latest main".
 
 import { createHash } from "node:crypto";
-import { designVerdict, isTrusted, isTarget, visible } from "../approved-target.mjs";
+import { designVerdict, isTrusted, isTarget, passRenewal, visible } from "../approved-target.mjs";
 import { declares } from "../design-captures-plan.mjs";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { bindGroup, bindPr, VISUAL_WORKFLOW, parseVisualChange, pictureChanged, reportOnlyVisual, skinSplit, visualAccepted, visualState } from "./visual.mjs";
@@ -200,7 +200,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect|catalogue)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
-  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
+  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour|surfaces\/load\.mjs$)/,
   /^desktop\/native\/verification\/.+\.(py|md)$/,
 ]);
 // What Swift sources, Swift tests and the Mac job's planner read in the folders above, and what those fixtures import.
@@ -1638,7 +1638,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   const reviewed = independentVerdict(items, head, "fenced");
   const independent = reviewed === "block" ? reviewed : needsIndependentReview(pr, files, filesComplete) ? reviewed ?? "missing" : null;
   const design = designTouch(files, conf, filesComplete);
-  const designDecision = design.touching || designSource ? designVerdict(items, head, designSource) : "not-required";
+  const designDecision = design.touching || designSource !== undefined ? designVerdict(items, head, designSource) : "not-required";
   const paths = prPaths(files);
   const override = tierOverride(items);
   // D482: the tier is the trusted override or the path tier; a ledger PR (R13) at least ledgerMinTier (1) and IMPORTANT; an
@@ -1717,7 +1717,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (blocked.length) return res(FAILURE, say(`VERDICT block ${blocked.join(" ")}`), extra);
   if (independent === "block") return res(FAILURE, say("independent review says block at this head"), extra);
   if (body.pending) return res(PENDING, say(body.pending), extra);
-  if (designDecision === "stale") return res(FAILURE, `DESIGN: renew the pass at this head with ${designSource}`, extra);
+  if (designDecision === "stale") return res(FAILURE, `DESIGN: renew the pass at this head ${passRenewal(designSource)}`, extra);
   if (designMode === "enforce" && design.touching && designDecision !== "pass") return res(FAILURE, `DESIGN ${designDecision}: exact-head designer pass required`, extra);
 
   // #2695: the flag is held by a finding whose clearance does not count here. Name it and the next step: codex-request.mjs never asks the

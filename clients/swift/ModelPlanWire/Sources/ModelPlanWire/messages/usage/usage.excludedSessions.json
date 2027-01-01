@@ -1,0 +1,4 @@
+{
+  "en": "Excluded from this account: {count, plural, one {# session} other {# sessions}} could not be verified.",
+  "zh-CN": "未计入此账号：有 {count, plural, other {# 个会话}}无法确认归属。"
+}
