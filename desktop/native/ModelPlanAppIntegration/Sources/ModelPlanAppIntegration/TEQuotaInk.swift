@@ -228,11 +228,8 @@ import ModelPlanWire
             let limit = (side * CGFloat(TEDesignParams.ProviderOptics.maximumWidth)).rounded(.down)
             scale = min(scale, limit / image.size.width)
         }
-        // A full reference square already contains the transparent margin.
-        if image.size == CGSize(width: referenceSide, height: referenceSide) {
-            return CGRect(x: center.x - side / 2, y: center.y - side / 2, width: side, height: side)
-        }
-        // Pixel averaging can lose a thin edge even at an intermediate optical size.
+        // Even a full reference square can lose thin tips to pixel averaging.
+        // Measure its ink, including the transparent margin, at the actual slot size.
         if image.size.width <= referenceSide {
             scale = fittedScale(image, side: side, nominal: scale)
         }
@@ -248,33 +245,39 @@ import ModelPlanWire
               let pixels = bitmap.data?.assumingMemoryBound(to: UInt8.self) else { return nominal }
         bitmap.interpolationQuality = .high
         let middle = CGFloat(edge) / 2
-        func span(_ scale: CGFloat) -> CGFloat {
+        func sample(_ scale: CGFloat) -> (span: CGFloat, coverage: CGFloat) {
             let w = image.size.width * scale, h = image.size.height * scale
             bitmap.clear(CGRect(x: 0, y: 0, width: edge, height: edge))
             bitmap.draw(raw, in: CGRect(x: middle - w / 2, y: middle - h / 2, width: w, height: h))
             var left = edge, right = 0, top = edge, bottom = 0
+            var ink = 0
             for y in 0..<edge {
-                for x in 0..<edge where pixels[(y * edge + x) * 4 + 3] >= 64 {
+                for x in 0..<edge {
+                    let alpha = pixels[(y * edge + x) * 4 + 3]
+                    ink += Int(alpha)
+                    guard alpha >= 64 else { continue }
                     left = min(left, x); right = max(right, x + 1)
                     top = min(top, y); bottom = max(bottom, y + 1)
                 }
             }
-            return CGFloat(max(right - left, bottom - top))
+            return (CGFloat(max(right - left, bottom - top)), CGFloat(ink) / (255 * side * side))
         }
         let minimum = side * CGFloat(TEDesignParams.ProviderOptics.minimumSpan)
-        let visible = span(nominal)
-        guard visible > 0, visible < minimum else { return nominal }
+        let visible = sample(nominal).span
+        // Preserve a nominal fit within the one-pixel raster tolerance. Growing
+        // an already legible outline can push its ink over half the slot.
+        guard visible > 0, visible + 1 < minimum else { return nominal }
         // The raster grows in whole pixels. Find the smallest enlargement that
         // brings the drawing back into range without overshooting the slot.
         var low = nominal, high = nominal * side / visible, best = nominal
         for _ in 0..<6 {
             let candidate = (low + high) / 2
-            let drawn = span(candidate)
-            if drawn < minimum {
+            let drawn = sample(candidate)
+            if drawn.span < minimum {
                 low = candidate
             } else {
                 high = candidate
-                if drawn <= side { best = candidate }
+                if drawn.span <= side, drawn.coverage <= 0.5 { best = candidate }
             }
         }
         return best
