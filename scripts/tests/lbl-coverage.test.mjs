@@ -146,12 +146,14 @@ product.test("#4467: the hover card without a forecast uses card-cannot-tell in 
   assert.ok(row, "missing card-cannot-tell");
 
   const engine = fs.readFileSync(path.join(root, "cli/internal/surfaces/hover.go"), "utf8");
-  // Read only the default of the quota sentence, after the case that says it lasts. The engine writes Chinese first.
+  // Read only the default of the quota sentence, after the case that says it lasts. The engine requests the bilingual catalogue message.
   const fallback = engine.match(/case m\.lasts\(\):[\s\S]*?\n\tdefault:\n([\s\S]*?)\n\t\}/);
   assert.ok(fallback, "missing no-forecast branch");
-  const headline = fallback[1].match(new RegExp('c\\.Conclusion = text\\(' + quoted + ', ' + quoted + '\\)'));
-  assert.ok(headline, "expected a shared English and Chinese fallback headline");
-  assert.deepEqual({ en: headline[2], zh: headline[1] }, { en: row.en, zh: row.zh });
+  assert.match(fallback[1], /c\.Conclusion = message\(catalogue\.HoverCannotTell\(\)\)/);
+  for (const [locale, expected] of [['en', row.en], ['zh-CN', row.zh]]) {
+    const words = JSON.parse(fs.readFileSync(path.join(root, 'scripts/catalogue', locale + '.json'), 'utf8'));
+    assert.equal(words['hover.cannotTell'], expected);
+  }
 });
 
 // Budgets need each string's surface, which the code does not record.
@@ -216,6 +218,16 @@ test("LBL-2.2-09 relative times only; no calendar dates for resets or expiries",
   }
 });
 
+// #4470 fixes the exact spoken state of the tucked strip in both languages.
+const stripSource = "desktop/native/ModelPlanDock/Native/DockTEStrip.swift:";
+const stripState = pairs.find(p => p.at.startsWith(stripSource) &&
+  p.en === "Widget (tucked away)" && p.zh === "挂件（已收起）");
+product.test("#4470: the tucked strip speaks the state from the widget table", () => {
+  const widget = JSON.parse(fs.readFileSync(path.join(root, "desktop/tests/shared/states/widget.json"), "utf8"));
+  const row = widget.find(row => row.id === "strip-label");
+  assert.deepEqual([stripState?.en, stripState?.zh], [row.en.split(": ")[0], row.zh.split("：")[0]]);
+});
+
 test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () => {
   // D935 gives just the Glance key its own name. Require the approved pair there and keep
   // the Deck rule for every other label, including other labels in the same file.
@@ -229,7 +241,7 @@ test("LBL-2.2-10 one name per concept across surfaces", todo("LBL-2.2-10"), () =
   const dockSource = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsText.swift:";
   const dockCommand = pairs.filter(p => p.at.startsWith(dockSource) && p.en === "Close Deck");
   assert.deepEqual(dockCommand.map(({ en, zh }) => [en, zh]), [["Close Deck", "收起大面板"]]);
-  const deckPairs = pairs.filter(p => p !== panelKeys[0] && p !== dockCommand[0]);
+  const deckPairs = pairs.filter(p => p !== panelKeys[0] && p !== dockCommand[0] && p !== stripState);
   // These TE strings are stored in separate locale blocks with matching keys.
   for (const [file, key, literal] of [
     ["tour.ts", "label", single],
@@ -318,6 +330,7 @@ test("LBL-2.2-20 each surface renders in one language with glossary terms", { to
 
 test("LBL-2.2-21 额度条 / Quota Bar everywhere user-visible", todo("LBL-2.2-21"), () => {
   for (const p of pairs) {
+    if (p === stripState) continue;
     if (p.zh.includes("挂件")) assert.match(p.zh, /额度条/, `${p.at}: 挂件 without 额度条`);
     if (/Widget/i.test(p.en)) assert.match(p.en, /Quota Bar/, `${p.at}: widget name not canonical`);
   }

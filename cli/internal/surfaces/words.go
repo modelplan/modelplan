@@ -9,8 +9,28 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
+
+// Format each language with the corresponding values, including translated window names.
+func message(m catalogue.Message) rows.Text {
+	return localized(m, m)
+}
+
+func phrase(makeMessage func(string) catalogue.Message, value rows.Text) rows.Text {
+	return localized(makeMessage(value.ZH), makeMessage(value.EN))
+}
+
+func sentence(makeMessage func(string, string) catalogue.Message, a, b rows.Text) rows.Text {
+	return localized(makeMessage(a.ZH, b.ZH), makeMessage(a.EN, b.EN))
+}
+
+func localized(zh, en catalogue.Message) rows.Text {
+	chinese, _ := zh.Text("zh-CN")
+	english, _ := en.Text("en")
+	return text(chinese, english)
+}
 
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
@@ -123,14 +143,14 @@ func (b *builder) after(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return wordf("%s后", "in %s", b.span(to))
+	return phrase(catalogue.HoverResetIn, b.span(to))
 }
 
 func (b *builder) back(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return wordf("%s后恢复", "back in %s", b.span(to))
+	return phrase(catalogue.TimeBack, b.span(to))
 }
 
 // expires is the end of a one-time grant: "X后到期" / "expires in X". It never says that anything comes back.
@@ -138,7 +158,7 @@ func (b *builder) expires(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {
 		return unknownTime
 	}
-	return wordf("%s后到期", "expires in %s", b.span(to))
+	return phrase(catalogue.HoverReserveExpiry, b.span(to))
 }
 
 // compact is the widget's return time: always rounded up, never earlier than true (D26 8). Minutes below an hour, whole
@@ -179,11 +199,13 @@ func windowWords(w rows.Window) (short, long rows.Text) {
 	days := int(math.Round(float64(*w.DurationSeconds) / 86_400))
 	switch {
 	case hours < 48:
-		return text(fmt.Sprintf("%d时", hours), fmt.Sprintf("%dh", hours)), text(fmt.Sprintf("%d时", hours), fmt.Sprintf("%d-hour", hours))
+		n := strconv.Itoa(hours)
+		return message(catalogue.TimeHours(n)), message(catalogue.TimeHourPeriod(n))
 	case days == 7:
 		return text("周", "7d"), text("周", "weekly")
 	}
-	return text(fmt.Sprintf("%d天", days), fmt.Sprintf("%dd", days)), text(fmt.Sprintf("%d天", days), fmt.Sprintf("%d-day", days))
+	n := strconv.Itoa(days)
+	return message(catalogue.TimeDays(n)), message(catalogue.TimeDayPeriod(n))
 }
 
 // quotaNamed matches a Chinese window name that needs no 额度 after it.
@@ -278,9 +300,9 @@ func (b *builder) clock(at time.Time) rows.Text {
 	case days <= 0:
 		return hhmm
 	case days == 1:
-		return plus(text("昨天 ", "yesterday "), hhmm)
+		return phrase(catalogue.TimeYesterdayAt, hhmm)
 	default:
-		return plus(text(fmt.Sprintf("%d 天前 ", days), fmt.Sprintf("%dd ago ", days)), hhmm)
+		return plus(message(catalogue.TimeDaysAgo(strconv.Itoa(days))), hhmm)
 	}
 }
 
@@ -336,7 +358,8 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		if m.State == rows.QuotaStateFailed {
 			return text("读不到", "failed"), text("读不到", "can't read")
 		}
-		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
+		unknown := message(catalogue.HoverUnknownReadTime())
+		return unknown, unknown
 	}
 	var when rows.Text
 	if b.fixedReadTimes {
@@ -345,15 +368,15 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 		when = b.clock(*at)
 	}
 	if m.State == rows.QuotaStateFailed || unread {
-		return wordf("读不到 · 上次 %s", "Can't read · last %s", when), wordf("读不到，上次成功 %s", "can't read, last read %s", when)
+		return phrase(catalogue.TimeFailedAt, when), phrase(catalogue.TimeFailedRead, when)
 	}
 	if age := b.in.Now.Sub(*at); !b.fixedReadTimes && age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
 		n := same(strconv.Itoa(max(1, minutes)))
-		return wordf("%s 分钟前", "%sm ago", n), wordf("%s 分钟前读到", "read %s min ago", n)
+		return phrase(catalogue.TimeMinutesAgo, n), phrase(catalogue.HoverReadMinutes, n)
 	}
-	return wordf("上次 %s", "last %s", when), wordf("上次成功 %s", "last read %s", when)
+	return phrase(catalogue.HoverLastAt, when), phrase(catalogue.TimeLastRead, when)
 }
 
 func joinNames(members []member, zh, en string) rows.Text {

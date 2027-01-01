@@ -114,7 +114,7 @@ public struct RetryNotice: Equatable, Sendable {
         let admitted = own.filter { $0.disabledReason == nil }
         if !admitted.isEmpty {
             guard tool != nil, let started = admitted.compactMap({ date($0.at) }).min() else { return nil }
-            return RetryNotice(text: .init("Reading…", "正在读取…"), short: .init("Reading…", "正在读取…"),
+            return RetryNotice(text: .init(catalogue: WireCatalogue.hoverReading), short: .init(catalogue: WireCatalogue.hoverReading),
                                readingSince: started)
         }
         let waiting = own.filter { $0.disabledReason == .cooldown }

@@ -144,11 +144,11 @@ import ModelPlanWire
         func isWhole(_ surface: WireSurface) -> Bool { surface.rows.allSatisfy(stays) && surface.restRows.allSatisfy(stays) }
         let old = surfaces.widget, rows = old.rows.filter(stays)
         if replacement == nil, isWhole(glance), isWhole(old) { return surfaces }
-        // No subscription is left: the next answer says what stands here.
+        // A partial answer's sentence can still name a hidden subscription. Wait for the next answer to speak it.
         var widget: WireSurface? = old
         if !isWhole(old) {
             widget = rows.contains { !$0.memberId.isEmpty } ? try? WireSurface(state: old.state, title: old.title, range: old.range,
-                sentence: old.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
+                sentence: loading.widget.sentence, note: old.note, rows: rows, restRows: old.restRows.filter(stays), days: old.days) : nil
         }
         return (try? WireSurfaces(glance: isWhole(glance) ? glance : loading.glance, widget: widget ?? loading.widget,
                                   nextChangeAt: surfaces.nextChangeAt, at: surfaces.at)) ?? loading

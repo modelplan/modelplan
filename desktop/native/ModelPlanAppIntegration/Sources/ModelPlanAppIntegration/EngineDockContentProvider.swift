@@ -55,18 +55,19 @@ public struct EngineContentAndDeadline: Sendable {
 /// AUD-10: the producer's published peaks as the card's windows. A peak whose status is not "confirmed" (unverified plan
 /// applicability or extra conditions) is tentative, the cockpit calendar's rule, so the card never presents it as definite.
 enum EngineDockPeaks {
-    /// The tool a row or peak id names: the producer's `zai` row is ZCode / GLM, which other ids spell `zcode` or `glm` (the
-    /// engine's CanonicalTool), with or without a source prefix. Every other id is itself.
+    /// Peak rows use provider aliases, including aliases that are not history sources.
     static func key(_ id: String) -> String {
         var value = id
         for prefix in ["native:", "codexbar:"] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)) }
-        return value == "zcode" || value == "glm" ? "zai" : value
+        return GeneratedProviders.catalogue.providers.first { $0.aliases.contains(value) }?.id ?? value
     }
     /// One member's published peak windows and whether its plan has peak rules at all (a declared plan, or ZCode / GLM, whose
     /// provider-wide windows apply to a subscription the tool read itself, D328): such a card says "Off-peak" / "In peak".
     static func forMember(rowID: String, wire: [WireCockpitPeak]) -> (windows: [DockPeakWindow], hasRules: Bool) {
-        let mine = wire.filter { key($0.rowId) == key(rowID) }
-        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || key(rowID) == "zai")
+        let id = key(rowID)
+        let mine = wire.filter { key($0.rowId) == id }
+        let scheduled = GeneratedProviders.catalogue.provider(id: id)?.native?.peakSchedule == true
+        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || scheduled)
     }
     static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
         peaks.compactMap { peak in
@@ -307,6 +308,7 @@ public enum EngineDeadlineFacts {
         newsClock.look([DockNewsClock.key(eventID: eventID, status: status)], at: now)
     }
     private var english:Bool { language == "en" }
+    private var locale: String { english ? "en" : "zh-CN" }
     private func text(_ value:RowsText) -> String { english ? value.en : value.zh }
     private func text(_ value:RowsName) -> String { english ? value.en : value.zh }
     private let liveMenus = LivePrivateMenus()
@@ -828,14 +830,15 @@ public enum EngineDeadlineFacts {
         case .empty: return english ? "No readings are available. Check Settings." : "还没有读数，请检查设置。"
         case .failed: return EngineRowsText.readingServiceUnavailable.value(english ? .english : .chinese)
         case .cleared: return english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
-        case .ready: return value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
+        case .ready:
+            return value.summary.map { $0.sentence(locale: locale) ?? text($0.text) } ?? (english ? "Readings" : "读数")
         }
     }
 
     private func reserveLabel() -> String { english ? "Reserve" : "储备" }
     private func balanceLabel() -> String { english ? "Balance" : "余额" }
     private func creditAmount(_ number: String) -> String { number + (english ? " credits" : " 点数") }
-    private func currencyNote() -> String { english ? "Currency not reported" : "未说明币种" }
+    private func currencyNote() -> String { WireCatalogue.hoverCurrencyUnknown(locale: locale) }
 
     private func resetPill(confirmed: Bool, pending: Bool, isNews: Bool) -> String {
         if confirmed { return english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认") }
@@ -882,8 +885,8 @@ public enum EngineDeadlineFacts {
               facts.count != nil || facts.earliestExpiresAt != nil else { return nil }
         let title = facts.count.map { "↺\($0)" } ?? "↺"
         var details: [String] = []
-        if facts.state == .partial { details.append(english ? "Reported subset" : "只含已给出的部分") }
-        if facts.truncated { details.append(english ? "Details truncated" : "明细没有列全") }
+        if facts.state == .partial { details.append(WireCatalogue.hoverSubset(locale: locale)) }
+        if facts.truncated { details.append(WireCatalogue.hoverTruncated(locale: locale)) }
         details.append(lastKnownNote(member, now: now))
         return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title,
                       detail: details.filter { !$0.isEmpty }.joined(separator: " · ")),
@@ -968,7 +971,7 @@ public enum EngineDeadlineFacts {
     /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
     static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
         if account.sourceDetail == .cli {
-            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+            return GeneratedProviders.catalogue.provider(id: tool)?.native?.cliName ?? (english ? "Tool CLI" : "工具命令行")
         }
         return sourceName(account.route, english: english)
     }

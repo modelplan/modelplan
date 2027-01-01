@@ -40,6 +40,50 @@ import ModelPlanWire
     private let claude: [Path] = [("claude.local_history", "local_log", "unset", true, true),
                                   ("claude.account_usage.saved_login", "saved_login_api", "unset", true, true)]
 
+    func testKeychainGrantsStayWithTheirExactProviderScope() async throws {
+        let login = "zai.account_usage.saved_login"
+        let paths = claude + [(login, "saved_login_api", "allowed", true, false)]
+        let choices = ["claude.account_usage.saved_login": "deny", login: "deny"]
+        let expected = ["claude": "claude.account_usage.saved_login", "zai": login, "glm": login, "zcode": login]
+        let providers = GeneratedProviders.catalogue.providers
+        for tool in providers.flatMap({ [$0.id] + $0.aliases }) + ["unknown", "declared:zai"] {
+            let (controller, engine) = make()
+            controller.receiveAcceptedFacts(try facts(paths, keychain: choices))
+            controller.setRowForTesting("zai", state: .needsKeychain)
+            let scope = expected[tool]
+            XCTAssertEqual(controller.canAllowKeychain(tool: tool), scope != nil, tool)
+            XCTAssertEqual(controller.needsKeychainAccess(tool: tool), scope != nil, tool)
+            await controller.allowKeychain(tool: tool)
+            let grants = await engine.recordedGrants()
+            XCTAssertEqual(grants.count, scope == nil ? 0 : 1, tool)
+            if let scope {
+                XCTAssertEqual(grants.first?.allow, [scope], tool)
+                XCTAssertEqual(grants.first?.keychain, [scope: .allow], tool)
+            }
+        }
+    }
+
+    func testSeparateConsentAndHistoryChoicesForEveryProvider() throws {
+        let (controller, _) = make()
+        let catalogue = GeneratedProviders.catalogue
+        let paths: [Path] = catalogue.scopes.map { ($0.id, $0.route, "unset", true, $0.defaultCheck) }
+        controller.receiveAcceptedFacts(try facts(paths))
+        let separate: Set<String> = ["gemini.account_usage.token_refresh", "zai.account_usage.saved_login",
+                                     "opencodego.account_usage.opencode_store", "codex.account_usage.saved_login"]
+        XCTAssertEqual(ScopeConsentController.separateOptInScopes, separate)
+        XCTAssertEqual(ScopeConsentController.conditionalKeychainScopes, ["zai.account_usage.saved_login"])
+        for provider in catalogue.providers {
+            let tool = provider.id
+            let entry = try XCTUnwrap(controller.firstRunTools.first { $0.tool == tool }, tool)
+            let expected = paths.filter { self.tool($0.scope) == tool && !separate.contains($0.scope) }
+            XCTAssertEqual(entry.scopes, expected.map(\.scope), tool)
+            for path in expected {
+                XCTAssertEqual(controller.isOnByDefault(path.scope), path.defaultCheck && path.scope != "antigravity.local_history", path.scope)
+            }
+            XCTAssertEqual(controller.deckQuotaSources(forTool: tool), ["kiro", "copilot", "antigravity"].contains(tool) ? ["runtime"] : [], tool)
+        }
+    }
+
     func testAllowingOneToolGrantsItsOneDisclosedPathAndNothingElse() async throws {
         let (controller, engine) = make()
         controller.receiveAcceptedFacts(try facts(codex + claude))

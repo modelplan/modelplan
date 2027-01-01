@@ -65,9 +65,9 @@ public struct ReaderCause: Equatable, Sendable {
 
     static func ageText(_ seconds: Int, _ language: SettingsLanguage) -> String {
         let minutes = max(0, seconds) / 60
+        if minutes < 1 { return WireCatalogue.hoverUnderMinute(locale: language.rawValue) }
         let en: String, zh: String
-        if minutes < 1 { en = "under a minute ago"; zh = "不到 1 分钟前" }
-        else if minutes < 60 { en = "\(minutes)m ago"; zh = "\(minutes) 分钟前" }
+        if minutes < 60 { en = "\(minutes)m ago"; zh = "\(minutes) 分钟前" }
         else if minutes < 48 * 60 { en = "\(minutes / 60)h ago"; zh = "\(minutes / 60) 小时前" }
         else { en = "\(minutes / 1440)d ago"; zh = "\(minutes / 1440) 天前" }
         return language == .english ? en : zh

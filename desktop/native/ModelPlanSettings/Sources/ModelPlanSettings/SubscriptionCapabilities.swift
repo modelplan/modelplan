@@ -65,7 +65,7 @@ public struct CapabilityStatus: Equatable, Sendable {
 
 public enum SubscriptionCapabilities {
     public static let retryQuota = SettingsText("Retry quota", "重新读取额度")
-    public static let allowReading = SettingsText("Allow reading", "允许读取")
+    public static let allowReading = SettingsText(catalogue: WireCatalogue.hoverAllowReading)
     public static let allowKeychain = SettingsText("Allow Keychain reading", "允许读取钥匙串")
     public static let checkUpdate = SettingsText("Check for updates", "检查更新")
     public static let opensAutomatically = SettingsText("It is read automatically once it is open", "打开后会自动读取")

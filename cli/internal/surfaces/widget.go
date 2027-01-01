@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -18,13 +19,14 @@ import (
 
 // widgetRows are the tiles in their order. A subscription has a tile while there is something of it to show (D942, D943):
 // one that waits for consent and a tool that was never read have none.
-func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRow) {
+// The last result is the members with individual cells, in the order the strip speaks them.
+func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRow, []member) {
 	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
 		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
-			return []wire.SurfaceRow{b.widgetRow(list[i], nil, rows.Text{})}, []wire.SurfaceRow{}
+			return []wire.SurfaceRow{b.widgetRow(list[i], nil, rows.Text{})}, []wire.SurfaceRow{}, nil
 		}
-		return []wire.SurfaceRow{b.noTile()}, []wire.SurfaceRow{}
+		return []wire.SurfaceRow{b.noTile()}, []wire.SurfaceRow{}, nil
 	}
 	ahead := b
 	if at := b.in.Params.At; at != nil && at.After(b.in.Now) {
@@ -57,9 +59,9 @@ func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []wire.SurfaceRo
 	}
 	slots := front(shown, MaxSlots)
 	if slots == len(shown) {
-		return out, []wire.SurfaceRow{}
+		return out, []wire.SurfaceRow{}, shown
 	}
-	return append(out[:slots:slots], b.widgetRest(shown[slots:])), out[slots:]
+	return append(out[:slots:slots], b.widgetRest(shown[slots:])), out[slots:], shown[:slots]
 }
 
 // noTile stands where no subscription has a tile: "+ Add", or "—" while every one that could be shown is hidden.
@@ -95,7 +97,7 @@ func (b *builder) previewed(m member, now time.Time) member {
 			m.display(w).State = rows.QuotaStateNormal
 			if w.ID == said.WindowID {
 				said.State = rows.QuotaStateNormal
-				said.Text = wordf("%s剩 100%%", "%s 100%% left", w.Label)
+				said.Text = phrase(catalogue.HoverRestarted, w.Label)
 			}
 		}
 		return m
@@ -363,7 +365,7 @@ func twinWords(list []member, aliases []wire.SurfaceAlias) map[string]rows.Text 
 	}
 	plan := func(m member) rows.Text {
 		if m.api() {
-			return same("API")
+			return message(catalogue.HoverApi())
 		}
 		if m.account.Plan.Name == nil {
 			return rows.Text{}
@@ -409,7 +411,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	}
 	if m.unstable {
 		c.ReadingState = "error"
-		c.Conclusion = text("还没有额度读数", "No quota reading")
+		c.Conclusion = message(catalogue.HoverNoReading())
 		c.MenuLine = joined(" · ", m.name, c.Conclusion)
 		c.HeldMenuLine, c.UsedMenuLine, c.HeldUsedMenuLine = c.MenuLine, c.MenuLine, c.MenuLine
 		return c

@@ -85,9 +85,11 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	glance.RestRows = []wire.SurfaceRow{} // no page turning (D925): the last row names the others and opens the Deck
 	// The first run's waiting rows are the Glance's alone: the widget has no tile for a tool without permission (D943).
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
-	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Sentence: b.tucked(tiles, expired), Note: updates, Days: []wire.SurfaceDay{}}
+	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, widget.RestRows = b.widgetRows(tiles)
+	var cells []member
+	widget.Rows, widget.RestRows, cells = b.widgetRows(tiles)
+	widget.Sentence = tucked(cells, widget.Rows, widget.Unread)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -525,8 +527,6 @@ func planName(m member) rows.Text {
 	return rows.Text{}
 }
 
-// failure is what the last read of a subscription ended with, in the engine's words for its tool (rows/causes.go): the
-// account's own failure, else the row's reason and step.
 func (m member) reason() rows.Text {
 	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
 		return cause(m)
@@ -534,6 +534,8 @@ func (m member) reason() rows.Text {
 	return m.row.Reason.Text
 }
 
+// failure is what the last read of a subscription ended with, in the engine's words for its tool (rows/causes.go): the
+// account's own failure, else the row's reason and step.
 func failure(m member) rows.Failure {
 	// A row that needs the Keychain waits for the user whatever its account's last read said, like its class.
 	if last := m.account.LastFailure; m.row.State != rows.StateNeedsKeychain && last != nil && last.Text != nil {
@@ -946,9 +948,9 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
-// tucked is the strip the widget leaves at the edge, read as one line in the Glance's order: what its marks show (D26 14),
-// then the expiry notice, then the unread records.
-func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
+// tucked follows the widget state with the unread count and marks in cell order.
+// The first len(cells) tiles are the individual cells, in the same order.
+func tucked(cells []member, tiles []wire.SurfaceRow, open int) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {
 		if out != (rows.Text{}) {
@@ -956,30 +958,42 @@ func (b *builder) tucked(list []member, expired rows.Text) rows.Text {
 		}
 		out = plus(out, said)
 	}
-	for _, m := range list {
-		say := m.remark()
+	if open > 0 {
+		add(wordf("%s 条未读", "%s unread", same(strconv.Itoa(open))))
+	}
+	for i, m := range cells {
+		say := stripMark(tiles[i])
 		if say == (rows.Text{}) {
 			continue
 		}
-		add(plus(m.name, say))
-	}
-	if expired != (rows.Text{}) {
-		add(expired)
-	}
-	if open := b.unread(); open > 0 {
-		n, plural := same(strconv.Itoa(open)), "s"
-		if open == 1 {
-			plural = ""
+		// The strip uses the short name from the table. Keep aliases and numbered names intact.
+		name := m.name
+		if name == same("Claude Code") && m.row.Name == (rows.Name{EN: name.EN, ZH: name.ZH}) {
+			name = same("Claude")
 		}
-		add(wordf("有 %s 条未读提醒", "%s unread reminder"+plural, n))
+		add(plus(name, say))
 	}
 	return out
 }
 
-// unread counts the ledger's records still open at Now; the sentence changes when the first one expires.
+// stripMark is what the strip's mark beside a tile says; a tile without a mark says nothing. The widget paints its marks
+// by the same rule, so an old reading or paid use is not spoken.
+func stripMark(tile wire.SurfaceRow) rows.Text {
+	switch {
+	case tile.Tile == wire.SurfaceTileUsedUp:
+		return text(" 已用完", " used up")
+	case tile.NeedsUser && (tile.Tile == wire.SurfaceTileUnreadable || tile.Tile == wire.SurfaceTileKept):
+		return text(" 读不到", " unreadable")
+	case tile.Tile == wire.SurfaceTileNormal && tile.Mark == wire.SurfaceMarkInverted:
+		return text(" 会提前用完", " runs out early")
+	}
+	return rows.Text{}
+}
+
+// Only visible subscriptions' open records contribute to the strip and its next change.
 func (b *builder) unread() (open int) {
 	for _, record := range b.in.Unread {
-		if record.ExpiresAt.After(b.in.Now) {
+		if record.ExpiresAt.After(b.in.Now) && !slices.Contains(b.in.Params.Hidden, record.SubscriptionRef) {
 			open++
 			b.wake(record.ExpiresAt)
 		}

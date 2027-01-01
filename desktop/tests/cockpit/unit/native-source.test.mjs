@@ -96,7 +96,7 @@ test('the copied count-only capture wait matches the Swift source (#2400)', () =
 test('#3820 the first failed sign-in returns the bilingual cause without a last-read date', () => {
   // The engine words the card: the cause, and a date only for an account that was read before.
   const engine = readFileSync(new URL('../../../../cli/internal/surfaces/hover.go', import.meta.url), 'utf8');
-  assert.match(engine, /if at == nil \{\s*return rows\.Text\{\}\s*\}\s*return wordf\("上次成功 %s", "last ok %s"/);
+  assert.match(engine, /if at == nil \{\s*return rows\.Text\{\}\s*\}\s*return phrase\(catalogue\.HoverLastOk, b\.hoverClock/);
   assert.match(engine, /c\.Conclusion = joined\(" · ", c\.Cause, c\.LastOK\)/);
   assert.match(engine, /c\.Conclusion = plus\(same\("\? "\), c\.Conclusion\)/);
   const card = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift');

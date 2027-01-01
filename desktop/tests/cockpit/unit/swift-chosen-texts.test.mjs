@@ -18,7 +18,7 @@ const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
 
 // Keep the whole-file ratchet for diagnostics, reset notices and legacy presentation helpers.
-const LEFT = { [CARD]: 49, [ROWS]: 11 };
+const LEFT = { [CARD]: 46, [ROWS]: 11 };
 
 test('#4313: bound and unbound quota projections choose zero texts', () => {
   for (const [file, projection] of [

@@ -3,15 +3,16 @@ import Foundation
 import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 enum CommunityDockWindowIdentity {
     static func make(account: Int, window: Int) -> String { "account.\(account).window.\(window)" }
 }
 /// Original account evidence only. Rendering/CLI report time never becomes an account observation.
 enum CommunityObservationAge {
-    static let unknown = "Reading time unknown"
+    static let unknown = WireCatalogue.hoverTimeUnknown(locale: SettingsLanguage.english.rawValue)
     static func unknown(language: SettingsLanguage) -> String {
-        language == .english ? unknown : "读数时间未知"
+        WireCatalogue.hoverTimeUnknown(locale: language.rawValue)
     }
     /// Older readings switch to days, and nothing older than this is printed as a number:
     /// a missing, zero or otherwise implausible timestamp must never read "632675小时前".
@@ -31,7 +32,7 @@ enum CommunityObservationAge {
     }
     static func cardText(observedAt: Date?, now: Date, english: Bool) -> String {
         switch age(observedAt, now: now) {
-        case .unknown: return english ? "Reading time unknown" : "读数时间未知"
+        case .unknown: return unknown(language: english ? .english : .chinese)
         case .justNow: return english ? "just now" : "刚刚"
         case .minutes(let n): return english ? "\(n)m ago" : "\(n)分钟前"
         case .hours(let n): return english ? "\(n)h ago" : "\(n)小时前"

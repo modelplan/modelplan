@@ -204,7 +204,7 @@ func ObserveOpenCode(cache, home string, in Ingest, now time.Time) error {
 		if !ready {
 			return false
 		}
-		migrated := l.reattributeDB(path, "opencode", func(db *sql.DB) ([]dbSession, error) { return openCodeSessions(db, l.titles) })
+		migrated := l.reattributeDB(path, "opencode", func(db *sql.DB) ([]dbSession, error) { return openCodeSessions(db) })
 		return l.scanDB(path, "opencode", ParserOpenCode, openCodeAnchor, openCodePostClear, now, readOpenCode, readOpenCodeLinked) || migrated || reconciled
 	})
 }
@@ -332,7 +332,7 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 			}
 		}
 	}
-	// Keep the opaque session references and labels already issued for the same session.
+	// Keep the opaque session references already issued for the same session.
 	existing := make(map[string]PerfSession)
 	for _, s := range l.Sessions {
 		if current(s.Source, s.GrantEpoch) {
@@ -352,7 +352,7 @@ func (l *PerfLedger) reconcileOpenCodeLinks(path string, now time.Time) (reconci
 	for i := range replay.Sessions {
 		s := &replay.Sessions[i]
 		if saved, ok := existing[s.Key]; ok {
-			s.Ref, s.Title = saved.Ref, saved.Title
+			s.Ref = saved.Ref
 		}
 	}
 	for i := range replay.Live {
@@ -466,14 +466,14 @@ func openCodeLegacyLinks(path string, old DBCursor, file string, floor time.Time
 	return linked, true, err
 }
 
-// openCodeSessions: every session's folder and project, as readOpenCode joins them, and its title only while project
-// labels are on (D470): with them off the title column is not selected, so no title is ever read into memory.
-func openCodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
+// openCodeSessions: every session's folder and project, as readOpenCode joins them. The title column is never selected:
+// it can hold the first message and does not say so (titleorigin.go).
+func openCodeSessions(db *sql.DB) ([]dbSession, error) {
 	for _, t := range []string{"session_v2", "session"} {
 		if !hasColumns(db, t, "id", "directory") {
 			continue
 		}
-		query := openCodeSessionsQuery(db, t, titles)
+		query := openCodeSessionsQuery(db, t)
 		rows, err := db.Query(query)
 		if err != nil {
 			return nil, err
@@ -482,7 +482,7 @@ func openCodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 		var out []dbSession
 		for rows.Next() {
 			var s dbSession
-			if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Name, &s.name) == nil && s.id != "" {
+			if rows.Scan(&s.id, &s.cwd, &s.np.ID, &s.np.Name) == nil && s.id != "" {
 				out = append(out, s)
 			}
 		}
@@ -491,8 +491,8 @@ func openCodeSessions(db *sql.DB, titles bool) ([]dbSession, error) {
 	return nil, nil
 }
 
-// openCodeSessionsQuery: the SELECT over session table t; the title column appears only when titles is set.
-func openCodeSessionsQuery(db *sql.DB, t string, titles bool) string {
+// openCodeSessionsQuery: the SELECT over session table t.
+func openCodeSessionsQuery(db *sql.DB, t string) string {
 	join, pid, pname := "", "''", "''"
 	if hasColumns(db, t, "project_id") {
 		pid = "COALESCE(s.project_id, '')"
@@ -501,11 +501,7 @@ func openCodeSessionsQuery(db *sql.DB, t string, titles bool) string {
 			pname = "COALESCE(NULLIF(" + projectNameExpr(db) + ", ''), p.worktree, '')"
 		}
 	}
-	title := "''" // b11-owner-16: OpenCode keeps a generated or user-set title on the session
-	if titles && hasColumns(db, t, "title") {
-		title = "COALESCE(s.title, '')"
-	}
-	return "SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), " + pid + ", " + pname + ", " + title + " FROM " + t + " s" + join
+	return "SELECT COALESCE(s.id, ''), COALESCE(s.directory, ''), " + pid + ", " + pname + " FROM " + t + " s" + join
 }
 
 // openCodeAnchor: a message's own id and creation time, which a replaced database does not repeat.

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -36,17 +37,17 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.HeldNote = lastKnownReading
 	}
 	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
-	c.HeldMenuLine = joined(" · ", m.name, text("上次读数", "Last reading"))
+	c.HeldMenuLine = joined(" · ", m.name, message(catalogue.HoverLastReading()))
 	c.HeldUsedMenuLine = c.HeldMenuLine
 	c.Plan = planName(m)
 	if m.api() {
-		c.Plan = same("API")
+		c.Plan = message(catalogue.HoverApi())
 	}
 	if m.runningUntil != nil && !m.old() && b.in.Params.At == nil {
 		c.StateLabel = text("运行中", "running")
 	}
 	if m.row.State == rows.StatePending && !m.waiting {
-		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", text("正在读取…", "Reading…"), nil
+		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", message(catalogue.HoverReading()), nil
 		c.HeaderAge = c.Conclusion
 		c.MenuLine = joined(" · ", m.name, c.Reason)
 		c.UsedMenuLine = c.MenuLine
@@ -84,23 +85,23 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	var amount, remaining, used rows.Text
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
-		remaining = wordf("剩余 %s", "Remaining %s", amount)
-		used = wordf("已用 %s", "Used %s", same(strconv.Itoa(int(math.Round(100-*w.RemainingPercent)))+"%"))
+		remaining = phrase(catalogue.HoverRemaining, amount)
+		used = phrase(catalogue.HoverUsed, same(strconv.Itoa(int(math.Round(100-*w.RemainingPercent)))+"%"))
 		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, remaining)
 		c.HeldUsedMenuLine = joined(" · ", c.HeldUsedMenuLine, used)
 		overage := w.Full && *w.RemainingPercent <= 0 && !m.old()
 		if !keptModel && !overage {
-			c.LegendQuota = wordf("额度剩 %s", "quota left %s", amount)
+			c.LegendQuota = phrase(catalogue.HoverQuotaLeft, amount)
 			if !m.old() && (m.blocker == nil || m.returnsAt != nil) &&
 				w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) && w.DurationSeconds != nil && *w.DurationSeconds > 0 {
 				share := min(1, float64(b.minutesLeft(*w.ResetsAt)*60)/float64(*w.DurationSeconds))
 				left := same(strconv.Itoa(int(math.Round(share*100))) + "%")
-				c.LegendTime = wordf("本周期时间剩 %s", "time left %s", left)
+				c.LegendTime = phrase(catalogue.HoverTimeLeft, left)
 			}
 		}
 	}
 	if c.Cause != (rows.Text{}) && c.Balance != (rows.Text{}) && failure(m).Code == rows.CodeNetwork {
-		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
+		c.Conclusion = phrase(catalogue.HoverWallet, c.Balance)
 		c.Basis = b.hoverAge(m, w)
 		if c.HeldNote != (rows.Text{}) {
 			c.Basis = b.walletAge(m, w)
@@ -117,16 +118,16 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		step := stepBeside(last, c.Cause)
 		c.Guidance = step
 		if m.row.State == rows.StateNeedsKeychain && m.row.ID == "claude" {
-			c.ActionLabel = text("允许读取", "Allow reading")
+			c.ActionLabel = message(catalogue.HoverAllowReading())
 		} else if last.Class != rows.ClassNotApplicable && m.row.State != rows.StateNeedsKeychain &&
 			(w != nil || last.Class != rows.ClassUserMustAct || last.Code == rows.CodeLoginExpired) {
-			c.ActionLabel = text("重新读取", "Read again")
+			c.ActionLabel = message(catalogue.HoverReadAgain())
 		}
 		if last.Class == rows.ClassUserMustAct || last.Class == rows.ClassNotApplicable {
 			c.Conclusion = plus(same("? "), c.Conclusion)
 		} else if w != nil {
 			c.Basis = c.Conclusion
-			c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
+			c.Conclusion = sentence(catalogue.HoverKept, hoverName(m, w), amount)
 			if keptModel {
 				c.Conclusion = m.headline().Text
 			}
@@ -140,33 +141,33 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	c.UsedMenuLine = joined(" · ", m.name, used, c.Reason)
 	switch {
 	case m.waiting:
-		c.Conclusion = text("等你同意", "Waiting for consent")
-		c.Basis = text("点这一格，看要读什么", "Click to see what would be read")
+		c.Conclusion = message(catalogue.HoverWaiting())
+		c.Basis = message(catalogue.HoverConsentHint())
 		if m.row.NextStep != nil {
 			c.Guidance = m.row.NextStep.Text
 		}
 	case c.Balance != (rows.Text{}):
-		c.Conclusion = wordf("%s 钱包余额", "%s Wallet balance", c.Balance)
-		c.Basis = text("按量付费 · 没有重置", "Pay as you go · No reset")
+		c.Conclusion = phrase(catalogue.HoverWallet, c.Balance)
+		c.Basis = message(catalogue.HoverWalletBasis())
 		if c.HeldNote != (rows.Text{}) {
 			c.Basis = b.walletAge(m, w)
 		}
 	case m.api():
-		c.Conclusion = text("按量付费，没有额度", "pay as you go")
+		c.Conclusion = message(catalogue.HoverPayAsYouGo())
 		if today := hoverSpend(m, b.in.SpentToday, true); today != (rows.Text{}) {
-			c.Conclusion = wordf("今天 %s", "Today %s", today)
+			c.Conclusion = phrase(catalogue.HoverToday, today)
 		}
 		week := hoverSpend(m, b.in.SpentSevenDays, false)
 		if week != (rows.Text{}) {
-			c.Basis = wordf("7天 %s", "7 days %s", week)
+			c.Basis = phrase(catalogue.HoverWeekSpend, week)
 		}
 		// Spend alone is no reading of the account, so the header dates nothing (#4318).
 		spent := week != (rows.Text{}) || hoverSpend(m, b.in.SpentToday, true) != (rows.Text{})
 		if spent && m.account.ValueState == rows.ValueStateNone && m.account.Credits == nil {
 			c.HeaderAge = rows.Text{}
 		}
-		if c.Conclusion != text("按量付费，没有额度", "pay as you go") {
-			c.Basis = joined(" · ", c.Basis, text("按量付费，没有额度", "pay as you go"))
+		if c.Conclusion != message(catalogue.HoverPayAsYouGo()) {
+			c.Basis = joined(" · ", c.Basis, message(catalogue.HoverPayAsYouGo()))
 		}
 	case m.headline() != nil:
 		said := m.headline()
@@ -179,14 +180,14 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Basis = b.hoverReset(w.ResetsAt)
 		}
 	case w == nil && (m.old() || m.withheld):
-		c.Conclusion = text("上次读数", "Last reading")
+		c.Conclusion = message(catalogue.HoverLastReading())
 		c.Basis = b.hoverAge(m, w)
 	case w == nil:
-		c.Conclusion = text("还没有额度读数", "No quota reading")
+		c.Conclusion = message(catalogue.HoverNoReading())
 		c.Basis = c.Reason
 		if last := failure(m); c.ReadingState == "error" && last.Code == rows.CodeOK {
 			// A successful read without a usable quota says when it was, not that it succeeded.
-			c.Basis = text("还没读取", "Not read yet")
+			c.Basis = message(catalogue.HoverNotReadYet())
 			c.HeaderAge = c.Basis
 			if at := b.hoverReadAt(m, w); at != nil {
 				c.Basis = b.hoverAge(m, w)
@@ -199,7 +200,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 			c.Guidance = stepBeside(last, c.Reason)
 			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
-				c.ActionLabel = text("重新读取", "Read again")
+				c.ActionLabel = message(catalogue.HoverReadAgain())
 			}
 		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) {
 			// A call count alone is dated: "Reading available" would deny the line above it (#3278).
@@ -209,28 +210,28 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 		}
 	case m.old():
-		c.Conclusion = wordf("%s上次剩 %s", "%s was %s", hoverName(m, w), amount)
+		c.Conclusion = sentence(catalogue.HoverKept, hoverName(m, w), amount)
 		c.Basis = b.hoverAge(m, w)
 	case m.blocker != nil:
-		c.Conclusion = wordf("%s已用完", "%s used up", hoverName(m, w))
+		c.Conclusion = phrase(catalogue.HoverExhausted, hoverName(m, w))
 		b.hoverReturn(c, m.returnsAt)
 	case m.risk() && w.ResetsAt == nil:
-		c.Conclusion = wordf("预计 %s 后用完", "Est. out in %s", b.hoverDuration(m.runsOutAt))
+		c.Conclusion = phrase(catalogue.HoverForecast, b.hoverDuration(m.runsOutAt))
 	case m.risk() && w.ResetsAt != nil:
 		gap := rows.EarlyGap(w.ResetsAt.Sub(*m.runsOutAt))
-		c.Conclusion = wordf("! %s预计早用完约 %s", "! %s out ~%s early", hoverName(m, w), gap)
-		c.Basis = wordf("%s后恢复", "Back in %s", b.hoverDuration(w.ResetsAt))
+		c.Conclusion = sentence(catalogue.HoverEarly, hoverName(m, w), gap)
+		c.Basis = phrase(catalogue.HoverBack, b.hoverDuration(w.ResetsAt))
 	case w.Full && *w.RemainingPercent <= 0:
 		c.Conclusion = text("超额按量", "Overage")
 		if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-			c.Conclusion = wordf("超额按量 · %s后恢复", "Overage · resets in %s", b.hoverDuration(w.ResetsAt))
+			c.Conclusion = phrase(catalogue.HoverOverageReset, b.hoverDuration(w.ResetsAt))
 		}
 	case m.lasts():
-		c.Conclusion = wordf("%s够用到下次重置", "%s lasts to its reset", hoverName(m, w))
+		c.Conclusion = phrase(catalogue.HoverLasts, hoverName(m, w))
 		c.Basis = b.hoverReset(w.ResetsAt)
 	default:
 		// card-cannot-tell (#4257): no forecast claims neither way, and the headline may take two lines.
-		c.Conclusion = text("暂时无法估算", "Can't tell yet if it will last")
+		c.Conclusion = message(catalogue.HoverCannotTell())
 		c.Basis, c.WrapBasis = b.hoverReset(w.ResetsAt), true
 	}
 }
@@ -247,29 +248,29 @@ func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWind
 	if planWindow(*w) && !furtherWindow(m, *w) {
 		switch w.Role {
 		case rows.RoleWeekly:
-			line.Name = text("周额", "Week")
+			line.Name = message(catalogue.HoverWeek())
 		case rows.RoleSession:
 			line.Name = text("5时额", "5h")
 		case rows.RoleMonthly:
-			line.Name = text("月额", "Month")
+			line.Name = message(catalogue.HoverMonth())
 		case rows.RoleDaily:
-			line.Name = text("日额", "Daily")
+			line.Name = message(catalogue.HoverDaily())
 		}
 	}
 	if mcpCount(*w) && w.MCPRemaining != nil {
 		line.Value = same(strconv.FormatInt(*w.MCPRemaining, 10))
 	} else if *w.RemainingPercent <= 0 && !w.Full && window.Unit == (rows.Text{}) {
-		line.Value = text("用完", "used")
+		line.Value = message(catalogue.HoverConsumed())
 	}
 	if w.OneTime && w.ExpiresAt != nil && w.ExpiresAt.After(b.in.Now) {
-		line.Detail = wordf("%s后到期", "Expires in %s", b.hoverDuration(w.ExpiresAt))
+		line.Detail = phrase(catalogue.HoverExpires, b.hoverDuration(w.ExpiresAt))
 	} else if w.Full && *w.RemainingPercent <= 0 {
 		line.Detail = text("超额按量", "Overage")
 		if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-			line.Detail = wordf("超额按量 · %s后恢复", "Overage · resets in %s", b.hoverDuration(w.ResetsAt))
+			line.Detail = phrase(catalogue.HoverOverageReset, b.hoverDuration(w.ResetsAt))
 		}
 	} else if w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
-		line.Detail = wordf("%s后", "in %s", b.hoverDuration(w.ResetsAt))
+		line.Detail = phrase(catalogue.HoverResetIn, b.hoverDuration(w.ResetsAt))
 	}
 }
 
@@ -312,22 +313,22 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 		}
 		switch {
 		case credits != nil:
-			parts = append(parts, wordf("额外重置 %s", "Banked resets %s", count))
+			parts = append(parts, phrase(catalogue.HoverBanked, count))
 		case resets.Count != nil:
-			parts = append(parts, wordf("%s 次", "%s", count))
+			parts = append(parts, phrase(catalogue.HoverResetCount, count))
 		default:
 			parts = append(parts, count)
 		}
 		if expires := resets.EarliestExpiresAt; expires != nil && expires.After(b.in.Now) {
-			note(wordf("%s后到期", "expires in %s", b.hoverDuration(expires)))
+			note(phrase(catalogue.HoverReserveExpiry, b.hoverDuration(expires)))
 		} else if expires != nil {
-			note(text("已到期", "expired"))
+			note(message(catalogue.HoverExpired()))
 		}
 		if resets.State == rows.ResetCardPartial {
-			note(text("只含已给出的部分", "Reported subset"))
+			note(message(catalogue.HoverSubset()))
 		}
 		if resets.Truncated {
-			note(text("明细没有列全", "Details truncated"))
+			note(message(catalogue.HoverTruncated()))
 		}
 		if last {
 			note(lastKnownReading)
@@ -339,14 +340,14 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 		}
 		switch {
 		case credits.Unit == "money" && credits.Currency != "":
-			parts = append(parts, wordf("余额 %s", "Balance %s", same(rows.MoneySign(credits.Currency)+grouped(*credits.Balance, 2))))
+			parts = append(parts, phrase(catalogue.HoverBalance, same(rows.MoneySign(credits.Currency)+grouped(*credits.Balance, 2))))
 		case credits.Unit == "money":
 			amount := grouped(*credits.Balance, 2)
 			amount = strings.TrimSuffix(strings.TrimRight(amount, "0"), ".")
-			parts = append(parts, wordf("余额 %s", "Balance %s", same(amount)))
-			note(text("未说明币种", "Currency not reported"))
+			parts = append(parts, phrase(catalogue.HoverBalance, same(amount)))
+			note(message(catalogue.HoverCurrencyUnknown()))
 		case credits.Unit == "credits":
-			parts = append(parts, wordf("点数 %s", "Credits %s", same(wholeCredits(*credits.Balance))))
+			parts = append(parts, phrase(catalogue.HoverCredits, same(wholeCredits(*credits.Balance))))
 		default: // an unknown unit is not called credits
 			parts = append(parts, same(wholeCredits(*credits.Balance)))
 		}
@@ -396,29 +397,30 @@ func hoverSpend(m member, amounts map[string]float64, today bool) rows.Text {
 	if m.account.SubscriptionRef == nil {
 		return rows.Text{}
 	}
+	const cent = 0.01
 	usd, ok := amounts[*m.account.SubscriptionRef]
 	switch {
 	case !ok || usd < 0 || math.IsInf(usd, 0) || math.IsNaN(usd):
 		return rows.Text{}
-	case usd > 0 && usd < 0.01:
-		return same("<$0.01")
+	case usd > 0 && usd < cent:
+		return message(catalogue.HoverLessThan(strconv.FormatFloat(cent, 'f', 2, 64)))
 	case !today && usd >= 999.5:
 		// The seven-day estimate uses the Usage page's compact thousands and millions.
 		if usd >= 999500 {
-			return same("≈$" + strconv.FormatFloat(usd/1e6, 'g', 2, 64) + "M")
+			return message(catalogue.HoverMillions(strconv.FormatFloat(usd/1e6, 'g', 2, 64)))
 		}
 		digits := 2
 		if usd >= 100000 {
 			digits = 3
 		}
-		return same("≈$" + strconv.FormatFloat(usd/1000, 'g', digits, 64) + "k")
+		return message(catalogue.HoverThousands(strconv.FormatFloat(usd/1000, 'g', digits, 64)))
 	case !today && usd == math.Trunc(usd):
-		return same("≈$" + strconv.FormatFloat(usd, 'f', 0, 64))
+		return message(catalogue.HoverPrice(strconv.FormatFloat(usd, 'f', 0, 64)))
 	}
-	return same("≈$" + strconv.FormatFloat(usd, 'f', 2, 64))
+	return message(catalogue.HoverPrice(strconv.FormatFloat(usd, 'f', 2, 64)))
 }
 
-var lastKnownReading = text("上次读数", "Last known reading")
+var lastKnownReading = message(catalogue.HoverLastKnownReading())
 
 // wholeCredits writes no fraction of a credit, and never calls a rest of one nothing.
 func wholeCredits(v float64) string {
@@ -446,18 +448,18 @@ func grouped(v float64, decimals int) string {
 // at the next change of unit or count even if the percentage does not move.
 func (b *builder) keptReason(at time.Time, cause rows.Text) rows.Text {
 	age := max(0, b.in.Now.Sub(at))
-	unit, label := time.Minute, text("分钟", "m")
+	unit, label := time.Minute, message(catalogue.HoverMinute())
 	if age >= 48*time.Hour {
 		unit, label = 24*time.Hour, text("天", "d")
 	} else if age >= time.Hour {
-		unit, label = time.Hour, text("小时", "h")
+		unit, label = time.Hour, message(catalogue.HoverHour())
 	}
 	b.wake(at.Add((age/unit + 1) * unit))
-	when := text("不到 1 分钟前", "under a minute ago")
+	when := message(catalogue.HoverUnderMinute())
 	if age >= time.Minute {
-		when = wordf("%s %s前", "%s%s ago", same(strconv.Itoa(int(age/unit))), label)
+		when = sentence(catalogue.HoverElapsed, same(strconv.Itoa(int(age/unit))), label)
 	}
-	return wordf("上次成功读取：%s · 原因：%s", "Last good reading %s · cause: %s", when, cause)
+	return sentence(catalogue.HoverCause, when, cause)
 }
 
 // The compact card keeps its D504 and D514 lines. The forecast is already
@@ -470,7 +472,7 @@ func (b *builder) secondLine(m member, w *rows.Window) *wire.SurfaceSecondLine {
 		if w.Full {
 			return nil
 		}
-		return &wire.SurfaceSecondLine{Kind: "usedUp", Text: text("已用完", "used up")}
+		return &wire.SurfaceSecondLine{Kind: "usedUp", Text: message(catalogue.HoverUsedUp())}
 	}
 	if d := m.display(w); d.State == rows.QuotaStateRunsOut && d.RunsOutAt != nil && d.RunsOutAt.After(b.in.Now) {
 		n := b.minutesLeft(*d.RunsOutAt)
@@ -480,12 +482,12 @@ func (b *builder) secondLine(m member, w *rows.Window) *wire.SurfaceSecondLine {
 		} else if n >= 60 {
 			duration = fmt.Sprintf("%dh%02d", n/60, n%60)
 		}
-		return &wire.SurfaceSecondLine{Kind: "estimate", Text: wordf("预计 %s 后用完", "est. out in %s", same(duration))}
+		return &wire.SurfaceSecondLine{Kind: "estimate", Text: phrase(catalogue.HoverEstimate, same(duration))}
 	}
 	if (w.Role == rows.RoleWeekly || w.Role == rows.RoleMonthly) && *w.RemainingPercent >= 25 && w.ResetsAt != nil && w.ResetsAt.After(b.in.Now) {
 		b.wake(w.ResetsAt.Add(-12 * time.Hour))
 		if w.ResetsAt.Sub(b.in.Now) <= 12*time.Hour {
-			return &wire.SurfaceSecondLine{Kind: "plenty", Text: text("临近重置，余量充足", "Resets soon · plenty left")}
+			return &wire.SurfaceSecondLine{Kind: "plenty", Text: message(catalogue.HoverPlenty())}
 		}
 	}
 	return nil
@@ -501,23 +503,23 @@ func (b *builder) hoverClock(at time.Time) rows.Text {
 // The header's age, including the next instant when its word or count changes (DOCK-3.8-50).
 func (b *builder) hoverHeaderAge(at *time.Time) rows.Text {
 	if at == nil || at.Before(time.Unix(1577836800, 0)) || at.After(b.in.Now) {
-		return text("读数时间未知", "Reading time unknown")
+		return message(catalogue.HoverTimeUnknown())
 	}
 	age := b.in.Now.Sub(*at)
 	if age > 30*24*time.Hour {
-		return text("超过 30 天前更新", "Updated over 30 days ago")
+		return message(catalogue.HoverOverMonth())
 	}
-	unit, zh, en := time.Minute, "%s 分钟前更新", "Updated %s min ago"
+	unit, format := time.Minute, catalogue.HoverUpdatedMinutes
 	if age >= 48*time.Hour {
-		unit, zh, en = 24*time.Hour, "%s 天前更新", "Updated %s d ago"
+		unit, format = 24*time.Hour, catalogue.HoverUpdatedDays
 	} else if age >= time.Hour {
-		unit, zh, en = time.Hour, "%s 小时前更新", "Updated %s h ago"
+		unit, format = time.Hour, catalogue.HoverUpdatedHours
 	}
 	b.wake(at.Add((age/unit + 1) * unit))
 	if age < time.Minute {
-		return text("刚刚更新", "Updated just now")
+		return message(catalogue.HoverJustNow())
 	}
-	return wordf(zh, en, same(strconv.Itoa(int(age/unit))))
+	return message(format(strconv.Itoa(int(age / unit))))
 }
 
 // A legacy account without window sources has only the account's own reading time.
@@ -554,7 +556,7 @@ func (b *builder) hoverLastOK(m member, w *rows.Window) rows.Text {
 	if at == nil {
 		return rows.Text{}
 	}
-	return wordf("上次成功 %s", "last ok %s", b.hoverClock(*at))
+	return phrase(catalogue.HoverLastOk, b.hoverClock(*at))
 }
 
 // hoverAge is the age of the figure alone; a failure has its own sentence. A wallet's mark already says "last".
@@ -564,19 +566,19 @@ func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
 		if m.api() {
 			return rows.Text{}
 		}
-		return text("读取时间未知", "read time unknown")
+		return message(catalogue.HoverUnknownReadTime())
 	}
 	age := b.in.Now.Sub(*at)
 	if age < time.Hour {
 		minutes := int(age / time.Minute)
 		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
-		return wordf("%s 分钟前读到", "read %s min ago", same(strconv.Itoa(max(1, minutes))))
+		return phrase(catalogue.HoverReadMinutes, same(strconv.Itoa(max(1, minutes))))
 	}
 	clock := b.hoverClock(*at)
 	if m.api() {
 		return clock
 	}
-	return wordf("上次 %s", "last %s", clock)
+	return phrase(catalogue.HoverLastAt, clock)
 }
 
 // A kept balance gives one reading time: how long ago within the hour, then when it was read.
@@ -588,7 +590,7 @@ func (b *builder) walletAge(m member, w *rows.Window) rows.Text {
 	case b.in.Now.Sub(*at) < time.Hour:
 		return b.hoverAge(m, w)
 	}
-	return wordf("上次读数 %s", "Last read %s", b.hoverClock(*at))
+	return phrase(catalogue.HoverWalletAge, b.hoverClock(*at))
 }
 
 func (b *builder) hoverDuration(at *time.Time) rows.Text {
@@ -608,10 +610,10 @@ func (b *builder) hoverDuration(at *time.Time) rows.Text {
 
 func (b *builder) hoverReturn(c *wire.SurfaceCard, at *time.Time) {
 	if at == nil || !at.After(b.in.Now) {
-		c.Basis = text("恢复时间未知", "Reset time unknown")
+		c.Basis = message(catalogue.HoverResetUnknown())
 		return
 	}
-	c.Conclusion = plus(c.Conclusion, wordf("，%s后恢复", ", back in %s", b.hoverDuration(at)))
+	c.Conclusion = plus(c.Conclusion, phrase(catalogue.HoverReturnIn, b.hoverDuration(at)))
 }
 
 func (b *builder) hoverReset(at *time.Time) rows.Text {
@@ -626,7 +628,7 @@ func (b *builder) hoverReset(at *time.Time) rows.Text {
 		local := at.In(b.in.Zone)
 		clock = text(strings.TrimPrefix(weekdaysZH[local.Weekday()], "周")+" "+local.Format("15:04"), local.Format("Mon 15:04"))
 	}
-	return wordf("%s后恢复 · %s", "resets in %s · %s", b.hoverDuration(at), clock)
+	return sentence(catalogue.HoverResetAt, b.hoverDuration(at), clock)
 }
 
 // furtherWindow: one of several plan quotas over one period, which its own name tells apart ("Weekly 2", Kiro's "Agent").
@@ -640,13 +642,13 @@ func hoverName(m member, w *rows.Window) rows.Text {
 	}
 	switch w.Role {
 	case rows.RoleWeekly:
-		return text("周额度", "Weekly")
+		return message(catalogue.HoverWeekly())
 	case rows.RoleSession:
-		return text("5时额", "5-hour")
+		return message(catalogue.HoverSessionName())
 	case rows.RoleMonthly:
-		return text("月额度", "Monthly")
+		return message(catalogue.HoverMonthly())
 	case rows.RoleDaily:
-		return text("日额度", "Daily")
+		return message(catalogue.HoverDailyName())
 	}
 	return m.windowName(*w)
 }

@@ -1328,6 +1328,20 @@ actor WP15Engine: EngineClient {
         XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")
     }
 
+    func testPeakKeysFollowGeneratedProviderAliases() {
+        for prefix in ["", "native:", "codexbar:"] {
+            for provider in GeneratedProviders.catalogue.providers {
+                for name in [provider.id] + provider.aliases {
+                    XCTAssertEqual(EngineDockPeaks.key(prefix + name), provider.id, prefix + name)
+                    XCTAssertEqual(EngineDockPeaks.forMember(rowID: prefix + name, wire: []).hasRules, provider.id == "zai", name)
+                }
+            }
+            for id in ["unknown", "declared:glm", "declared:claude-code", "openai"] {
+                XCTAssertEqual(EngineDockPeaks.key(prefix + id), id)
+            }
+        }
+    }
+
     /// AUD-10 (headless, production mapping, the real ZCode path): the producer's peak for the `zai` row (status tentative, always, D328)
     /// reaches the ZCode member's card as the approved 接下来 lines: the state now, the upcoming "进入高峰（暂定）", and the next reset. A
     /// peak of another row never leaks in, and a confirmed peak keeps its plain wording.

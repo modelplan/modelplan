@@ -175,6 +175,7 @@
           "ShowQuotaWidgetRequestTests",
           "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
