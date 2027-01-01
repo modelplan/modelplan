@@ -978,6 +978,9 @@ A red one fails the job, and so blocks the merge. A hosted `macos-15` has a wind
 
 - **Whole leg (#4477).** A new GUI class requires the entire hosted share in one XCTest process. The selector compares
   class names across the test target, so moving a class or editing an existing one keeps the ordinary selection.
+  A new or changed class declaration of unknown kind in native tests also requires the whole leg.
+  For native changes the runner checks the Swift test listing before filtering or skipping execution.
+  Any listed app-integration class missing from the source inventory requires the whole hosted share.
   The whole leg also runs for changes to the shared lifecycle coordinators, window controllers and adapters, test
   teardown, timing, harness or observer, the partition and its exclusions, the GUI selector, watchdog, runner or PR Mac job.
   The hosted leg has a 30-minute step limit with a 90-second margin for cleanup. A timeout fails the job.

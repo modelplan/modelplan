@@ -661,6 +661,66 @@ class JobStepTests(Repo):
         self.assertEqual(status, 0, out)
         self.assertIn("0 ran, 17 left out; 1 asked for but not run here: OwnerTests (second display)", line)
 
+    def test_inherited_class_requires_whole_run_and_its_execution(self):
+        self.edit(f"{TESTS}/AlphaTests.swift", "final class AlphaTests", "class AlphaTests")
+        self.write(f"{TESTS}/AddedWindowTests.swift",
+                   "import XCTest\nfinal class AddedWindowTests: AlphaTests {\n    func testAdded() { XCTFail() }\n}\n")
+        self.suite["AddedWindowTests"] = ["testA", "testAdded"]
+        status, line, out = self.run_step(fails=["AddedWindowTests"])
+        self.assertIn("changed class of unknown kind", out)
+        self.assertIn("whole hosted share required", line)
+        self.assertEqual(len(self.calls), 2)
+        self.assertNotIn("--filter", self.calls[1])
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertIn("AddedWindowTests testAdded]' failed", out)
+        self.assertNotEqual(status, 0, out)
+        status, _, out = self.run_step(silent=["AddedWindowTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.AddedWindowTests/testAdded", out)
+
+    def test_alias_and_changed_superclass_require_whole_run(self):
+        path = f"{TESTS}/AliasTests.swift"
+        self.write(path, "import XCTest\ntypealias Base = XCTestCase\ntypealias OtherBase = XCTestCase\n"
+                   "final class AliasTests: Base { func testAlias() {} }\n")
+        self.suite["AliasTests"] = "testAlias"
+        for base in ("Base", "OtherBase"):
+            with self.subTest(base=base):
+                if base == "OtherBase":
+                    self.base = self.git("rev-parse", "HEAD")
+                    self.edit(path, ": Base", ": OtherBase")
+                status, line, out = self.run_step()
+                self.assertEqual(status, 0, out)
+                self.assertIn("changed class of unknown kind", out)
+                self.assertIn("whole hosted share required", line)
+                self.assertIn("AliasTests testAlias]' passed", out)
+
+    def test_swift_only_class_overrides_filtered_and_empty_selections(self):
+        self.suite["ListedOnlyTests"] = "testWindow"
+        self.change_beta()
+        for selection_kind in ("filtered", "empty"):
+            with self.subTest(selection=selection_kind):
+                status, line, out = self.run_step(silent=["ListedOnlyTests"])
+                self.assertIn("classes known only to Swift: ListedOnlyTests", out)
+                self.assertIn("whole hosted share required", line)
+                self.assertEqual(len(self.calls), 2)
+                self.assertNotIn("--filter", self.calls[1])
+                self.assertIn("AlphaTests testA]' passed", out)
+                self.assertNotEqual(status, 0, out)
+                self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.ListedOnlyTests/testWindow", out)
+            if selection_kind == "filtered":
+                self.base = self.git("rev-parse", "HEAD")
+                self.write(f"{LIB}/Unused.swift", "struct Unused {}\n")
+
+    def test_extension_in_another_file_runs_its_class_only(self):
+        self.write(f"{TESTS}/BetaMore.swift", "extension BetaTests {\n  func testFar() {}\n}\n")
+        self.suite["BetaTests"] = ["testB", "testFar"]
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertIn("GUI classes: 1 ran", line)
+        self.assertIn(r"--filter ^ModelPlanAppIntegrationTests\.(BetaTests)/", self.calls[1])
+        self.assertIn("BetaTests testFar]' passed", out)
+        self.assertNotIn("AlphaTests testA]", out)
+
     def test_qualified_new_class_triggers_whole_leg_and_its_failure_blocks(self):
         self.write(f"{TESTS}/AddedWindowTests.swift",
                    "import XCTest\nfinal class AddedWindowTests: XCTest.XCTestCase { func testAdded() { XCTFail() } }\n")

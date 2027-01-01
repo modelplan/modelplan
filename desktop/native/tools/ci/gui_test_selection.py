@@ -362,6 +362,33 @@ def state_classes(suite: Suite, root: Path, tables: dict[str, tuple[str, str]]) 
     return found
 
 
+def changed_unknown_class(old: str, new: str) -> bool:
+    """Compare class headers, including multiline ones. Only direct XCTest declarations have a known kind."""
+    def headers(text: str) -> list[str]:
+        code = partition._strip_code(text)
+        unknown = []
+        for match in re.finditer(r"\bclass\b(?!\s+(?:func|var|subscript)\b)[^{};]*", code):
+            if partition.CLASS_RE.fullmatch(match.group().strip()):
+                continue
+            start = code.rfind("\n", 0, match.start()) + 1
+            unknown.append(" ".join(code[start:match.end()].split()))
+        return unknown
+
+    return headers(old) != headers(new)
+
+
+def listing_requires_whole(root: Path, listing: Path) -> bool:
+    """Swift can discover classes through inheritance, aliases and generated code."""
+    pkg = partition.package(partition.load_manifest(), PACKAGE_KEY)
+    prefix = pkg["testModule"] + "."
+    ids = partition.listed_ids(listing.read_text(), pkg["testModule"])
+    listed = {test[len(prefix):].split("/")[0] for test in ids if test.startswith(prefix)}
+    unknown = listed - partition.source_classes(root, pkg).keys()
+    if unknown:
+        print(f"gui-selection: classes known only to Swift: {', '.join(sorted(unknown))}", file=sys.stderr)
+    return bool(unknown)
+
+
 def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None = None) -> tuple[str, list[str]]:
     """The GUI classes that name a type changed between two commits; `root` is a checkout of `head`."""
     def full(why: str) -> tuple[str, list[str]]:
@@ -376,17 +403,22 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
     if GUI_HARNESS.intersection(changed):
         return "whole", []
     graph = package_graph(root)
-    swift = [p for p in changed if p.endswith(".swift") and in_graph(p, graph)]
+    native_tests = {p for p in changed
+                    if p.startswith("desktop/native/") and p.endswith(".swift") and is_other_test_dir(p)}
+    swift = [p for p in changed if p.endswith(".swift") and (in_graph(p, graph) or p in native_tests)]
     suite = Suite(root, manifest or partition.load_manifest())
     tests = suite.every_class()
-    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph).split("\0"))
+    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph, *sorted(native_tests)).split("\0"))
     texts: dict[str, tuple[str, str]] = {}
     for path in swift:
         new = (root / path).read_text() if (root / path).is_file() else ""
         texts[path] = (git(root, "show", f"{base}:{path}") if path in before else "", new)
     # Compare declarations across the target, including both ends of a file move.
     previous = {name for path, info in suite.files.items() if path not in texts for name in info["classes"]}
-    for path, (old, _) in texts.items():
+    for path, (old, new) in texts.items():
+        if path in native_tests and changed_unknown_class(old, new):
+            print(f"gui-selection: changed class of unknown kind in {path}", file=sys.stderr)
+            return "whole", []
         stem = Path(path).stem
         if path.startswith(suite.test_dir + "/"):
             previous.update(partition.CLASS_RE.findall(old))
@@ -609,6 +641,9 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("types")
     t.add_argument("--base", required=True)
     t.add_argument("--head", required=True)
+    listing = sub.add_parser("check-list")
+    listing.add_argument("--list", required=True, type=Path)
+    listing.add_argument("--only", required=True)
     r = sub.add_parser("report")
     r.add_argument("--only", required=True)
     r.add_argument("--log", required=True, type=Path)
@@ -619,10 +654,13 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("cut")
     c.add_argument("--only", required=True)
     c.add_argument("--log", required=True, type=Path, help="rewritten in place")
-    for p in (t, r, b, c):
+    for p in (t, r, b, c, listing):
         p.add_argument("--root", type=Path, default=ROOT)
         p.add_argument("--unstable-ref", default=partition.DEFAULT_FROZEN_REF, help="git ref to read gui-unstable.json, gui-left-out.json and the owner's list from, never the checkout")
     ns = parser.parse_args(argv)
+    if ns.command == "check-list":
+        print("whole" if listing_requires_whole(ns.root.resolve(), ns.list) else ns.only)
+        return 0
     if ns.command == "cut":
         log = ns.log.read_text(errors="replace")
         # The trimmed log goes to verify, which cannot see skips in unfinished classes.

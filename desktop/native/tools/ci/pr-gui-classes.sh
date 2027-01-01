@@ -58,6 +58,18 @@ fi
 if [ "$only" = whole ]; then
   limit=${GUI_SECONDS:-1710}
 fi
+# For native changes even an empty selection needs checking against the built suite.
+if [ "$only" = none ] && git diff --quiet "$BASE" "$HEAD" -- desktop/native; then
+  exit 0
+fi
+capped swift test list --package-path "$pkg" --scratch-path "$SCRATCH" --skip-build > "$list" ||
+  { echo "::error::the GUI classes could not be listed"; exit 1; }
+if [ "$only" != whole ]; then
+  only=$(python3 "$select_py" check-list --list "$list" --only "$only")
+  if [ "$only" = whole ]; then
+    limit=${GUI_SECONDS:-1710}
+  fi
+fi
 echo "GUI selection, the closest first: $only"
 [ "$only" != none ] || exit 0
 python3 "$select_py" batches --only "$only" --unstable-ref "$main" > "$dir/batches.txt"
@@ -71,8 +83,6 @@ if [ "${RUNNER_ENVIRONMENT:-}" = github-hosted ]; then
   killall Dock || true
 fi
 
-capped swift test list --package-path "$pkg" --scratch-path "$SCRATCH" --skip-build > "$list" ||
-  { echo "::error::the GUI classes could not be listed"; exit 1; }
 # Before anything runs: every asked class that has tests in this build's source is in the built suite.
 partition plan --only "$(paste -sd, "$dir/batches.txt")" --require-selected --args "$dir/args.txt"
 if [ ! -s "$dir/args.txt" ]; then
