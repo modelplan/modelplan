@@ -8,7 +8,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { capture } from '../fixture.mjs';
 
 linkCompiledStudy();
-const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
 const { createModelsPage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/models.js');
 const { emptyState } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const { cockpitMembers, setHiddenMembers, setSeenSubscriptions } = await import('../../../cockpit/.tmp/compiled/src/members.js');
