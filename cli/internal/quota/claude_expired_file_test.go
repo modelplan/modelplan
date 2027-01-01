@@ -187,6 +187,79 @@ func TestClaudeExpiredFileWithoutPermissionNeverTouchesKeychain(t *testing.T) {
 	}
 }
 
+func expiredFileBackoff(t *testing.T, choice string) (*expiredFileFixture, time.Time) {
+	t.Helper()
+	old := claudeKeychainPlatform
+	t.Cleanup(func() { claudeKeychainPlatform = old })
+	claudeKeychainPlatform = func() bool { return true }
+	f := newExpiredFileFixture(t, claudeTestNow.Add(-time.Minute))
+	f.grant(func(g *ReaderGrant) {
+		g.Keychain, g.KeychainPriorGrant, g.KeychainConsent = false, false, choice
+	})
+	at := claudeTestNow
+	for _, wait := range []time.Duration{0, 10 * time.Minute, 20 * time.Minute, 40 * time.Minute} {
+		at = at.Add(wait)
+		e := f.refresh(t, at)
+		if e.LastFailure == nil || e.LastFailure.Code != "keychain_"+choice || !e.AttemptedAt.Equal(at) {
+			t.Fatalf("expected expired file failure at %v: %+v", at, e)
+		}
+	}
+	s, err := loadReaderState(f.paths.Cache, "claude")
+	if err != nil || !s.NextAttemptAt.Equal(at.Add(time.Hour)) || f.reads != 0 || len(f.sent) != 0 {
+		t.Fatalf("expected an hour of local backoff: %v, deadline=%v, reads=%d, requests=%d", err, s.NextAttemptAt, f.reads, len(f.sent))
+	}
+	return f, at
+}
+
+func TestClaudeChangedExpiredFileRetriesAtFloor(t *testing.T) {
+	for _, choice := range []string{"unset", "denied"} {
+		for _, mode := range []string{"automatic", "manual"} {
+			t.Run(choice+"/"+mode, func(t *testing.T) {
+				f, at := expiredFileBackoff(t, choice)
+				f.accounts["synthetic-new-login"] = true
+				writeClaudeCredential(t, f.root, "synthetic-new-login", at.Add(time.Hour))
+				ctx := context.Background()
+				if mode == "manual" {
+					ctx = WithManualRefresh(ctx)
+				}
+				floor := at.Add(5 * time.Minute)
+				for _, now := range []time.Time{floor.Add(-time.Second), floor} {
+					claudeClock = func() time.Time { return now }
+					if err := RefreshNative(ctx, f.paths, now); err != nil {
+						t.Fatal(err)
+					}
+					if now.Before(floor) && len(f.sent) != 0 {
+						t.Fatal("provider reached before the floor")
+					}
+				}
+				e := f.entry(t)
+				if e.LastFailure != nil || usedPercent(e) != 20 || f.reads != 0 || len(f.sent) != 2 {
+					t.Fatalf("expected fresh quota at the floor: reads=%d, requests=%d, entry=%+v", f.reads, len(f.sent), e)
+				}
+			})
+		}
+	}
+}
+
+func TestClaudeUnchangedExpiredFileKeepsBackoff(t *testing.T) {
+	for _, choice := range []string{"unset", "denied"} {
+		t.Run(choice, func(t *testing.T) {
+			f, at := expiredFileBackoff(t, choice)
+			now := at.Add(time.Hour - time.Second)
+			claudeClock = func() time.Time { return now }
+			if err := RefreshNative(WithManualRefresh(context.Background()), f.paths, now); err != nil {
+				t.Fatal(err)
+			}
+			if e := f.entry(t); !e.AttemptedAt.Equal(at) || f.reads != 0 || len(f.sent) != 0 {
+				t.Fatal("manual refresh interrupted the pause")
+			}
+			if e := f.refresh(t, now); !e.AttemptedAt.Equal(at) || f.reads != 0 || len(f.sent) != 0 {
+				t.Fatal("automatic refresh interrupted the pause")
+			}
+		})
+	}
+}
+
 func TestClaudeValidOrMalformedFileNeverReadsKeychain(t *testing.T) {
 	f := newExpiredFileFixture(t, claudeTestNow.Add(48*time.Hour))
 	if e := f.refresh(t, claudeTestNow); e.Status != "ok" || usedPercent(e) != 20 || f.reads != 0 {

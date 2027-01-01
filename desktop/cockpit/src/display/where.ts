@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 import * as catalogue from '../../generated/catalogue.js';
-import { teUsageWords } from '../strings/te/usage.js';
 import { sharedKeySuffix } from './quota-events.js';
 import { effortMark } from './effort-mark.js';
 import { sessionShare, sessionSpeed, sessionTitle, sessionUsage, recordAge } from './where-session.js';
-import { observedModelName } from '../../shared/runtime/model-display.js';
+import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../generated/wire.js';
 import type { Appearance } from '../bridge.js';
@@ -15,6 +14,7 @@ import { teDuration, teRangeNames } from '../strings/te/common.js';
 import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup } from './models.js';
+import { planLabel, retainedDate } from './messages.js';
 import { sameLocalDay } from './usage.js';
 import { currentReading, historyConsentPending, historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings, usageSourceName } from './usage-data.js';
 
@@ -135,7 +135,6 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const title = sessionTitle(session, privateProject ? undefined : project, appearance, now);
     const first = recordAge(session.firstObservedAt, locale, now);
     const last = recordAge(session.lastObservedAt, locale, now);
-    const elapsed = !running && last ? words.last.replace('{at}', last) : '';
     const live = recent.get(session.sessionRef);
     const speed = running && live?.subscriptionRef === session.subscriptionRef ? sessionSpeed(live.liveSpeed, locale) : undefined;
     const share = sessionShare(session, locale, range, toolName, !!selected);
@@ -156,7 +155,9 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       records: first && last ? catalogue.whereRecordTimes(locale, { first, last }) : '',
     };
     return {
-      row, running, tool, ...title, elapsed, observed, model: published ? used.model : undefined, effort,
+      row, running, tool, ...title, observed, model: published ? used.model : undefined, effort,
+      shortName: observed.kind === 'published' ? shortModelName(observed.name, modelNames) : '',
+      last: !running && last ? words.last.replace('{at}', last) : '',
       recommended: !!published && !!effort && effort === published.recommended,
       sessionRef: session.sessionRef, tokens: session.tokens.total, tokensLabel, share, speed, details, unknownAccount,
       openSession: catalogue.whereOpenSession(locale, { title: title.spokenTitle }),
@@ -266,8 +267,6 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const conclusion = heading + (uncounted ? '' : words.countSeparator + summaryCount +
     (projectTotal ? ' · ' + (projectTotal === 1 ? words.oneProject : words.projectCount).replace('{n}', String(projectTotal)) : ''));
   const columnLabel = listedRows.some(session => session.share) ? catalogue.whereShareHeader(locale) : words.tokens;
-  const asOf = (options: Intl.DateTimeFormatOptions) => teUsageWords[locale].asOf.replace('{date}',
-    new Date(deliveredAt).toLocaleDateString(locale, options));
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   const offerHistory = historyConsentPending(detected, selected?.row.id);
   // Four session rows and five project lines fit on the Deck. Reserve space for the notices first.
@@ -305,9 +304,12 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
     (waiting ? permission : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday);
   return {
-    words, columnLabel, counterSeparator: catalogue.whereCounterSeparator(locale), accountHeading, projectSessionLabel: count,
-    asOf: showsDate ? { short: asOf({ month: 'short', day: 'numeric' }), full: asOf({ year: 'numeric', month: 'short', day: 'numeric' }) } : undefined,
-    offerHistory, shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine,
+    words, columnLabel, counterSeparator: catalogue.whereCounterSeparator(locale), accountHeading,
+    offerHistory, shownProjects: shownProjects.map(project => ({ ...project, sessionLabel: count(project.sessions) })),
+    remainder: remainder && { ...remainder, sessionLabel: remainder.totals ? count(remainder.totals.sessions) : '' },
+    plan: overflow || fixedNotice ? undefined : planLabel(locale, selected),
+    date: showsDate ? retainedDate(locale, new Date(deliveredAt)) : undefined,
+    moreProjects, accountLine, localLine, waitingLine,
     overflow, fixedNotice, listText, emptyProjects,
     range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
     permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
