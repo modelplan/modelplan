@@ -253,6 +253,7 @@
           "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEGlanceCloseFocusTests",
+          "TEGlanceMountTests",
           "TEGlanceWindowTests",
           "TEWidgetTileFaceTests",
           "U6StatusItemFrameTests",

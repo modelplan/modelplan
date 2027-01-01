@@ -283,6 +283,7 @@ extension CommunityCockpitEntryTests {
         }
         coordinator.bind(client: client); owner.coordinator = coordinator
         let surface = SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { true }, activate: {})
+        tearDownOnMain { surface.hide(); await coordinator.shutdown(); await composition.stop() }
         surface.applySettings(try XCTUnwrap(applied.last))
         let sessionID = UUID()
         await coordinator.consume(.context(EngineDeliveryContext(sessionID: "s-" + sessionID.uuidString.lowercased(), floor: .init(storeEpoch: "synthetic-owner-test", generation: 1), revision: 1)))
@@ -306,7 +307,6 @@ extension CommunityCockpitEntryTests {
         surface.applySettings(try XCTUnwrap(applied.last))
         XCTAssertEqual(opened.verificationLayout?.scale, 1, "back to Auto: 100 % on this screen (D500)")
         XCTAssertEqual(window.frame.width, 580, accuracy: 1)
-        surface.hide(); await coordinator.shutdown(); await composition.stop()
     }
 
 
