@@ -63,7 +63,7 @@ func TestReadAgainKeyReader(t *testing.T) {
 	if err := finishReaderAttempt(ctx, p.Cache, "opencodego", "network", now.Add(nativeRetryAfter)); err != nil {
 		t.Fatal(err)
 	}
-	read := codexbarEntry{Provider: "opencodego", ErrorCode: "network", ManualKeyGeneration: manualKeyGenerations(p.Cache)["opencodego"]}
+	read := nativeCacheEntry{Provider: "opencodego", ErrorCode: "network", ManualKeyGeneration: manualKeyGenerations(p.Cache)["opencodego"]}
 	want := func(step string, wait time.Duration) {
 		t.Helper()
 		d, err := legacyRefreshDeadlines(p, "opencodego", read, now)

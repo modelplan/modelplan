@@ -216,7 +216,6 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/port.mjs",
   "desktop/tests/cockpit/quota-display-fixture.mjs",
   "desktop/tests/cockpit/quota-states-fixture.mjs",
-  "desktop/tests/cockpit/rocket-frozen.json",
   "desktop/tests/cockpit/te-comparison-fixture.mjs",
   "desktop/tests/cockpit/te-edge-fixture.mjs",
   "desktop/tests/cockpit/te-moment-capture-fixture.mjs",
@@ -506,9 +505,9 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
   // Other required workflows: scripts whose result can leave a wrong change green or ship a wrong artifact.
-  "scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
+  "scripts/pin-cli.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
   "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
-  "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
+  "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/app-smoke/test_bundle_identity.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
   "desktop/native/tools/distribution/source_cli.py", // builds the engine that owner packages ship.
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg

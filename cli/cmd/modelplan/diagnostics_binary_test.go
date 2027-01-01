@@ -16,6 +16,13 @@ func TestShareAndFlagErrorsRealBinaryAreCopySafe(t *testing.T) {
 	if b, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("build: %v: %s", err, b)
 	}
+	t.Run("version without cache environment", func(t *testing.T) {
+		cmd := exec.Command(binary, "version")
+		cmd.Env = []string{"PATH=/usr/bin:/bin"}
+		if out, err := cmd.CombinedOutput(); err != nil || string(out) != "modelplan "+version+"\n" {
+			t.Fatalf("version: %v: %q", err, out)
+		}
+	})
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))

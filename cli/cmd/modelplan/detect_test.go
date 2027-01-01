@@ -94,7 +94,7 @@ func TestDetectUsesVerifiedCatalogueAndRejectsInvalidReplacement(t *testing.T) {
 	if err := json.Unmarshal(out.Bytes(), &report); err != nil {
 		t.Fatal(err)
 	}
-	if len(report.Tools) != 2 || report.Tools[1].CodexBar.AccessClass != "standard" || report.Tools[1].Preferred != "codexbar" || report.Tools[1].Status != "detected" {
-		t.Fatal("canonical class lost through verified publication/command", out.String())
+	if len(report.Tools) != 2 || report.Tools[1].ReaderID != "native:helper" || report.Tools[1].Preferred != "off" || report.Tools[1].Status != "detected" {
+		t.Fatal("retired reader exposed by verified publication/command", out.String())
 	}
 }

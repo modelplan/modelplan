@@ -3,11 +3,8 @@ package quota
 
 import "github.com/modelplan/modelplan/cli/internal/consent"
 
-func captureScope(p Paths, provider string, bridge bool) string {
+func captureScope(p Paths, provider string) string {
 	state := admissionFor(p).State()
-	if bridge {
-		return state.ScopeFor(provider, consent.Bridge)
-	}
 	if g, ok := p.ReaderAccessGrant(provider); ok && provider == "zai" && g.ConfigSource != nil && g.ConfigSource.Tool == zcodeLoginTool {
 		return consent.ScopeZaiAccountUsageSavedLogin // D369: ZCode's sign-in has its own scope
 	}
@@ -23,17 +20,15 @@ func captureScope(p Paths, provider string, bridge bool) string {
 	}
 	return state.ScopeFor(provider, class)
 }
-func captureFor(p Paths, provider string, bridge bool) *consent.CaptureStamp {
-	if !bridge {
-		if g, ok := p.ReaderAccessGrant(provider); ok && g.Admission != nil {
-			return g.Admission
-		}
+func captureFor(p Paths, provider string) *consent.CaptureStamp {
+	if g, ok := p.ReaderAccessGrant(provider); ok && g.Admission != nil {
+		return g.Admission
 	}
-	return admissionFor(p).State().CaptureStamp(captureScope(p, provider, bridge))
+	return admissionFor(p).State().CaptureStamp(captureScope(p, provider))
 }
-func captureAllowed(p Paths, provider string, stamp *consent.CaptureStamp, bridge bool) bool {
+func captureAllowed(p Paths, provider string, stamp *consent.CaptureStamp) bool {
 	admission := admissionFor(p)
-	return admission.Mode() != consent.Off && admission.State().CaptureAllowed(stamp, captureScope(p, provider, bridge))
+	return admission.Mode() != consent.Off && admission.State().CaptureAllowed(stamp, captureScope(p, provider))
 }
 func typedCaptureAllowed(stamp *consent.CaptureStamp, scope string, check func(*consent.CaptureStamp) bool) bool {
 	if check != nil {

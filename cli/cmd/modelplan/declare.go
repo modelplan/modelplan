@@ -65,6 +65,16 @@ func genText(g string) string {
 	return " (" + g + ")"
 }
 
+func executableCommand(bin string) string {
+	if bin == "" {
+		return "modelplan"
+	}
+	if strings.ContainsAny(bin, " '\"") {
+		return "'" + strings.ReplaceAll(bin, "'", `'\''`) + "'"
+	}
+	return bin
+}
+
 // declareNotice: shown to the user (never the model), once per model, when a session runs
 // another vendor's model on a plan the user has not declared: which plans meter it, and the
 // command that records it. Nothing is guessed.

@@ -129,8 +129,8 @@ private actor CardDismissalClient: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB20Edit.motion(.on))
         app.allowDockPresentation()
         XCTAssertTrue(dock.interactionControllerRunning)
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
-        defer { dock.close() }
         XCTAssertTrue(dock.interactionEnvironment().active, "The official appearance must activate the real interaction projection")
         XCTAssertNotNil(dock.dockView.registeredHullPath)
         XCTAssertTrue(dock.interactionEnvironment().parentExpanded)
@@ -208,7 +208,6 @@ private actor CardDismissalClient: EngineClient {
             XCTAssertEqual(navigations, before + 1)
             XCTAssertTrue(dock.card.isHidden)
         }
-        await app.composition.stop()
     }
 }
 
@@ -259,8 +258,8 @@ private actor CardDismissalClient: EngineClient {
         let refresh = LandingMemberRefresh(); app.memberRefreshAdapter = refresh
         let dock = app.composition.dock
         app.allowDockPresentation()
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
-        defer { dock.close() }
         let memberID = "0123456789abcdef"
         for _ in 0..<100 where !app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == memberID }) {
             try await Task.sleep(for: .milliseconds(10))
@@ -286,7 +285,6 @@ private actor CardDismissalClient: EngineClient {
         try await settle(expected.count + 1)
         XCTAssertEqual(refresh.requests.count, expected.count + 1)
         XCTAssertEqual(refresh.requests.last, memberID, "a rendered key reads that member only")
-        await app.composition.stop()
     }
 
     private let hideableMemberID = "0123456789abcdef"
@@ -385,8 +383,8 @@ private actor CardDismissalClient: EngineClient {
         let refresh = LandingMemberRefresh(); app.memberRefreshAdapter = refresh
         let dock = app.composition.dock
         app.allowDockPresentation()
+        tearDownOnMain { await app.composition.stop() }
         await app.composition.start()
-        defer { dock.close() }
         let memberID = "0123456789abcdef"
         for _ in 0..<100 where !app.composition.presentedContent.snapshot.inputs.contains(where: { $0.id == memberID }) {
             try await Task.sleep(for: .milliseconds(10))
@@ -413,6 +411,5 @@ private actor CardDismissalClient: EngineClient {
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertEqual(refresh.requests.filter { $0 == memberID }.count, 1, "showing the subscription restores refresh")
-        await app.composition.stop()
     }
 }

@@ -12,11 +12,11 @@ import (
 func TestAgyReadingKeepsRuntimeRouteAndAddsSourceDetail(t *testing.T) {
 	at := time.Date(2026, 12, 4, 16, 0, 0, 0, time.UTC)
 	for _, tc := range []struct {
-		entry  codexbarEntry
+		entry  nativeCacheEntry
 		detail rows.SourceDetail
 	}{
-		{codexbarEntry{Source: "cli"}, rows.SourceDetailCLI},
-		{codexbarEntry{Source: ""}, ""},
+		{nativeCacheEntry{Source: "cli"}, rows.SourceDetailCLI},
+		{nativeCacheEntry{Source: ""}, ""},
 	} {
 		account := Account{Source: "native:antigravity", Via: "native", ObservedAt: at, Windows: []Window{}, sourceDetail: nativeSourceDetail("antigravity", tc.entry)}
 		var in rows.Input
@@ -25,7 +25,7 @@ func TestAgyReadingKeepsRuntimeRouteAndAddsSourceDetail(t *testing.T) {
 			t.Fatalf("%+v: %+v", tc.entry, in.Accounts)
 		}
 	}
-	if nativeSourceDetail("copilot", codexbarEntry{Source: "cli"}) != "" {
+	if nativeSourceDetail("copilot", nativeCacheEntry{Source: "cli"}) != "" {
 		t.Fatal("only the Antigravity agy lane is labelled")
 	}
 }

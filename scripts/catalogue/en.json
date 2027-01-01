@@ -1,8 +1,23 @@
 {
+  "about.cliTitle": "modelplan CLI",
+  "about.commandLine": "COMMAND LINE",
+  "about.folderUpdateCommand": "{folder}/modelplan update",
+  "about.olderFolderCLI": "{folder} {installed} is older than the app's {bundled} ·",
+  "about.olderTerminalCLI": "Terminal {installed} is older than the app's {bundled} ·",
+  "about.updateCommand": "modelplan update",
+  "common.unknown": "unknown",
+  "consent.waiting": "Waiting for consent",
   "glance.announcedReset": " announced reset ",
   "glance.conditionalResetSeparator": ", announced reset by ",
   "glance.extraReset": " extra reset ",
+  "glance.failedReadingDate": "Can't read · last {date}",
+  "glance.oneLasts": "{some} of the other {all} lasts to its reset",
+  "glance.waitingForConsent": "waiting for consent · open Full panel to see what is read",
+  "reading.cantRead": "can't read",
   "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
   "subscriptions.savedSignInPermission": "The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.",
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "widget.spokenFailure": ", {state}. {step}. {cause}",
+  "widget.spokenForecast": ", {timing}",
+  "widget.spokenLastRead": ". {lastRead}"
 }
