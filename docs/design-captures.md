@@ -101,6 +101,7 @@ registered ids. An empty line fails too.
 | `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
+| `4042-te-deck-consent-sign-in` | `deck-consent-sign-in-*`, the Deck's consent for a tool read with its saved sign-in (Cursor), before reading is allowed (#4042) | same |
 | `4370-te-wallet` | The synthetic DeepSeek balances from the shared figures, $12.34 and ¥1234.50. For each currency the Deck Quota list (`deck-wallet-{usd,cny}-list-*`), opened row (`deck-wallet-{usd,cny}-opened-*`) and Mac hover card (`card-wallet-{usd,cny}-*`) use the same reading. The Deck Quota list is also taken after the balance expired: with no failed read (`deck-wallet-expired-list-*`) and after a rejected key (`deck-wallet-expired-signin-list-*`). The Mac hover card is also taken for the CNY balance measured against a starting balance (`card-wallet-cny-baseline-*`). Each suffix is `{silver,black}-{en-US,zh-CN}.png`. Deck at 1x, card at 2x. | none |
 | `te-comparison-end` | Quota after turning from H to XH and back, at release and after a cover longer than four seconds. Alerts closes after the same interval on H and on XH. On XH the Deck is also pictured with Alerts still open. The five pictures show the LCD, needle, tier lamps and selected model key in silver and black, en-US and zh-CN, 1x. | none |
 | `4207-te-deck-range` | Quota overview in silver and black, English and zh-CN, at 1x and 2x. The whole Deck shows each range, a halfway drag, keyboard focus and focus with increased contrast. The preview mark sits on the field for Today and on the floor for 30d. | same |
@@ -136,6 +137,10 @@ The `2404-*` scenarios run capture tests that live in the PR. The workflow sets 
 and builds the TE shell package for the second one.
 `design-capture-pilot/DesignCapture3151.swift` starts the capture test of `3151-te-settings-window` the same way.
 `design-capture-pilot/DesignCapture2976.swift` does so for `2976-te-first-run`.
+Both also draw a saved sign-in: `settings-subs-sign-in-*.png` is the opened Cursor row with the open list of reading
+paths below it; `first-run-list-sign-in-*.png` and `first-run-consent-sign-in-*.png` are the first-run list and consent for
+Cursor, and `first-run-consent-grok-sign-in-*.png` and `first-run-consent-kimi-sign-in-*.png` the consent for Grok Build and
+Kimi Code.
 
 ### Missing declaration
 

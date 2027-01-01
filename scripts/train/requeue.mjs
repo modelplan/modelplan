@@ -71,7 +71,7 @@ export function reservationPlan({ runs, sha, verdict, head, policy = POLICY }) {
   return { run: null, dispatch: true, sha };
 }
 
-export async function reserveCandidate({ gh, git = gitTools(), sha, dryRun = false, say = () => {}, now = Date.now() }) {
+export async function reserveCandidate({ gh, git = gitTools(), sha, expectedTrain, dryRun = false, say = () => {}, now = Date.now() }) {
   if (!/^[0-9a-f]{40}$/.test(sha ?? "")) throw new Error("a full candidate SHA is required");
   const read = async () => {
     const queries = ["head_sha=" + sha, ...["queued", "in_progress", "waiting", "pending", "requested"].map((status) => "status=" + status)];
@@ -93,6 +93,9 @@ export async function reserveCandidate({ gh, git = gitTools(), sha, dryRun = fal
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
     verdict = await judgeTrain(gh, { run: candidate, jobs, sha, git, carried });
   }
+  // The daily request must still refer to the ordinary attempt it inspected.
+  if (expectedTrain && (!verdict || expectedTrain !== candidate.id + "-" + candidate.run_attempt))
+    return { run: null, why: "train window changed" };
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;
   const plan = reservationPlan({ runs, sha, verdict, head });
   say({ reservation: plan });
