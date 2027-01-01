@@ -21,6 +21,8 @@ jobs:
       actions: read
       issues: read
     outputs:
+      request: ${{ steps.plan.outputs.request }}
+      ordinary: ${{ steps.plan.outputs.ordinary }}
       sha: ${{ steps.plan.outputs.sha }}
       walk: ${{ steps.plan.outputs.walk }}
     steps:
@@ -32,6 +34,25 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/train/daily-candidate.mjs plan
+
+  request:
+    needs: plan
+    if: ${{ needs.plan.outputs.request != '' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+          REQUEST: ${{ needs.plan.outputs.request }}
+          ORDINARY: ${{ needs.plan.outputs.ordinary }}
+        run: node scripts/train/daily-candidate.mjs request
 
   dispatch:
     needs: plan
@@ -106,7 +127,7 @@ jobs:
           echo "run=$run" >> "$GITHUB_OUTPUT"
 
   record:
-    needs: [plan, dispatch, verify, delivery]
+    needs: [plan, request, dispatch, verify, delivery]
     if: ${{ !cancelled() && needs.plan.result != 'skipped' && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 255

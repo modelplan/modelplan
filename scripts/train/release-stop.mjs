@@ -66,11 +66,10 @@ async function openWork(gh, items, version) {
   return mine.filter((i) => !i.pull_request && !i.labels.some((l) => isStop(l.name)));
 }
 
-// problems: each refuses the release. listed: the numbers of the open issues that do not. train: the run/attempt that proved
-// the commit, or null.
-export async function checkReleaseStop({ gh, git, sha, version, proof = verify }) {
+// Check the issue list before requesting missing evidence or admitting a release.
+export async function checkOpenWork({ gh, version }) {
   const problems = [];
-  let listed = [], train = null;
+  let listed = [];
   try {
     // Without the label nobody could mark a fault, and an empty answer would mean nothing.
     if (!isStop((await gh.get("/labels/" + STOP_LABEL))?.name)) throw new Error("the label " + STOP_LABEL + " does not exist");
@@ -81,6 +80,14 @@ export async function checkReleaseStop({ gh, git, sha, version, proof = verify }
     if (waiting.length) problems.push("a report from outside has no judgement (" + STOP_LABEL + " or priority:P0 to P3): " + numbers(waiting));
     listed = (await openWork(gh, items, version)).map((i) => i.number).sort((a, b) => a - b);
   } catch (e) { problems.push("the open issues cannot be judged: " + reason(e)); }
+  return { problems, listed };
+}
+
+// problems: each refuses the release. listed: the numbers of the open issues that do not. train: the run/attempt that proved
+// the commit, or null.
+export async function checkReleaseStop({ gh, git, sha, version, proof = verify }) {
+  const { problems, listed } = await checkOpenWork({ gh, version });
+  let train = null;
   try {
     const p = await proof({ gh, git, sha });
     const { run, attempt } = p?.train?.train ?? {};

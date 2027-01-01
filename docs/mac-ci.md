@@ -566,7 +566,10 @@ workflow checks the first-parent green commit. It waits for another day while a 
 It dispatches only after an app change since the last candidate or published Mac release.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
 required route cases, the release CLI policy, the updater key and both notes before checking the full train.
-A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
+If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
+a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
+The next daily run checks the result. A running train holds dispatch. A failed measurement stays in
+the readiness record and prevents delivery. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
 
 The candidate dispatch names the SHA, version and train and walkthrough run attempts.
 The release job checks the evidence again before signing. Existing environment approvals apply.

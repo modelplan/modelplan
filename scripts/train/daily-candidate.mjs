@@ -6,9 +6,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { onHostedMac } from "../merge-gates/hosted.mjs";
 import { main as busy } from "./busy.mjs";
-import { buildCheck, fullProof, gitTools, readGreen, verify } from "./train.mjs";
+import { buildCheck, fullProof, gitTools, owedKeys, readGreen, verify } from "./train.mjs";
 import { commitRoutes, REGISTRY } from "./candidate-routes.mjs";
-import { checkReleaseStop, releaseStopOn } from "./release-stop.mjs";
+import { reserveCandidate } from "./requeue.mjs";
+import { checkOpenWork, checkReleaseStop, releaseStopOn } from "./release-stop.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^1\.0\.0-beta\.8$/;
@@ -148,13 +149,42 @@ async function snapshot(gh, env) {
     return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "CLI pin", "notes en", "notes zh", "release candidate"] };
   }
   const missing = treeProblems(sha, env.VERSION);
-  const train = missing.length ? null : await verify({ gh, git: gitTools(), sha });
-  if (train && !train.ok) missing.push("full train", ...train.owed);
-  if (train && releaseStopOn(env.RELEASE_STOP)) {
-    const stop = await checkReleaseStop({ gh, git: gitTools(), sha, version: env.VERSION, proof: async () => train });
+  const evidence = missing.length ? { missing } : await trainEvidence(gh, sha, env);
+  return { sha, ready, oldest, deliveries, base, ...evidence };
+}
+
+export async function trainEvidence(gh, sha, env, git = gitTools()) {
+  const train = await verify({ gh, git, sha });
+  const verdict = train.train.train;
+  const perf = verdict.legs.find(leg => leg.key === "perf");
+  // Only the successful ordinary plan can defer performance without a job.
+  // A failed or incomplete measurement must stay visible in the record.
+  const ordinary = verdict.state === "pass" && perf?.deferred && perf.id === null &&
+    owedKeys(verdict).join() === "perf" && train.green === sha;
+  const missing = [];
+  if (releaseStopOn(env.RELEASE_STOP)) {
+    const options = { gh, git, sha, version: env.VERSION, proof: async () => train };
+    const stop = ordinary ? await checkOpenWork(options) : await checkReleaseStop(options);
     missing.push(...stop.problems);
   }
-  return { sha, ready, oldest, train, missing, deliveries, base };
+  const request = ordinary && !missing.length ? trainAttempt(train) : undefined;
+  if (!train.ok) missing.push("full train", ...train.owed);
+  return { train, missing, ordinary: request };
+}
+
+export async function planCandidate(gh, state, { git = gitTools(), changed = changes } = {}) {
+  const { sha, ready, missing, deliveries, base, ordinary } = state;
+  const previous = ready?.sha ?? base;
+  if (!sha || (missing.length && !ordinary) || (previous && !git.isAncestor(previous, sha)) ||
+      !changed(previous, sha).length || deliveries.some(d => d.sha === sha && d.run.status !== "completed")) return {};
+  if ((await busy("busy", {}, { gh })).busy) return {};
+  if (ordinary) return { request: sha, ordinary };
+  const checks = await reusableChecks(gh, sha, git);
+  return { sha, walk: checks.walk ?? "" };
+}
+
+export async function requestProof(gh, sha, expectedTrain, git = gitTools()) {
+  return reserveCandidate({ gh, sha, expectedTrain, git });
 }
 
 export async function waitFor(gh, id, limit, report = console.error, pause = sleep) {
@@ -188,6 +218,13 @@ export function record({ sha, ready, oldest, missing }, now) {
 async function main(mode, env) {
   const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
   const out = (key, value) => appendFileSync(env.GITHUB_OUTPUT, key + "=" + value + "\n");
+  if (mode === "request") {
+    if (!shaPattern.test(env.REQUEST) || !/^[1-9]\d*-[1-9]\d*$/.test(env.ORDINARY)) throw Error("Invalid train request");
+    const result = await requestProof(gh, env.REQUEST, env.ORDINARY);
+    const message = result.dispatch ? "Requested a full train for " + env.REQUEST + ". The next daily run will check its result." : result.why;
+    appendFileSync(env.GITHUB_STEP_SUMMARY, message + "\n");
+    return;
+  }
   if (mode === "check") {
     const proof = await proofFor(gh, env.EXPECTED_SHA, env.WALKTHROUGH_RUN);
     if (!proof || proof !== env.DAILY_PROOF || env.OWNER_TEST !== "false" || !versionPattern.test(env.VERSION)) throw Error("Daily evidence changed");
@@ -207,17 +244,9 @@ async function main(mode, env) {
   const state = await snapshot(gh, env);
   const { sha, ready, missing, train, deliveries, base } = state;
   if (mode === "plan") {
-    const previous = ready?.sha ?? base;
-    if (missing.length) {
-      appendFileSync(env.GITHUB_STEP_SUMMARY, "Missing at green " + missing.join(", ") + "\n");
-      return;
-    }
-    if ((previous && !gitTools().isAncestor(previous, sha)) || !changes(previous, sha).length ||
-      deliveries.some(d => d.sha === sha && d.run.status !== "completed")) return;
-    if ((await busy("busy", {}, { gh })).busy) return;
-    const checks = await reusableChecks(gh, sha);
-    out("sha", sha);
-    out("walk", checks.walk ?? "");
+    if (missing.length) appendFileSync(env.GITHUB_STEP_SUMMARY, "Missing at green " + missing.join(", ") + "\n");
+    const plan = await planCandidate(gh, state);
+    for (const [key, value] of Object.entries(plan)) out(key, value);
     return;
   }
   if (mode !== "record") throw Error("Unknown mode");
