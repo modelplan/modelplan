@@ -2408,6 +2408,65 @@ product.test("#4229: a corrupt walkthrough archive stops before extraction", { s
   assert.equal(fs.existsSync(path.join(dir, "parts")), false);
 });
 
+product.test("D112 smoke dispatch identifies the PR merge in the helper, plist and artifact", { skip: !HAVE_YAML }, t => {
+  const job = reportYaml("workflows/desktop.yml").jobs["app-smoke"];
+  const checkout = job.steps.find(s => s.uses?.startsWith("actions/checkout@"));
+  const artifact = job.steps.find(s => s.with?.name?.startsWith("native-app-unverified-"));
+  const ref = "${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}";
+  assert.equal(checkout.with.ref, ref);
+  assert.equal(job.env.SOURCE_SHA, ref);
+  assert.equal(artifact.with.name, "native-app-unverified-" + ref);
+
+  const main = "a".repeat(40), merge = "b".repeat(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smoke-merge-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GITHUB_SHA: main, SOURCE_SHA: merge, RUNNER_TEMP: dir };
+  const run = script => {
+    const result = spawnSync("bash", ["-ec", script], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  // Simulate checkout and cross-compilation. The real builder checks HEAD and supplies the version.
+  const build = job.steps.find(s => s.run?.includes("source_cli.py"));
+  run(`export PATH="$RUNNER_TEMP:$PATH"
+cat > "$RUNNER_TEMP/git" <<'EOF'
+#!/bin/sh
+case "$1" in
+  rev-parse) echo "$SOURCE_SHA" ;;
+  status) exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$RUNNER_TEMP/go" <<'EOF'
+#!/bin/sh
+set -eu
+version=$(printf '%s' "$4" | cut -d= -f2)
+printf '#!/bin/sh\\nprintf "modelplan %s\\\\n"\\n' "$version" > "$6"
+chmod +x "$6"
+EOF
+chmod +x "$RUNNER_TEMP/git" "$RUNNER_TEMP/go"
+${build.run}`);
+  const check = job.steps.find(s => s.run?.includes("check_cli_pin_consistency.py"));
+  const output = run(`python3 - <<'PY'
+import hashlib, os, plistlib, shutil
+from pathlib import Path
+root = Path(os.environ["RUNNER_TEMP"])
+contents = root / "smoke-neutral-build/ModelPlan.app/Contents"
+helper = contents / "Helpers/modelplan"
+helper.parent.mkdir(parents=True)
+shutil.copy2(root / "smoke-cli-archives/modelplan_darwin_arm64/modelplan", helper)
+digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+(contents / "Resources").mkdir()
+(contents / "Resources/modelplan.sha256").write_text(digest)
+(contents / "Info.plist").write_bytes(plistlib.dumps({
+    "ModelPlanPublicSource": os.environ["SOURCE_SHA"], "ModelPlanBundledHelperSHA256": digest
+}))
+PY
+${check.run}`);
+  assert.ok(output.includes("+owner." + merge.slice(0, 12)));
+  assert.equal(artifact.with.name.replace(ref, merge), "native-app-unverified-" + merge);
+});
+
 test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const pin = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff";
   const read = name => {
@@ -2432,7 +2491,8 @@ test("owner builds and walkthroughs verify the engine built from the selected co
       assert.match(check.run, /--require-release-identity[\s\S]*--source-sha "\$SOURCE_COMMIT"/);
     } else {
       assert.equal(check.if, source.if);
-      assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
+      assert.match(source.run, /--sha "\$SOURCE_SHA"/);
+      assert.match(check.run, /--source-sha "\$SOURCE_SHA"/);
       assert.ok(!steps.some(s => s.run?.includes("--pin codex/cli-pin.json")));
     }
   }

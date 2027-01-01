@@ -503,6 +503,7 @@ jobs:
     continue-on-error: false
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
+      SOURCE_SHA: ${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -566,7 +567,7 @@ jobs:
           go-version: "1.24.13"
           cache: false
       - name: Build smoke CLI archives from this commit
-        run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"
+        run: python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"
       - name: Package the actual Apple silicon app with unverified consent identity
         env:
           PACKAGE_MODE: ${{ inputs.owner_test && '--owner-test' || '--unverified' }}
@@ -574,16 +575,13 @@ jobs:
           MODELPLAN_EDITION: official
         run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/smoke-cli-archives" "$RUNNER_TEMP/smoke-neutral-build" "$PACKAGE_MODE"
       - name: Verify the smoke helper against this commit
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$SOURCE_SHA"
       - name: Assert packaged production wiring (known baseline failures remain red)
         run: python3 desktop/native/tools/app-smoke/check-app-smoke.py "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" "$RUNNER_TEMP/app-smoke-report" --expect-unverified
       # Interim until the v1 candidate workflow lands: the on-device lanes need the native app this job
       # packages. Unverified consent identity, cockpit off, ad-hoc signed.
       - name: Zip the packaged native app for on-device checks
         if: ${{ always() && !inputs.owner_test }}
-        env:
-          # The PR head, not the synthetic merge commit a pull_request run checks out.
-          SOURCE_SHA: ${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}
         run: |
           app="$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app"
           [ -d "$app" ] || { echo "no packaged native app"; exit 0; }
