@@ -27,6 +27,7 @@ import ModelPlanTEWindowLayout
     private var subscriptionsPane: SettingsSubscriptionsPane?
     var management: TEManagedSubscriptions?
     var checkForUpdates: (() -> Void)?
+    var aboutReader = TEAboutSection.liveReader
     private var selectedPage: String?
     private var cockpitPlugins: CockpitPluginSettingsModel?
     /// The hosted views' faces, one per finish.
@@ -211,7 +212,7 @@ import ModelPlanTEWindowLayout
             page = TEDiagnosticsSection(editor: editor, finish: frame.finish,
                                         onShown: { [weak self] in self?.onDiagnosticsShown?() })
         case "section-about":
-            page = TEAboutSection(editor: editor, finish: frame.finish)
+            page = TEAboutSection(editor: editor, finish: frame.finish, readPath: aboutReader)
         case "section-privacy":
             page = TEPrivacySection(editor: editor, finish: frame.finish, measureCache: measureCache,
                                     historyImport: consentEntry?.historyImport)

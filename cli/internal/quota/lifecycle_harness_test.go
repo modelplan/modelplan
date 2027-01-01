@@ -686,7 +686,7 @@ func TestLifecycleEveryReader(t *testing.T) {
 // TestLifecycleCoverageTable keeps testdata/lifecycle-coverage.md equal to the cases and gaps above,
 // and fails when a reader has neither a case nor a documented exclusion. Regenerate: MODELPLAN_UPDATE_LIFECYCLE=1 go test -run TestLifecycleCoverageTable
 func TestLifecycleCoverageTable(t *testing.T) {
-	covered := map[string]bool{"codexbar": true} // TestD506_LifecycleCodexBarPermissions covers the bridge registry.
+	covered := map[string]bool{}
 	for _, c := range lcCases {
 		covered[c.tool] = true
 	}
@@ -700,7 +700,7 @@ func TestLifecycleCoverageTable(t *testing.T) {
 	for id := range sharedReaders {
 		readers = append(readers, id)
 	}
-	readers = append(readers, "codex", "codexbar")
+	readers = append(readers, "codex")
 	sort.Strings(readers)
 	for _, id := range readers {
 		if !covered[id] {
@@ -726,7 +726,6 @@ func TestLifecycleCoverageTable(t *testing.T) {
 	for _, c := range lcPermissionRoutes {
 		fmt.Fprintf(&b, "| %s | %s | http_5xx | TestD506_LifecycleRoutePermissions |\n", c.tool, c.shape)
 	}
-	b.WriteString("| codexbar | every CodexBar-backed provider | timeout, helper missing or failed, bad answer, sign-out, account change | TestD506_LifecycleCodexBarPermissions |\n")
 	for _, g := range lcExclusions {
 		fmt.Fprintf(&b, "| %s | %s | none | %s |\n", g.tool, g.shape, g.why)
 	}

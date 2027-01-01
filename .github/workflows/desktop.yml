@@ -366,6 +366,7 @@ jobs:
       - name: Fetch main for the trusted Rocket exclusions
         run: git fetch --no-tags --depth=1 origin +main:refs/remotes/origin/main
       - run: python3 -m unittest discover -s desktop/native/tools/ci -p 'test_*.py' -v
+      - run: python3 -m unittest desktop/native/tools/app-smoke/test_bundle_identity.py -v
       - run: python3 desktop/native/tools/ci/native_test_partition.py check
 
       # WP-17 and Stability step S2 use this existing Linux job on the desktop nightly.

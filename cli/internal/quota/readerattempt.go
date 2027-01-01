@@ -97,12 +97,12 @@ func writeReaderAttempt(cache, provider string, s readerAttempt) error {
 // legacyNativeNext is the persisted provider reservation, even without an aggregate capture. Older
 // captures still enforce their own interval/backoff; unrelated session sweeps
 // may update the aggregate envelope without postponing a provider's deadline.
-func legacyNativeNext(cache, provider string, e codexbarEntry) (time.Time, error) {
+func legacyNativeNext(cache, provider string, e nativeCacheEntry) (time.Time, error) {
 	next, err := legacyNativeNextRaw(cache, provider, e)
 	return antigravityClamp(cache, provider, next), err
 }
 
-func legacyNativeNextRaw(cache, provider string, e codexbarEntry) (time.Time, error) {
+func legacyNativeNextRaw(cache, provider string, e nativeCacheEntry) (time.Time, error) {
 	next, err := loadReaderAttempt(cache, provider)
 	if err != nil || !next.IsZero() {
 		return next, err

@@ -307,7 +307,7 @@ function checkDeckSource(source) {
 function checkDeckSelection(tsv) {
   const rows = tsv.split("\n").map(line => line.split("\t")).filter(([dir]) => dir === deckPackage);
   const [, scratch, mode, filter, skip, flags] = rows[0] ?? [];
-  if (rows.length !== 1 || rows[0].length !== 6 || !scratch || !skip || flags !== "-" ||
+  if (rows.length !== 1 || ![6, 7].includes(rows[0].length) || !scratch || !skip || flags !== "-" ||
       !(mode === "skip" && filter === "-" || mode === "filter" && filter.split("|").includes(deckClass)))
     throw new Error("Missing Deck light test selection");
 }

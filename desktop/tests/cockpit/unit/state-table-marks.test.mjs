@@ -28,9 +28,9 @@ const SPECS = {
   alerts: { file: 'alerts-states.spec.mjs' },
   presses: { file: 'te-presses.spec.mjs' },
 };
-// The Glance's and the widget's checks are native tests, which Linux cannot run: their marks are not judged here.
+// Native surfaces have no Deck browser spec. The Settings and first-run rows have their own checks below.
 // Glance marks written against the web page, which is gone (#2176), stay until a native check judges their row.
-const NOT_JUDGED = ['glance', 'widget'];
+const NOT_JUDGED = ['glance', 'widget', 'about', 'settings', 'first-run', 'icons'];
 
 /** The marked rows with no expected failure, the marked rows that no check covers, and the rows with an expected failure
  *  and no key. A null says nothing, so it is no false mark; its key still has to stay while the row differs. */
@@ -156,4 +156,62 @@ test('#3052: every table with marks is judged here or named as not judged', () =
   assert.deepEqual(marked.filter(name => !Object.hasOwn(SPECS, name) && !NOT_JUDGED.includes(name)), []);
   assert.deepEqual(NOT_JUDGED.filter(name => !marked.includes(name)), [], 'a table with no mark left is not named here');
   assert.deepEqual(Object.keys(SPECS).filter(name => !tables.includes(name)), []);
+});
+
+test('Settings and first run carry the same plugin notes and only the offer adds the key', () => {
+  const about = readTable('about');
+  const settings = readTable('settings');
+  const first = readTable('first-run');
+  for (const rows of [about, settings, first]) {
+    assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
+    for (const row of rows) {
+      assert.ok(row.source && row.en && row.zh, row.id);
+      if (row.code_differs) assert.match(row.code_differs, /\[differs: (?:engine|native)\]$/);
+    }
+  }
+  for (const name of ['codex', 'claude-code']) {
+    const note = settings.find(row => row.id === 'plugin-' + name);
+    const offer = first.find(row => row.id === 'offer-' + name);
+    assert.equal(offer.en, note.en + '; Install');
+    assert.equal(offer.zh, note.zh + '；安装');
+  }
+  const terminal = about.find(row => row.id === 'about-older-cli');
+  const folder = about.find(row => row.id === 'about-older-cli-folder');
+  for (const lang of ['en', 'zh']) {
+    assert.ok(terminal[lang].endsWith(' · modelplan update'));
+    assert.ok(folder[lang].endsWith(' · {folder}/modelplan update'));
+  }
+});
+
+test('#4132: the macOS icon names the graphite master and the C2 geometry', () => {
+  const [icon] = readTable('icons');
+  assert.equal(icon.id, 'macos-graphite-c2');
+  assert.match(icon.visible_facts, /C2.*1565263aa.*0351d2a735b7091d52f0ca56809603a6383a6a44358918383b256793889f654f/);
+  assert.equal(icon.zh, '');
+  assert.equal(icon.en, '');
+  assert.match(icon.code_differs, /\[differs: native\]$/);
+});
+
+test('#4573: all three surfaces keep the same confirmation without a clock', () => {
+  for (const name of ['quota', 'glance', 'widget']) {
+    const id = (name === 'widget' ? 'card-' : '') + 'confirmed-reset-no-time';
+    const row = readTable(name).find(row => row.id === id);
+    assert.equal(row.zh, '额外重置（已确认）');
+    assert.equal(row.en, 'extra reset (confirmed)');
+    assert.ok(row.code_differs);
+    if (name !== 'quota') assert.deepEqual(row.scene, []);
+  }
+});
+
+test('#4291: the saved key cause and recovery agree across surfaces', () => {
+  for (const lang of ['en', 'zh']) {
+    const split = lang === 'en' ? '; ' : '；';
+    const [line, step] = readTable('quota').find(row => row.id === 'saved-key-waits')[lang].split(split);
+    const [cause, lastRead] = line.split(' · ');
+    assert.match(lastRead, /12\/18/);
+    const glance = readTable('glance').find(row => row.id === 'saved-key-waits');
+    const card = readTable('widget').find(row => row.id === 'card-saved-key-waits');
+    assert.equal(glance[lang].split(split)[0], cause);
+    assert.deepEqual(card[lang].split(split).filter((_, i) => i !== 1), [cause, step]);
+  }
 });

@@ -262,7 +262,7 @@ async function judgeRoutes({ number, base, head }, pull, main, env) {
 // They carry no issue and skip the first two questions. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
-  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
+  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-)/.test(ref);
 }
 
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
@@ -519,7 +519,7 @@ function checkDesign(mode, problems, ...args) {
   if (mode === "off") return;
   const result = designSource(...args);
   if (mode === "on") problems.push(...result.problems);
-  else for (const problem of result.problems) console.log(`Design report: would refuse. ${problem}`);
+  else for (const problem of result.problems) console.error(`Design report: would refuse. ${problem}`);
   if (result.digest) console.log(result.digest);
   return result.digest;
 }

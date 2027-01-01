@@ -4,7 +4,7 @@
 
 Each run also does what the plugin hooks do:
 
-- refreshes the Codex account reading, CodexBar and a stale publication in the background;
+- refreshes the Codex account reading and a stale publication in the background;
 - records the local quota history and Codex speed measurement;
 - arms switch-back.
 
@@ -29,7 +29,7 @@ It marks no advice as told. A client keeps its own notified keys.
 | `cliVersion` | The CLI that built it |
 | `publication` | `{publicationId, publishedAt, checkedAt, verifiedAt, stale, lastError}` of the verified publication the figures come from; `null` before the first sync. `stale`: not checked for 48 hours |
 | `sessions[]` | Each harness's current configuration (below) |
-| `accounts[]` | The quota accounts, exactly as `modelplan quota --json` gives them: windows with pace, run-out, pools (Codex `reserve`), reset cards, Codex usage credits (`credits`, CLI 0.5.29+); `codexbar:<provider>` accounts when the user enabled CodexBar, `native:<provider>` (CLI 0.5.30+, `via: "native"`) when a native reader serves the provider (`modelplan connect`) |
+| `accounts[]` | The quota accounts, exactly as `modelplan quota --json` gives them: windows with pace, run-out, pools (Codex `reserve`), reset cards, Codex usage credits (`credits`, CLI 0.5.29+); `native:<provider>` (CLI 0.5.30+, `via: "native"`) when a native reader serves the provider (`modelplan connect`) |
 | `sources[]` | The status of each reader (`ok`, `missing`, …, with a reason) |
 | `connections[]` | CLI 0.5.27+. Per agent and quota source, how far it is connected (below) |
 | `events[]` | Advice events (below), most urgent first |
@@ -110,13 +110,13 @@ Before the file's first write, or when it cannot be read, `dailyLong[]` is what 
 
 ## `connections[]`
 
-CLI 0.5.27+. One entry per known source, in a fixed order: `codex`, `claude-code`, `opencode`, `zcode` (CLI 0.5.31+), then one entry per optional quota provider: `codexbar:<provider>`, or `native:<provider>` (CLI 0.5.30+) when connections.json gives it to a native reader. A native entry's authorization is `yes` with `via: "env:<NAME>"` when the key variable is set where the CLI runs, else `no` with `reason: "key-env-unset"`; a provider turned off in connections.json is `off`. The CLI only checks whether known paths exist and reuses what its readers already report: it runs no client, reads no credential or secret value, and changes nothing.
+CLI 0.5.27+. One entry per known source, in a fixed order: `codex`, `claude-code`, `opencode`, `zcode` (CLI 0.5.31+), then one entry per optional quota provider: `native:<provider>` (CLI 0.5.30+). A native entry's authorization is `yes` with `via: "env:<NAME>"` when the key variable is set where the CLI runs, else `no` with `reason: "key-env-unset"`; a provider turned off in connections.json is `off`. The CLI only checks whether known paths exist and reuses what its readers already report: it runs no client, reads no credential or secret value, and changes nothing.
 
-- `id`, `kind` (`agent` | `quota`) and `support`: `full` (sessions and quota), `quota-only` (CodexBar providers such as Kiro: quota, no session reader) or `detected-only` (OpenCode: found, nothing read yet).
+- `id`, `kind` (`agent` | `quota`) and `support`: `full` (sessions and quota), `quota-only` (other plans such as Kiro: quota, no session reader) or `detected-only` (OpenCode: found, nothing read yet).
 - Four levels, each `{status, reason, via, at, binding, nextStep?}` with `status` `yes`, `no`, `off` (turned off by the user's switch), `unknown` or `not-applicable`, and `reason` a stable code:
   - `installed`: the client or its CLI is at a known path (on `PATH` or the usual install places, a macOS app, or its data folder). A desktop app started from Finder has a short `PATH`, so the usual places are checked too;
   - `history`: its local logs were read (`at`: the newest reading). OpenCode: `no-session-reader`;
-  - `authorization`: a reader that needs the user's opt-in is enabled: Codex's own account reader (`via: "agent-owned-reader"`, `off` with `MODELPLAN_CODEX_ACCOUNT=off`), a CodexBar provider the user enabled (`via: "codexbar"`, `off` with `MODELPLAN_CODEXBAR=off`, else `not-enabled`). Claude Code without a native-reader decision retains `via: "status-line"`; after a native decision it reports shared consent with `via: "native:claude"`;
+  - `authorization`: a reader that needs the user's opt-in is enabled: Codex's own account reader (`via: "agent-owned-reader"`, `off` with `MODELPLAN_CODEX_ACCOUNT=off`), Claude Code without a native-reader decision retains `via: "status-line"`; after a native decision it reports shared consent with `via: "native:claude"`;
   - `quota`: windows were read (`at`: when). `binding` is `unknown`: a reading proves a meter, not whose subscription it is.
 
 A Claude native-reader decision adds optional `keychain` (`unset` | `allowed` | `denied`) and `admitted` (a level) to its connection. Admission uses the same production reader gate; it does not assert that a read succeeded. `quota` reflects native readings or their cached failure, while status-line history stays separate. On macOS an unset choice carries `reason: "keychain_choice_needed"` and `nextStep: "Allow Keychain for Claude Code in Settings"`. Revocation, Passive/Off privacy and native-reader disables remain effective. These additive fields do not change the snapshot version or create a quota account/subscription.
@@ -153,7 +153,6 @@ CLI 0.5.30+. A subscription is known by a random reference made on this machine 
 
 - `codex-account`: Codex's own `account/read`, asked with the account reading (the signed-in ChatGPT account; none for an API-key login);
 - `claude-config`: the account and organization ids in Claude Code's `.claude.json` (`$CLAUDE_CONFIG_DIR` when set), read by the status line when that file changes; the e-mail and names in it are not read, and it holds no tokens. Only windows recorded under that account on Claude's own endpoint carry it: a session on a custom `ANTHROPIC_BASE_URL`, and a reading taken before any account was known, have no `subscription`;
-- `codexbar`: the account id CodexBar reports for a provider;
 - `api-key`: a native reader's API key (each key is one subscription).
 
 An account without one (Codex read only from its logs, a declared plan) has none, and the session ledger keeps sessions read before as unknown. Two harnesses signed in to the same account share a reference only when the same basis saw it. `MODELPLAN_IDENTITY=off` stops all of it. A read-only snapshot shows only references made before.

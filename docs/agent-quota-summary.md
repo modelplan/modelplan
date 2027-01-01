@@ -4,7 +4,7 @@
 
 ## How the plugin and Skill read quota before this
 
-The Codex plugin calls `modelplan quota --json`, picks the first Codex account, filters other accounts by `native:` and `codexbar:` source prefixes, caps their number and windows, and repairs missing thread attribution. It labels an account present as `ok` even if its source is unavailable. The dashboard and tool text use the account's raw stale flag and separately evaluate window age. This can omit additional accounts and retained/unavailable rows.
+The Codex plugin calls `modelplan quota --json`, picks the first Codex account, filters other accounts by source prefix, caps their number and windows, and repairs missing thread attribution. It labels an account present as `ok` even if its source is unavailable. The dashboard and tool text use the account's raw stale flag and separately evaluate window age. This can omit additional accounts and retained/unavailable rows.
 
 The Skill prefers the CLI's quota report and otherwise runs `scripts/quota.py`, which independently reads Codex logs, Claude status-line snapshots and local declarations. It independently chooses windows, computes age, pace and headroom, and assigns thread ownership. Its legacy consent fence refuses harness reads when it cannot apply the CLI's choices. It cannot represent managed account routes or the engine's row classifier.
 

@@ -19,13 +19,15 @@ import AppKit
   public private(set) var text: String
   private let systemField: NSTextField
 
-  public init(_ text: String, finish: TEWindowFrame.Finish) {
+  public init(_ text: String, finish: TEWindowFrame.Finish, selectable: Bool = false) {
     self.text = text
     systemField = systemLabel(text, size: 12, color: .secondaryLabelColor)
+    systemField.isSelectable = selectable
     systemField.maximumNumberOfLines = 0
-    systemField.lineBreakMode = .byWordWrapping
+    systemField.cell?.isScrollable = false
     systemField.cell?.wraps = true
-    systemField.alignment = .right
+    systemField.lineBreakMode = selectable ? .byCharWrapping : .byWordWrapping
+    systemField.alignment = selectable ? .left : .right
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)

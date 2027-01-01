@@ -16,6 +16,8 @@ public struct TESettingsRow {
   public var alwaysEnabled: [NSView]
   public enum NoteStyle { case regular, path, checking }
   public var noteStyle: NoteStyle
+  /// A full-width note below the row, with a separately selectable command.
+  public var commandLine: (notice: String, command: TEWindowValueText)?
 
   public init(id: String, title: String, note: String = "", controls: [NSView] = [], enabled: Bool = true,
               indented: Bool = false, alwaysEnabled: [NSView] = [], noteStyle: NoteStyle = .regular) {
@@ -118,6 +120,10 @@ public struct TESettingsGroup {
           controlViews.append(control)
           let focus = (control as? TEWindowRocker)?.focusView ?? (control as? SettingsPictures)?.focusView ?? control
           if focus.acceptsFirstResponder || focus is NSControl { controls.append(focus) }
+        }
+        if let command = row.commandLine?.command {
+          addSubview(command)
+          controlViews.append(command)
         }
       }
     }
@@ -256,7 +262,7 @@ public struct TESettingsGroup {
   /// Places one row and returns its height.
   private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat) -> CGFloat {
     let sizes: [NSSize] = row.controls.map { control in
-      if let value = control as? TEWindowValueText { return value.size(fitting: width * 0.6) }
+      if let value = control as? TEWindowValueText { return value.size(fittingWidth: width * 0.6) }
       let size = control.intrinsicContentSize
       return NSSize(width: min(width, size.width), height: size.height)
     }
@@ -292,7 +298,21 @@ public struct TESettingsGroup {
       (control as? TEWindowRocker)?.isEnabled = enabled
       if control is TEWindowReadout { control.alphaValue = row.enabled ? 1 : P.disabledControlOpacity }
     }
-    return rowHeight
+    guard let line = row.commandLine else { return rowHeight }
+    let message = attributed(line.notice, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
+                             lineHeight: P.noteHeight, color: palette.ink2)
+    let size = line.command.size(fittingWidth: width)
+    let messageWidth = min(ceil(message.size().width), width)
+    let fits = messageWidth + P.controlGap + size.width <= width
+    let messageHeight = height(of: message, width: messageWidth)
+    let lineHeight = fits ? max(messageHeight, size.height) : messageHeight + P.noteTop + size.height
+    let y = top + rowHeight - P.rowPadY + P.noteTop
+    let label = makeLabel(message, frame: NSRect(x: left, y: y, width: messageWidth, height: messageHeight))
+    label.setAccessibilityElement(true)
+    let commandX = fits ? left + messageWidth + P.controlGap : left
+    place(line.command, in: NSRect(x: commandX, y: y + lineHeight - size.height,
+                                   width: size.width, height: size.height))
+    return rowHeight + P.noteTop + lineHeight
   }
 
   public override func draw(_ dirtyRect: NSRect) {

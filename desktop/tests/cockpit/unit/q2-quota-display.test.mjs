@@ -11,7 +11,11 @@ const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {availableAt} = await import('../../../cockpit/.tmp/compiled/src/display/quota-preview.js');
-const {quotaPace,value}=await import('../quota-page-fixture.mjs');
+const {quotaPace,quotaRowsHTML,value}=await import('../quota-page-fixture.mjs');
+const {firstRunHTML,pendingTools}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/consent.js');
+const {deckModel}=await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
+const {teConsentWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/consent.js');
+const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -118,6 +122,46 @@ test('Q2: a row without an account offers consent review from its verdict',()=>{
 const surface = rows => ({
  appearance: {locale: 'en'}, local: text => text.en, text: key => key,
  since: String, tapeOffset: 0, page: 0, rows,
+});
+
+test('#4486: the consent banner uses the location or consent evidence for each tool', () => {
+ const base = table.cases[0].row;
+ const pending = {...base,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
+ const delivery = withQuotaDisplay({projection:{rows:[pending]},subscriptions:[]});
+ const rows = quotaRows(delivery,now);
+ const tool = {id:pending.id,name:pending.name.en,detected:true};
+ for (const locale of ['en','zh-CN']) {
+  const words = teConsentWords[locale], common = teCopy[locale];
+  const c = {...surface([]),appearance:{locale},local:text=>text[locale],text:key=>common[key],detected:[tool]};
+  const first = () => firstRunHTML(c,true,pendingTools(c));
+  // CR-4503a: one phrase fills the row's text. Neither stands in the small secondary style.
+  const waiting = locale === 'en' ? 'Waiting for consent' : '等你同意';
+  const alone = `<span>${waiting}</span></div>`;
+  const unknown = `<span><span title="${words.unknownSource}">${words.unknownSourceShort}</span></span></div>`;
+  const check = expected => {
+   for (const teTour of [false,true]) {
+    c.appearance = {locale,teTour};
+    assert.ok(first().includes(expected), `${locale} tour=${teTour}: ${first()}`);
+   }
+   c.appearance = {locale};
+  };
+  check(unknown);
+  assert.ok(!first().includes(waiting));
+  c.rows = rows;
+  check(alone);
+  assert.ok(!first().includes(words.unknownSourceShort));
+  const banner = () => quotaRowsHTML(c,undefined,rows,now,true);
+  assert.ok(banner().includes(common.consentHint));
+  assert.ok(!banner().includes(words.unknownSourceShort));
+  // The app's Deck manages its subscriptions, which keeps the consent row out of its list. The engine still reports it.
+  c.model = deckModel(delivery,now);
+  c.rows = c.model.quota(true,'all').rows;
+  assert.equal(c.rows.length,0);
+  check(alone);
+  c.detected = [{...tool,quotaLocations:['runtime']}];
+  assert.ok(first().includes(words.runtimeSource));
+  assert.ok(quotaRowsHTML(c,undefined,rows,now,true).includes(words.runtimeSource));
+ }
 });
 
 test('Q2: a stale window in a fresh account is kept visibly without current-reading attributes or pace', () => {
