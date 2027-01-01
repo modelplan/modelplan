@@ -59,7 +59,8 @@ export const SURFACES = {
     LOGIC + 'TEWidgetCardWords.swift',
   ],
   menus: [
-    APP + 'EngineDockMenuApplication.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
+    APP + 'EngineDockMenuApplication.swift',
+    APP + 'EngineDockMenuApplication+StatusPlacement.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
     APP + 'EngineMenuBarTitle.swift', APP + 'MenuAlertLine.swift', APP + 'ProviderDiagnosticSummary.swift',
     SETTINGS + 'AlertSentence.swift',
   ],
