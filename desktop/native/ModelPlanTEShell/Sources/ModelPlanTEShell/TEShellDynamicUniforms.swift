@@ -28,6 +28,10 @@ struct TEShellDynamicUniforms {
   init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double,
        lamp: TEDeckLight.Lamp = .rest) {
     if let moved = lamp.uniform(over: scene.uniforms["uRecLamp"]) { overrides["uRecLamp"] = moved }
+    if let launch = frame.launch {
+      overrides["uTurn"] = [launch.turn, launch.print, launch.button ? 1 : 0, 1 - (launch.fade ?? 1)]
+      overrides["uArcs"] = [launch.arcs, launch.arcs, launch.arcs]
+    }
     // The white line belongs to the physical knob, even before the page has a model.
     let angle = frame.knobAngle ?? 0
     if (frame.knobAngle != nil || layout?.parts.contains(where: { $0.kind == .knob }) == true),
@@ -113,6 +117,8 @@ struct TEShellDynamicUniforms {
       }
       let opacity = frame.disabledLampParents.contains(parent) || frame.disabledLampParents.contains(part.id)
         ? TEDesignParams.LampInk.disabledOpacity : 1
+      // The tier lamps go and come with the print of the scale.
+      let print = style == 4 ? frame.launch?.print ?? 1 : 1
       let start = 8 + index * 8
       // Page lamps use the key top as their origin. The split bar carries its lower level in place of a radius.
       var x = rect.x + rect.w / 2, y = rect.y + rect.h / 2, radius = min(rect.w, rect.h) / 2
@@ -123,7 +129,7 @@ struct TEShellDynamicUniforms {
       }
       overlay.replaceSubrange(start..<start+8, with: [
         Float(x), Float(y), Float(radius), style,
-        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * (lamp?.opacity ?? 1)),
+        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * print * (lamp?.opacity ?? 1)),
       ])
     }
   }

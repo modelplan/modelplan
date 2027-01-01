@@ -256,17 +256,23 @@ import ModelPlanWire
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
         let name = toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
+        let plain = text("Quota from \(name) on this Mac", "从这台 Mac 上的 \(name) 读取额度")
         switch tool {
         case "codex":
+            if firstRun { return plain }
             return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
         case "kiro":
+            if firstRun { return plain }
             return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
         case "copilot":
+            if firstRun { return plain }
             return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
         case "antigravity":
+            if firstRun { return text("Local service or command-line tool", "本机服务或命令行工具") }
             return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
                         "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
         default:
+            if firstRun { return plain }
             return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
         }
     }
@@ -285,6 +291,7 @@ import ModelPlanWire
         // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
         case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
              (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
+            if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
             return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)

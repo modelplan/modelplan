@@ -373,14 +373,21 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				reset = fmt.Sprintf(q.Expires, q.Dur(*x.ExpiresInMinutes))
 			}
 			kind := q.windowKind(x)
-			if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
+			creditAmount := x.Kind == "monthly" && x.Limit == "credits" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil
+			if creditAmount {
+				kind += " " + q.Credits
+			} else if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
 				kind += " " + member
 			} else if x.Limit != "" {
 				kind += " " + LimitName(a.SafeLimit(x.Limit))
 			}
 			var line string
-			if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
-				line = fmt.Sprintf("  %s %s", kind, s.c(hi, fmt.Sprintf("$%.2f", *x.UsedUSD)))
+			if creditAmount || x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
+				amount := fmt.Sprintf("$%.2f", *x.UsedUSD)
+				if creditAmount {
+					amount = strconv.FormatFloat(*x.UsedUSD, 'f', -1, 64)
+				}
+				line = fmt.Sprintf("  %s %s", kind, s.c(hi, amount))
 			} else {
 				pace := paceKey(x)
 				line = fmt.Sprintf("  %s %s %s  %s  %s  %s", pad(kind, 8), s.c(s.paceColour(pace), bar(frac, 10)), s.c(hi, pad(used, 5)), s.c(dim, pad(left, 9)), s.c(tcyan, pad(reset, 10)), s.c(s.paceColour(pace), q.Pace[pace]))
