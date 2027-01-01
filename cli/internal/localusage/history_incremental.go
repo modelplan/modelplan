@@ -81,10 +81,6 @@ type HistoryResult struct {
 type historyStored struct {
 	diagnosticSession string
 	Copilot           *copilotRecord `json:"copilot,omitempty"`
-	// GrokTurn is the keyed session and turn of a Grok row, GrokAgent marks the
-	// agent-host copy; historyGrokCounted decides from them what is counted.
-	GrokTurn  string `json:"grokTurn,omitempty"`
-	GrokAgent bool   `json:"grokAgent,omitempty"`
 	// Safe capture-time scope is independent of live cursor retention. An
 	// explicit exclusion invalidates it permanently until a fresh root capture.
 	CapturedScope string    `json:"capturedScope,omitempty"`
@@ -101,7 +97,8 @@ type historyStored struct {
 	HistoryCounts
 }
 type historyCursor struct {
-	GrokMigration int `json:"grokMigration,omitempty"`
+	// GrokAgent marks an agent-host snapshot, so a switch of Grok trees frees its slot.
+	GrokAgent bool `json:"grokAgent,omitempty"`
 
 	Checked      bool               `json:"checked,omitempty"`
 	Refusal      *historyRefusal    `json:"refusal,omitempty"`
@@ -123,8 +120,6 @@ type historyCursor struct {
 	Align         bool `json:"align,omitempty"`
 }
 type historyState struct {
-	GrokCopies map[string]grokCopies `json:"grokCopies,omitempty"`
-
 	QwenCopyFiles           []string                 `json:"qwenCopyFiles,omitempty"`
 	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
 	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 1 added unkeyed usage, 2 shares record IDs across files
@@ -166,9 +161,7 @@ const kimiPairedReadVersion = 2
 // decoded by version 4 are read again once.
 // Version 6 marks every row of an incomplete turn, including its separate cost row.
 // Version 7 revisits refusals to record the rule and safe schema.
-// Version 8 records shared turn identities and retries older agent snapshots.
-// Version 9 retries snapshots that version 8 could leave partially ingested.
-const grokDecoderVersion = 9
+const grokDecoderVersion = 7
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -351,20 +344,15 @@ func historyReadState(cache, tool string, a HistoryAccess) historyState {
 	return s
 }
 
-const historyCursorLimit = 256
-
 func historyReadProfile(cache, tool string, a HistoryAccess) historyState {
 	s := historyState{}
-	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > historyCursorLimit || len(s.Entries) > 20000 {
+	if !historyLoad(historyPath(cache, tool, a), &s, 8<<20) || s.SchemaVersion != 1 || len(s.Files) > 256 || len(s.Entries) > 20000 {
 		s = historyState{SchemaVersion: 1}
 	}
 	if !historyCaptureAllowed(tool, a, s.Admission) {
 		s = historyState{SchemaVersion: 1}
 	}
 	if tool == toolid.Qwen && !s.expandQwenCopies() {
-		s = historyState{SchemaVersion: 1}
-	}
-	if tool == toolid.Grok && !s.expandGrokCopies() {
 		s = historyState{SchemaVersion: 1}
 	}
 	if s.Files == nil {
@@ -422,12 +410,8 @@ func readHistoryCacheInLocation(cache, tool string, a HistoryAccess, now time.Ti
 	r.NextAttemptAt, r.OwnWait = gate.Next, gate.Own
 	by := map[string]*HistoryRow{}
 	cutoff := now.AddDate(0, 0, -35)
-	var grokCounted func(historyStored) bool
-	if tool == "grok" {
-		grokCounted = historyGrokCounted(s)
-	}
 	emit := func(entry historyStored) {
-		if grokCounted != nil && !grokCounted(entry) {
+		if tool == "grok" && !historyGrokScopeEligible(s, entry) {
 			return
 		}
 		if !historyEntryInWindow(entry, cutoff, now) {
@@ -876,10 +860,6 @@ func historyDiscover(root, tool string, stillValid func() bool) ([]string, bool,
 }
 
 func historyDiscoverOne(root, tool string, stillValid func() bool) ([]string, bool, error) {
-	return historyDiscoverUpTo(root, tool, stillValid, historyCursorLimit)
-}
-
-func historyDiscoverUpTo(root, tool string, stillValid func() bool, maxFiles int) ([]string, bool, error) {
 	if !historyDiscoveryAllowed(stillValid) {
 		return nil, false, errHistoryDiscoveryRevoked
 	}
@@ -888,7 +868,7 @@ func historyDiscoverUpTo(root, tool string, stillValid func() bool, maxFiles int
 	}
 	// The session projection reads only the newest main files, so it may list
 	// more names than count history tracks; projectionWindow bounds the reads.
-	budget := 4096
+	budget, maxFiles := 4096, 256
 	if tool == projectionTool {
 		budget, maxFiles = projectionDiscoverEntries, projectionDiscoverFiles
 	}
@@ -1146,9 +1126,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if limited {
 		s.Availability = "partial"
 	}
-	// At capacity the selected Grok files need every cursor, even on a
-	// partial walk. Retain captured rows but release unselected cursors.
-	if err == nil && (!limited || (tool == toolid.Grok && len(files) == historyCursorLimit)) {
+	if !limited && err == nil {
 		live := map[string]bool{}
 		for _, rel := range files {
 			live[historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, rel)] = true
@@ -1167,11 +1145,20 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 		}
 	}
+	// One pass lists one Grok tree. After a switch the other tree's cursors go,
+	// also when a partial walk keeps the cursors of unlisted files.
+	if tool == toolid.Grok && len(files) > 0 {
+		agentTree := strings.HasPrefix(files[0], grokAgentPrefix)
+		for key, c := range s.Files {
+			if c.GrokAgent != agentTree {
+				delete(s.Files, key)
+			}
+		}
+	}
 	if projection != nil {
 		projection.discovery(files, !limited && err == nil, a)
 	}
 	verifiedGrokScopes := map[string]bool{}
-	var grokModels map[string]map[string]bool
 	for _, rel := range files {
 		if projection != nil && projection.failed {
 			break
@@ -1186,7 +1173,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		// Budget exhaustion ends count history's pass. The projection still
 		// confirms unchanged files and records what it could not read yet.
 		exhausted := s.BytesRead >= 32<<20 || (projection != nil && projection.records >= projectionRecordLimit)
-		if _, exists := s.Files[fileKey]; !exists && len(s.Files) >= historyCursorLimit {
+		if _, exists := s.Files[fileKey]; !exists && len(s.Files) >= 256 {
 			exhausted = true
 		}
 		if exhausted && projection == nil {
@@ -1297,7 +1284,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if projection != nil {
 			projection.reset(reset, cursor.OmittedPrefix)
 		}
-		cursor.FileRef = identity
+		cursor.FileRef, cursor.GrokAgent = identity, agent
 		cursor.Checked = true
 		cursor.Refusal = nil
 		fileStatus := "ok"
@@ -1371,26 +1358,6 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 					}
 				}
 			}
-			// The cursor remembers that this session has recorded turns, also
-			// when all of them are too old to be stored.
-			grokSession := ""
-			if tool == toolid.Grok && filepath.Base(rel) == "usage.json" {
-				grokSession = historyHash(a.Key, "history/grok-session/"+a.ProfileRef, historySession(tool, rel))[:16]
-				if agent && len(rows) != 0 {
-					if grokModels == nil {
-						grokModels = retainedGrokModels(s, files, a)
-					}
-					session := historySession(tool, rel)
-					if !recoverGrokTurns(s.Entries, a, session, grokSession, rows, grokModels, &cursor.GrokMigration) {
-						markFile("partial")
-						retrySource = true
-						return false
-					}
-				}
-				if len(rows) > 0 && grokTurnKey(rows[0].ID) != grokRollupTurn {
-					cursor.Decode.GrokTurns = grokSession
-				}
-			}
 			if !isJSONL {
 				for id, e := range s.Entries {
 					if e.File != fileKey {
@@ -1458,10 +1425,6 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						// matching legacy entry as each file reaches it, even on catch-up.
 						delete(destination, historyHash(a.Key, domain, sessionID))
 						id = historyHash(a.Key, domain+"/record", row.ID)
-					} else if agent {
-						// The agent-host copy is stored beside the legacy row, never
-						// over it. Recover retained legacy turns even if the model changed.
-						id = historyHash(a.Key, "history/grok-agent-entry/"+a.ProfileRef, sessionID)
 					} else {
 						id = historyHash(a.Key, domain, sessionID)
 					}
@@ -1505,9 +1468,6 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 					session = historyHash(a.Key, "doctor/session/"+tool, session)
 				}
 				entry := historyStored{diagnosticSession: session, Copilot: copilot, CapturedScope: capturedScope, ScopeRef: scopeRef, File: fileKey, CapturedAt: now.UTC(), At: row.At, Model: row.Model, Reason: row.Unallocated, KimiCode: row.KimiCode, CostUSD: row.CostUSD, HistoryCounts: c}
-				if grokSession != "" {
-					entry.GrokTurn, entry.GrokAgent = grokSession+"/"+grokTurnKey(row.ID), agent
-				}
 				if previous, ok := destination[id]; tool == toolid.Qwen && ok {
 					// A snapshot rewrite replaces only that file's copy.
 					entry.QwenCopies = previous.QwenCopies
@@ -1604,7 +1564,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if fileStatus == "ok" {
 					markFile("partial")
 				}
-				cursor.Retry = err != nil || retrySource
+				cursor.Retry = err != nil
 				cursor.Size = info.Size()
 				cursor.ChangeRef = change
 				cursor.Status = fileStatus
@@ -1698,15 +1658,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				s.Availability = "partial"
 			}
 		}
-		var grokCounted func(historyStored) bool
-		if tool == toolid.Grok {
-			grokCounted = historyGrokCounted(s)
-		}
 		for _, e := range entries {
-			// An agent-host copy that is not counted cannot make the totals partial.
-			if e.GrokAgent && !grokCounted(e) {
-				continue
-			}
 			if e.Copilot != nil && (e.Copilot.Kind == "shutdown" || e.Copilot.Kind == "checkpoint" || e.Copilot.Kind == "trace" || e.Copilot.Kind == "otel") {
 				continue
 			}
@@ -1736,9 +1688,6 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		s.Admission = admission
 		if tool == toolid.Qwen {
 			s.compactQwenCopies()
-		}
-		if tool == toolid.Grok {
-			s.compactGrokCopies()
 		}
 		if len(s.Entries) > 20000 || !historySave(historyPath(cache, tool, a), s) {
 			return errors.New("history cache unavailable")

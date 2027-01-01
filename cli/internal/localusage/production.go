@@ -125,7 +125,7 @@ func productionHistoryRoot(home, tool string) string {
 		}
 		return filepath.Join(home, ".copilot", "session-state")
 	case "grok":
-		root := strings.TrimSpace(os.Getenv("GROK_HOME"))
+		root := os.Getenv("GROK_HOME")
 		if root == "" {
 			root = filepath.Join(home, ".grok")
 		}
@@ -497,15 +497,11 @@ func CheckUsage(ctx context.Context, home, cache, tool string, now time.Time, ad
 		var state historyState
 		result := refreshHistory(ctx, tool, root, "", access, now, nil, &state)
 		status = result.Availability
-		var grokCounted func(historyStored) bool
-		if tool == toolid.Grok {
-			grokCounted = historyGrokCounted(state)
-		}
 		emit := func(entry historyStored) {
 			if entry.At.IsZero() || entry.At.Before(cutoff) || entry.At.After(now) {
 				return
 			}
-			if grokCounted != nil && !grokCounted(entry) {
+			if tool == toolid.Grok && !historyGrokScopeEligible(state, entry) {
 				return
 			}
 			if entry.diagnosticSession != "" {

@@ -40,7 +40,6 @@ var errUnsupportedHistory = errors.New("unsupported history mapping")
 type historyDecodeState struct {
 	grokFile     string
 	GrokScope    string `json:"grokScope,omitempty"`
-	GrokTurns    string `json:"grokTurns,omitempty"`
 	Protocol     string `json:"protocol,omitempty"`
 	KimiOverflow bool   `json:"kimiOverflow,omitempty"`
 	kimiRejected *historyDatum
@@ -467,18 +466,9 @@ type grokTurn struct {
 	At      string               `json:"endedAt"`
 	Primary string               `json:"primaryModelId"`
 	Models  map[string]grokUsage `json:"modelUsage"`
-	// key replaces the turn number for a session rollup. display is the model shown
-	// for a row that records none; it is never part of the row's ID.
-	key, display string
-}
-
-// grokRollupTurn is the turn of a row that stands for a whole session.
-const grokRollupTurn = "rollup"
-
-// grokTurnKey is the turn part of a Grok row ID; the model follows the first slash.
-func grokTurnKey(id string) string {
-	key, _, _ := strings.Cut(id, "/")
-	return key
+	// display is the model shown for a row that records none; it is never part of
+	// the row's ID, so a legacy row of the same turn replaces the captured one.
+	display string
 }
 
 func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
@@ -492,10 +482,8 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 			return nil, grokHistoryRule("model_limit")
 		}
 		at, _ := time.Parse(time.RFC3339Nano, turn.At)
-		key := turn.key
-		if key == "" && turn.Number > 0 {
-			key = strconv.Itoa(turn.Number)
-		} else if key == "" {
+		key := strconv.Itoa(turn.Number)
+		if turn.Number <= 0 {
 			key = "index:" + strconv.Itoa(i)
 		}
 		shown := func(model string) string {

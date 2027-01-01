@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -161,10 +162,6 @@ func TestGrokAgentHostHistory(t *testing.T) {
 		return r
 	}
 	check(360086)
-	legacy := filepath.Join(root, "project", id)
-	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-12-04T13:00:00Z","num_messages":2}`)
-	fixtureFile(t, filepath.Join(legacy, "usage.json"), usage)
-	check(360086)
 	// Same upstream scanner's session-only fixture, with a model sidecar.
 	rollup := filepath.Join(home, "agent-host", "sessions", "session-only")
 	fixtureFile(t, filepath.Join(rollup, "usage.json"), `{"sessionId":"session-only","updatedAt":"2026-12-04T15:00:00Z","session":{"inputTokens":1000,"outputTokens":100,"cachedReadTokens":600,"reasoningTokens":40,"totalTokens":1100,"modelCalls":4},"turns":[]}`)
@@ -177,313 +174,137 @@ func TestGrokAgentHostHistory(t *testing.T) {
 	}
 	fixtureFile(t, filepath.Join(rollup, "updates.jsonl"), "{}\n")
 	check(360086)
-}
-
-const grokCursorLimitUsage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
-
-func TestGrokDuplicateSnapshotsFitCache(t *testing.T) {
-	var turns []string
-	for i := 1; i <= 10000; i++ {
-		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00.123456789Z","primaryModelId":"grok-4.7-build-fast","totalTokens":3000,"modelUsage":{"grok-4.7-build-fast":{"inputTokens":2000,"outputTokens":1000,"cachedReadTokens":500,"cacheCreationTokens":200,"reasoningTokens":300,"totalTokens":3000}}}`, i))
-	}
-	usage := `{"turns":[` + strings.Join(turns, ",") + `]}`
-	for _, mode := range []string{"fresh", "legacy cached"} {
-		t.Run(mode, func(t *testing.T) {
-			g := newGrokLayouts(t)
-			g.writeLegacy(usage)
-			want := map[string]int64{"grok-4.7-build-fast": 30000000}
-			if mode == "legacy cached" {
-				g.check("legacy", want)
-			}
-			g.writeAgent(usage)
-			g.check("both layouts", want)
-			state := historyReadProfile(g.cache, "grok", g.a)
-			if len(state.Files) != 3 || len(state.Entries) != 20000 || state.Availability != "ok" {
-				t.Fatalf("published %d cursors, %d rows, availability %s", len(state.Files), len(state.Entries), state.Availability)
-			}
-			info, err := os.Stat(historyPath(g.cache, "grok", g.a))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if info.Size() > 8<<20 {
-				t.Fatalf("cache size %d exceeds 8 MiB", info.Size())
-			}
-			t.Logf("cache size %d bytes", info.Size())
-			g.check("unchanged", want)
-			if state := historyReadProfile(g.cache, "grok", g.a); state.BytesRead != 0 {
-				t.Fatalf("unchanged snapshots reread %d bytes", state.BytesRead)
-			}
-			if mode == "legacy cached" {
-				// The unchanged agent rows can still supply the turns after
-				// the legacy file is rewritten with an empty snapshot.
-				g.writeLegacy(`{"turns":[]}`)
-				g.check("agent retains its own records", want)
-				g.writeLegacy(usage)
-				g.check("legacy returns", want)
-			}
-			fixtureFile(t, filepath.Join(g.agent, "updates.jsonl"), "{}\n")
-			g.check("agent excluded", want)
-			g.check("legacy retained", want)
-		})
-	}
-}
-
-func TestGrokCombinedDiscoveryPreservesLegacyAtCursorLimit(t *testing.T) {
-	g := newGrokLayouts(t)
-	for i := 0; i < 128; i++ {
-		g.legacy = filepath.Join(g.root, "project", fmt.Sprintf("legacy-%03d", i))
-		g.writeLegacy(grokCursorLimitUsage)
-	}
-	g.writeAgent(grokCursorLimitUsage)
-	files, limited, err := discoverGrokHistory(g.root, g.a.StillValid)
-	if err != nil || !limited || len(files) != 256 {
-		t.Errorf("discovery: %d files, limited %t, error %v", len(files), limited, err)
-	}
-	for _, file := range files {
-		if strings.HasPrefix(file, grokAgentPrefix) {
-			t.Error("agent snapshot discovered after legacy files filled the limit")
-			break
-		}
-	}
-	for i := 0; i < 2; i++ {
-		r := RefreshHistory(context.Background(), "grok", g.root, g.cache, g.a, testNow.Add(time.Duration(i)*time.Hour))
-		state := historyReadProfile(g.cache, "grok", g.a)
-		if total := grokHistoryTotal(t, r); total != 128*30 || r.Availability != "partial" || len(state.Files) != 256 {
-			t.Errorf("refresh %d: total %d, availability %s, cursors %d", i+1, total, r.Availability, len(state.Files))
-		}
-		if i == 1 && r.BytesRead != 0 {
-			t.Errorf("unchanged files reread %d bytes", r.BytesRead)
-		}
-		if cached := ReadHistoryCache(g.cache, "grok", g.a, testNow.Add(time.Duration(i)*time.Hour)); grokHistoryTotal(t, cached) != 128*30 {
-			t.Errorf("refresh %d: persisted total %d", i+1, grokHistoryTotal(t, cached))
-		}
-	}
-}
-
-func TestGrokLegacyTakesPriorityOverCachedAgentCursor(t *testing.T) {
-	g := newGrokLayouts(t)
-	g.writeLegacy(grokCursorLimitUsage)
-	g.writeAgent(grokCursorLimitUsage)
-	g.check("shared turn", map[string]int64{"grok-a": 30})
-	for i := 1; i < 128; i++ {
-		g.legacy = filepath.Join(g.root, "project", fmt.Sprintf("legacy-%03d", i))
-		g.writeLegacy(grokCursorLimitUsage)
-	}
-	g.check("legacy fills the cursor limit", map[string]int64{"grok-a": 128 * 30})
-	g.check("unchanged files", map[string]int64{"grok-a": 128 * 30})
-}
-
-func TestGrokAgentExclusionPreservesLegacyTurns(t *testing.T) {
-	a := historyTestAccess(t)
-	home, cache := t.TempDir(), t.TempDir()
-	root := filepath.Join(home, "sessions")
-	legacy := filepath.Join(root, "project", "session")
-	agent := filepath.Join(home, "agent-host", "sessions", "session")
-	const usage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
-	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	// The legacy tree takes over; its rows replace the captured turns.
+	legacy := filepath.Join(root, "project", id)
+	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-12-04T13:00:00Z","num_messages":2}`)
 	fixtureFile(t, filepath.Join(legacy, "usage.json"), usage)
-	fixtureFile(t, filepath.Join(agent, "usage.json"), usage)
-
-	refresh := func(step string, at time.Time) HistoryResult {
-		t.Helper()
-		r := RefreshHistory(context.Background(), "grok", root, cache, a, at)
-		if got := grokHistoryTotal(t, r); got != 30 || r.Availability != "ok" {
-			t.Errorf("%s: total %d, availability %s, want 30 and ok", step, got, r.Availability)
-		}
-		return r
+	// This pass still counts the captured rows' source as missing until it has
+	// read the legacy files that replace them.
+	if r := RefreshHistory(context.Background(), "grok", root, cache, a, now); grokHistoryTotal(t, r) != 360086 {
+		t.Fatalf("switch to legacy: total %d", grokHistoryTotal(t, r))
 	}
-	refresh("both layouts", testNow)
-	before := historyReadProfile(cache, "grok", a)
-	legacyID := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/grok", "session\x001/grok-a")
-	legacyRow, ok := before.Entries[legacyID]
-	if !ok || legacyRow.GrokAgent || len(before.Entries) != 2 {
-		t.Fatal("both sources must have distinct entries under the original legacy key and the agent key")
-	}
-	// Seed a second cache as version 6 left it: legacy rows only, without their turn.
-	oldCache := t.TempDir()
-	old := historyReadProfile(cache, "grok", a)
-	old.GrokDecoder = 6
-	for id, entry := range old.Entries {
-		if entry.GrokAgent {
-			delete(old.Entries, id)
-			continue
-		}
-		entry.GrokTurn = ""
-		old.Entries[id] = entry
-	}
-	if !historySave(historyPath(oldCache, "grok", a), old) {
-		t.Fatal("could not seed version 6 cache")
-	}
-	fixtureFile(t, filepath.Join(agent, "updates.jsonl"), "{}\n")
-	if r := refresh("agent excluded", testNow.Add(time.Hour)); r.BytesRead != int64(len(usage)) {
-		t.Fatalf("expected only the agent snapshot to be reread, got %d bytes", r.BytesRead)
-	}
-	after := historyReadProfile(cache, "grok", a)
-	if len(after.Entries) != 1 || !reflect.DeepEqual(after.Entries[legacyID], legacyRow) {
-		t.Fatal("excluding the agent snapshot changed the legacy record")
-	}
-	upgraded := RefreshHistory(context.Background(), "grok", root, oldCache, a, testNow.Add(time.Hour))
-	if got := grokHistoryTotal(t, upgraded); got != 30 || upgraded.Availability != "ok" {
-		t.Fatalf("version 6 upgrade: total %d, availability %s", got, upgraded.Availability)
-	}
-	if r := refresh("unchanged files", testNow.Add(2*time.Hour)); r.BytesRead != 0 {
-		t.Fatalf("unchanged files reread %d bytes", r.BytesRead)
-	}
-	// The restored row must still follow the legacy summary's scope.
-	fixtureFile(t, filepath.Join(legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1,"hidden":true}`)
-	r := RefreshHistory(context.Background(), "grok", root, cache, a, testNow.Add(3*time.Hour))
-	if got := grokHistoryTotal(t, r); got != 0 {
-		t.Fatalf("excluded legacy session retained %d tokens", got)
-	}
+	now = now.Add(time.Hour)
+	check(360086)
 }
 
-// One session present in both layouts, built one tree at a time.
-type grokLayouts struct {
-	t                          *testing.T
-	a                          HistoryAccess
-	root, cache, legacy, agent string
-	now                        time.Time
+// One Grok home, whose legacy and agent-host session trees are written apart.
+type grokTrees struct {
+	t           *testing.T
+	a           HistoryAccess
+	root, cache string
+	now         time.Time
 }
 
-func newGrokLayouts(t *testing.T) *grokLayouts {
+func newGrokTrees(t *testing.T) *grokTrees {
 	t.Helper()
-	home := t.TempDir()
-	root := filepath.Join(home, "sessions")
-	return &grokLayouts{t: t, a: historyTestAccess(t), root: root, cache: t.TempDir(), now: testNow,
-		legacy: filepath.Join(root, "project", "session"), agent: filepath.Join(home, "agent-host", "sessions", "session")}
+	return &grokTrees{t: t, a: historyTestAccess(t), root: filepath.Join(t.TempDir(), "sessions"), cache: t.TempDir(), now: testNow}
 }
 
-func (g *grokLayouts) writeLegacy(usage string) {
-	fixtureFile(g.t, filepath.Join(g.legacy, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
-	fixtureFile(g.t, filepath.Join(g.legacy, "usage.json"), usage)
+func (g *grokTrees) writeLegacy(session, usage string) {
+	dir := filepath.Join(g.root, "project", session)
+	fixtureFile(g.t, filepath.Join(dir, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	fixtureFile(g.t, filepath.Join(dir, "usage.json"), usage)
 }
 
-func (g *grokLayouts) writeAgent(usage string) {
-	fixtureFile(g.t, filepath.Join(g.agent, "usage.json"), usage)
+func (g *grokTrees) writeAgent(session, usage string) {
+	fixtureFile(g.t, filepath.Join(grokAgentRoot(g.root), session, "usage.json"), usage)
 }
 
 // Each refresh is later than the last. models is the total per displayed model.
-func (g *grokLayouts) check(step string, models map[string]int64) {
+func (g *grokTrees) check(step string, models map[string]int64) {
 	g.t.Helper()
 	r := RefreshHistory(context.Background(), "grok", g.root, g.cache, g.a, g.now)
 	g.now = g.now.Add(time.Hour)
 	got := map[string]int64{}
+	var cost float64
 	for _, row := range append(r.Rows, r.Unallocated...) {
 		if row.Total != nil {
 			got[row.Model] += *row.Total
+		}
+		if row.RecordedCostUSD != nil {
+			cost += *row.RecordedCostUSD
 		}
 	}
 	if !maps.Equal(got, models) {
 		g.t.Errorf("%s: totals by model %v, want %v", step, got, models)
 	}
-}
-
-// A display fallback (session model, sidecar model or "unknown") is not part of a turn's identity.
-func TestGrokAgentModelFallbackKeepsTurnIdentity(t *testing.T) {
-	const bare = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
-	const session = `{"session":{"primaryModelId":"grok-s","totalTokens":30},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
-	// The same turn with no turn number is identified by its position.
-	const unnumbered = `{"turns":[{"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
-	// A turn that records only a cost is one legacy "unknown" cost row.
-	const costOnly = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","costUsdTicks":100}]}`
-	for _, tc := range []struct {
-		name, usage, sidecar, fallback string
-		tokens                         int64
-	}{
-		{"unknown", bare, "", "unknown", 30},
-		{"session model", session, "", "grok-s", 30},
-		{"sidecar model", bare, "grok-side", "grok-side", 30},
-		{"unnumbered turn", unnumbered, "", "unknown", 30},
-		{"cost only", costOnly, "", "grok-s", 0},
-	} {
-		for _, legacyFirst := range []bool{true, false} {
-			t.Run(fmt.Sprintf("%s/legacy first %v", tc.name, legacyFirst), func(t *testing.T) {
-				g := newGrokLayouts(t)
-				sidecar := func(model string) {
-					if tc.sidecar != "" {
-						fixtureFile(t, filepath.Join(g.agent, "grok-session-model"), model+"\n")
-					}
-				}
-				legacy := map[string]int64{}
-				agent := map[string]int64{}
-				if tc.tokens != 0 {
-					// The legacy rules leave this turn without a model.
-					legacy[""], agent[tc.fallback] = tc.tokens, tc.tokens
-				}
-				if legacyFirst {
-					g.writeLegacy(tc.usage)
-					g.check("legacy only", legacy)
-					g.writeAgent(tc.usage)
-					sidecar(tc.sidecar)
-				} else {
-					g.writeAgent(tc.usage)
-					sidecar(tc.sidecar)
-					g.check("agent only", agent)
-					g.writeLegacy(tc.usage)
-				}
-				g.check("both", legacy)
-				sidecar("grok-other")
-				g.writeAgent(tc.usage + "\n")
-				g.check("agent reread", legacy)
-				g.writeLegacy(tc.usage + "\n")
-				g.check("legacy reread", legacy)
-				if tc.tokens != 0 {
-					return
-				}
-				r := ReadHistoryCache(g.cache, "grok", g.a, g.now)
-				var cost float64
-				for _, row := range append(r.Rows, r.Unallocated...) {
-					if row.RecordedCostUSD != nil {
-						cost += *row.RecordedCostUSD
-					}
-				}
-				ticks := int64(100)
-				if want := grokTicksUSD(&ticks); cost != *want {
-					t.Errorf("cost %v, want %v once", cost, *want)
-				}
-			})
-		}
+	// No fixture records more than one cost.
+	ticks := int64(100)
+	if cost != 0 && cost != *grokTicksUSD(&ticks) {
+		g.t.Errorf("%s: cost %v, want it once", step, cost)
 	}
 }
 
-// A session rollup counts only while no layout records that session's turns.
-func TestGrokAgentRollupYieldsToRecordedTurns(t *testing.T) {
-	const turns = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
-	const none = `{"turns":[]}`
-	const rollup = `{"updatedAt":"2026-10-23T11:00:00Z","session":{"totalTokens":40,"primaryModelId":"grok-r"},"turns":[]}`
-	recorded, rolled := map[string]int64{"grok-a": 30}, map[string]int64{"grok-r": 40}
-	t.Run("legacy first", func(t *testing.T) {
-		g := newGrokLayouts(t)
-		g.writeLegacy(turns)
-		g.check("legacy only", recorded)
-		g.writeAgent(rollup)
-		g.check("rollup added", recorded)
-		g.check("unchanged files", recorded)
-		g.writeAgent(rollup + "\n")
-		g.check("rollup reread", recorded)
-		g.writeLegacy(`{`)
-		g.check("legacy unreadable, turns retained", recorded)
-		g.writeLegacy(none)
-		g.check("legacy turns gone", rolled)
-	})
-	t.Run("rollup first", func(t *testing.T) {
-		g := newGrokLayouts(t)
-		g.writeAgent(rollup)
-		g.check("agent only", rolled)
-		g.writeLegacy(none)
-		g.check("legacy without turns", rolled)
-		g.writeLegacy(turns)
-		g.check("legacy turns added", recorded)
-		g.writeLegacy(turns + "\n")
-		g.check("legacy reread", recorded)
-	})
-	t.Run("legacy turns older than the window", func(t *testing.T) {
-		g := newGrokLayouts(t)
-		g.writeLegacy(strings.ReplaceAll(turns, "2026-10-23", "2026-08-01"))
-		g.writeAgent(rollup)
-		g.check("both", map[string]int64{})
-		g.check("unchanged files", map[string]int64{})
-	})
+func grokUsageFixture(model string, total int) string {
+	return fmt.Sprintf(`{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":%d,"primaryModelId":%q}]}`, total, model)
+}
+
+func TestGrokAgentHostIsReadOnlyWithoutLegacySessions(t *testing.T) {
+	agent := map[string]int64{"grok-agent": 40}
+	for _, tc := range []struct {
+		name   string
+		legacy []string
+		read   bool
+		want   map[string]int64
+	}{
+		{"legacy tree absent", nil, true, agent},
+		{"legacy tree without a session file", []string{"project/session/updates.jsonl"}, true, agent},
+		{"legacy session", []string{"project/session/summary.json", "project/session/usage.json"}, false, map[string]int64{"grok-legacy": 30}},
+		{"legacy summary alone", []string{"project/session/summary.json"}, false, map[string]int64{}},
+		{"legacy usage alone", []string{"project/session/usage.json"}, false, map[string]int64{}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := newGrokTrees(t)
+			for _, file := range tc.legacy {
+				body := grokUsageFixture("grok-legacy", 30)
+				if filepath.Base(file) == "summary.json" {
+					body = `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`
+				}
+				fixtureFile(t, filepath.Join(g.root, file), body)
+			}
+			g.writeAgent("agent-session", grokUsageFixture("grok-agent", 40))
+			files, _, err := discoverGrokHistory(g.root, g.a.StillValid)
+			listed := slices.ContainsFunc(files, func(rel string) bool { return strings.HasPrefix(rel, grokAgentPrefix) })
+			if err != nil || listed != tc.read {
+				t.Fatalf("agent-host listed %t, want %t: %v %v", listed, tc.read, files, err)
+			}
+			g.check("first pass", tc.want)
+			g.check("unchanged files", tc.want)
+		})
+	}
+}
+
+func TestGrokSwitchesToLegacyTreeWhenItAppears(t *testing.T) {
+	// A turn that only the session names a model for, and a turn that records only a cost.
+	const bare = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
+	const costOnly = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-22T10:00:00Z","costUsdTicks":100}]}`
+	g := newGrokTrees(t)
+	g.writeAgent("moved", bare)
+	g.writeAgent("priced", costOnly)
+	g.writeAgent("kept", grokUsageFixture("grok-kept", 7))
+	g.check("agent-host alone", map[string]int64{"grok-s": 30, "grok-kept": 7})
+	g.writeLegacy("moved", bare)
+	g.writeLegacy("priced", costOnly)
+	// The legacy rows replace the captured rows of the same turns; the other
+	// captured session stays.
+	switched := map[string]int64{"": 30, "grok-kept": 7}
+	g.check("legacy appears", switched)
+	g.writeAgent("moved", grokUsageFixture("grok-later", 99))
+	g.writeAgent("later", grokUsageFixture("grok-later", 99))
+	g.check("agent-host no longer read", switched)
+}
+
+func TestGrokSwitchGivesLegacyEveryCursor(t *testing.T) {
+	g := newGrokTrees(t)
+	g.writeAgent("kept", grokUsageFixture("grok-kept", 7))
+	g.check("agent-host alone", map[string]int64{"grok-kept": 7})
+	// 128 summary and usage pairs fill the cursor limit, so the walk is partial.
+	for i := 0; i < 128; i++ {
+		g.writeLegacy(fmt.Sprintf("legacy-%03d", i), grokUsageFixture("grok-a", 30))
+	}
+	want := map[string]int64{"grok-a": 128 * 30, "grok-kept": 7}
+	g.check("legacy fills the cursor limit", want)
+	g.check("unchanged files", want)
 }
 
 func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
@@ -495,105 +316,6 @@ func grokHistoryTotal(t *testing.T, r HistoryResult) int64 {
 		}
 	}
 	return total
-}
-
-// A version 6 cache holds legacy rows without their turn. Adding the agent tree
-// must not count them again, whether the legacy file is still readable or gone.
-func TestGrokAgentBesideVersion6Cache(t *testing.T) {
-	const usage = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
-	const changed = `{"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30,"primaryModelId":"grok-a"}]}`
-	// The legacy rules never read the session model.
-	const session = `{"session":{"primaryModelId":"grok-s"},"turns":[{"turnNumber":1,"endedAt":"2026-10-23T10:00:00Z","totalTokens":30}]}`
-	for _, tc := range []struct{ name, agent, legacy, model string }{
-		{"legacy readable", changed, usage, ""},
-		{"legacy file gone", usage, usage, ""},
-		{"legacy file gone, session model", session, usage, ""},
-		{"legacy file gone, different model", changed, strings.Replace(changed, "grok-a", "grok-b", 1), "grok-b"},
-		{"legacy file gone, routed model", changed, strings.Replace(changed, "grok-a", "xai/grok-b", 1), "grok-b"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			g := newGrokLayouts(t)
-			g.writeLegacy(tc.legacy)
-			want := map[string]int64{tc.model: 30}
-			g.check("version 6", want)
-			state := historyReadProfile(g.cache, "grok", g.a)
-			state.GrokDecoder = 6
-			for id, entry := range state.Entries {
-				entry.GrokTurn = ""
-				state.Entries[id] = entry
-			}
-			if !historySave(historyPath(g.cache, "grok", g.a), state) {
-				t.Fatal("could not seed version 6 cache")
-			}
-			if tc.name != "legacy readable" {
-				if err := os.Remove(filepath.Join(g.legacy, "usage.json")); err != nil {
-					t.Fatal(err)
-				}
-			}
-			g.writeAgent(tc.agent)
-			g.check("upgraded", want)
-			g.check("unchanged files", want)
-			fixtureFile(t, filepath.Join(g.agent, "updates.jsonl"), "{}\n")
-			g.check("agent excluded", want)
-			g.check("after exclusion", want)
-		})
-	}
-}
-
-func TestGrokAgentMigrationDoesNotTruncateUnrelatedSessions(t *testing.T) {
-	g := newGrokLayouts(t)
-	var turns []string
-	want := map[string]int64{}
-	for i := 1; i <= 20; i++ {
-		model := fmt.Sprintf("grok-old-%d", i)
-		// Leave a match beyond the first lookup budget.
-		turn := i
-		if i == 20 {
-			turn = 6000
-		}
-		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00Z","totalTokens":1,"primaryModelId":%q}`, turn, model))
-		want[model] = 1
-	}
-	g.writeLegacy(`{"turns":[` + strings.Join(turns, ",") + `]}`)
-	g.check("legacy", want)
-	state := historyReadProfile(g.cache, "grok", g.a)
-	state.GrokDecoder = 6
-	for id, entry := range state.Entries {
-		entry.GrokTurn = ""
-		state.Entries[id] = entry
-	}
-	if !historySave(historyPath(g.cache, "grok", g.a), state) {
-		t.Fatal("could not seed version 6 cache")
-	}
-	if err := os.Remove(filepath.Join(g.legacy, "usage.json")); err != nil {
-		t.Fatal(err)
-	}
-	g.agent = filepath.Join(filepath.Dir(g.agent), "unrelated")
-	turns = nil
-	for i := 1; i <= 6000; i++ {
-		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00Z","totalTokens":1,"primaryModelId":"grok-new"}`, i))
-	}
-	g.writeAgent(`{"turns":[` + strings.Join(turns, ",") + `]}`)
-	want["grok-new"] = 6000
-	g.check("unrelated agent session", want)
-	g.check("unchanged files", want)
-	// The matching session really does need more than one pass. The
-	// first pass must leave the snapshot retryable and the next one finish.
-	g.agent = filepath.Join(filepath.Dir(g.agent), "session")
-	g.writeAgent(`{"turns":[` + strings.Join(turns, ",") + `]}`)
-	g.check("migration deferred", want)
-	state = historyReadProfile(g.cache, "grok", g.a)
-	ref := historyHash(g.a.Key, "history/path/"+g.a.ProfileRef+"/grok", grokAgentPrefix+"session/usage.json")
-	if cursor := state.Files[ref]; !cursor.Retry || cursor.GrokMigration == 0 {
-		t.Fatal("deferred snapshot did not retain its retry and progress")
-	}
-	want["grok-new"] += 6000 - 20
-	g.check("migration resumed", want)
-	g.check("migration complete", want)
-	state = historyReadProfile(g.cache, "grok", g.a)
-	if cursor := state.Files[ref]; cursor.Retry || cursor.GrokMigration != 0 || state.BytesRead != 0 {
-		t.Fatalf("completed snapshot: retry %t, progress %d, bytes read %d", cursor.Retry, cursor.GrokMigration, state.BytesRead)
-	}
 }
 
 // Review macrev2-968-1 / glm-968-1: Grok history decoded before the per-turn rules keeps its old
