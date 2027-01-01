@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Design reference (#2640)
 
-**No prototype is the reference.** What counts for a product or design standard is in [the index](#index-of-standards). Version 5 is evidence
-for pages without a table; its values and nightly stay until those pages switch.
+**No prototype is the reference. Version 5 is evidence for pages without a table; its values and nightly stay until those pages switch.**
+What counts for a product or design standard is in [the index](#index-of-standards).
 
 The file name, sha256 and approving issue of version 5 are in
 [`desktop/tests/cockpit/fidelity/snapshot/source.json`](../desktop/tests/cockpit/fidelity/snapshot/source.json). The file is an unreleased
@@ -32,7 +32,23 @@ a build is right. These still come from version 2:
 | Models page | #2098, on the grid of #2600 |
 | Which surface opens, where, Esc at the outermost level, dragging | #2624 |
 | Order of conclusions, empty and not-yet-allowed states, monthly-only quota, motion | #2607, second version |
-| Widget and hover card words in #2088 that the widget table replaced (struck: the cell word for waiting for consent, and the card sentences that differ) | `desktop/tests/shared/states/widget.json` |
+| Widget and hover card words struck below from #2088 | `desktop/tests/shared/states/widget.json` |
+
+**Widget and hover card (#2088).** The following words give way to the named rows of the widget table.
+
+- Waiting for consent: ~~待同意 / Allow?~~ and ~~等你同意 / Waiting for consent~~ with ~~点这一格，看要读什么 / Click to see what would be read~~.
+  `tile-no-consent` shows no cell.
+- Pay as you go: ~~$3.4~~ with ~~今天 / today~~ and ~~按量付费，没有额度 / Pay as you go, no quota~~ followed by ~~今天 / today~~.
+  `tile-prepaid` and `card-prepaid` show the balance. `tile-overage` and `card-overage` cover billed use after exhaustion.
+- Forecast: ~~! 周额预计早用完约 3 天 / ! Out ~3 days early~~ and ~~照现在的速度撑得到恢复 / Lasts to the reset~~.
+  `card-run-out` and `card-current` give the conclusion, then the reset time and the legend (#4257).
+- Legend: ~~周额剩 34%，时间还剩 61% / Week: 34% left, 61% of the time left~~. The card gives quota left and time left separately.
+- Used up: ~~周额已用完，1天2时后恢复 / Used up, back in 1d 2h~~ and ~~这是确定的 / this one is certain~~.
+  `card-used-up` gives the return on one line (#4257). For an unknown time, ~~周额已用完，恢复时间未知 / Used up, reset time unknown~~
+  gives way to `card-used-up-unknown`.
+- Old reading: ~~25 分钟前 / 25m ago~~ and ~~上次 04:02 / last 04:02~~ in the plan slot. `card-old` gives the last value and read time.
+- Other windows and extras: ~~5时~~, ~~周~~ and ~~月~~ in the Chinese window labels, ~~1 次 · 16天到期 / 1 · exp. 16d~~,
+  ~~现在 · 到 18:00~~ and ~~主力型号 / Main model~~. See `card-all-windows`, `card-reserve`, `card-peak` and `card-current`.
 
 **Rules of #2600, #2098 and #3295 that a row of the press or state tables replaces are void.** The row counts; the app follows with the
 issue named here.
@@ -53,8 +69,13 @@ issue named here.
   (`glance.json`, #4257).
 - The ruling on items 5 and 8 of #2088 (PR #2864): the card headline names the window and says "lasts to its reset",
   "out early" or "back in". The headlines of `widget.json` count (#4257).
-- "back" for the return of a quota: the changed rows say "resets" (`quota.json`, #4205; `glance.json` and `widget.json`,
-  #4257).
+- "back in" for the return of a quota in the changed conclusions gives way to "resets in" (`quota.json`, #4205; `glance.json` and
+  the hover card in `widget.json`, #4257). The tile word "back" remains in `tile-used-up`, `tile-used-up-unknown` and
+  `tile-overage` (#3331). The spoken cell example in `a11y-cell-states` still says "back in". #4257 gives the newer spoken
+  conclusion for the hover card.
+- #3497 retired the old glossary lists. The universal ban applies to the Chinese and English copy fields. A `code_differs` note
+  can quote a retired word to identify the discrepancy. The #3779 revision removed the old model row from `card-current`.
+  The unknown-time sentence in `card-used-up-unknown` follows the ruling on #2088 in PR #2864 and #4195.
 
 The contradictions that #2630 lists as decided override older rules too. Plate, keys, knob and edge are separate work (#2981, which replaces
 #2597); no page work changes them.
@@ -71,24 +92,25 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Fact | Place | Gate |
 |---|---|---|
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
-| Look | approved pictures of a switched page: `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | own pull request |
+| Look | approved pictures of a switched page in `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
-| Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | tied by `desktop/tests/cockpit/unit/te-params.test.mjs` |
+| Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | Generated files and recorded values tied by `desktop/tests/cockpit/unit/te-params.test.mjs`. Choice of values: review only |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
 | Art and logos | `desktop/official-visuals/`, `desktop/shared/te/logo/manifest.json`, `desktop/third-party/dock-resources/Resources/Marks/` | logo masters and provider marks tied by `desktop/tests/cockpit/unit/te-layout.test.mjs` and `desktop/tests/cockpit/unit/provider-marks.test.mjs`; other art: review only |
-| String catalogues and surface names | `desktop/cockpit/shared/runtime/strings/`, `desktop/cockpit/src/strings/te/` (consent words: see their row); Quota, Glance and widget wording follows the state tables above | tied by `desktop/tests/cockpit/unit/d516-glossary.test.mjs`, `desktop/tests/cockpit/unit/host-strings.test.mjs`, `scripts/tests/desktop-surface-copy.test.mjs` checks universally forbidden wording across cockpit and native sources, `cli/internal/surfaces`, `cli/internal/rows` and the state tables’ Chinese and English copy; other wording: review only |
-| Sentence tables | `desktop/tests/shared/alert-sentences.json`, `desktop/tests/shared/run-out-wording.json`, `desktop/tests/shared/reader-causes.json` | tied by `desktop/tests/cockpit/unit/alr-50-alert-sentences.test.mjs`, `desktop/tests/cockpit/unit/d514-run-out.test.mjs`, `cli/internal/quota/g8_reader_causes_test.go`; native side `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/AlertSentenceTableTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/RunOutWordingTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/G8ReaderCauseFixtureTests.swift` |
+| String catalogues, glossary and surface names | `scripts/catalogue/`, `desktop/cockpit/shared/runtime/strings/`, `desktop/cockpit/src/strings/te/` and the universal bans in the copy test. State and consent wording follow their own rows | Catalogue keys, types and generated files tied by `scripts/tests/i18n-pairs.test.mjs`. Host strings and selected glossary terms tied by `desktop/tests/cockpit/unit/host-strings.test.mjs` and `desktop/tests/cockpit/unit/d516-glossary.test.mjs`. Universal bans across cockpit, native, CLI, clients and state table copy tied by `scripts/tests/desktop-surface-copy.test.mjs`. Other wording: review only |
+| Sentence tables | `desktop/tests/shared/alert-sentences.json`, `desktop/tests/shared/run-out-wording.json`, `desktop/tests/shared/reader-causes.json`, `desktop/tests/shared/cause-words.json`, `desktop/tests/shared/reading-places.json` | Alerts, run-out and reader causes tied by `desktop/tests/cockpit/unit/alr-50-alert-sentences.test.mjs`, `desktop/tests/cockpit/unit/d514-run-out.test.mjs`, `cli/internal/quota/g8_reader_causes_test.go` and native tests `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/AlertSentenceTableTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/RunOutWordingTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/G8ReaderCauseFixtureTests.swift`. Cause words and their placement tied by `cli/internal/surfaces/cause_words_test.go`, `cli/internal/surfaces/d943_places_test.go`, `desktop/tests/cockpit/unit/cause-words.test.mjs` and `desktop/tests/cockpit/unit/d943-places.test.mjs` |
 | Rules shared by web and native: reserve expiry, seen subscriptions, direct reset | `desktop/tests/shared/reserve-expiry.json`, `desktop/tests/shared/seen-subscriptions.json`, `desktop/tests/shared/direct-reset-restart.json` | tied by `desktop/tests/cockpit/unit/reserve-expiry.test.mjs`, `desktop/tests/cockpit/unit/seen-subscriptions.test.mjs`, `desktop/tests/cockpit/unit/news-clock.test.mjs`; native side `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReserveExpiryTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SeenSubscriptionsTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/D166ResetCreditTests.swift` |
-| Accessible names | `desktop/cockpit/src/a11y-labels.ts` (tape and session lamps), the expected list of the Deck's native keys in its test | tied by `desktop/tests/cockpit/unit/a11y-labels.test.mjs`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckAccessibilityTreeTests.swift`; other names: review only |
-| Settings and menus | `desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift`, `desktop/native/ModelPlanAppIntegration/MENU_BAR.md` | Settings rows, their words and status menu order tied by `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/SettingsCatalogueCopyTests.swift`, `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/CatalogueTests.swift`, `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CommunityMenuBarTests.swift`; the rest: review only |
+| Accessible names | Tape lanes in `desktop/cockpit/src/skins/te/tape.ts` and the expected names of the Deck's native keys in their test | Long tape names tied by `desktop/tests/cockpit/browser/te-tape-push.spec.mjs`. Native keys tied by `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckAccessibilityTreeTests.swift`. Other names: review only |
+| Settings and menus | `desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/Catalogue.swift`, `desktop/native/ModelPlanAppIntegration/MENU_BAR.md` | Settings rows and selected words tied by `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/SettingsCatalogueCopyTests.swift` and `desktop/native/ModelPlanSettings/Tests/ModelPlanSettingsTests/CatalogueTests.swift`. Status menu order and shortcuts tied by `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CommunityMenuBarTests.swift`. The rest: review only |
 | Consent and privacy texts | `cli/internal/consent/consent.go` (`Text`, `TextZH`, `TextVersion`), `desktop/cockpit/src/strings/te/consent.ts`, `docs/cli-consent.md` | review only |
-| Reader standard and routes | `docs/readers/integration-standard.md`, the reader cards in `docs/readers/`, `cli/internal/quota/routes.registry.json`, recorded responses in `cli/internal/quota/testdata/` | routes tied by `cli/internal/quota/d507_route_registry_test.go`; standard and cards: review only |
-| Adapter bar | level meanings `docs/adapters/README.md`, targets in `docs/adapters/levels.json` | levels tied by `scripts/tests/adapter-levels.test.mjs`; level meanings: review only |
-| Schemas | `schema/`, `data/schemas/` | `schema/` tied by `cli/internal/desktopcontract/contract_test.go`, `cli/internal/appcontract/contract_test.go`, `cli/internal/appserver/wireschema/schema_test.go`; `data/schemas/`: review only |
-| Product surfaces | `docs/product-surfaces.md` | review only |
+| Reader standard and routes | `docs/readers/integration-standard.md`, reader cards in `docs/readers/`, `cli/internal/quota/routes.registry.json`, recorded responses in `cli/internal/quota/testdata/` and decisions about required proofs in `scripts/required-route-decisions.json` | Route declarations and replay shapes tied by `cli/internal/quota/d507_route_registry_test.go`. Decisions file: own pull request. Standard, cards and other response details: review only |
+| Adapter bar | level meanings `docs/adapters/README.md`, targets in `docs/adapters/levels.json` | Target ranges, coverage and evidence tied by `scripts/tests/adapter-levels.test.mjs`. Level meanings and choice of target: review only |
+| Schemas | `schema/`, `data/schemas/` | Desktop, app CLI and app server contracts tied by `cli/internal/desktopcontract/contract_test.go`, `cli/internal/appcontract/contract_test.go` and `cli/internal/appserver/wireschema/schema_test.go`. Other schema details: review only |
+| Product surfaces and figures | `docs/product-surfaces.md`, shared cases in `desktop/tests/shared/surface-figures.json` | Surface policy: review only. Figures tied by `cli/internal/surfaces/surface_figures_test.go`, `desktop/tests/cockpit/unit/surface-figures.test.mjs` and `desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceFiguresTests.swift` |
 | Sound and haptics | the rule is in its test | tied by `scripts/tests/no-sound-haptics.test.mjs` |
-| Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
+| Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md`, `desktop/native/update/notes/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
+- Whether a new rule belongs in this index is for review. The gate for a row covers only the named facts.
 - The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
   `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
   out. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
@@ -97,30 +119,34 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   the button and row number. The browser checks the Deck and the native tests check the entries that reach it.
 - A prototype is made for one choice and archived. Until a page has its table, the issue body holds the reconciled facts. What is still to do
   is in the issue, too.
-- Approved pictures, state tables, ADRs and this file do not change together with product code: what ships or builds the app in `cli/`,
+- Cockpit baseline pictures, state tables, ADRs, this file and the required route decisions file do not change together with product code: what ships or builds the app in `cli/`,
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
   loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
   or names another engine scene in `scene` (where the engine's test finds the row, not what the row demands), and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
   merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
   automatic revert.
-- In the state tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
+- In the Deck tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
   `scripts/approved-target.mjs` accepts the deletion, not a null.
 - A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
   the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
-  deletes the key and the expected failure, and neither goes alone. `widget.json`, whose checks are native tests, is not judged.
-- A table that goes ahead of the code marks the row, and the tests read the mark: each state spec expects the difference in its
-  own check, and a `code_differs` that ends in `[differs: engine]` or `[differs: native]` makes the engine's or the native table
-  tests expect it and turns them red once the code meets the row.
+  deletes the key and the expected failure, and neither goes alone. The test excludes `glance.json` and `widget.json` from
+  this comparison. Their native checks use the table rows directly.
+- A table that goes ahead of the code marks the row. The Deck state specs expect the difference in their checks.
+  Where a table test reads `[differs: engine]` or `[differs: native]` at the end of `code_differs`, it expects a difference
+  on that side and fails once the code meets the row.
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
 
 ## What the cockpit pictures prove
 
-The pictures in `desktop/official-visuals/cockpit-baselines/behaviour/quota/` are of the Deck's Quota page (#3018). Comparing them shows
-whether a WebKit render of that page on Linux arm64 still draws the same. The comparison is opt-in: no required check reads them, and the page
-is not switched, so they do not replace its design review. They are not owner-confirmed prototype fidelity, not a WKWebView baseline and not
-native acceptance. See [the folder's README](../desktop/official-visuals/cockpit-baselines/README.md).
+The pictures in `desktop/official-visuals/cockpit-baselines/behaviour/quota/` are of the Deck's Quota page (#3018).
+Comparing them shows whether a WebKit render of the Quota page on Linux arm64
+still draws the same. The comparison is opt-in: no required check reads them,
+and the page is not switched, so they do not replace its design review. All
+images here are implementation regression references, not owner-confirmed
+prototype fidelity, not a WKWebView baseline and not native acceptance.
+See [the folder's README](../desktop/official-visuals/cockpit-baselines/README.md).
 
 ## Working with it
 
