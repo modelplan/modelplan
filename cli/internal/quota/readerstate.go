@@ -91,8 +91,8 @@ type readerEntry struct {
 	LastFailure       *readerFailure        `json:"lastFailure,omitempty"`
 	LoginChanged      bool                  `json:"loginChanged,omitempty"`
 	GenerationChanged bool                  `json:"generationChanged,omitempty"`
-	// CredentialReadState is set only on the missing-file Keychain path, never
-	// from the saved Keychain permission alone. busy is an in-flight read.
+	// CredentialReadState is set when a missing or expired file needs the Keychain.
+	// A saved permission alone is insufficient. busy is an in-flight read.
 	CredentialReadState string         `json:"credentialReadState,omitempty"`
 	ErrorCode           string         `json:"errorCode,omitempty"`
 	ProfileKey          string         `json:"profileKey"`

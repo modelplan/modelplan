@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 96 optional/nullable fields reachable from the production
+This inventory covers the 97 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -50,7 +50,7 @@ schema/Swift rule before the operation can be consumed; rejected input leaves th
 operation available for a valid result. AccessToken is therefore forbidden-null.
 No credential content is logged or included in assertion messages.
 
-## Outputs (78 fields)
+## Outputs (79 fields)
 
 Evidence references name the producer and the production decoder consuming each
 field. `coalesced` means no third state is exposed: absence/null both produce the
@@ -155,6 +155,7 @@ containers and failure ID retain their required-key checks.
 | rows.ResetSource.URL | coalesced | Absent/null both mean no source link; only producer-approved links can be emitted. |
 | rows.Account.SubscriptionRef | coalesced | [values.go:56](../rows/values.go#L56), `buildAccounts`; `RowsAccount` absent/null both have no subscription reference; present references still validate. |
 | rows.Account.Activity | coalesced | `rows.buildAccounts` publishes admitted per-session activity only for its verified account. Generated `RowsAccount.init(from:)` normalizes absent/null or malformed optional lists to nil. `EngineDockContentProvider` then has no working evidence; valid lists still require matching member/binding, phase and record/expiry times, never a provider or peer-rate fallback. Generated capture mutations and `NormalEntryActivityTests` cover absent, working, stale, mismatched, expiry and lifecycle behavior. |
+| rows.AccountActivity.SubagentAt | forbidden | [validate.go](../rows/validate.go), `validActivityWindow`: ordinary turns omit the child write time. `RowsAccountActivity` rejects explicit null and treats a malformed timestamp as missing. Without the child time the Dock uses the ordinary phase deadline. |
 | rows.Account.AccountLocator | coalesced | Same projection/decoder: absent/null both have no account locator; present locators still validate. |
 | rows.Account.Credits | coalesced | Same projection/decoder: absent/null both have no credit reading. |
 | rows.Account.ObservedAt | coalesced | Same projection/decoder: absent/null both have no observation timestamp. |
@@ -196,6 +197,17 @@ containers and failure ID retain their required-key checks.
 | rows.Account.QuotaDisplay | forbidden | Same projection (Q2): the account's verdict timeline, never empty; absent only without `quotaDisplayV1`. Null is refused. |
 | rows.Account.WidgetRefill | forbidden | [widget_refill.go](../appserver/widget_refill.go), `widgetRefills.apply` (P2-48): one confirmed refill of the shown window, a one-shot cue keyed by its observation time; absent without `widgetRefillV1` and whenever nothing was confirmed. Null is refused; a malformed cue is dropped and the bar is updated directly. |
 | rows.WidgetRefill.FromEmpty | forbidden | [widget_refill.go](../appserver/widget_refill.go): present only when the shown window reset and the display moved to another window. Omission means the fill starts from the bar as drawn; null is refused; a malformed value reads as absent. |
+| rows.QuotaDisplay.Conclusion | forbidden | [quota_conclusion.go](../rows/quota_conclusion.go), `conclude` (#4253): absent for a subscription that cannot be read or has no quota value, for an API account and without `quotaConclusionV1`. Null is refused. |
+| rows.Account.QuotaConclusionPreview | forbidden | `quotaPreview` (#4253): absent when nothing later differs from the present conclusion, and without `quotaConclusionV1`. Null is refused. |
+| rows.QuotaConclusion.PayAsYouGo | forbidden | `conclude`: true only for a used-up quota whose further use is billed. Omission means false. |
+| rows.QuotaConclusion.WindowID | forbidden | `conclude`: absent for `cannot_tell`, which names no window. |
+| rows.QuotaConclusion.ReturnsAt | forbidden | `conclude`: the named window's reset; absent when unknown and for `cannot_tell`. |
+| rows.QuotaConclusion.RunsOutAt | forbidden | `conclude`: present with `runs_out` alone. |
+| rows.QuotaConclusion.Span | forbidden | `conclude`: present with `runs_out` alone. |
+| wire.CockpitHistory.QuotaDays | forbidden | [cockpit_quota_days.go](../../cmd/modelplan/cockpit_quota_days.go), `cockpitQuotaDays` (#4253): absent without `cockpitQuotaDaysV1`. |
+| wire.CockpitQuotaDay.Today | forbidden | Same: present and true on today's date alone. |
+| wire.CockpitQuotaDay.UsedPercent | forbidden | Same: present for `complete`, `since` and `nothing_used` alone. |
+| wire.CockpitQuotaDay.Since | forbidden | Same: present for `since` alone. |
 | rows.QuotaDisplay.From | forbidden | Same projection (Q2), `quotaTimeline`: absent on the first entry, which holds at the snapshot. |
 | rows.QuotaDisplay.Events | forbidden | `WithDisplayEvents` attaches complete candidate lists only for a negotiated cockpit display. Omission uses the common timeline adapter. |
 | rows.DisplayEventCandidate.WindowID | forbidden | `displayEvents` omits the window on an account-wide restoration or published reset. |
@@ -212,6 +224,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaCell.PlanWindowID | forbidden | `fillQuotaCells` (#3278) supplies the underlying plan column only when a narrower scope takes the cell. |
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
+| SurfaceSubject.ResetEventID | forbidden | Same producer, `conclusion` (#4487): present for the chosen announcement or conditional deadline. Absent for other conclusions and older engines. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
 | SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |

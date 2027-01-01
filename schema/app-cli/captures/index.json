@@ -126,6 +126,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "quotaConclusionPreview",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "widgetRefill",
           "omission": true,
           "null": false,
@@ -145,7 +153,16 @@
     {
       "file": "RowsAccountActivity.json",
       "type": "RowsAccountActivity",
-      "optional": [],
+      "optional": [
+        {
+          "field": "subagentAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionRef",
         "subscriptionRef",
@@ -577,6 +594,64 @@
       "required": []
     },
     {
+      "file": "RowsQuotaConclusion.json",
+      "type": "RowsQuotaConclusion",
+      "optional": [
+        {
+          "field": "payAsYouGo",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "returnsAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "runsOutAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "span",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state"
+      ]
+    },
+    {
+      "file": "RowsQuotaConclusionAt.json",
+      "type": "RowsQuotaConclusionAt",
+      "optional": [],
+      "required": [
+        "from",
+        "conclusion"
+      ]
+    },
+    {
       "file": "RowsQuotaDisplay.json",
       "type": "RowsQuotaDisplay",
       "optional": [
@@ -629,6 +704,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "conclusion",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "events",
           "omission": true,
           "null": false,
@@ -655,6 +738,15 @@
         "windowId",
         "state",
         "text"
+      ]
+    },
+    {
+      "file": "RowsQuotaSpan.json",
+      "type": "RowsQuotaSpan",
+      "optional": [],
+      "required": [
+        "count",
+        "unit"
       ]
     },
     {
@@ -1774,6 +1866,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "forbidden"
+        },
+        {
+          "field": "quotaDays",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [
@@ -2246,6 +2346,52 @@
         }
       ],
       "required": []
+    },
+    {
+      "file": "WireCockpitQuotaDay.json",
+      "type": "WireCockpitQuotaDay",
+      "optional": [
+        {
+          "field": "today",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "usedPercent",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "since",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "day",
+        "state"
+      ]
+    },
+    {
+      "file": "WireCockpitQuotaDays.json",
+      "type": "WireCockpitQuotaDays",
+      "optional": [],
+      "required": [
+        "subscriptionRef",
+        "kind",
+        "windowId",
+        "usedPercent",
+        "days"
+      ]
     },
     {
       "file": "WireCockpitRangeUsage.json",
@@ -4739,7 +4885,16 @@
     {
       "file": "WireSurfaceSubject.json",
       "type": "WireSurfaceSubject",
-      "optional": [],
+      "optional": [
+        {
+          "field": "resetEventId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "memberId",
         "name",

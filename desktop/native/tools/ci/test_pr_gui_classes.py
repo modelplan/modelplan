@@ -43,7 +43,8 @@ wanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "-
 unwanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--skip"]
 status = 0
 for name, test in cases:
-    if any(u.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for u in unwanted) or not any(w.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for w in wanted) or name in plan.get("silent", []):
+    test_id = f"ModelPlanAppIntegrationTests.{name}/{test}"
+    if any(u.search(test_id) for u in unwanted) or (wanted and not any(w.search(test_id) for w in wanted)) or name in plan.get("silent", []):
         continue
     said = lambda what: print(f"Test Case '-[ModelPlanAppIntegrationTests.{name} {test}]' {what}", flush=True)
     said("started.")
@@ -104,8 +105,29 @@ class TypesTests(Repo):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
+    def test_new_window_class_requires_the_whole_leg_but_an_edit_or_move_does_not(self):
+        path = f"{TESTS}/WindowTests.swift"
+        self.edit(path, "makeHelper(); ", "makeHelper();  ")
+        self.assertEqual(self.pick(), "WindowTests")
+        self.base = self.commit()
+        (self.root / path).rename(self.root / TESTS / "Moved.swift")
+        self.assertEqual(self.pick(), "WindowTests")
+        self.base = self.commit()
+        self.write(path, "final class NewTests: XCTestCase { func testNew() {} }\n")
+        self.assertEqual(self.pick(), "whole")
+
+    def test_shared_infrastructure_requires_the_whole_leg(self):
+        for path in (partition.MANIFEST_PATH, f"{TOOLS}/gui-watchdog.pl",
+                     f"{LIB}/AppLifecycleCoordinator.swift", f"{LIB}/CockpitWindowController+Window.swift",
+                     f"{TESTS}/WindowTestHarness.swift", f"{TESTS}/MainTeardown.swift"):
+            with self.subTest(path=path):
+                self.write(path, (self.root / path).read_text() + "\n" if (self.root / path).exists() else "\n")
+                self.assertEqual(self.pick(), "whole")
+                self.base = self.commit()
+
     def test_each_surface_figures_fixture_alone_selects_its_reader(self):
         self.write(f"{TESTS}/SurfaceFiguresTests.swift", "final class SurfaceFiguresTests: XCTestCase {}\n")
+        self.commit()
         for suffix in ("", ".generated"):
             with self.subTest(suffix=suffix):
                 self.write(f"desktop/tests/shared/surface-figures{suffix}.json", "{}\n")
@@ -639,6 +661,105 @@ class JobStepTests(Repo):
         self.assertEqual(status, 0, out)
         self.assertIn("0 ran, 17 left out; 1 asked for but not run here: OwnerTests (second display)", line)
 
+    def test_inherited_class_requires_whole_run_and_its_execution(self):
+        self.edit(f"{TESTS}/AlphaTests.swift", "final class AlphaTests", "class AlphaTests")
+        self.write(f"{TESTS}/AddedWindowTests.swift",
+                   "import XCTest\nfinal class AddedWindowTests: AlphaTests {\n    func testAdded() { XCTFail() }\n}\n")
+        self.suite["AddedWindowTests"] = ["testA", "testAdded"]
+        status, line, out = self.run_step(fails=["AddedWindowTests"])
+        self.assertIn("changed class of unknown kind", out)
+        self.assertIn("whole hosted share required", line)
+        self.assertEqual(len(self.calls), 2)
+        self.assertNotIn("--filter", self.calls[1])
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertIn("AddedWindowTests testAdded]' failed", out)
+        self.assertNotEqual(status, 0, out)
+        status, _, out = self.run_step(silent=["AddedWindowTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.AddedWindowTests/testAdded", out)
+
+    def test_alias_and_changed_superclass_require_whole_run(self):
+        path = f"{TESTS}/AliasTests.swift"
+        self.write(path, "import XCTest\ntypealias Base = XCTestCase\ntypealias OtherBase = XCTestCase\n"
+                   "final class AliasTests: Base { func testAlias() {} }\n")
+        self.suite["AliasTests"] = "testAlias"
+        for base in ("Base", "OtherBase"):
+            with self.subTest(base=base):
+                if base == "OtherBase":
+                    self.base = self.git("rev-parse", "HEAD")
+                    self.edit(path, ": Base", ": OtherBase")
+                status, line, out = self.run_step()
+                self.assertEqual(status, 0, out)
+                self.assertIn("changed class of unknown kind", out)
+                self.assertIn("whole hosted share required", line)
+                self.assertIn("AliasTests testAlias]' passed", out)
+
+    def test_swift_only_class_overrides_filtered_and_empty_selections(self):
+        self.suite["ListedOnlyTests"] = "testWindow"
+        self.change_beta()
+        for selection_kind in ("filtered", "empty"):
+            with self.subTest(selection=selection_kind):
+                status, line, out = self.run_step(silent=["ListedOnlyTests"])
+                self.assertIn("classes known only to Swift: ListedOnlyTests", out)
+                self.assertIn("whole hosted share required", line)
+                self.assertEqual(len(self.calls), 2)
+                self.assertNotIn("--filter", self.calls[1])
+                self.assertIn("AlphaTests testA]' passed", out)
+                self.assertNotEqual(status, 0, out)
+                self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.ListedOnlyTests/testWindow", out)
+            if selection_kind == "filtered":
+                self.base = self.git("rev-parse", "HEAD")
+                self.write(f"{LIB}/Unused.swift", "struct Unused {}\n")
+
+    def test_extension_in_another_file_runs_its_class_only(self):
+        self.write(f"{TESTS}/BetaMore.swift", "extension BetaTests {\n  func testFar() {}\n}\n")
+        self.suite["BetaTests"] = ["testB", "testFar"]
+        status, line, out = self.run_step()
+        self.assertEqual(status, 0, out)
+        self.assertIn("GUI classes: 1 ran", line)
+        self.assertIn(r"--filter ^ModelPlanAppIntegrationTests\.(BetaTests)/", self.calls[1])
+        self.assertIn("BetaTests testFar]' passed", out)
+        self.assertNotIn("AlphaTests testA]", out)
+
+    def test_qualified_new_class_triggers_whole_leg_and_its_failure_blocks(self):
+        self.write(f"{TESTS}/AddedWindowTests.swift",
+                   "import XCTest\nfinal class AddedWindowTests: XCTest.XCTestCase { func testAdded() { XCTFail() } }\n")
+        self.suite["AddedWindowTests"] = "testAdded"
+        status, line, out = self.run_step(fails=["AddedWindowTests"])
+        self.assertIn("whole hosted share required", line, out)
+        self.assertEqual(len(self.calls), 2, "listing and one XCTest process")
+        self.assertNotIn("--filter", self.calls[1])
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertIn("AddedWindowTests testAdded]' failed", out)
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("FAILED", line)
+        status, _, out = self.run_step(listed={c: t for c, t in self.suite.items() if c != "AddedWindowTests"})
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("absent from the built suite: AddedWindowTests", out)
+
+    def test_harness_change_requires_every_listed_hosted_class_in_the_log(self):
+        self.write(f"{TESTS}/MainTeardown.swift", "func tearDownOnMain() {}\n")
+        # Only the built suite knows this class. The source scan cannot define the expected share.
+        self.suite["ListedOnlyTests"] = "testWindow"
+        status, line, out = self.run_step(silent=["ListedOnlyTests"])
+        self.assertIn("whole hosted share required", line, out)
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.ListedOnlyTests/testWindow", out)
+
+    def test_new_class_runs_with_others_and_a_late_class_blocks(self):
+        self.write(f"{TESTS}/NewTests.swift", "final class NewTests: XCTestCase { func testNew() {} }\n")
+        self.suite["NewTests"] = "testNew"
+        status, line, out = self.run_step(fails=["BetaTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertEqual(len(self.calls), 2, "listing and one XCTest process")
+        self.assertIn("17 ran, 1 left out", line)
+        self.assertIn("whole hosted share required", line)
+        status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("BetaTests", line)
+        self.assertIn("FAILED", line)
+
     def test_the_time_cap_names_what_did_not_fit_and_does_not_fail(self):
         self.change_alpha_and_beta()
         status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
@@ -662,9 +783,11 @@ class JobStepTests(Repo):
         self.assertIn("::warning title=GUI classes held for the main train::did not fit into the time cap: BetaTests", out)
 
     def test_batches_after_the_cap_are_named_too(self):
-        self.change_alpha_and_beta()
+        # Install the small-batch harness on the base before changing the classes.
         script = self.root / TOOLS / "pr-gui-classes.sh"
         script.write_text(script.read_text().replace('batches --only "$only"', 'batches --size 1 --only "$only"'))
+        self.base = self.commit()
+        self.change_alpha_and_beta()
         self.edit(f"{LIB}/More.swift", "{ self }", "{ self + self }")
         status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
         self.assertEqual(status, 0, out)

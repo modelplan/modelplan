@@ -1,3 +1,7 @@
 {
+  "glance.announcedReset": " announced reset ",
+  "glance.conditionalResetSeparator": ", announced reset by ",
+  "glance.extraReset": " extra reset ",
+  "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
   "summary.readersOff": "Reading is off"
 }

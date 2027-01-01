@@ -1068,7 +1068,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertIn('--owner-test-parts', jobs['build'])
         self.assertIn('--owner-test', jobs['sign'])
         self.assertNotIn('owner-test', jobs['feed'])
-        self.assertIn('&& inputs.updater && !inputs.owner_test }}', jobs['feed'])
+        self.assertIn("&& inputs.updater && !inputs.owner_test && inputs.daily_proof == '' }}", jobs['feed'])
         for publisher in ('wrangler', 'aws s3', 'R2_'):
             self.assertNotIn(publisher, self.workflow)
 
@@ -1194,7 +1194,7 @@ class WorkflowShape(unittest.TestCase):
         owner_test_parts.py has checked them; sign and feed upload nothing for it, and no sealing key is wired."""
         jobs = self.jobs()
         for job in ('build', 'sign', 'feed'):
-            job_off = '&& !inputs.owner_test }}' in re.search(r'^    if: (.*)$', jobs[job], re.M).group(1)
+            job_off = "&& !inputs.owner_test && inputs.daily_proof == '' }}" in re.search(r'^    if: (.*)$', jobs[job], re.M).group(1)
             for head, condition, chunk in self.steps(job):
                 if 'actions/upload-artifact@' not in head or job_off or condition == '${{ !inputs.owner_test }}':
                     continue
@@ -1213,7 +1213,7 @@ class WorkflowShape(unittest.TestCase):
         self.assertLess(body.index('owner_test_parts.py check-parts'), body.index('ditto -c -k'))
         self.assertIn('owner_test_parts.py check-archive', body)
         self.assertIn('set -euo pipefail', body)
-        self.assertTrue(re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1).endswith('&& !inputs.owner_test }}'))
+        self.assertTrue(re.search(r'^    if: (.*)$', jobs['feed'], re.M).group(1).endswith("&& !inputs.owner_test && inputs.daily_proof == '' }}"))
         code = '\n'.join(l for l in self.workflow.splitlines() if not l.lstrip().startswith('#'))
         for gone in ('handoff.py', '.sealed', 'MACOS_OWNER_TEST_HANDOFF'):
             self.assertNotIn(gone, code)

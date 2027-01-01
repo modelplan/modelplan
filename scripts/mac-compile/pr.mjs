@@ -1,33 +1,33 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// The plan of the one pull request Mac job (mac-compile-pr.yml, #3032): whether this head needs a Mac, whether it needs
+// The pull request Mac plan (mac-compile-pr.yml, #3032 and #4098): whether this head needs a Mac, whether it needs
 // design captures, and which packages the job builds and tests. Runs on hosted Linux from main's copy; the pull request's
 // files are only read as text (git show) and as names.
 //
 //   env GITHUB_TOKEN, GITHUB_REPOSITORY, PR, SHA, EVENT (pull_request | workflow_dispatch), RUN_ID, RUN_ATTEMPT,
 //       RUN_SHA (the dispatched ref's commit), GITHUB_RUN_NUMBER, GITHUB_OUTPUT, GITHUB_STEP_SUMMARY
 //   outputs: pr, sha, base, mac (true|false), captures (true|false), p0 (true|false), plan (run.sh's TSV),
-//       lane (the Mac lane the job waits in, #3163; empty without a Mac job and for priority:P0)
+//       missing_declaration, lane and picture_lane (one lane per Mac, empty for priority:P0)
 //
 // Whether a head needs the Mac is needsMac (merge-gates/rules.mjs), the merge gate's own answer. A draft gets the job by itself
 // only with the label "pictures" and a native change or a declared capture; a draft dispatch needs Linux cli or a diagnostic reason.
 import { appendFileSync, readFileSync } from "node:fs";
 import { pathToFileURL } from "node:url";
-import { captureRegistry, declares, missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR, visualChange } from "../design-captures-plan.mjs";
+import { captureRegistry, declares, missingDeclaration, parseDeclaration, readCaptures, SCENE_DIR } from "../design-captures-plan.mjs";
 import { git as runGit, isAncestor, parents } from "../merge-gates/git.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readStackMembership } from "../merge-gates/native-stacks.mjs";
-import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
+import { ANCHOR_WORKFLOW, DECK_LIGHT_TESTS, MAC_PR_WORKFLOW, deckLightChanged, deckLightProof, macAffected, macBuildJob, macPicturesJob, macBuildMatchesBase, macComparison, macPrRunsOf, needsMac, prRunScope } from "../merge-gates/rules.mjs";
 import { headState, superseded } from "./head.mjs";
 import { forHosted, HOSTED_NEVER_RUN, LIMITED_PACKAGE, NEVER_RUN, plan, ROOT, testCases, toTsv, withTestTargets } from "./plan.mjs";
 
 // desktop/native and ModelPlanAppIntegration build into one scratch (the app depends on the root package), so the root
-// modules compile once; the headless leg, the root checks and the captures use those products.
+// modules compile once for the headless leg and the root checks.
 export const SHARED_SCRATCH = "headless";
 export const CAPTURE_STEP = "Capture the declared scenarios";
 // Runs only when the captures were made and kept: the capture steps themselves never fail the job.
 export const CAPTURES_DONE_STEP = "The captures are made and kept";
-// Runs after a good build whenever captures were asked for, made or not.
+// Runs after the pictures job tries the request, made or not.
 export const CAPTURES_TRIED_STEP = "Say what the captures gave";
 const ROCKET = "desktop/tests/cockpit/rocket-frozen.json";
 const TREES = [ROOT, "clients/swift", "desktop/official-visuals", "desktop/third-party"];
@@ -53,8 +53,9 @@ export function decide({ pr, paths, registry, event }) {
     return { mac: false, captures: false, why: "no changed file can affect the Mac build or its tests (the web cockpit has its Linux checks), or only the approved target changed (#3052), and no capture is declared" };
   if (event === "pull_request" && pr.draft && !(pictures && (native || declares(pr.body))))
     return { mac: false, captures: false, why: "a draft starts no Mac job by itself (the label pictures with a native change or a declared capture does)" };
-  const captures = declares(pr.body) || native && (pictures || visualChange(pr.body) || missingDeclaration(pr.body, paths, registry) !== null);
-  return { mac: true, captures, why: "a changed file can affect the Mac build, or a capture is declared" };
+  const captures = declares(pr.body);
+  const missing = native && missingDeclaration(pr.body, paths, registry) !== null;
+  return { mac: true, captures, missing, why: "a changed file can affect the Mac build, or a capture is declared" };
 }
 
 // A pull request labelled priority:P0 takes a free Mac directly instead of waiting in its lane.
@@ -79,16 +80,21 @@ async function laneEntries(lane, { api, repo, token, fetch, timeout }) {
   return count;
 }
 
-// The lane this run waits in: of the lanes with the fewest entries, the run number picks one. When any lane cannot be
-// read, the lane of the last digit. It never throws: the plan does not fail over a lane. -> { lane, why }
+// The build takes a least occupied lane, breaking ties by run number. The pictures take a least occupied remaining lane.
+// On a failed read use the last digit and the next digit lane. A failed lane read never fails the plan.
 export async function pickLane({ number, runNumber, api = "https://api.github.com", repo, token, fetch = globalThis.fetch, timeout = LANE_READ_MS }) {
   try {
     const counts = await Promise.all(MAC_PR_LANES.map((lane) => laneEntries(lane, { api, repo, token, fetch, timeout })));
     const least = Math.min(...counts);
     const tied = MAC_PR_LANES.filter((_, i) => counts[i] === least);
-    return { lane: tied[(Number(runNumber) || 0) % tied.length], why: `entries: ${MAC_PR_LANES.map((lane, i) => `${lane} ${counts[i]}`).join(", ")}` };
+    const lane = tied[(Number(runNumber) || 0) % tied.length];
+    const remaining = counts.filter((_, i) => MAC_PR_LANES[i] !== lane);
+    const pictureLane = MAC_PR_LANES.find((name, i) => name !== lane && counts[i] === Math.min(...remaining));
+    return { lane, pictureLane, why: `entries: ${MAC_PR_LANES.map((lane, i) => `${lane} ${counts[i]}`).join(", ")}` };
   } catch (error) {
-    return { lane: DIGIT_LANES[Number(number) % 10], why: `by the last digit, a lane could not be read: ${String(error?.message).replace(/[\r\n]+/g, " ")}` };
+    const lane = DIGIT_LANES[Number(number) % 10];
+    const pictureLane = MAC_PR_LANES[(MAC_PR_LANES.indexOf(lane) + 1) % 4];
+    return { lane, pictureLane, why: `by the last digit, a lane could not be read: ${String(error?.message).replace(/[\r\n]+/g, " ")}` };
   }
 }
 
@@ -226,7 +232,7 @@ async function dispatchReuse(gh, repo, number, sha, runId, captures, base, paths
   return doneBy(history, repo, number, sha, runId, captures, base, false, paths);
 }
 
-// An implicit capture request has no declared IDs. Explicit requests need the list from this same build.
+// The pictures job records the requested IDs even when a scene fails.
 function triedCaptures(job, captures) {
   const steps = job.steps ?? [];
   if (!steps.some(s => [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP].includes(s.name) && s.conclusion === "success")) return false;
@@ -250,7 +256,8 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
   let newest = true;
   for (const run of macPrRunsOf(runs, { number, head: sha, repo })) {
     if (run.id === Number(runId)) continue;
-    const job = macBuildJob(await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs"));
+    const jobs = await gh.all(`/actions/runs/${run.id}/jobs?filter=all`, "jobs");
+    const job = macBuildJob(jobs);
     if (!job) continue;
     if (job.conclusion !== "success") {
       if (!newest || rerun) return null;
@@ -260,7 +267,9 @@ export async function doneBy(gh, repo, number, sha, runId, captures, base, rerun
     if (!macBuildMatchesBase(job, base)) return null;
     if (deckLightChanged(paths) && !deckLightProof({ run, job }, { number, head: sha, repo }, base)) return null;
     newest = false;
-    if (!captures || triedCaptures(job, captures)) return run.id;
+    if (!captures) return run.id;
+    const pictures = macPicturesJob(jobs, run, job.run_attempt);
+    if (pictures && macBuildMatchesBase(pictures, base) && triedCaptures(pictures, captures)) return run.id;
   }
   return null;
 }
@@ -356,10 +365,12 @@ async function main() {
   const list = (...args) => git(...args).split("\0").filter(Boolean);
   const paths = list("diff", "--no-renames", "--name-only", "-z", base, SHA);
   const registry = readCaptures();
-  let { mac, captures, why } = decide({ pr, paths, registry, event: EVENT });
+  const decision = decide({ pr, paths, registry, event: EVENT });
+  const { missing = false } = decision;
+  let { mac, captures, why } = decision;
   if (mac) {
     let request = captures;
-    if (captures && declares(pr.body)) {
+    if (captures) {
       // The Mac reads the head's scenes. An unreadable declaration must reach its capture report.
       try {
         const names = list("ls-tree", "--name-only", "-z", `${SHA}:${SCENE_DIR}`).filter(file => file.endsWith(".json"));
@@ -388,11 +399,13 @@ async function main() {
   }
   const p0 = takesNoLane(pr);
   // Read last, so the picture of the lanes is as fresh as it can be when the Mac job joins one (#3163).
-  const { lane = "", why: laneWhy } = mac && !p0
+  const { lane = "", pictureLane = "", why: laneWhy } = mac && !p0
     ? await pickLane({ number: PR, runNumber: process.env.GITHUB_RUN_NUMBER, api, repo, token }) : {};
   appendFileSync(GITHUB_OUTPUT, `pr=${PR}\nsha=${SHA}\nbase=${comparison}\nmac=${mac}\ncaptures=${captures}\np0=${p0}\nlane=${lane}\nplan<<MAC_PR_PLAN_EOF\n${tsv}\nMAC_PR_PLAN_EOF\n`);
+  appendFileSync(GITHUB_OUTPUT, `missing_declaration=${missing}\npicture_lane=${captures ? pictureLane : ""}\n`);
   const lines = [`Mac job for ${SHA.slice(0, 8)} against ${base.slice(0, 8)}: ${mac ? "yes" : "no"} (${why}); captures: ${captures ? "yes" : "no"}.`];
   if (lane) lines.push(`Lane: ${lane} (${laneWhy}).`);
+  if (captures && pictureLane) lines.push(`Pictures lane: ${pictureLane}.`);
   if (tsv) lines.push("```", ...tsv.split("\n").map((row) => row.split("\t").filter((_, i) => i !== 1 && i < 3).join("  ")), "```");
   console.log(lines.join("\n"));
   if (diagnostic) lines.push("Diagnostic reason", `<pre>${diagnostic.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;")}</pre>`);

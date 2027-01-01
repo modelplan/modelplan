@@ -139,6 +139,10 @@ type Account struct {
 	// QuotaDisplay (Q2, quotaDisplayV1) is the one verdict every surface draws, as a timeline: the first entry holds at
 	// the snapshot, each later one from its From on (quota_display.go).
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
+	// QuotaConclusionPreview (quotaConclusionV1) is the conclusion at later preview moments, projected from this reading:
+	// each entry holds from From on, and before the first the conclusion of the first timeline entry holds. It does not
+	// follow the clock as the timeline does (quota_conclusion.go).
+	QuotaConclusionPreview []QuotaConclusionAt `json:"quotaConclusionPreview,omitempty" null:"forbidden" schema:"maxItems=16"`
 
 	WidgetRefill *WidgetRefill `json:"widgetRefill,omitempty" null:"forbidden"`
 
@@ -174,6 +178,7 @@ type AccountActivity struct {
 	Phase           ActivityPhase `json:"phase"`
 	RecordAt        time.Time     `json:"recordAt"`
 	ExpiresAt       time.Time     `json:"expiresAt"`
+	SubagentAt      *time.Time    `json:"subagentAt,omitempty" null:"forbidden"`
 }
 
 type Plan struct {
@@ -308,8 +313,35 @@ type QuotaDisplay struct {
 	// Balance is the wallet of a pay-as-you-go account in finished words. Absent on any other account, and on one without
 	// a money balance to show.
 	Balance *QuotaBalance `json:"balance,omitempty" null:"forbidden"`
+	// Conclusion (quotaConclusionV1) is the one statement over all windows at this entry's time. Absent for a
+	// subscription that cannot be read, for one without a quota value and for an API account.
+	Conclusion *QuotaConclusion `json:"conclusion,omitempty" null:"forbidden"`
 	// Events is present only in a negotiated cockpit projection. An empty list is authoritative.
 	Events *[]DisplayEventCandidate `json:"events,omitempty" null:"forbidden" schema:"maxItems=256"`
+}
+
+// QuotaConclusion (#4253) says whether a subscription lasts. WindowID is the window it speaks of and ReturnsAt that
+// window's reset, absent when unknown. PayAsYouGo: used up, and further use is billed per use.
+type QuotaConclusion struct {
+	State      QuotaConclusionState `json:"state"`
+	PayAsYouGo bool                 `json:"payAsYouGo,omitempty" null:"forbidden"`
+	WindowID   string               `json:"windowId,omitempty" null:"forbidden" schema:"maxLength=160"`
+	ReturnsAt  *time.Time           `json:"returnsAt,omitempty" null:"forbidden"`
+	// RunsOutAt and Span are present with runs_out only: when it runs out, and how long before the reset that is.
+	RunsOutAt *time.Time `json:"runsOutAt,omitempty" null:"forbidden"`
+	Span      *QuotaSpan `json:"span,omitempty" null:"forbidden"`
+}
+
+// QuotaSpan is in days from 36 hours on, below that in hours.
+type QuotaSpan struct {
+	Count int           `json:"count" schema:"minimum=1"`
+	Unit  QuotaSpanUnit `json:"unit"`
+}
+
+// QuotaConclusionAt is the conclusion from one later preview moment on.
+type QuotaConclusionAt struct {
+	From       time.Time       `json:"from"`
+	Conclusion QuotaConclusion `json:"conclusion"`
 }
 
 // DisplayEventCandidate belongs to its parent account and timeline entry. Restore

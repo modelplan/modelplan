@@ -10,7 +10,7 @@ import {withQuotaDisplay} from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
-const {windowRow}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {windowRow}=await import('../quota-page-fixture.mjs');
 const words=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');

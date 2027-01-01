@@ -31,6 +31,7 @@ const build = (conclusion = "success", { base = mainBase, steps = [], ...over } 
   steps: [{ name: R.MAC_HEAD_CHECK_STEP, conclusion: "success" }, { name: `Mac comparison base ${base}`, conclusion: "success" },
     { name: "Build", conclusion: "success" }, verdictStep, ...steps], ...over,
 });
+const pictures = (run_id, steps) => build("success", { name: "mac / pictures", run_id, head_sha: H, steps });
 const evaluate = ({ files = ["desktop/native/Package.swift"], runs = [ci, macRun(10)], statuses = [status(10)], reviews = [], macBuild = { job: build() }, body = "", listed, macBase = OLD, base = pr().base, head = H } = {}) =>
   R.evaluatePr({ pr: pr({ body, base, head: { ...pr().head, sha: head } }), conf, runs, statuses, reviews, macBuild, macBase, verifiedEdge: () => false,
     admission: base.ref === "main" ? null : { state: R.SUCCESS, stack: { trunk: "main", members: [
@@ -221,17 +222,35 @@ test("point 7: doneBy reuses a run only for the same pull request and head, and 
   await assert.rejects(done([green, [macRun(6, { conclusion: "failure" }), [build("failure")]]]), /run 6 .*nothing is built again/, "never past a newer failure");
   await assert.rejects(done([green, [macRun(6, { status: "in_progress", conclusion: null }), [build(null, { status: "in_progress" })]]]), /run 6 /, "a newer build still runs");
   assert.equal(await done([green, [macRun(6), [{ name: "plan", conclusion: "success" }]]]), 5, "a newer run that did nothing is passed over");
-  const made = [macRun(4), [build("success", { steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })]];
+  const made = [macRun(4), [build(), pictures(4, [{ name: CAPTURES_DONE_STEP, conclusion: "success" }])]];
   assert.equal(await done([made, green], true), 4, "captures are reused from an older green build");
   await assert.rejects(done([made, [macRun(6, { conclusion: "failure" }), [build("failure")]]], true), /run 6 /);
   assert.equal(await done([[macRun(4), [build("failure")]], green], true), null, "an older failure under a green build is not reused");
 });
 
+test("#4098 B2: reuse legacy captures only when the same attempt has no pictures job", async () => {
+  const run = macRun(10);
+  const reuse = (...jobs) => doneBy({ get: async () => ({ workflow_runs: [run] }), all: async () => jobs },
+    REPO, 7, H, "99", ["settings-general"], mainBase);
+  const requested = { name: "Requested scenes: settings-general", conclusion: "success" };
+  const legacy = (...steps) => build("success", { run_id: run.id, head_sha: H, steps: [requested, ...steps] });
+  const made = legacy({ name: CAPTURES_DONE_STEP, conclusion: "success" });
+  assert.equal(await reuse(made), run.id);
+  const failed = legacy({ name: "Capture the declared scenarios", conclusion: "failure" },
+    { name: CAPTURES_TRIED_STEP, conclusion: "success" });
+  assert.equal(await reuse(failed), run.id, "a failed scene was still tried");
+  assert.equal(await reuse(legacy()), null);
+  const cancelled = { ...pictures(run.id, []), conclusion: "cancelled" };
+  assert.equal(await reuse(made, cancelled), null);
+  assert.equal(await reuse(made, { ...cancelled, run_attempt: 2 }), run.id);
+});
+
 // A draft created with the label "pictures" gives "opened" and "labeled": two runs of one head, in either order. The one
 // that plans second (99) sees the other, whose id is higher or lower than its own.
-test("point 7: one head, one Mac job, whichever of its two events came first", async () => {
+test("point 7: one build per head, whichever of its two events came first", async () => {
   const second = (otherId, job, captures) => {
-    const gh = { get: async () => ({ workflow_runs: [macRun(otherId), macRun(99)] }), all: async () => [job] };
+    const gh = { get: async () => ({ workflow_runs: [macRun(otherId), macRun(99)] }),
+      all: async () => [job, pictures(otherId, job.steps.filter(s => s.name === CAPTURES_TRIED_STEP))] };
     return doneBy(gh, REPO, 7, H, "99", captures, mainBase);
   };
   const tried = build("success", { steps: [{ name: CAPTURES_TRIED_STEP, conclusion: "success" }] });
@@ -248,7 +267,7 @@ test("point 7: one head, one Mac job, whichever of its two events came first", a
   assert.equal(await start("pull_request", "1"), 5);
   assert.equal(await start("pull_request", "2"), null, "a re-run of a run that built builds again");
   assert.equal(await start("workflow_dispatch", "1"), null, "a start by hand builds again");
-  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8");
+  const workflow = readFileSync(new URL("../../.github/workflows/mac-compile-pr.yml", import.meta.url), "utf8");
   assert.ok(workflow.includes(`- name: ${CAPTURES_TRIED_STEP}\n`), "the planner knows the step by this name");
 });
 
@@ -263,11 +282,11 @@ test("#4220: ready_for_review retains the exact build for PR and merge group adm
   const queueRuns = R.QUEUE_WORKFLOWS.map(path => ({ ...ci, path, workflow_id: path, event: "merge_group",
     head_branch: `gh-readonly-queue/main/pr-7-${OLD}`, pull_requests: [] }));
   for (const captures of [false, true]) {
-    const job = build("success", { steps: captures ? [tried] : [] });
+    const job = build();
     const runs = [macRun(99), macRun(10)];
     const gh = {
       get: async () => ({ workflow_runs: runs }),
-      all: async path => path.includes("/99/") ? [{ name: "mac / build", conclusion: "skipped" }] : [job],
+      all: async path => path.includes("/99/") ? [{ name: "mac / build", conclusion: "skipped" }] : [job, pictures(10, captures ? [tried] : [])],
     };
     const reusedBuild = await reused(gh, REPO, 7, H, "99", captures, "pull_request", "1", mainBase);
     assert.equal(reusedBuild, 10);
@@ -400,7 +419,7 @@ test("#4219: a refused retry requires a successful automatic proof for the same 
 });
 
 test("#4220: a body edit after creation, even before the Mac reads it, requires a new dispatch", async () => {
-  const request = { captures: true, job: build("success", { steps: [tried] }) };
+  const request = { captures: true, jobs: [{ ...pictures(10, [tried]), completed_at: time("30") }] };
   assert.equal(await overlap({ ...request, live: { ...unchanged, lastEditedAt: time("04") } }), 10);
   for (const lastEditedAt of [time("05"), time("07"), time("12"), undefined, "unknown"]) {
     assert.equal(await overlap({ ...request, live: { ...unchanged, lastEditedAt } }), null);
@@ -446,9 +465,9 @@ test("#4215: a failed or cancelled duplicate stays red, a later dispatch recover
 
 test("#4215: dispatch follows doneBy for captures and requires the same PR, head and comparison", async () => {
   for (const name of [CAPTURES_DONE_STEP, CAPTURES_TRIED_STEP]) {
-    const job = build("success", { steps: [{ name, conclusion: "success" }] });
-    assert.equal(await overlap({ job, captures: true }), 10);
-    assert.equal(await overlap({ job, captures: true, asked: time("40") }), null, "retry captures");
+    const jobs = [{ ...pictures(10, [{ name, conclusion: "success" }]), completed_at: time("30") }];
+    assert.equal(await overlap({ jobs, captures: true }), 10);
+    assert.equal(await overlap({ jobs, captures: true, asked: time("40") }), null, "retry captures");
   }
   assert.equal(await overlap({ captures: true }), null, "new capture");
   for (const base of [`parent:${OLD}`, `main:${H}`]) assert.equal(await overlap({ base }), null);
