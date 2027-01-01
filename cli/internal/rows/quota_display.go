@@ -257,9 +257,9 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
 		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w) && !(w.Role == RoleMonthly && w.LimitKey == "mcp")}
-		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
+		j.shown = !consent && admitted && w.hasValue() && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
-			if *w.RemainingPercent <= 0 {
+			if w.RemainingPercent != nil && *w.RemainingPercent <= 0 {
 				j.horizon = 0
 			}
 			switch {
@@ -271,6 +271,8 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 				j.state = QuotaStateNormal
 			case !fresh || !w.Current || w.ValidUntil == nil || !at.Before(*w.ValidUntil) || old(w.ObservedAt):
 				j.state = QuotaStateStale
+			case w.UsedCredits != nil:
+				j.state = QuotaStateNormal
 			case *w.RemainingPercent <= 0 && !w.Full:
 				j.state = QuotaStateUsedUp
 			case !w.Full && predictsEarlyRunOut(w, at):
@@ -284,7 +286,10 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 			}
 			out.Windows = append(out.Windows, shown)
 		}
-		windows = append(windows, j)
+		// Usage without a cap belongs on the card, outside allowance comparisons.
+		if w.UsedCredits == nil {
+			windows = append(windows, j)
+		}
 	}
 
 	// The limiting window, and what is left of the plan. A hard limit at 0 % wins over any overage.

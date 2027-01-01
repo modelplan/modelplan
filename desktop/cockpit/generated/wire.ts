@@ -1015,6 +1015,7 @@ export type WireWindow = {
   readonly "resetsAt": string | null;
   readonly "role": "session" | "daily" | "weekly" | "monthly" | "other";
   readonly "source"?: "local_history" | "runtime" | "saved_login" | "api_key" | "other";
+  readonly "usedCredits"?: number | null;
   readonly "validUntil": string | null;
 };
 
@@ -6416,6 +6417,17 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "other"
         ],
         "type": "string"
+      },
+      "usedCredits": {
+        "anyOf": [
+          {
+            "type": "number"
+          },
+          {
+            "type": "null"
+          }
+        ],
+        "minimum": 0
       },
       "validUntil": {
         "anyOf": [

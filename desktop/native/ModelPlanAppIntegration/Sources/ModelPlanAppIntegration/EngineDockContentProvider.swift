@@ -536,6 +536,21 @@ public enum EngineDeadlineFacts {
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
             if let resetCount { reserve.append(resetCount.row) }
+            let monthly = account.windows.first { $0.usedCredits != nil }
+            if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
+               account.valueState == .current || account.valueState == .retained,
+               let monthly, let used = monthly.usedCredits, used.isFinite, used >= 0,
+               date(monthly.displayUntil).map({ context.now < $0 }) ?? true {
+                let number = M5CreditsDisplayFormat.text(used, unit: .credits, english: english)
+                let amount: String
+                switch number {
+                case .formatted(let text): amount = text
+                case .fallback(let value, _): amount = String(value)
+                case .missing, .invalid: amount = String(used)
+                }
+                reserve.append(.init(id: "monthly-credits", kind: .reserve, label: text(monthly.label),
+                                     value: amount, hint: "credits"))
+            }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
                let credits = displayableCredits(account, now: context.now), let balance = credits.balance, balance.isFinite, balance >= 0 {
@@ -645,6 +660,7 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            presentation.monthlyCreditsUntil = date(monthly?.displayUntil)
             if readFailed && !hasReading {
                 presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])
             }
@@ -1108,7 +1124,7 @@ public enum EngineDeadlineFacts {
                 projected.isGeneral = window.modelScope == nil && window.poolKey == "main" && generalLimit
                 projected.cardOrder = engineOrder
                 if current { projected.runOutAt = runOuts[window.id] }
-                if current { currentReading = currentReading || window.remainingPercent != nil }
+                if current { currentReading = currentReading || window.remainingPercent != nil || window.usedCredits != nil }
                 else if let kept = retainedWindow(member, window, now: now) {
                     // DOCK-3.2-50: the earlier reading stays until its window resets; the host re-checks it.
                     projected.remainingPercent = kept.remainingPercent; projected.resetsAt = kept.resetsAt

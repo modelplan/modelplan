@@ -29,6 +29,7 @@ public struct DockContentRow: Sendable {
     public let windowDescriptions:[String:String]
     public let additionalRows:[DockCardRow]
     let resetCountExpiry: Date?
+    var monthlyCreditsUntil: Date?
     public let links: [DockCardLink]
     public let windowObservations: [String: DockWindowObservation]?
     public let cardReadingState: DockCardReadingState
@@ -191,6 +192,7 @@ public struct DockContentRow: Sendable {
     }
     /// card.js: one reserve line, reset cards and credits on the left and the earliest expiry on the right.
     func cardAdditionalRows(at now: Date, english: Bool, usesTETime: Bool = false) -> [DockCardRow] {
+        let additionalRows = self.additionalRows.filter { $0.id != "monthly-credits" || now < (monthlyCreditsUntil ?? .distantFuture) }
         let count = additionalRows.first { $0.id == "reset-count" }, credits = additionalRows.first { $0.id == "credits" }
         guard count != nil || credits != nil else { return additionalRows }
         var expiryText = ""

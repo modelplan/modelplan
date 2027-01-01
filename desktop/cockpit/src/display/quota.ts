@@ -25,7 +25,7 @@ type DisplayTool = Pick<WireRow, 'id' | 'state' | 'name' | 'vendorKey'> & {
 };
 
 type DisplayWindow = Pick<WireWindow, 'id' | 'role' | 'durationSeconds' | 'label' | 'limitKey' | 'modelScope' |
-  'poolKey' | 'resetMode' | 'resetsAt' | 'expiresAt' | 'displayUntil' | 'observedAt' | 'remainingPercent' | 'mcpRemaining'>;
+  'poolKey' | 'resetMode' | 'resetsAt' | 'expiresAt' | 'displayUntil' | 'observedAt' | 'remainingPercent' | 'mcpRemaining' | 'usedCredits'>;
 
 export interface QuotaWindow {
   wire: DisplayWindow;
@@ -132,9 +132,10 @@ function displayAccount(account: WireAccount): DisplayAccount {
 
 function displayWindow(window: WireWindow, shown: boolean): DisplayWindow {
   const { id, label, role, durationSeconds, limitKey, modelScope, poolKey, resetMode, resetsAt, expiresAt,
-    displayUntil, observedAt, remainingPercent, mcpRemaining } = window;
+    displayUntil, observedAt, remainingPercent, mcpRemaining, usedCredits } = window;
   return { id, label, role, durationSeconds, limitKey, modelScope, poolKey, resetMode, resetsAt, expiresAt,
-    displayUntil, observedAt, remainingPercent: shown ? remainingPercent : null, mcpRemaining: shown ? mcpRemaining : null };
+    displayUntil, observedAt, remainingPercent: shown ? remainingPercent : null, mcpRemaining: shown ? mcpRemaining : null,
+    usedCredits: shown ? usedCredits : null };
 }
 
 function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, unstable = false): QuotaRow {

@@ -225,9 +225,10 @@ extension StaticDockPreviewHost {
                 unknownReturn = true
             }
         } else {
-            conclusion = english ? "No quota reading" : "还没有额度读数"
+            let monthly = row.cardAdditionalRows(at: at, english: english).first { $0.id == "monthly-credits" }
+            conclusion = monthly?.label ?? (english ? "No quota reading" : "还没有额度读数")
             // A call count alone is dated: "Reading available" would deny the line above it (#3278).
-            reason = shown.windows.contains { $0.mcpRemaining != nil }
+            reason = monthly != nil || shown.windows.contains { $0.mcpRemaining != nil }
                 ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
                     ?? WidgetCardText.updated(.unknown).value(preferences.language)
                 : row.reason
@@ -243,8 +244,9 @@ extension StaticDockPreviewHost {
             }
         }
         var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
+            if $0.id == "monthly-credits", at >= (row.monthlyCreditsUntil ?? .distantFuture) { return false }
             // The provider admits public reset events independently of the private quota read.
-            ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
+            return ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
         if !loading, row.cardReadingState != .error || row.spendOnly, let peak = row.peaks.first(where: {

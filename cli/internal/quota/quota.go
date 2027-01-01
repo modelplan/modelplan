@@ -91,10 +91,11 @@ type Window struct {
 	ResetMode          string     `json:"resetMode,omitempty"` // fixed | rolling | none | unknown; harness windows are fixed
 	// ExpiresAt is when a one-time grant (ResetMode "none") lapses with whatever is left of it. It is never
 	// a reset: ResetsAt stays nil, and no pace, run-out or refill is derived from it.
-	ExpiresAt  *time.Time `json:"expiresAt,omitempty"`
-	ObservedAt time.Time  `json:"observedAt"`
-	UsedUSD    *float64   `json:"usedUsd,omitempty"`
-	LimitUSD   *float64   `json:"limitUsd,omitempty"`
+	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
+	ObservedAt  time.Time  `json:"observedAt"`
+	UsedUSD     *float64   `json:"usedUsd,omitempty"`
+	UsedCredits *float64   `json:"usedCredits,omitempty"`
+	LimitUSD    *float64   `json:"limitUsd,omitempty"`
 
 	Requests *RequestUsage `json:"requests,omitempty"`
 	// OverageAllowed: the provider states whether use may continue past this limit (Copilot overage). Nil when
@@ -121,6 +122,7 @@ type Window struct {
 
 	observedUsedPercent *float64 // retained only in memory for clock-independent snapshot revisions
 	observedUsedUSD     *float64
+	observedUsedCredits *float64
 	recentRateExact     float64  // the unrounded rate used by both recent run-out views
 	recent              []Sample // earlier readings of this window in its current cycle, oldest first
 	// cycleStart: with no reset time, the first reading after a drop that stood for an unseen
@@ -815,7 +817,7 @@ func displayWindowCurrent(window Window, observedAt, now time.Time) bool {
 }
 
 func hasQuotaFact(window Window) bool {
-	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil {
+	if finite(window.UsedPercent, 0, 1000) != nil || finite(window.UsedUSD, 0, 1e9) != nil || finite(window.UsedCredits, 0, 1e9) != nil {
 		return true
 	}
 	r := window.Requests
@@ -920,6 +922,13 @@ func (w *Window) ObservedUsage() (*float64, *float64) {
 	return w.UsedPercent, w.UsedUSD
 }
 
+func (w Window) ObservedCredits() *float64 {
+	if w.withdrawn() {
+		return w.observedUsedCredits
+	}
+	return w.UsedCredits
+}
+
 // withdrawn: evaluation hid the reading because its cycle or its grant ended.
 func (w *Window) withdrawn() bool {
 	return w.UnknownReason == "reset_passed" || w.UnknownReason == "expired"
@@ -931,6 +940,7 @@ func (w *Window) unsure() bool { return w.fromSession && (w.Stale || w.disputed)
 func evalWindow(w *Window, now time.Time) {
 	if w.withdrawn() {
 		w.UsedPercent, w.UsedUSD = w.observedUsedPercent, w.observedUsedUSD
+		w.UsedCredits = w.observedUsedCredits
 	}
 	w.UnknownReason = ""
 	w.ExpiresInMinutes = nil
@@ -950,12 +960,14 @@ func evalWindow(w *Window, now time.Time) {
 		// already expired reset cannot establish current allowance.
 		w.observedUsedPercent, w.observedUsedUSD = w.UsedPercent, w.UsedUSD
 		w.UsedPercent, w.UsedUSD = nil, nil
+		w.observedUsedCredits, w.UsedCredits = w.UsedCredits, nil
 		w.Pace, w.UnknownReason = "reset_passed", "reset_passed"
 		return
 	}
 	if w.expired(now) {
 		w.observedUsedPercent, w.observedUsedUSD = w.UsedPercent, w.UsedUSD
 		w.UsedPercent, w.UsedUSD = nil, nil
+		w.observedUsedCredits, w.UsedCredits = w.UsedCredits, nil
 		w.UnknownReason = "expired"
 		return
 	}

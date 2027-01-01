@@ -111,7 +111,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				}
 				has := a.Credits != nil || a.ResetCards != nil && a.ResetCards.State != ResetCardUnknown
 				for _, w := range a.Windows {
-					has = has || w.RemainingPercent != nil
+					has = has || w.hasValue()
 					a.expiredQuotaReading = a.expiredQuotaReading || w.expiredValue && PlanWide(w)
 				}
 				if has {
@@ -133,7 +133,7 @@ func buildAccounts(in Input, c *candidate) []Account {
 				}
 			}
 			for i := range a.Windows {
-				a.Windows[i].Current = a.ValueState == ValueStateCurrent && a.Windows[i].RemainingPercent != nil && a.Windows[i].ValidUntil != nil && in.Now.Before(*a.Windows[i].ValidUntil)
+				a.Windows[i].Current = a.ValueState == ValueStateCurrent && a.Windows[i].hasValue() && a.Windows[i].ValidUntil != nil && in.Now.Before(*a.Windows[i].ValidUntil)
 				a.Windows[i].NextChangeAt = windowNextChange(a.Windows[i], in.Now)
 			}
 			if !discard && !in.ConsentChanged && !in.ReadersOff && !in.PrivacyBlocked && a.SubscriptionRef != nil {
@@ -252,6 +252,12 @@ func durationOf(w Window) int64 {
 // measured leaves out a window that has no value and no period: a money meter or a pool with nothing to measure
 // (Grok Build's "Additional usage" with no amount used) would be an empty row and an empty strip (#2988). A period
 // window stays without a value, as a provider-disabled bucket does (D726).
+var monthlyCreditsLabel = Text{EN: "Monthly credits used", ZH: "本月已用点数"}
+
+func (w Window) hasValue() bool {
+	return w.RemainingPercent != nil || w.UsedCredits != nil
+}
+
 func measured(raw []WindowInput) []WindowInput {
 	result := []WindowInput{}
 	for _, v := range raw {
@@ -308,12 +314,19 @@ func buildWindows(raw []WindowInput, account Account, now time.Time) []Window {
 			w.OneTime, w.ResetsAt, w.ExpiresAt = true, nil, knownTime(v.ExpiresAt)
 		}
 		w.limitName = v.Limit
+		if r == RoleMonthly && key == "credits" && w.RemainingPercent == nil {
+			w.UsedCredits = finite(v.UsedCredits, 0, 1e9)
+			if w.UsedCredits != nil {
+				w.Label = monthlyCreditsLabel
+			}
+		}
 		w.Full = v.Forecast != nil && v.Forecast.Pace == "full"
 		w.ValidUntil = windowValidUntil(account, w)
 		w.DisplayUntil, w.DisplayEnds = windowDisplayEnd(w.ResetsAt, earlier(knownTime(v.KeepUntil), w.ExpiresAt))
 		if w.DisplayUntil != nil && !now.Before(*w.DisplayUntil) {
 			// Q1: past its display deadline a value is withdrawn, never shown as the new cycle's.
-			w.expiredValue = w.RemainingPercent != nil
+			w.expiredValue = w.hasValue()
+			w.UsedCredits = nil
 			w.RemainingPercent = nil
 		}
 		if key == "mcp" && w.RemainingPercent != nil && v.MCPRemaining != nil && *v.MCPRemaining >= 0 {

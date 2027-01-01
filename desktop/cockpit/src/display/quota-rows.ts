@@ -8,6 +8,7 @@ import { keptAfterFailure, projectedRemaining } from './events.js';
 import { observation } from './observation.js';
 import { expiredStatus, sharedKeySuffix } from './quota-events.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
+import { teMonthlyCredits } from '../strings/te/quota.js';
 import { detailWindows, gapStart, overviewSlots } from './quota-preview.js';
 import { readEmpty, tapeEventTime } from './tape.js';
 import type { QuotaDisplayContext } from './quota-context.js';
@@ -150,17 +151,24 @@ const windowNote = (c: QuotaDisplayContext, window: QuotaWindow, row: QuotaRow, 
 type Reserve = QuotaRow['reserve'];
 
 /** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
-const lostReading = (row: QuotaRow) => row.failed && !row.display.balance && row.windows.every(window => window.remaining === null);
+const lostReading = (row: QuotaRow) => row.failed && !row.display.balance &&
+  row.windows.every(window => window.remaining === null && window.wire.usedCredits == null);
 export function quotaPlan(c: QuotaDisplayContext, row: QuotaRow, now: number) {
   const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
   const billing = row.account?.kind === 'api' && !row.display.balance ? c.text('payAsYouGo') : '';
   return observe(c, row, now) || billing || plan;
 }
 
+function monthlyCredits(c: QuotaDisplayContext, window: QuotaWindow, now: number) {
+  const { usedCredits } = window.wire;
+  if (usedCredits == null || window.reset <= now + c.readingOffset) return '';
+  return teMonthlyCredits(c.appearance.locale, usedCredits);
+}
+
 export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: QuotaRow, now: number, emphasized: boolean) {
   const count = callsLeft(c, window, row, now);
   const label = c.local(window.wire.label);
-  const pace = windowNote(c, window, row, now);
+  const pace = monthlyCredits(c, window, now) || windowNote(c, window, row, now);
   const [note, basis = ''] = pace.split(/ ?[（(]/);
   return { name: count ?? label, muted: !!count && (row.stale || window.stale),
     period: teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label), pace, note, basis: basis.replace(/[）)]$/, ''),
@@ -195,7 +203,8 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
     const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';
     const expired = !selected && expiredStatus(c, row, now);
     const reading = expired || observe(c, row, now);
-    const status = reading || [plan, spare].filter(Boolean).join(' · ');
+    const credits = row.windows.map(window => monthlyCredits(c, window, now)).find(Boolean);
+    const status = reading || [credits || plan, spare].filter(Boolean).join(' · ');
     const failed = !expired && (row.failed || keptAfterFailure(row));
     const shortReserve = !reading && plan && reserve?.count ? teShortReserveText(c.appearance.locale, reserve.count) : '';
     const compact = failed ? observe(c, row, now, true) : shortReserve && `${plan} · ${shortReserve}`;

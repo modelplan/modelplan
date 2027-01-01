@@ -685,6 +685,18 @@ func readAccountSnapshot(cache string) *accountSnap {
 	if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return nil
 	}
+	// Before usedCredits, the Codex cache stored uncapped credits under usedUsd.
+	for _, snap := range []*accountSnap{&s, s.Good} {
+		if snap == nil {
+			continue
+		}
+		for i := range snap.Windows {
+			w := &snap.Windows[i]
+			if w.Kind == "monthly" && w.Limit == "credits" && w.UsedPercent == nil && w.LimitUSD == nil && w.UsedCredits == nil {
+				w.UsedCredits, w.UsedUSD = finite(w.UsedUSD, 0, 1e9), nil
+			}
+		}
+	}
 	return &s
 }
 
@@ -702,7 +714,7 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 		return false
 	}
 	for _, window := range s.Windows {
-		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || now.Sub(window.ObservedAt) >= staleAfter || finite(window.UsedPercent, 0, 1000) == nil {
+		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || now.Sub(window.ObservedAt) >= staleAfter || !window.hasCodexUsage() {
 			continue
 		}
 		if window.ResetsAt == nil || now.Before(*window.ResetsAt) {
@@ -712,10 +724,14 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 	return false
 }
 
+func (w Window) hasCodexUsage() bool {
+	return finite(w.UsedPercent, 0, 1000) != nil || finite(w.UsedCredits, 0, 1e9) != nil
+}
+
 // runtimeWindowCurrent: a runtime window carries a usable value whose cycle has not ended.
 func runtimeWindowCurrent(windows []Window, now time.Time) bool {
 	for _, window := range windows {
-		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || finite(window.UsedPercent, 0, 1000) == nil {
+		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || !window.hasCodexUsage() {
 			continue
 		}
 		if window.ResetsAt == nil || now.Before(*window.ResetsAt) {
@@ -1425,6 +1441,16 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 		return finite(&n, 0, math.MaxFloat64)
 	}
 	limit := number(fields.Limit)
+	w := Window{Kind: "monthly", Limit: "credits", ObservedAt: now.UTC(), ResetMode: "unknown", DurationUnreported: true}
+	reset := number(fields.Reset)
+	if reset == nil {
+		reset = number(fields.ResetSnake)
+	}
+	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
+		at := time.Unix(int64(*reset), 0).UTC()
+		w.ResetsAt = &at
+		w.ResetMode = "fixed"
+	}
 	mode := fields.Enforcement
 	if mode == nil {
 		mode = fields.EnforcementSnake
@@ -1461,8 +1487,8 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 				return Window{}, false
 			}
 		}
-		return Window{Kind: "monthly", Limit: "credits", UsedUSD: amount, ObservedAt: now.UTC(),
-			ResetMode: "unknown", DurationUnreported: true}, true
+		w.UsedCredits = amount
+		return w, true
 	}
 	left := number(fields.Remaining)
 	if left == nil {
@@ -1476,15 +1502,8 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 	} else {
 		return Window{}, false
 	}
-	w := Window{Kind: "monthly", Limit: "credits", UsedPercent: &used, ObservedAt: now.UTC(), ResetMode: "fixed", DurationUnreported: true}
-	reset := number(fields.Reset)
-	if reset == nil {
-		reset = number(fields.ResetSnake)
-	}
-	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
-		at := time.Unix(int64(*reset), 0).UTC()
-		w.ResetsAt = &at
-	}
+	w.UsedPercent = &used
+	w.ResetMode = "fixed"
 	return w, true
 }
 

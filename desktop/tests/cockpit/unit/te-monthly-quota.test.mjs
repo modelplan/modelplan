@@ -10,6 +10,7 @@ const { quotaRowsHTML, value, windowRow } = await import('../quota-page-fixture.
 const { quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 const { tapeConclusion } = await import('../../../cockpit/.tmp/compiled/src/display/events.js');
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+const { projectWindow } = await import('../../../cockpit/.tmp/compiled/src/display/quota-rows.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
 const at = ms => new Date(now + ms).toISOString();
@@ -38,6 +39,18 @@ const deck = (rows, locale) => ({
   ...surface(rows), appearance: { locale }, local: text => locale === 'en' ? text.en : text.zh, text: key => key, since: String,
   tapeOffset: 0, page: 0, shortTime: clock,
 });
+test('monthly credits show the amount used until reset without a percentage', () => {
+  const source = member('workspace', [win('monthly', null, HOUR, { limitKey: 'credits', usedCredits: 12.5 })]);
+  source.accounts[0].quotaDisplay[0].windows = [{ id: 'monthly', state: 'normal' }];
+  const [row] = rowsOf(source);
+  const context = { ...deck([row], 'en'), readingOffset: 0 };
+  const current = projectWindow(context, row.windows[0], row, now, false);
+  assert.equal(current.note, '12.5 credits used');
+  assert.equal(current.reading, undefined);
+  context.readingOffset = HOUR;
+  assert.doesNotMatch(projectWindow(context, row.windows[0], row, now, false).note, /12\.5/);
+});
+
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
   assert.equal(monthlyQuota(win('monthly', 50, DAY)), true);
   assert.equal(monthlyQuota(win('mcp', 50, DAY)), false);
