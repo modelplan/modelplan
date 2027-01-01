@@ -4,7 +4,7 @@
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { captureRegistry, plan, SCENE_DIR } from "../design-captures-plan.mjs";
-import { designReviews, designVerdict, macBuildJob, macBuildMatchesBase, macComparison, macPrRunsOf, prPaths } from "./rules.mjs";
+import { designReviews, designVerdict, macPicturesJob, macBuildMatchesBase, macComparison, macPrRunsOf, prPaths } from "./rules.mjs";
 import * as git from "./git.mjs";
 
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -111,14 +111,12 @@ with zipfile.ZipFile(io.BytesIO(sys.stdin.buffer.read())) as archive:
   return new Map(Object.entries(JSON.parse(output)));
 }
 
-export async function capturePictures(gh, pr, head, build, request, base) {
-  const { run, job } = build ?? {};
+export async function capturePictures(gh, pr, head, run, request, base) {
   const subject = { number: pr.number, head, repo: pr.head.repo.full_name };
-  if (!run || !job || !macPrRunsOf([run], subject).length || job.run_id !== run.id ||
-      !Number.isSafeInteger(run.id) || macBuildJob([job]) !== job ||
-      job.head_sha !== head || job.run_attempt !== run.run_attempt || !Number.isSafeInteger(run.run_attempt) ||
-      job.conclusion !== "success" || job.status !== "completed" ||
-      (base && !macBuildMatchesBase(job, macComparison(pr, base)))) return null;
+  if (!run || !macPrRunsOf([run], subject).length || !Number.isSafeInteger(run.id) ||
+      !Number.isSafeInteger(run.run_attempt)) return null;
+  const job = macPicturesJob(await gh.runJobs(run), run);
+  if (!job || (base && !macBuildMatchesBase(job, macComparison(pr, base)))) return null;
   const done = job.steps?.filter(s => s.name === "The captures are made and kept");
   if (done?.length !== 1 || done[0].conclusion !== "success") return null;
   const list = await gh.pages(`/actions/runs/${run.id}/artifacts`, "artifacts", 100);
@@ -159,14 +157,13 @@ async function compareArchives({ gh, cwd, pr, files, macBuild, macBase, review }
   const head = pr.head.sha;
   if (!git.ensure(cwd, review.head) || !git.isAncestor(cwd, review.head, head)) return null;
   const current = requestAt(cwd, head, pr.body, files, review);
-  const after = await capturePictures(gh, pr, head, macBuild, current, macBase);
+  const after = await capturePictures(gh, pr, head, macBuild.run, current, macBase);
   if (!after) return null;
   const run = await gh.get(`/actions/runs/${review.run}`);
   if (run.id !== review.run || !macPrRunsOf([run], { number: pr.number, head: review.head, repo: pr.head.repo.full_name }).length)
     return null;
-  const job = macBuildJob(await gh.runJobs(run));
   const previous = requestAt(cwd, review.head, pr.body, [], review);
-  const before = await capturePictures(gh, pr, review.head, { run, job }, previous);
+  const before = await capturePictures(gh, pr, review.head, run, previous);
   if (!before || before.incomplete.length) return null;
   return comparePictures(review, before, after);
 }

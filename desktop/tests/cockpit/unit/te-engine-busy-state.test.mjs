@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
 const { teEdgeWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 
 const deck = (locale, engineBusy) => ({ preview: null, models: [], modelID: '', holdingDial: false, scope: 'all', rows: [], gap: null,
