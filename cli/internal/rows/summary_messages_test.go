@@ -15,7 +15,7 @@ func TestReadersOffSendsTheCatalogueKeyAndItsWords(t *testing.T) {
 		t.Fatalf("delivered text: %+v, reason %+v", summary.Text, summary.Reason.Text)
 	}
 	key, tools, action := SummaryMessage(summary, projection.Rows)
-	if string(key) != catalogue.SummaryReadersOff().Key || tools != nil || action != nil {
+	if string(key) != (catalogue.Message{Key: "summary.readersOff"}).Key || tools != nil || action != nil {
 		t.Fatalf("message: %q, %v, %v", key, tools, action)
 	}
 	if _, ok := SummaryCatalog()[key]; ok {

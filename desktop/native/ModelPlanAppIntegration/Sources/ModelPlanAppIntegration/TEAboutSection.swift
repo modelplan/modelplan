@@ -128,15 +128,15 @@ import ModelPlanWire
             for copy in installed {
                 guard let version = Self.olderVersion(copy.output, bundled: c.about.cliVersion) else { continue }
                 let locale = p.language.rawValue
-                var params = ["installed": version, "bundled": c.about.cliVersion]
                 if let folder = copy.folder {
-                    params["folder"] = folder
-                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale, params: params) ?? ""
+                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion, "folder": folder])!
                     command = WireCatalogue.sentence("about.folderUpdateCommand", locale: locale,
-                                                     params: ["folder": Self.shellFolder(folder)]) ?? ""
+                                                     params: ["folder": Self.shellFolder(folder)])!
                 } else {
-                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale, params: params) ?? ""
-                    command = WireCatalogue.aboutUpdateCommand(locale: locale)
+                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion])!
+                    command = WireCatalogue.sentence("about.updateCommand", locale: locale)!
                 }
                 break
             }
@@ -224,7 +224,7 @@ import ModelPlanWire
         let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
         let cli = TEWindowValueText(status, finish: finish)
         let locale = p.language.rawValue
-        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.aboutCliTitle(locale: locale),
+        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.sentence("about.cliTitle", locale: locale)!,
                                    note: cliPath, controls: [cli], noteStyle: .path)
         if !notice.isEmpty, !command.isEmpty {
             cliRow.commandLine = (notice, TEWindowValueText(command, finish: finish, selectable: true))
@@ -277,7 +277,7 @@ import ModelPlanWire
                       noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("渠道", "Channel"), note: t("在 通用 › 更新渠道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: WireCatalogue.aboutCommandLine(locale: locale), rows: [cliRow]),
+            .init(id: "cli", title: WireCatalogue.sentence("about.commandLine", locale: locale)!, rows: [cliRow]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),

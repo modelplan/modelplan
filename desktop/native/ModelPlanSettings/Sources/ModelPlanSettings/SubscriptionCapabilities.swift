@@ -183,7 +183,7 @@ public enum SubscriptionCapabilities {
         let id = tool.lowercased()
         var cells: [CapabilityCell] = []
         var line: SettingsText?, fix: RowFixEntry?, diagnosis: String?
-        let cantRead = SettingsText(catalogue: WireCatalogue.readingCantRead)
+        let cantRead = SettingsText(catalogue: { WireCatalogue.sentence("reading.cantRead", locale: $0)! })
         func note(_ capability: ReaderCapability, state: SettingsText, cause: SettingsText?, code: String?, button: RowFixEntry?) {
             guard line == nil else { return }
             let part = capability.title
