@@ -33,7 +33,7 @@ for (const table of TABLES) {
 // ---- movements ----
 const repository = new URL('../../../../', import.meta.url);
 const APPROVED = { 'glance-open': 200, 'glance-close': 140, 'card-open': 160, 'card-change-cell': 140, 'card-close': 110,
-  row: 160, expand: 240, shrink: 220 };
+  'key-press': 58, row: 160, expand: 240, shrink: 220 };
 
 test('movements: the approved values are in the table', () => {
   const byId = new Map(readMovements().map(row => [row.id, row.ms]));
@@ -52,13 +52,21 @@ test('movements: each row names a test that exists, or says why it cannot', () =
     }
     const [path, name] = row.test.split(' :: ');
     const source = readFileSync(new URL(path, repository), 'utf8');
+    if (row.id === 'key-press') {
+      assert.ok(source.includes(`function ${name}(`));
+      continue;
+    }
     assert.ok(source.includes(`func ${name}(`), `${row.id}: ${row.test}`);
     if (row.repair) assert.match(row.repair, /#\d+/, `${row.id}: an expected failure names an issue`);
     // #2636 repairs the Swift tests before the separate state-table update. Require both
     // directions to reach the table assertion directly, without an expected failure.
     if (row.repair === '#2636' && ['glance-open', 'glance-close'].includes(row.id)) {
       const opening = row.id === 'glance-open';
-      assert.ok(source.includes(`func ${name}() throws { try glance("${row.id}", opening: ${opening}) }`), row.id);
+      if (row.id === 'key-press') {
+      assert.ok(source.includes(`function ${name}(`));
+      continue;
+    }
+    assert.ok(source.includes(`func ${name}() throws { try glance("${row.id}", opening: ${opening}) }`), row.id);
       const helper = source.slice(source.indexOf('private func glance('), source.indexOf('func testGlanceOpens('));
       assert.match(helper, /XCTAssertEqual\(TEGlanceMotion\.duration\(opening: opening, from: from, reduceMotion: false\), row\.seconds,\s*accuracy: 1e-9, id\)/);
       assert.doesNotMatch(helper, /XCTExpectFailure/);
@@ -84,4 +92,11 @@ test('movements: a changed movement makes its view stale, and an unknown field i
     assert.notEqual(readFileSync(table.viewURL, 'utf8'), renderView(table, readTable(table), movements));
     assert.throws(() => renderView(table, readTable(table), [{ ...readMovements()[0], surface: table.surfaces[0], added: 'x' }]), /added/);
   }
+});
+
+test('#4342: the page key still uses the former press timing', function keyPress() {
+  const row = readMovements().find(row => row.id === 'key-press');
+  const params = JSON.parse(readFileSync(new URL('desktop/shared/te/params/params.json', repository)));
+  assert.equal(row.reduce_motion_ms, 0);
+  assert.notEqual(params.tok26.press.light[0], row.ms, 'the new timing is in use: remove the repair');
 });

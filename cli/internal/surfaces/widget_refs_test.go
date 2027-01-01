@@ -92,7 +92,7 @@ func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
 // independently of the Mac capture, including the position of the placeholder.
 func TestAccountResetCardWording(t *testing.T) {
 	for _, row := range readWidgetTable(t) {
-		if row.ID != "card-reset-on-account" {
+		if row.ID != "card-arrived-reset" {
 			continue
 		}
 		if want := "Reset on this account since {time}"; row.EN != want {
@@ -103,7 +103,7 @@ func TestAccountResetCardWording(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("missing card-reset-on-account in the widget table")
+	t.Fatal("missing card-arrived-reset in the widget table")
 }
 
 // DesignCapture3051 draws this native card from the account's arrival, not the
@@ -169,6 +169,14 @@ func arrivedResetCard(s scene) bool {
 		return false
 	}
 	event := s.ResetEvents[0]
+	if s.Name == "reset-on-account" {
+		return event.Kind == "direct_reset" && slices.ContainsFunc(event.Arrivals, func(a rows.ResetArrival) bool {
+			return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
+				slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+					return r.Card != nil && r.RowID == event.RowID && r.MemberID == a.SubscriptionRef
+				})
+		})
+	}
 	if event.Kind != "direct_reset" || s.Name != "arrived-"+event.Status {
 		return false
 	}
@@ -455,16 +463,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			return reads(c.ResetEvent, said("card-confirmed-reset"))
 		})},
 		"card-arrived-reset": {fact("a direct reset with its public status, account arrival and current week", arrivedResetCard)},
-		"card-reset-on-account": {fact("a timed arrival for the account on the card", func(s scene) bool {
-			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool {
-				return e.Kind == "direct_reset" && slices.ContainsFunc(e.Arrivals, func(a rows.ResetArrival) bool {
-					return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
-						slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
-							return r.Card != nil && r.RowID == e.RowID && r.MemberID == a.SubscriptionRef
-						})
-				})
-			})
-		})},
 		"card-long-names": {card("the full long name", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return c.Name == same("Claude Code of the research group")
 		})},
@@ -567,7 +565,7 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	table := readWidgetTable(t)
 	for _, row := range table {
-		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed"}) {
+		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed", "reset-on-account"}) {
 			t.Errorf("%s: expected both public statuses, got %v", row.ID, row.Scenes)
 		}
 	}

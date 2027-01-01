@@ -598,53 +598,54 @@
 
 ## 50. card-announced-reset
 
-- 中文字样：官宣 五 20:42 重置（待确认）
-- 英文字样：announced reset Fri 20:42 (unconfirmed)
-- 情形：Official reset announced, unconfirmed
-- 要看到：v5 card does not mention it; recommended one extra row
-- 操作：none
-- 不能出现：none
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-24 (D946)
+- 中文字样：官方预告 今天 16:00–周五 16:00 重置
+- 英文字样：Announced reset today 16:00–Fri 16:00
+- 情形：Announced window before it begins
+- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Use the short form once the window begins or on overflow: 官方预告 周五 16:00 前重置 / Announced reset by Fri 16:00. Cut the subscription name before the time or links.
+- 出处：#4384 #issuecomment-8245962562
 - 引擎场景：announced
-- 代码与设计不同处：main adds a reset-event notice row to the card; v5 card has none.
+- 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
 
-## 51. card-confirmed-reset
+## 51. card-announced-due
 
-- 中文字样：{时间} 额外重置（已确认）
-- 英文字样：extra reset {time} (confirmed)
-- 情形：Announced extra reset confirmed
-- 要看到：As above
-- 操作：none
-- 不能出现："待确认"
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-24 (D946)
+- 中文字样：官方预告 周五 16:00 已到，等待确认
+- 英文字样：Reset was due Fri 16:00, unconfirmed
+- 情形：Window ended, still unconfirmed, up to 24 hours
+- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：no scene yet; no due line. [differs: native]
+
+## 52. card-confirmed-reset
+
+- 中文字样：周五 03:10 额外重置（已确认）
+- 英文字样：Extra reset Fri 03:10 (confirmed)
+- 情形：Confirmed, not yet on this account
+- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
 - 引擎场景：confirmed_reset
-- 代码与设计不同处：main only.
-
-## 52. card-reset-on-account
-
-- 中文字样：本账号 {time} 起已重置
-- 英文字样：Reset on this account since {time}
-- 情形：The account's own reading shows that an official limit reset has arrived, with or without public confirmation
-- 要看到：The reset row gives the time the reset reached this account
-- 操作：none
-- 不能出现：The wait for confirmation on this account
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-26 (#3553)
-- 引擎场景：reset-on-account
+- 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
 
 ## 53. card-arrived-reset
 
-- 中文字样：官方额度重置 已公告 / 官方额度重置 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
-- 英文字样：Official limit reset Announced / Official limit reset Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
-- 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
-- 要看到：Emphasize the title and put the public status at its right. Give the account arrival time below. The new-period line appears only with a readable current weekly window.
-- 操作：none
-- 不能出现：News dot for this reset, countdown, awaiting confirmation, standalone status below the arrival
-- 放不下时：Keep the title and status on one line. Wrap the arrival line with the English date and clock together.
-- 出处：D519 §2, #3494, #3752, #4195
-- 引擎场景：arrived-announced,arrived-confirmed
+- 中文字样：本账号 {time} 起已重置
+- 英文字样：Reset on this account since {time}
+- 情形：Reset reached this account, with or without public confirmation
+- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
+- 引擎场景：arrived-announced,arrived-confirmed,reset-on-account
+- 代码与设计不同处：The card still draws public status and a separate period line. [differs: native]
 
 ## 54. card-long-names
 

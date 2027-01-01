@@ -666,7 +666,7 @@ func sceneProblems(id string, names sceneNames, scenes map[string]scene, facts [
 			there := slices.ContainsFunc(view, f.holds)
 			met = met && there
 			switch issue, recorded := gaps[f.name]; {
-			case !there && !recorded:
+			case !there && !recorded && !differs:
 				add("%s: scene %s lacks %s", id, where, f.name)
 			case there && recorded:
 				add("%s: scene %s has %s: remove the gap", id, where, f.name)

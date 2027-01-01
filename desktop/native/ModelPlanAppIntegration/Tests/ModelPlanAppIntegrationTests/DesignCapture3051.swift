@@ -301,8 +301,8 @@ struct WidgetTableRow: Decodable {
                 if id.hasPrefix("card-") { _ = try WidgetTableRow.cardRow(id, in: finished.widget) }
             case .subs(let subs):
                 if scene.name == "reset-on-account" {
-                    let id = "card-reset-on-account"
-                    XCTAssertEqual(try WidgetTableRow.scene(id), scene.name)
+                    let id = "card-arrived-reset"
+                    XCTAssertTrue(try WidgetTableRow.row(id).scenes.contains(scene.name))
                     pictured.insert(id)
                 }
                 XCTAssertEqual(try snapshot(subs).projection.rows.count, subs.count, scene.name)
@@ -325,7 +325,7 @@ struct WidgetTableRow: Decodable {
             "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
-            "card-arrived-reset",
+            "card-announced-due",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
@@ -504,7 +504,7 @@ struct WidgetTableRow: Decodable {
                             if scene.name == "reset-on-account" {
                                 let card = try XCTUnwrap(host.cardContent(for: member))
                                 let row = try XCTUnwrap(card.rows.first { $0.id.hasPrefix("reset-event:") })
-                                let state = try WidgetTableRow.row("card-reset-on-account")
+                                let state = try WidgetTableRow.row("card-arrived-reset")
                                 let english = language == .english
                                 let words = english ? state.en : state.zh
                                 let time = EngineResetEventWording(english: english).time(self.wall.addingTimeInterval(-600), now: self.wall)
@@ -1673,7 +1673,7 @@ struct WidgetTableRow: Decodable {
             if case .table(let row) = scene.rows {
                 id = row
             } else if scene.name == "reset-on-account" {
-                id = "card-reset-on-account"
+                id = "card-arrived-reset"
             } else {
                 continue
             }

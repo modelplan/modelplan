@@ -4,7 +4,7 @@
 // failure (test.fail) and the row carries code_differs. No pictures. Fixed clock, synthetic models only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, modelsData, NOW, PAGES, readTable, wordsOf } from '../page-states-fixture.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { modelsScoreScene, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -100,6 +100,30 @@ const STATES = {
       await open(d, notAllowed(), { subscription: 1 });
       for (const sentence of words('models-no-permission', d.locale)) await d.says(sentence);
     }),
+  ],
+  'models-earlier-score': [
+    check('the dated score and its limits in both views', async d => {
+      const data = teEdgeFixture('models-pending', NOW);
+      await open(d, data);
+      for (const threeD of [false, true]) {
+        await d.page.evaluate(modelsScoreScene, { data, state: 'earlier-score', locale: d.locale, now: Date.parse(NOW), threeD });
+        await expect(d.page.locator('.te-earlier-scores circle')).toHaveAttribute('stroke-dasharray', '2.4 2.31');
+        for (const word of words('models-earlier-score', d.locale)) await d.says(word);
+      }
+    }),
+  ],
+  'models-no-score': [
+    check('the named successor', async d => {
+      const data = teEdgeFixture('models-pending', NOW);
+      await open(d, data);
+      await d.page.evaluate(modelsScoreScene, { data, state: 'successor', locale: d.locale, now: Date.parse(NOW) });
+      await expect(d.page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
+    }),
+    check('the missing score sentence', async d => {
+      await open(d, teEdgeFixture('models-pending', NOW));
+      await d.page.locator('[data-role=te-model-key]').first().press('Enter');
+      await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(words('models-no-score', d.locale)[0], { timeout: 1000 });
+    }, both('#4062')),
   ],
 };
 

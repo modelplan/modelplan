@@ -446,15 +446,16 @@
 
 ## 36. announced-reset
 
-- 中文字样：官方公告 周五 20:42 重置（待确认）
-- 英文字样：announced reset Fri 20:42 (unconfirmed)
+- 中文字样：官方预告 周五 16:00 前重置
+- 英文字样：announced reset by Fri 16:00
 - 情形：Official reset announced, unconfirmed; no run-out or return ahead
-- 要看到：Diamond on the lane; line with name and time
+- 要看到：Name and short form only. Diamond at the end of the window. The tight line keeps its condition.
 - 操作：Subscription P13
-- 不能出现：calm sentence
+- 不能出现：Calm sentence, links and unconfirmed suffix
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
-- 出处：design v5
+- 出处：#4384 #issuecomment-8245962562
 - 引擎场景：announced
+- 代码与设计不同处：The engine supplies the former announcement and unconfirmed note. [differs: engine]
 
 ## 37. confirmed-reset
 
@@ -686,6 +687,15 @@
 - 出处：#2607 motion table; approved motion values (#3020, 2026-12-24)
 - 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/MovementStateTableTests.swift :: testGlanceCloses
 - 由谁修复（预期失败）：#2636
+
+### glance-mark-layout
+
+- 从：Glance requested while the menu bar mark has an empty frame
+- 到：Glance under the laid-out mark
+- 什么在动：Reject an empty click or reported frame. Recheck after layout in the same opening. Use the normal fallback only if no mark appears.
+- 减弱动态效果：Same placement
+- 出处：#4244 #issuecomment-8214013943, #issuecomment-8268932157; #4538 #issuecomment-8271144732
+- 测试：desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEGlanceWindowTests.swift :: testGlanceRechecksZeroHeightMarkAfterLayoutWithoutWindowNotification
 
 ### row
 

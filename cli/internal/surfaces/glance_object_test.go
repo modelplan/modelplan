@@ -372,10 +372,10 @@ func TestGlanceTableAnnouncedReset(t *testing.T) {
 	event := announcedReset("codex", friday2042)
 	glance := at(p, now, told(event)).Glance
 	got := line(glance)
-	glanceRow(t, "announced-reset").holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
-	if glance.Note.EN != "(unconfirmed)" {
-		t.Errorf("basis: %+v", glance.Note)
-	}
+	row := glanceRow(t, "announced-reset")
+	row.holds(glance.Note == (rows.Text{}), "basis: %+v", glance.Note)
+	row.holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
+
 	places := func(s wire.Surface, tool string) []time.Time {
 		return s.Rows[tableRow(s, tool)].Lane.Announced
 	}
