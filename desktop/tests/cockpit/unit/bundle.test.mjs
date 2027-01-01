@@ -85,6 +85,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
     assert.equal(Object.hasOwn(manifest.files,'flight.html'),edition==='official');
     assert.equal(Object.hasOwn(manifest.files,'flight.js'),edition==='official');
     assert.equal(Object.hasOwn(manifest.files,'launch-flight.js'),edition==='official');
+    assert.equal(Object.hasOwn(manifest.files,'deck-flight.js'),edition==='official');
     if (edition==='official') {
       assert.equal(manifest.files['launch-flight.js'], JSON.parse(readFileSync(project+'../official-visuals/runtime/manifest.json','utf8')).files.find(f=>f.file==='launch-flight/launch-flight.js').sha256);
       for (const name of atlases.filter(name=>!name.includes('/flat/'))) assert.equal(manifest.files['flight-assets/art/rockets/'+name.slice(19)],manifest.files[name],name);
@@ -102,7 +103,7 @@ test('both editions have reproducible bounded manifests; community excludes rese
       // Offline only: the component names no network host but the three.js shader citation and the SVG/XHTML namespaces.
       assert.deepEqual([...new Set(code.match(/https?:\/\/[a-z0-9.-]+/gi))].sort(),['http://www.w3.org','https://jcgt.org']);
     } else assert.deepEqual(atlases,[]);
-    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene&&name!=='launch-flight.js'&&name!=='flight.js'))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
+    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene&&name!=='launch-flight.js'&&name!=='deck-flight.js'&&name!=='flight.js'))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
     if(edition==='official'){assert.ok(Object.hasOwn(manifest.files,'assets/brands/SOURCES.md'));assert.match(readFileSync(root+'NOTICES.txt','utf8'),/Vendor marks: third-party trademarks.*assets\/brands\/SOURCES[.]md/);}
     else assert.equal(existsSync(root+'assets/brands'),false,'community has no vendor marks');
     for(const name of Object.keys(manifest.files)){
