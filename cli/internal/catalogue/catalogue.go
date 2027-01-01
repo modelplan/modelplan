@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"cause.claudeKeychainStep": {"Allow Keychain access for Claude Code in Settings under Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"cause.claudeKeychainStep": {"在设置的订阅管理中允许 Claude Code 访问钥匙串。"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +52,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// CauseClaudeKeychainStep is the message "cause.claudeKeychainStep".
+func CauseClaudeKeychainStep() Message {
+	return Message{Key: "cause.claudeKeychainStep", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

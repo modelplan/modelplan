@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "cause.claudeKeychainStep": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Allow Keychain access for Claude Code in Settings under Subscriptions."
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在设置的订阅管理中允许 Claude Code 访问钥匙串。"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {

@@ -4,6 +4,8 @@ package rows
 import (
 	"slices"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
@@ -14,7 +16,8 @@ import (
 // that title.
 type causeWords map[Code]struct{ Text, Step Text }
 
-var ClaudeKeychainStep = Text{EN: "Allow Keychain access for Claude Code in Settings under Subscriptions.", ZH: "在设置的订阅管理中允许 Claude Code 访问钥匙串。"}
+// ClaudeKeychainStep is the step for a Claude Code login that only the Keychain can supply (#4511).
+var ClaudeKeychainStep = deliveredText(catalogue.CauseClaudeKeychainStep())
 
 var claudeCauses = causeWords{
 	CodeKeychainUnset:  {Step: ClaudeKeychainStep},
