@@ -937,10 +937,9 @@ import CryptoKit
             let rowID = "row." + row.id
             if row.kind == .quota || row.kind == .extraQuota {
                 _ = field(rowID + ".label", row.label, x: left, baseline: y, width: 34, colour: style.muted)
-                let amount = row.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" }
                 let valueX = max(48, left + min(34, width(row.label, small)) + 4)
-                _ = field(rowID + ".value", row.value.hasSuffix("%") ? amount ?? row.value : row.value,
-                          x: valueX, baseline: y, width: 82 - valueX, colour: style.muted)
+                let ink = row.tone == .warning || row.tone == .critical ? style.quota[row.tone] ?? style.muted : style.muted
+                _ = field(rowID + ".value", row.value, x: valueX, baseline: y, width: 82 - valueX, colour: ink)
                 if row.remainingFraction != nil { drawBar(row, main: false, baseline: y) }
                 _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
             } else if row.kind == .notice {

@@ -110,6 +110,14 @@
           "en": "Weekly",
           "zh": "周"
         },
+        "usedMenuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "heldUsedMenuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
         "conclusion": {
           "en": "Weekly",
           "zh": "周"

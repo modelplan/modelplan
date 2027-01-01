@@ -99,9 +99,9 @@ test('#3820 the first failed sign-in returns the bilingual cause without a last-
   assert.match(engine, /if at == nil \{\s*return rows\.Text\{\}\s*\}\s*return wordf\("上次成功 %s", "last ok %s"/);
   assert.match(engine, /c\.Conclusion = joined\(" · ", c\.Cause, c\.LastOK\)/);
   assert.match(engine, /c\.Conclusion = plus\(same\("\? "\), c\.Conclusion\)/);
-  // The Mac adds a date of its own only when it kept one.
   const card = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift');
-  assert.match(card, /let read = row\.cardFailure\?\.lastSuccessfulReadAt, read <= now \{\s*lastOK = \(language == \.english \? "last ok " : "上次成功 "\)/);
+  assert.match(card, /let lastOK = words\(card\.lastOk\)/);
+  assert.doesNotMatch(card, /lastSuccessfulReadAt|last ok |上次成功/);
 });
 
 test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {

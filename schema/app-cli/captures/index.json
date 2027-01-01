@@ -4332,6 +4332,8 @@
         "dimmedHeadline",
         "wrapBasis",
         "heldMenuLine",
+        "usedMenuLine",
+        "heldUsedMenuLine",
         "conclusion",
         "basis",
         "menuLine",
@@ -4447,6 +4449,15 @@
       "required": [
         "bands",
         "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceLastRead.json",
+      "type": "WireSurfaceLastRead",
+      "optional": [],
+      "required": [
+        "memberId",
+        "at"
       ]
     },
     {
@@ -4833,6 +4844,14 @@
       "optional": [
         {
           "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lastReads",
           "omission": true,
           "null": false,
           "wrongType": false,

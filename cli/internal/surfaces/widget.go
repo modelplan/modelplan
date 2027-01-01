@@ -411,7 +411,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		c.ReadingState = "error"
 		c.Conclusion = text("还没有额度读数", "No quota reading")
 		c.MenuLine = joined(" · ", m.name, c.Conclusion)
-		c.HeldMenuLine = c.MenuLine
+		c.HeldMenuLine, c.UsedMenuLine, c.HeldUsedMenuLine = c.MenuLine, c.MenuLine, c.MenuLine
 		return c
 	}
 	c.LastOK, _ = b.lastOK(m)

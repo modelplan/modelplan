@@ -61,6 +61,7 @@ enum HostHeldContent {
             next.cardFailure = row.cardFailure
             // A later recount of the held content writes its menu line again.
             next.heldMenuLine = row.heldMenuLine
+            next.heldUsedMenuLine = row.heldUsedMenuLine
             next.heldMenuWindowID = row.heldMenuWindowID
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
@@ -81,8 +82,8 @@ enum HostHeldContent {
         }
         let lines = inputs.compactMap { input -> String? in
             guard let row = original.presentationRows[input.id], let main = row.heldMenuWindowID,
-                  live[input.id]?.contains(main) == true, let line = row.heldMenuLine else { return nil }
-            return EngineMenuBarTitle.menuLine(line, input: input, window: main)
+                  live[input.id]?.contains(main) == true else { return nil }
+            return input.showUsedPercent ? row.heldUsedMenuLine : row.heldMenuLine
         }
         return .init(snapshot: snapshot, menuStatusLines: lines, emptyText: content.emptyText,
                      signals: signals, recomputeDeadline: content.recomputeDeadline)

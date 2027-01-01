@@ -39,6 +39,7 @@ import ModelPlanWire
     private let store: EngineStore
     private let client: any EngineClient
     private let seen: @MainActor () -> [String]?
+    private let lastReads: @MainActor (Date) -> [String: Date]
     private let now: @MainActor () -> Date
     private let sleep: @Sendable (Duration) async throws -> Void
     private var attachment: UUID?
@@ -75,11 +76,13 @@ import ModelPlanWire
     private var previewTask: Task<Void, Never>?
 
     init(store: EngineStore, client: any EngineClient, seen: @escaping @MainActor () -> [String]?,
+         lastReads: @escaping @MainActor (Date) -> [String: Date] = { _ in [:] },
          now: @escaping @MainActor () -> Date = { Date() },
          sleep: @escaping @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }) {
         self.store = store
         self.client = client
         self.seen = seen
+        self.lastReads = lastReads
         self.now = now
         self.sleep = sleep
         connection = store.snapshot.connection
@@ -382,8 +385,15 @@ import ModelPlanWire
         let aliases = try preferences.subscriptionSettings.sorted { $0.key < $1.key }
             .filter { !$0.value.alias.isEmpty }
             .map { try WireSurfaceAlias(memberId: $0.key, alias: $0.value.alias) }
+        let seenIDs = seen()
+        let dates = lastReads(now())
+        let clock = ISO8601DateFormatter()
+        let reads = try dates.sorted { $0.key < $1.key }
+            .filter { seenIDs?.contains($0.key) == true && !preferences.subscriptions.hiddenIDs.contains($0.key) }
+            .map { entry in try WireSurfaceLastRead(memberId: entry.key, at: WireTimestamp(clock.string(from: entry.value))) }
         return try WireSurfacesQueryParams(order: preferences.subscriptions.order,
-            hidden: preferences.subscriptions.hiddenIDs.sorted(), seen: seen(), aliases: aliases,
+            hidden: preferences.subscriptions.hiddenIDs.sorted(), seen: seenIDs,
+            lastReads: reads.isEmpty ? nil : reads, aliases: aliases,
             basis: WireSurfaceBasis(rawValue: preferences.percentageMode.rawValue),
             timeZone: TimeZone.current.identifier, glanceSlots: slots, glanceOpened: glanceOpened, at: at)
     }

@@ -18,13 +18,15 @@ const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
 
 // Keep the whole-file ratchet for diagnostics, reset notices and legacy presentation helpers.
-const LEFT = { [CARD]: 49, [ROWS]: 18 };
+const LEFT = { [CARD]: 49, [ROWS]: 11 };
 
 test('#4313: bound and unbound quota projections choose zero texts', () => {
   for (const [file, projection] of [
     [CARD, /private func project\(_ context: DockContentContext\)[\s\S]*?\n    }/],
     [ROWS, /enum CommunityUnboundDockRows \{[\s\S]*?\n}/],
-    [APP + 'TEHoverCard.swift', /for window in card\.windows \{[\s\S]*?\n        lines \+=/],
+    [APP + 'HostHeldContent.swift', /let lines = inputs[\s\S]*?return \.init\(snapshot:/],
+    [APP + 'HostVerifiedWindowAdapter.swift', /if let card = row\.surfaceCard[\s\S]*?heldMenuWindowID = main/],
+    [APP + 'TEHoverCard.swift', /func teCardContent\(for row:[\s\S]*?\n        lines \+=/],
   ]) {
     const source = readFileSync(new URL('../../../../' + file, import.meta.url), 'utf8');
     const block = source.match(projection)?.[0];

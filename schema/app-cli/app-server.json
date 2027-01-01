@@ -8291,6 +8291,9 @@
         "heldNote": {
           "$ref": "#/$defs/Text"
         },
+        "heldUsedMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
         "hoverReserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
@@ -8346,6 +8349,9 @@
         "today": {
           "$ref": "#/$defs/Text"
         },
+        "usedMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
         "windows": {
           "items": {
             "$ref": "#/$defs/SurfaceWindow"
@@ -8371,6 +8377,8 @@
         "dimmedHeadline",
         "wrapBasis",
         "heldMenuLine",
+        "usedMenuLine",
+        "heldUsedMenuLine",
         "conclusion",
         "basis",
         "menuLine",
@@ -8541,6 +8549,25 @@
       "required": [
         "bands",
         "resets"
+      ],
+      "type": "object"
+    },
+    "SurfaceLastRead": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "memberId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberId",
+        "at"
       ],
       "type": "object"
     },
@@ -9061,6 +9088,13 @@
         "hidden": {
           "items": {
             "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "lastReads": {
+          "items": {
+            "$ref": "#/$defs/SurfaceLastRead"
           },
           "maxItems": 256,
           "type": "array"

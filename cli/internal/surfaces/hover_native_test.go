@@ -4,6 +4,7 @@ package surfaces
 import (
 	"slices"
 	"strconv"
+	"testing"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
@@ -218,7 +219,11 @@ func nativeJourneyCases() []nativeCase {
 		}}
 	}
 	cases := []nativeCase{
-		{name: "native-expired-five", now: now, subs: []sub{{tool: "codex", age: 5 * time.Minute, windows: []rows.WindowInput{five(30, -hour)}}}},
+		{name: "native-expired-five", now: now, subs: []sub{{tool: "codex", age: 5 * time.Minute, windows: []rows.WindowInput{five(30, -hour)}}},
+			state: func(p *rows.Projection) {
+				p.Rows[0].Name = rows.Name{EN: "synthetic", ZH: "synthetic"}
+				p.Rows[0].Accounts[0].Plan.Name = &p.Rows[0].Name
+			}},
 		{name: "native-no-reading", now: now, subs: []sub{plan("codex", week(60, day))},
 			state: func(p *rows.Projection) {
 				a := &p.Rows[0].Accounts[0]
@@ -227,6 +232,13 @@ func nativeJourneyCases() []nativeCase {
 			}, query: func(q *Input) { q.Params.Seen = &[]string{"0000000000000001"} }},
 		{name: "native-carry", now: now, ids: map[rows.Role]string{rows.RoleWeekly: "codex"}, subs: []sub{
 			plan("codex", week(12, 77*hour+10*time.Minute)), plan("claude", week(62, 77*hour+10*time.Minute)), plan("zcode", week(76, 77*hour+10*time.Minute)),
+		}, state: func(p *rows.Projection) {
+			for i := range p.Rows {
+				row := &p.Rows[i]
+				row.Name = rows.Name{EN: row.ID, ZH: row.ID}
+				row.Accounts[0].Plan.Name = &rows.Name{EN: "synthetic", ZH: "synthetic"}
+				row.Accounts[0].Route = rows.RouteRuntimeRPC
+			}
 		}},
 		{name: "native-deadline", now: summer, subs: []sub{account(summer, 75), account(summer, 33)}},
 		{name: "native-replaced", now: summer, subs: []sub{account(summer, 66), account(summer, 22)}},
@@ -241,12 +253,24 @@ func nativeJourneyCases() []nativeCase {
 		s.windows[1].ResetsAt = &after
 	}
 	cases = append(cases, recovered)
-	for _, name := range []string{"native-hours", "native-no-time"} {
-		cases = append(cases, nativeCase{name: name, now: now, subs: []sub{plan("codex", week(75, hour))},
+	for _, tc := range []struct {
+		name, tool string
+		unbound    bool
+	}{
+		{"native-hours", "codex", false},
+		{"native-hours-unbound", "codex", true},
+		{"native-hours-claude", "claude", false},
+		{"native-hours-claude-unbound", "claude", true},
+		{"native-no-time", "codex", false},
+	} {
+		cases = append(cases, nativeCase{name: tc.name, now: now, subs: []sub{plan(tc.tool, week(75, hour))},
 			state: func(p *rows.Projection) {
 				a := &p.Rows[0].Accounts[0]
 				a.ObservedAt = in(-2 * hour)
-				if name == "native-no-time" {
+				if tc.unbound {
+					a.SubscriptionRef = nil
+				}
+				if tc.name == "native-no-time" {
 					a.ObservedAt = nil
 				}
 				a.Windows[0].Source, a.Windows[0].ObservedAt = nil, in(-15*time.Second)
@@ -307,6 +331,85 @@ func nativeMemberCases(winter, century time.Time) []nativeCase {
 	}, subs: []sub{member(63)}}
 	w, m, x := week(24, 0), month(12, 0), window("other", time.Minute, 1, 0)
 	w.ResetsAt, m.ResetsAt, x.ResetsAt = &century, &century, &century
+	x.Limit, x.Pool = "other", "other"
 	roles.subs[0].windows = append(roles.subs[0].windows, w, m, x)
 	return []nativeCase{members, aliased, collisions, distinct, provenance, roles}
+}
+
+// #4313: these are the actual answers the native tests open. A pin can select a different
+// window's age, and the user's warning bands need the original fraction even at a boundary.
+func TestNativeCardJourneys(t *testing.T) {
+	cards := nativeCards()
+	for _, tc := range []struct {
+		name          string
+		header, basis rows.Text
+	}{
+		{"native-expired-five", rows.Text{}, text("没有返回额度时段 · 5 分钟前读到", "No usage windows were reported · read 5 min ago")},
+		{"native-no-reading", text("还没读取", "Not read yet"), text("还没读取", "Not read yet")},
+		{"native-no-time", text("读数时间未知", "Reading time unknown"), text("读取时间未知", "read time unknown")},
+		{"native-hours", text("2 小时前更新", "Updated 2 h ago"), text("1时后恢复 · 11:30", "resets in 1h · 11:30")},
+		{"native-hours-unbound", text("2 小时前更新", "Updated 2 h ago"), text("1时后恢复 · 11:30", "resets in 1h · 11:30")},
+		{"native-hours-claude", text("2 小时前更新", "Updated 2 h ago"), text("1时后恢复 · 11:30", "resets in 1h · 11:30")},
+		{"native-hours-claude-unbound", text("2 小时前更新", "Updated 2 h ago"), text("1时后恢复 · 11:30", "resets in 1h · 11:30")},
+		{"native-distinct", rows.Text{}, text("37 分钟前读到", "read 37 min ago")},
+		{"native-provenance", rows.Text{}, text("上次 昨天", "last yesterday")},
+		{"native-provenance:2", rows.Text{}, text("23 分钟前读到", "read 23 min ago")},
+	} {
+		c := cards[tc.name]
+		if c.HeaderAge != tc.header || c.Basis != tc.basis {
+			t.Errorf("%s: header %+v, basis %+v", tc.name, c.HeaderAge, c.Basis)
+		}
+	}
+	for _, name := range []string{"native-expired-five", "native-no-reading", "native-no-time", "native-collisions:2", "native-collisions:3"} {
+		c := cards[name]
+		if len(c.Windows) != 0 || c.MainWindowID != "" || c.LegendQuota != (rows.Text{}) || c.HoverReserve != nil {
+			t.Errorf("%s: unexpected figures: %+v", name, c)
+		}
+	}
+	if c := cards["native-members-aliased:2"]; c.Name != same("synthetic · Work") {
+		t.Errorf("aliased member: %+v", c.Name)
+	}
+	if c := cards["native-roles"]; c.MainWindowID != "month" {
+		t.Errorf("an extra pool replaced the plan limit: %+v", c)
+	}
+	if c := cards["native-provenance"]; c.MainWindowID != "" || c.LegendQuota != (rows.Text{}) {
+		t.Errorf("restricted pool became the plan quota: %+v", c)
+	}
+	for _, tc := range []struct {
+		name, id, value string
+		age             rows.Text
+	}{
+		{"native-roles", "extra", "1%", rows.Text{}},
+		{"native-roles", "month", "12%", rows.Text{}},
+		{"native-distinct", "weekly:604800:main:main", "75%", text("11 分钟前读到", "read 11 min ago")},
+		{"native-provenance", "restricted-runtime", "38%", text("37 分钟前读到", "read 37 min ago")},
+		{"native-provenance:2", "weekly:604800:main:main", "55%", text("23 分钟前读到", "read 23 min ago")},
+		{"native-hours", "weekly:604800:main:main", "75%", rows.Text{}},
+		{"native-hours-unbound", "weekly:604800:main:main", "75%", rows.Text{}},
+		{"native-hours-claude", "weekly:604800:main:main", "75%", rows.Text{}},
+		{"native-hours-claude-unbound", "weekly:604800:main:main", "75%", rows.Text{}},
+		{"native-collisions", "quota", "70%", rows.Text{}},
+		{"native-collisions:4", "quota", "40%", rows.Text{}},
+		{"native-carry:2", "codex", "12%", rows.Text{}},
+		{"native-carry", "codex", "62%", rows.Text{}},
+		{"native-carry:3", "codex", "76%", rows.Text{}},
+		{"native-deadline", "weekly:604800:main:main", "75%", text("上次 12/1", "last 12/1")},
+	} {
+		c := cards[tc.name]
+		i := slices.IndexFunc(c.Windows, func(w wire.SurfaceWindow) bool { return w.WindowID == tc.id })
+		if i < 0 || c.Windows[i].Hover == nil {
+			t.Fatalf("%s: missing %s", tc.name, tc.id)
+		}
+		line := c.Windows[i].Hover
+		if line.Value != same(tc.value) || tc.age != (rows.Text{}) && (line.Age == nil || *line.Age != tc.age) {
+			t.Errorf("%s: %+v", tc.name, line)
+		}
+	}
+	for _, left := range []int{10, 11, 15, 16, 20, 21, 25, 26, 30, 31, 40, 41, 50, 51} {
+		c := cards["native-band-"+strconv.Itoa(left)]
+		i := slices.IndexFunc(c.Windows, func(w wire.SurfaceWindow) bool { return w.WindowID == "weekly:604800:main:main" })
+		if i < 0 || c.Windows[i].RemainingFraction == nil || *c.Windows[i].RemainingFraction != float64(left)/100 {
+			t.Errorf("weekly %d%%: %+v", left, c.Windows)
+		}
+	}
 }

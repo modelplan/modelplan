@@ -339,10 +339,10 @@ private actor P1SyntheticEngine: EngineClient {
             deadlineNow: { wall },
             makeClient: { _, target in P1SyntheticEngine(store: target, rows: rows) }, makeSettingsSurface: { _ in P1NoWindowSurface() }, activateSettings: {})
         protect(app); await app.prepare()
+        try teAnswerCards(app.composition, ["native-deadline"])
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         for _ in 0..<1000 { if !app.lifecyclePaused { break }; try await Task.sleep(for: .milliseconds(10)) }
         let host = app.composition.dock
-        try teAnswerCards(app.composition, ["native-deadline"])
         host.refreshDockContent()
         let placement = try XCTUnwrap(host.edgePresentation?.placement)
         let id = try XCTUnwrap(host.interactionEnvironment().catalogue.first)

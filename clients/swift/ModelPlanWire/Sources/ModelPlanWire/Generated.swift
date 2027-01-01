@@ -9674,6 +9674,8 @@ public struct WireSurfaceCard: Codable, Sendable {
     public let `dimmedHeadline`: Bool
     public let `wrapBasis`: Bool
     public let `heldMenuLine`: RowsText
+    public let `usedMenuLine`: RowsText
+    public let `heldUsedMenuLine`: RowsText
     public let `conclusion`: RowsText
     public let `basis`: RowsText
     public let `menuLine`: RowsText
@@ -9706,6 +9708,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `dimmedHeadline`
         case `wrapBasis`
         case `heldMenuLine`
+        case `usedMenuLine`
+        case `heldUsedMenuLine`
         case `conclusion`
         case `basis`
         case `menuLine`
@@ -9723,7 +9727,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `balance`
         case `resetEvent`
     }
-    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
+    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `usedMenuLine`: RowsText, `heldUsedMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
         self.`headerAge` = `headerAge`
         self.`hoverReserve` = `hoverReserve`
         self.`heldNote` = `heldNote`
@@ -9739,6 +9743,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         self.`dimmedHeadline` = `dimmedHeadline`
         self.`wrapBasis` = `wrapBasis`
         self.`heldMenuLine` = `heldMenuLine`
+        self.`usedMenuLine` = `usedMenuLine`
+        self.`heldUsedMenuLine` = `heldUsedMenuLine`
         self.`conclusion` = `conclusion`
         self.`basis` = `basis`
         self.`menuLine` = `menuLine`
@@ -9775,6 +9781,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         self.`dimmedHeadline` = try c.decode(Bool.self, forKey: .`dimmedHeadline`)
         self.`wrapBasis` = try c.decode(Bool.self, forKey: .`wrapBasis`)
         self.`heldMenuLine` = try c.decode(RowsText.self, forKey: .`heldMenuLine`)
+        self.`usedMenuLine` = try c.decode(RowsText.self, forKey: .`usedMenuLine`)
+        self.`heldUsedMenuLine` = try c.decode(RowsText.self, forKey: .`heldUsedMenuLine`)
         self.`conclusion` = try c.decode(RowsText.self, forKey: .`conclusion`)
         self.`basis` = try c.decode(RowsText.self, forKey: .`basis`)
         self.`menuLine` = try c.decode(RowsText.self, forKey: .`menuLine`)
@@ -9814,6 +9822,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         try c.encode(`dimmedHeadline`, forKey: .`dimmedHeadline`)
         try c.encode(`wrapBasis`, forKey: .`wrapBasis`)
         try c.encode(`heldMenuLine`, forKey: .`heldMenuLine`)
+        try c.encode(`usedMenuLine`, forKey: .`usedMenuLine`)
+        try c.encode(`heldUsedMenuLine`, forKey: .`heldUsedMenuLine`)
         try c.encode(`conclusion`, forKey: .`conclusion`)
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`menuLine`, forKey: .`menuLine`)
@@ -10076,6 +10086,34 @@ public struct WireSurfaceLane: Codable, Sendable {
         try c.encode(`resets`, forKey: .`resets`)
         try c.encodeIfPresent(`announced`, forKey: .`announced`)
         try c.encodeIfPresent(`peaks`, forKey: .`peaks`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct WireSurfaceLastRead: Codable, Sendable {
+    public let `memberId`: String
+    public let `at`: WireTimestamp
+    private enum CodingKeys: String, CodingKey {
+        case `memberId`
+        case `at`
+    }
+    public init(`memberId`: String, `at`: WireTimestamp) throws {
+        self.`memberId` = `memberId`
+        self.`at` = `at`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
+        self.`at` = try c.decode(WireTimestamp.self, forKey: .`at`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`memberId`, forKey: .`memberId`)
+        try c.encode(`at`, forKey: .`at`)
     }
     private func validate() throws {
     }
@@ -10860,6 +10898,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
     public let `order`: [String]
     public let `hidden`: [String]
     public let `seen`: [String]?
+    public let `lastReads`: [WireSurfaceLastRead]?
     public let `aliases`: [WireSurfaceAlias]
     public let `basis`: WireSurfaceBasis
     public let `timeZone`: String
@@ -10870,6 +10909,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         case `order`
         case `hidden`
         case `seen`
+        case `lastReads`
         case `aliases`
         case `basis`
         case `timeZone`
@@ -10877,10 +10917,11 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         case `glanceOpened`
         case `at`
     }
-    public init(`order`: [String], `hidden`: [String], `seen`: [String]? = nil, `aliases`: [WireSurfaceAlias], `basis`: WireSurfaceBasis, `timeZone`: String, `glanceSlots`: Int, `glanceOpened`: Bool? = nil, `at`: WireTimestamp? = nil) throws {
+    public init(`order`: [String], `hidden`: [String], `seen`: [String]? = nil, `lastReads`: [WireSurfaceLastRead]? = nil, `aliases`: [WireSurfaceAlias], `basis`: WireSurfaceBasis, `timeZone`: String, `glanceSlots`: Int, `glanceOpened`: Bool? = nil, `at`: WireTimestamp? = nil) throws {
         self.`order` = `order`
         self.`hidden` = `hidden`
         self.`seen` = `seen`
+        self.`lastReads` = `lastReads`
         self.`aliases` = `aliases`
         self.`basis` = `basis`
         self.`timeZone` = `timeZone`
@@ -10895,6 +10936,8 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         self.`hidden` = try c.decode([String].self, forKey: .`hidden`)
         if c.contains(.`seen`), try c.decodeNil(forKey: .`seen`) { throw WireDecodeError.invalidIdentity }
         self.`seen` = try c.decodeIfPresent([String].self, forKey: .`seen`)
+        if c.contains(.`lastReads`), try c.decodeNil(forKey: .`lastReads`) { throw WireDecodeError.invalidIdentity }
+        self.`lastReads` = try c.decodeIfPresent([WireSurfaceLastRead].self, forKey: .`lastReads`)
         self.`aliases` = try c.decode([WireSurfaceAlias].self, forKey: .`aliases`)
         self.`basis` = try c.decode(WireSurfaceBasis.self, forKey: .`basis`)
         self.`timeZone` = try c.decode(String.self, forKey: .`timeZone`)
@@ -10911,6 +10954,7 @@ public struct WireSurfacesQueryParams: Codable, Sendable {
         try c.encode(`order`, forKey: .`order`)
         try c.encode(`hidden`, forKey: .`hidden`)
         try c.encodeIfPresent(`seen`, forKey: .`seen`)
+        try c.encodeIfPresent(`lastReads`, forKey: .`lastReads`)
         try c.encode(`aliases`, forKey: .`aliases`)
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`timeZone`, forKey: .`timeZone`)

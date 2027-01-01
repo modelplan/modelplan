@@ -186,6 +186,9 @@ actor EntrySyntheticClient: EngineClient {
         if windowSources == .legacy {
             session.removeValue(forKey: "source"); week.removeValue(forKey: "source")
         }
+        // Each synthetic window replaces the capture's expired display deadline, including on a retained reading.
+        session["displayUntil"] = session["resetsAt"]
+        week["displayUntil"] = week["resetsAt"]
         windows = includeSession ? [session, week] : [week]
         if extraWindow {
             var extra = week
@@ -815,7 +818,7 @@ actor EntrySyntheticClient: EngineClient {
         let settings = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
         let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
         let resets = ISO8601DateFormatter().string(from: wall.addingTimeInterval(2 * 3600 + 14 * 60))
-        let snapshot = try Self.rows(weekly: 75, weeklyDeadline: resets)
+        let snapshot = try Self.rows(weekly: 75, weeklyDeadline: resets, accountFreshUntil: "2027-01-01T00:00:00Z")
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),

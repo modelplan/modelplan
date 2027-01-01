@@ -54,8 +54,15 @@ func teCannotTell(_ card: WireSurfaceCard) throws -> WireSurfaceCard {
 func teMenuCard(window: String?, left: Int = 0, line: (en: String, zh: String),
                 held: (en: String, zh: String) = ("", "")) throws -> WireSurfaceCard {
     try teEdited(teHoverCard("tableWeekly")) { card in
-        card["menuLine"] = ["en": line.en, "zh": line.zh]
-        card["heldMenuLine"] = ["en": held.en, "zh": held.zh]
+        for (key, value) in [("menuLine", line), ("heldMenuLine", held)] {
+            let share = "\(left)%"
+            card[key] = ["en": value.en.replacingOccurrences(of: share, with: "Remaining " + share),
+                         "zh": value.zh.replacingOccurrences(of: share, with: "剩余 " + share)]
+            let used = "\(100 - left)%"
+            card[key == "menuLine" ? "usedMenuLine" : "heldUsedMenuLine"] = [
+                "en": value.en.replacingOccurrences(of: share, with: "Used " + used),
+                "zh": value.zh.replacingOccurrences(of: share, with: "已用 " + used)]
+        }
         var only = try XCTUnwrap((card["windows"] as? [[String: Any]])?.first)
         if let window {
             only["windowId"] = window; only["remainingFraction"] = Double(left) / 100

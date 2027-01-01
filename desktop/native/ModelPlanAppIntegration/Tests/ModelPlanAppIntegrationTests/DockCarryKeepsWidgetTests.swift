@@ -171,14 +171,14 @@ private actor CarryEngine: EngineClient {
         XCTAssertEqual(dock.fullRebuildPassesForChecks, quiet, "Pulse: a plain body click does nothing")
     }
 
-    private func rows(_ ids: [(String, String)]) throws -> WireRowsSnapshot {
+    private func rows(_ ids: [(String, String)], at now: Date) throws -> WireRowsSnapshot {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(json["projection"] as? [String: Any])
         let template = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
         let account = try XCTUnwrap((template["accounts"] as? [[String: Any]])?.first)
-        let observed = ISO8601DateFormatter().string(from: Date().addingTimeInterval(-60))
-        let weeklyReset = ISO8601DateFormatter().string(from: Date().addingTimeInterval(3 * 86400 + 5 * 3600 + 600))
+        let observed = ISO8601DateFormatter().string(from: now.addingTimeInterval(-60))
+        let weeklyReset = ISO8601DateFormatter().string(from: now.addingTimeInterval(3 * 86400 + 5 * 3600 + 600))
         projection["rows"] = ids.enumerated().map { order, item -> [String: Any] in
             var row = template
             row["id"] = item.0; row["order"] = order + 1; row["vendorKey"] = item.1
@@ -192,6 +192,7 @@ private actor CarryEngine: EngineClient {
                 windows[0]["remainingPercent"] = [12, 62, 76][order % 3]; windows[0]["role"] = "weekly"; windows[0]["durationSeconds"] = 604800
                 windows[0]["limitKey"] = "weekly"; windows[0]["poolKey"] = "main"; windows[0]["current"] = true; windows[0]["observedAt"] = observed
                 windows[0]["resetsAt"] = weeklyReset; windows[0]["validUntil"] = weeklyReset
+                windows[0]["displayUntil"] = weeklyReset
                 windows[0].removeValue(forKey: "modelScope")
                 copy["windows"] = [windows[0]]; copy["route"] = "runtime_rpc"; copy["observedAt"] = observed
             }
@@ -217,8 +218,9 @@ private actor CarryEngine: EngineClient {
             p.showDock = true; p.autoHide = false; p.dockEdge = .right; p.size = .medium; p.magnification = .none
             p.motion = .system; for _ in 0..<16 { p.onboarding.next() }
         }
-        let snapshot = try rows([("codex", "openai"), ("claude-code", "claude"), ("zcode", "zhipu")])
         let clock = CarryClock()
+        clock.wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-15T02:30:00Z"))
+        let snapshot = try rows([("codex", "openai"), ("claude", "claude"), ("zcode", "zhipu")], at: clock.wall)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer.at) },
             deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
@@ -226,10 +228,10 @@ private actor CarryEngine: EngineClient {
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CarryNoWindowSurface() }
         await app.prepare()
+        try teAnswerCards(app.composition, ["native-carry:2", "native-carry", "native-carry:3"])
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
-        try teAnswerCards(app.composition, ["native-carry:2", "native-carry", "native-carry:3"])
         dock.refreshDockContent()
         for _ in 0..<1000 {
             if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }

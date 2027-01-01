@@ -47,7 +47,11 @@ func unproven(p rows.Projection, s wire.Surfaces, now time.Time) (out []string) 
 		}
 		for _, row := range p.Rows {
 			for _, a := range row.Accounts {
-				if row.ID != tile.RowID || a.SubscriptionRef == nil || *a.SubscriptionRef != tile.MemberID {
+				id := row.ID + "#" + string(a.Route)
+				if a.SubscriptionRef != nil {
+					id = *a.SubscriptionRef
+				}
+				if row.ID != tile.RowID || id != tile.MemberID {
 					continue
 				}
 				ids := []string{}
@@ -112,19 +116,19 @@ func TestAWindowWithoutProofNeverCostsTheCard(t *testing.T) {
 		{"a kept week with a reset beside a kept session without one",
 			sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour)), week(60, 3*day)}},
 			[]string{weekly}, weekly, "60", text("周额度上次剩 60%", "Weekly was 60%"),
-			text("Codex · 60% · 显示的是上次读到的数", "Codex · 60% · Showing the last reading")},
+			text("Codex · 剩余 60% · 显示的是上次读到的数", "Codex · Remaining 60% · Showing the last reading")},
 		{"the same after a failed read",
 			sub{tool: "codex", age: 2 * hour, failed: "network", windows: []rows.WindowInput{noReset(five(30, hour)), week(60, 3*day)}},
 			[]string{weekly}, weekly, "60", text("周额度上次剩 60%", "Weekly was 60%"),
-			text("Codex · 60% · 连不上服务 · 请检查网络，会自动重试", "Codex · 60% · Can't reach the service · Check the connection; it retries on its own")},
+			text("Codex · 剩余 60% · 连不上服务 · 请检查网络，会自动重试", "Codex · Remaining 60% · Can't reach the service · Check the connection; it retries on its own")},
 		{"a session without a reset that is still current",
 			sub{tool: "codex", windows: []rows.WindowInput{noReset(five(30, hour)), week(60, 3*day)}},
 			[]string{weekly, session}, session, "30", text("暂时无法估算", "Can't tell yet if it will last"),
-			text("Codex · 30% · 已读到用量", "Codex · 30% · Reading available")},
+			text("Codex · 剩余 30% · 已读到用量", "Codex · Remaining 30% · Reading available")},
 		{"an old week beside a current session",
 			sub{tool: "codex", windows: []rows.WindowInput{five(70, hour), keptWeek}},
 			[]string{session}, session, "70", text("暂时无法估算", "Can't tell yet if it will last"),
-			text("Codex · 70% · 已读到用量", "Codex · 70% · Reading available")},
+			text("Codex · 剩余 70% · 已读到用量", "Codex · Remaining 70% · Reading available")},
 		// The tile keeps its own number; the card says how old the reading is and names no figure.
 		{"a kept session without a reset alone",
 			sub{tool: "codex", age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}},

@@ -37,6 +37,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	}
 	c.DimmedHeadline = c.Dimmed && c.Balance != (rows.Text{})
 	c.HeldMenuLine = joined(" · ", m.name, text("上次读数", "Last reading"))
+	c.HeldUsedMenuLine = c.HeldMenuLine
 	c.Plan = planName(m)
 	if m.api() {
 		c.Plan = same("API")
@@ -48,6 +49,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.ReadingState, c.Conclusion, c.HoverReserve = "loading", text("正在读取…", "Reading…"), nil
 		c.HeaderAge = c.Conclusion
 		c.MenuLine = joined(" · ", m.name, c.Reason)
+		c.UsedMenuLine = c.MenuLine
 		return
 	}
 	w := m.window
@@ -79,10 +81,13 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 	if !c.Dimmed && c.ReadingState == "ok" {
 		c.HeaderAge = b.hoverHeaderAge(b.hoverReadAt(m, w))
 	}
-	var amount rows.Text
+	var amount, remaining, used rows.Text
 	if w != nil {
 		amount = same(strconv.Itoa(int(math.Round(*w.RemainingPercent))) + "%")
-		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, amount)
+		remaining = wordf("剩余 %s", "Remaining %s", amount)
+		used = wordf("已用 %s", "Used %s", same(strconv.Itoa(int(math.Round(100-*w.RemainingPercent)))+"%"))
+		c.HeldMenuLine = joined(" · ", c.HeldMenuLine, remaining)
+		c.HeldUsedMenuLine = joined(" · ", c.HeldUsedMenuLine, used)
 		overage := w.Full && *w.RemainingPercent <= 0 && !m.old()
 		if !keptModel && !overage {
 			c.LegendQuota = wordf("额度剩 %s", "quota left %s", amount)
@@ -101,6 +106,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			c.Basis = b.walletAge(m, w)
 		}
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
+		c.UsedMenuLine = c.MenuLine
 		return
 	}
 	if c.Cause != (rows.Text{}) {
@@ -126,10 +132,12 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 		}
 
-		c.MenuLine = joined(" · ", m.name, amount, c.Cause, step)
+		c.MenuLine = joined(" · ", m.name, remaining, c.Cause, step)
+		c.UsedMenuLine = joined(" · ", m.name, used, c.Cause, step)
 		return
 	}
-	c.MenuLine = joined(" · ", m.name, amount, c.Reason)
+	c.MenuLine = joined(" · ", m.name, remaining, c.Reason)
+	c.UsedMenuLine = joined(" · ", m.name, used, c.Reason)
 	switch {
 	case m.waiting:
 		c.Conclusion = text("等你同意", "Waiting for consent")
@@ -531,6 +539,18 @@ func (b *builder) hoverReadAt(m member, w *rows.Window) *time.Time {
 // hoverLastOK dates the last good reading beside a cause.
 func (b *builder) hoverLastOK(m member, w *rows.Window) rows.Text {
 	at := b.hoverReadAt(m, w)
+	// The saved date can explain a failed read, never admit a figure or date another account.
+	if at == nil && w == nil && m.account.SubscriptionRef != nil && *m.account.SubscriptionRef == m.id &&
+		(m.row.Consent == rows.ConsentAllowed || m.row.Consent == rows.ConsentImplicit || m.row.Consent == rows.ConsentNotRequired) &&
+		m.account.LastFailure != nil &&
+		b.in.Params.Seen != nil && slices.Contains(*b.in.Params.Seen, m.id) {
+		for _, read := range b.in.Params.LastReads {
+			if read.MemberID == m.id && !read.At.After(b.in.Now) {
+				at = &read.At
+				break
+			}
+		}
+	}
 	if at == nil {
 		return rows.Text{}
 	}

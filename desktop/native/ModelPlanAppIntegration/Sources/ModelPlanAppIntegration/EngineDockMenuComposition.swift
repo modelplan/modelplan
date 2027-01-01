@@ -30,7 +30,9 @@ public struct EngineMenuRefreshResult {
     var contentProvider: EngineDockContentProvider { adapter }
     /// The rows of the native Glance and widget. It asks only while a face wants them: the widget does at every size (#3272).
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
-        seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
+        seen: { [weak self] in self?.seenSubscriptions?.ids },
+        lastReads: { [weak self] now in self?.adapter.savedReadsForSurface(now: now) ?? [:] },
+        now: { [clock] in clock.now() })
     private var teWidgetKey: Data?
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.

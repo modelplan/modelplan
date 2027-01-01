@@ -670,7 +670,7 @@ actor S4RowsClient: EngineClient {
         try teAnswerAgain(entry.composition, ["native-members", "native-members:2"])
         guard let firstCard=try entry.composition.dock.cardContent(for:"0123456789abcdef"),
               let secondCard=try entry.composition.dock.cardContent(for:"fedcba9876543210") else { throw Failure(description:"normal Dock must expose the actual member card content") }
-        try require(firstCard.plan == "synthetic","card must carry the reported plan name")
+        try require(firstCard.plan.isEmpty && secondCard.plan == "synthetic","the engine omits a plan identical to the first name and keeps it beside the numbered name")
         // WP-15 (DOCK-3.8-50, amends DOCK-3.8-05): the header is only the reading's age; the source moved to Settings.
         try require(firstCard.sourceAndAge.hasPrefix("Updated "),"card header must state the admitted reading's age")
         func reserveParts(_ row:DockCardRow)->[String]{row.value.components(separatedBy:" · ")}
@@ -767,7 +767,7 @@ actor S4RowsClient: EngineClient {
                 try require(input.windows.allSatisfy{$0.remainingPercent == nil},"no window may borrow another member's numeric value")
                 guard let card=try entry.composition.dock.cardContent(for:input.id) else { throw Failure(description:"withheld member must still expose its card") }
                 try require(card.rows.first?.value == "No quota reading" && card.teMainRowID == nil && card.teLegend == nil,"unverified members need the engine's unknown reading without a fuel bar")
-                try require(card.rows.filter{$0.kind == .quota || $0.kind == .extraQuota}.allSatisfy{$0.value == "--" && $0.remainingFraction == nil},"unverified card must not disclose numeric quota")
+                try require(!card.rows.contains{$0.kind == .quota || $0.kind == .extraQuota || $0.remainingFraction != nil},"unverified card must not disclose numeric quota")
                 try require(!card.rows.contains{$0.kind == .reserve || $0.kind == .statistic},"unverified card must not borrow other numeric facts")
             }
         }

@@ -516,16 +516,23 @@ import ModelPlanWire
             let lostView = try render(lost)
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
-            check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
+            // As in the Go table, the December 15 scene dates the last good read three days earlier.
+            let sceneDate = (sample: "12/18", shown: "12/12")
+            check(gone.id, language, try contains(text(lost), gone.id, language, instead: sceneDate), card: lostView)
 
             // The engine can drop the last observation on a subsequent failure of the same account.
             let missing = try withoutObservation(gone.rows)
-            let undated = try teUndated(try XCTUnwrap(gone.app.composition.contentProvider.surfaceRows().first {
-                $0.memberId == lost.subscriptionID }))
+            let dated = try XCTUnwrap(gone.app.composition.contentProvider.surfaceRows().first {
+                $0.memberId == lost.subscriptionID })
+            let undated = try teUndated(dated)
             gone.app.composition.contentProvider.surfaceRows = { [undated] }
             try await deliver(missing, to: gone.app)
+            let provider = gone.app.composition.contentProvider
+            XCTAssertNotNil(provider.savedReadsForSurface(now: now)[lost.subscriptionID])
+            XCTAssertNil(try card(gone).teLastOK, "Only the engine can date the card")
+            answer(gone, with: dated)
             let dropped = try card(gone)
-            check(gone.id, language, try contains(text(dropped), gone.id, language), card: try render(dropped))
+            check(gone.id, language, try contains(text(dropped), gone.id, language, instead: sceneDate), card: try render(dropped))
             let row = try XCTUnwrap(gone.app.composition.presentedContent.snapshot.presentationRows[dropped.subscriptionID])
             XCTAssertNil(row.originalObservedAt)
             XCTAssertNil(try DockInstrumentProjection.evaluate(row.input, now: now).remainingPercent)
@@ -636,7 +643,8 @@ import ModelPlanWire
             let reopened = try await launch(id, language: language, initialRows: missing,
                                             seen: DockSeenSubscriptionsStore(url: file))
             let shown = try card(reopened)
-            check(id, language, try contains(text(shown), id, language), card: try render(shown))
+            XCTAssertEqual(reopened.app.composition.contentProvider.savedReadsForSurface(now: now)[shown.subscriptionID], read)
+            check(id, language, try contains(text(shown), id, language, instead: ("12/18", "12/12")), card: try render(shown))
             XCTAssertEqual(cardDate(reopened.app), read, "kept across a quit and reopen")
 
             let never = try await launch(id, language: language, initialRows: missing,
@@ -1224,18 +1232,32 @@ import ModelPlanWire
         return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false, supplied: answer)
     }
 
+    /// Install the engine's answer for the same rows, as a language change also does.
+    private func answer(_ scene: Scene, with row: WireSurfaceRow) {
+        let composition = scene.app.composition
+        composition.contentProvider.surfaceRows = { [row] }
+        let language = composition.language
+        composition.setLanguage(language == "en" ? "zh" : "en")
+        composition.setLanguage(language)
+    }
+
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
     private func launch(_ id: String, language: SettingsLanguage, autoHide: Bool = false,
                         nativePanel: Bool = false,
                         initialRows: WireRowsSnapshot? = nil, seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let name = try WidgetTableRow.scene(id)
         let (rows, finished) = try WidgetTableRow.live(name, at: now)
-        // Rows without an observation are answered by a card without a date.
         let supplied = try initialRows.map { _ in
             try teUndated(try XCTUnwrap(finished.widget.rows.first { $0.kind == .subscription }))
         }
-        return try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
-                                nativePanel: nativePanel, supplied: supplied, seen: seen)
+        let scene = try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
+                                     nativePanel: nativePanel, supplied: supplied, seen: seen)
+        // The saved dates become available only after the engine has named its consent scope.
+        if let supplied, seen?.savedReads[supplied.memberId] != nil {
+            let row = try XCTUnwrap(finished.widget.rows.first { $0.memberId == supplied.memberId })
+            answer(scene, with: row)
+        }
+        return scene
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,

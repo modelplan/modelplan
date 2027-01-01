@@ -38,6 +38,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	speech := wire.SurfaceSpeech{Name: text, Tag: text, Window: text, Value: text, State: text, Timing: text, Running: text, LastRead: text, NextStep: text}
 	card.Conclusion, card.Basis, card.MenuLine, card.MainWindowID = text, text, text, window.WindowID
 	card.LegendQuota, card.LegendTime, card.StateLabel, card.HeldMenuLine = text, text, text, text
+	card.UsedMenuLine, card.HeldUsedMenuLine = text, text
 	card.ReadingState = "ok"
 	card.HeldNote = text
 	card.HoverReserve = &reserve
@@ -52,11 +53,12 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	strip := wire.SurfaceStripLane{MemberID: row.MemberID, RowID: row.RowID, VendorKey: &vendor, Name: text, Lane: lane}
 	subject := wire.SurfaceSubject{MemberID: row.MemberID, Name: text, Rest: text, Mark: wire.SurfaceMarkWarning, Spoken: text}
 	surface := wire.Surface{Unread: 2, NoteDrops: true, Subject: &subject, PeakLegend: &text, Single: &single, Lanes: &[]wire.SurfaceStripLane{strip}, LanesRest: &text, State: wire.SurfaceReady, Title: text, Range: text, RangeDays: &days, Columns: &columns, Sentence: text, Note: text, Rows: []wire.SurfaceRow{row}, RestRows: []wire.SurfaceRow{}, Days: []wire.SurfaceDay{label}}
+	read := wire.SurfaceLastRead{MemberID: row.MemberID, At: now}
 	alias := wire.SurfaceAlias{MemberID: row.MemberID, Alias: "Work"}
 	expiry := wire.SurfaceGlanceExpiry{At: now, Glance: surface}
-	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, *row.Bar, expiry, *card.Windows[0].Second, *card.Windows[0].Hover,
+	for _, value := range []any{card, speech, subject, peak, single, window, reserve, strip, row, cell, columns, surface, band, lane, label, alias, read, *row.Bar, expiry, *card.Windows[0].Second, *card.Windows[0].Hover,
 		wire.Surfaces{Glance: surface, Widget: surface, NextChangeAt: &now, GlanceExpiries: []wire.SurfaceGlanceExpiry{expiry}, At: &now},
-		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, Aliases: []wire.SurfaceAlias{alias},
+		wire.SurfacesQueryParams{Order: []string{row.MemberID}, Hidden: []string{}, Seen: &[]string{row.MemberID}, LastReads: []wire.SurfaceLastRead{read}, Aliases: []wire.SurfaceAlias{alias},
 			Basis: wire.SurfaceBasisRemaining, TimeZone: "Asia/Shanghai", GlanceSlots: 8, GlanceOpened: &opened, At: &now}} {
 		if reflect.TypeOf(value) == t {
 			return reflect.ValueOf(value), true

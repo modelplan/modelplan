@@ -118,12 +118,13 @@ private actor FeedTimer {
     @MainActor private final class Fixture {
         let store: EngineStore, engine: FeedEngine, timer: FeedTimer, feed: TEEngineSurfaces
         var changes = 0
-        init(now: @escaping @MainActor () -> Date = { TEEngineSurfacesTests.clock }) {
+        init(now: @escaping @MainActor () -> Date = { TEEngineSurfacesTests.clock },
+             lastReads: @escaping @MainActor (Date) -> [String: Date] = { _ in [:] }) {
             let store = EngineStore(), engine = FeedEngine(store: store), timer = FeedTimer()
             self.store = store
             self.engine = engine
             self.timer = timer
-            feed = TEEngineSurfaces(store: store, client: engine, seen: { ["seen"] }, now: now,
+            feed = TEEngineSurfaces(store: store, client: engine, seen: { ["seen", "c"] }, lastReads: lastReads, now: now,
                                     sleep: { await timer.wait($0) })
             feed.onChange = { [weak self] in self?.changes += 1 }
         }
@@ -159,8 +160,8 @@ private actor FeedTimer {
             delivery: delivery), invalidRowCount: 0))
     }
     /// A Glance that is open on a consented delivery and shows "page 1".
-    private func shown() async throws -> (Fixture, EngineDeliveryContext) {
-        let f = Fixture(), first = delivery(1)
+    private func shown(lastReads: @escaping @MainActor (Date) -> [String: Date] = { _ in [:] }) async throws -> (Fixture, EngineDeliveryContext) {
+        let f = Fixture(lastReads: lastReads), first = delivery(1)
         f.feed.configure(SettingsPreferences())
         f.feed.setGlance(on: Self.display)
         await open(f, first)
@@ -247,7 +248,7 @@ private actor FeedTimer {
 
     /// #3272: after a change of the subscriptions the last rows stay until the answer.
     func testPreferenceChangeKeepsTheRowsAndAsksWithTheNewOnes() async throws {
-        let (f, _) = try await shown()
+        let (f, _) = try await shown { now in ["seen": now.addingTimeInterval(-60), "c": now] }
         var next = SettingsPreferences()
         next.theme = .night
         f.feed.configure(next)
@@ -266,7 +267,9 @@ private actor FeedTimer {
         let query = try XCTUnwrap(queries.last)
         XCTAssertEqual(query.order, ["b", "a"])
         XCTAssertEqual(query.hidden, ["c", "d"])
-        XCTAssertEqual(query.seen, ["seen"])
+        XCTAssertEqual(query.seen, ["seen", "c"])
+        XCTAssertEqual(query.lastReads?.map(\.memberId), ["seen"], "A hidden subscription sends no saved date")
+        XCTAssertEqual(query.lastReads?.first?.at.rawValue, "2026-12-24T11:59:00Z")
         XCTAssertEqual(query.aliases.map(\.memberId), ["a"])
         XCTAssertEqual(query.aliases.map(\.alias), ["Work"])
         XCTAssertEqual(query.basis, .used)

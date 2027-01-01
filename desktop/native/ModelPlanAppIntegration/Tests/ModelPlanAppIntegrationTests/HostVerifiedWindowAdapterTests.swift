@@ -108,13 +108,13 @@ import ModelPlanWire
         let base = fixture(source: .fresh)
         var row = try XCTUnwrap(base.snapshot.presentationRows["member"])
         let empty = try RowsText(en: "", zh: "")
-        let menu = try RowsText(en: "Synthetic · 75% · Reading available", zh: "合成 · 75% · 已读到用量")
+        let menu = try RowsText(en: "Synthetic · Remaining 75% · Reading available", zh: "合成 · 剩余 75% · 已读到用量")
         let hover = try WireSurfaceHoverLine(name: empty, value: menu, detail: empty)
         let weekly = try WireSurfaceWindow(hover: hover, remainingFraction: 0.75, windowId: "weekly", name: empty, value: empty,
             unit: empty, detail: empty, period: empty, pace: empty, paceBasis: empty, mark: .none, emphasis: .value)
         row.surfaceCard = try WireSurfaceCard(headerAge: empty, heldNote: empty, readingState: "ok", reason: empty, guidance: empty, actionLabel: empty,
             keptReason: empty, legendQuota: empty, legendTime: empty, stateLabel: empty, dimmed: false,
-            dimmedHeadline: false, wrapBasis: false, heldMenuLine: empty, conclusion: menu, basis: empty,
+            dimmedHeadline: false, wrapBasis: false, heldMenuLine: empty, usedMenuLine: menu, heldUsedMenuLine: empty, conclusion: menu, basis: empty,
             menuLine: menu, mainWindowId: "weekly", name: empty, plan: empty, windows: [weekly], lastOk: empty,
             cause: empty, nextStep: empty, today: empty, sevenDays: empty, balance: empty, resetEvent: empty)
         let input = DockContent(snapshot: .init(inputs: [row.input], subscriptions: base.snapshot.subscriptions,

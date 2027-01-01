@@ -177,26 +177,21 @@ enum HostVerifiedWindowError: Error, Equatable {
             // lost its proof. Matching the member alone would allow a previous account's text.
             // A missing timestamp can still have an engine explanation without a figure.
             if let card = row.surfaceCard,
-               ((admitted && !unproved) || card.windows.isEmpty && card.balance.en.isEmpty && card.balance.zh.isEmpty &&
-                card.hoverReserve == nil && card.reserve == nil && card.today.en.isEmpty && card.today.zh.isEmpty &&
-                card.sevenDays.en.isEmpty && card.sevenDays.zh.isEmpty),
-               card.windows.allSatisfy({ window in
-                   guard let id = window.windowId, window.hover != nil, shownIDs.contains(id),
-                         let value = input.windows.first(where: { $0.id == id })?.remainingPercent else { return false }
-                   return window.remainingFraction == value / 100
-               }), card.mainWindowId.map({ main in card.windows.contains { $0.windowId == main } }) ?? true {
+               (admitted && !unproved || !card.hasFigures),
+               card.matches(input, now: now, preview: false) {
                 rows[input.id]?.surfaceCard = card
                 rows[input.id]?.actionLabel = row.actionLabel
-                rows[input.id]?.admittedMenuLine = language == "en" ? card.menuLine.en : card.menuLine.zh
+                let line = input.showUsedPercent ? card.usedMenuLine : card.menuLine
+                rows[input.id]?.admittedMenuLine = language == "en" ? line.en : line.zh
                 if let main = card.mainWindowId, shownIDs.contains(main) {
                     rows[input.id]?.heldMenuLine = language == "en" ? card.heldMenuLine.en : card.heldMenuLine.zh
+                    rows[input.id]?.heldUsedMenuLine = language == "en" ? card.heldUsedMenuLine.en : card.heldUsedMenuLine.zh
                     rows[input.id]?.heldMenuWindowID = main
                 }
                 // The preview may change a number, but cannot introduce a window that this
                 // same subscription's live answer did not prove.
                 if admitted, !unproved, let preview = row.previewCard,
-                   preview.windows.allSatisfy({ $0.hover != nil && $0.windowId.map(shownIDs.contains) == true }),
-                   preview.mainWindowId.map({ main in preview.windows.contains { $0.windowId == main } }) ?? true {
+                   preview.matches(input, now: now, preview: true) {
                     rows[input.id]?.previewCard = preview
                 }
             }
@@ -235,10 +230,7 @@ enum HostVerifiedWindowError: Error, Equatable {
             guard let state = states[original.id] else { return nil }
             var signal = original; signal.dataState = provenMembers.contains(original.id) ? state : .unavailable; return signal
         }
-        let lines = inputs.compactMap { input -> String? in
-            guard let row = rows[input.id], let line = row.admittedMenuLine else { return nil }
-            return EngineMenuBarTitle.menuLine(line, input: input, window: row.surfaceCard?.mainWindowId)
-        }
+        let lines = inputs.compactMap { rows[$0.id]?.admittedMenuLine }
         return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? (content.emptyText.map { [$0] } ?? []) : lines,
                      emptyText: content.emptyText, signals: signals, recomputeDeadline: content.recomputeDeadline)
     }
@@ -267,4 +259,28 @@ enum HostVerifiedWindowError: Error, Equatable {
         return .init(value: bound, sourceToken: sourceToken, deadline: bounded)
     }
 
+}
+
+extension WireSurfaceCard {
+    /// A local presentation locator can identify an explanation, but cannot prove a quota, balance or spend.
+    var hasFigures: Bool {
+        !windows.isEmpty || mainWindowId != nil || hoverReserve != nil || reserve != nil ||
+            [balance, today, sevenDays, legendQuota, legendTime].contains { !$0.en.isEmpty || !$0.zh.isEmpty }
+    }
+
+    /// A preview can advance an admitted window, never supply a new one. The live answer must also match its value.
+    func matches(_ input: DockInstrumentInput, now: Date, preview: Bool) -> Bool {
+        let ids = Set(windows.compactMap(\.windowId))
+        guard ids.count == windows.count, mainWindowId.map(ids.contains) ?? true else { return false }
+        return windows.allSatisfy { window in
+            guard let hover = window.hover, let fraction = window.remainingFraction, (0...1).contains(fraction),
+                  let fact = input.windows.first(where: { $0.id == window.windowId }),
+                  let value = DockInstrumentProjection.admittedRemaining(fact, in: input, now: now) else { return false }
+            if preview { return true }
+            if window.detailOnly == true, let count = fact.mcpRemaining {
+                guard hover.value.en == String(count), hover.value.zh == String(count) else { return false }
+            }
+            return fraction == value / 100
+        }
+    }
 }

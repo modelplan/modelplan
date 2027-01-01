@@ -45,7 +45,7 @@ func TestTheHoverCardKeepsReservesAndCountsAsDetails(t *testing.T) {
 		// The Deck, the menu, the Glance and the tile.
 		notice *rows.QuotaAvailabilityNotice
 		usable bool
-		menu   string
+		menu   rows.Text
 		number string
 		tile   wire.SurfaceTile
 		spare  *wire.SurfaceReserve
@@ -62,7 +62,7 @@ func TestTheHoverCardKeepsReservesAndCountsAsDetails(t *testing.T) {
 		{name: "MCP only, used up", sub: plan("zai", mcp(0, 9*day)), lines: []line{count(text("用完", "used"), 0)},
 			conclusion: noReading, notice: unknown, number: "—", tile: wire.SurfaceTileNothing},
 		{name: "MCP beside plan windows", sub: plan("zai", mcp(0, 9*day), week(60, 3*day)), lines: []line{weekly, count(text("用完", "used"), 0)},
-			main: "weekly", conclusion: unsure, usable: true, menu: "60%", number: "60", tile: wire.SurfaceTileNormal},
+			main: "weekly", conclusion: unsure, usable: true, menu: text("剩余 60%", "Remaining 60%"), number: "60", tile: wire.SurfaceTileNormal},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			p := project(c.sub)
@@ -95,7 +95,7 @@ func TestTheHoverCardKeepsReservesAndCountsAsDetails(t *testing.T) {
 				t.Errorf("Deck headline %+v, notice %+v, limit %q, usable %v", deck.Headline, deck.AvailabilityNotice, deck.LimitingWindowID, deck.ReadingUsable)
 			}
 			name, reason := p.Rows[0].Name, p.Rows[0].Reason.Text
-			if want := joined(" · ", text(name.ZH, name.EN), same(c.menu), reason); card.MenuLine != want {
+			if want := joined(" · ", text(name.ZH, name.EN), c.menu, reason); card.MenuLine != want {
 				t.Errorf("menu %+v, want %+v", card.MenuLine, want)
 			}
 			if glance.Value != same(c.number) {
@@ -389,6 +389,48 @@ func TestTheHoverCardGivesAKeptBalanceOneReadingTime(t *testing.T) {
 			if card.HeldNote == (rows.Text{}) && (failed != "" || c.age > time.Hour) {
 				t.Errorf("%v, failed %q: the balance is not marked as kept", c.age, failed)
 			}
+		}
+	}
+}
+
+func TestMenuCountsTheExactWindowInBothModes(t *testing.T) {
+	p := project(plan("codex", week(42.5, day)))
+	c := provedAt(p, now, func(q *Input) {
+		q.Params.Aliases = []wire.SurfaceAlias{{MemberID: "0000000000000001", Alias: "Work · 19%"}}
+	}).Widget.Rows[0].Card
+	for _, pair := range []struct{ line, want rows.Text }{
+		{c.MenuLine, text("Work · 19% · 剩余 43%", "Work · 19% · Remaining 43%")},
+		{c.UsedMenuLine, text("Work · 19% · 已用 58%", "Work · 19% · Used 58%")},
+		{c.HeldMenuLine, text("Work · 19% · 上次读数 · 剩余 43%", "Work · 19% · Last reading · Remaining 43%")},
+		{c.HeldUsedMenuLine, text("Work · 19% · 上次读数 · 已用 58%", "Work · 19% · Last reading · Used 58%")},
+	} {
+		if !strings.HasPrefix(pair.line.EN, pair.want.EN) || !strings.HasPrefix(pair.line.ZH, pair.want.ZH) {
+			t.Errorf("got %+v, want prefix %+v", pair.line, pair.want)
+		}
+	}
+}
+
+func TestHoverSavedReadBelongsOnlyToTheFailedSubscription(t *testing.T) {
+	const id = "0000000000000001"
+	p := project(sub{tool: "codex", before: true, failed: "login_expired"})
+	a := &p.Rows[0].Accounts[0]
+	a.ObservedAt = nil
+	for _, tc := range []struct {
+		member string
+		age    time.Duration
+		seen   bool
+		want   bool
+	}{
+		{id, hour, true, true}, {"another", hour, true, false}, {id, -hour, true, false}, {id, hour, false, false},
+	} {
+		c := provedAt(p, now, func(q *Input) {
+			if tc.seen {
+				q.Params.Seen = &[]string{id}
+			}
+			q.Params.LastReads = []wire.SurfaceLastRead{{MemberID: tc.member, At: now.Add(-tc.age)}}
+		}).Widget.Rows[0].Card
+		if (c.LastOK != (rows.Text{})) != tc.want || len(c.Windows) != 0 || (tc.want && (!strings.Contains(c.Conclusion.EN, c.LastOK.EN) || !strings.Contains(c.Conclusion.ZH, c.LastOK.ZH))) {
+			t.Errorf("%+v: %+v", tc, c)
 		}
 	}
 }

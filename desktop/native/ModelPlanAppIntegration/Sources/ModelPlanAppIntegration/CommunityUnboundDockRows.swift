@@ -19,6 +19,7 @@ public struct DockContentRow: Sendable {
     var previewCard: WireSurfaceCard?
     var admittedMenuLine: String?
     var heldMenuLine: String?
+    var heldUsedMenuLine: String?
     /// The window whose share `heldMenuLine` writes; the line stands while that window is still shown.
     var heldMenuWindowID: String?
     public let input: DockInstrumentInput
@@ -90,17 +91,6 @@ public struct DockContentRow: Sendable {
         return source + " · " + age
     }
 
-    /// DOCK-3.8-50 (V1-FINAL §2, board-3 item 5): the card header's right side is only the age of the reading the ring
-    /// shows, "3 分钟前更新" / "Updated 3 min ago". The source moved to Settings' diagnostics. A kept reading names its own age.
-    public func cardUpdatedText(at now: Date, language: SettingsLanguage, selectedWindowID: String? = nil) -> String {
-        WidgetCardText.updated(WidgetCardText.age(observedAt: cardObservedAt(selectedWindowID: selectedWindowID), now: now)).value(language)
-    }
-    /// Master spec header (D474): over an hour old, the age is drawn in ink-3.
-    public func cardAgeOverAnHour(at now: Date, selectedWindowID: String? = nil) -> Bool {
-        guard let observed = cardObservedAt(selectedWindowID: selectedWindowID) else { return false }
-        let seconds = now.timeIntervalSince(observed)
-        return seconds.isFinite && seconds >= 3600
-    }
     func cardObservedAt(selectedWindowID: String?) -> Date? {
         var observed = originalObservedAt
         if let window = selectedWindowID.flatMap({ id in input.windows.first { $0.id == id } }) {
@@ -130,16 +120,6 @@ public struct DockContentRow: Sendable {
         guard seconds.isFinite, seconds > 0, seconds < Double(Int.max / 60) else { return nil }
         return ceil(seconds / 60)
     }
-    /// Only the typeface and colour depend on the line kind.
-    public func cardRowSecondLines(language: SettingsLanguage) -> [String: DockCardSecondLine] {
-        let styles: [String: DockCardSecondLine.Kind] = ["usedUp": .usedUp, "estimate": .estimate, "plenty": .plenty]
-        var result: [String: DockCardSecondLine] = [:]
-        for window in surfaceCard?.windows ?? [] {
-            guard let id = window.windowId, let line = window.second, let style = styles[line.kind] else { continue }
-            result[id] = .init(kind: style, text: language == .english ? line.text.en : line.text.zh)
-        }
-        return result
-    }
     /// D466 section 5: the card's "接下来" block, the same lines as the cockpit strip hover. It replaces the footer alert
     /// sentence, which repeated the quota row above it.
     func cardNextRows(at now: Date, english: Bool, inAlert: Bool = false, calendar: Calendar = .modelPlan) -> [DockCardRow] {
@@ -158,59 +138,6 @@ public struct DockContentRow: Sendable {
         // D519: the card says the run-out once, in its quota row's second line; 接下来 does not repeat it (the cockpit
         // calendar and its Next list keep the clock form).
         return DockNextBlock.rows(facts: facts, peaks: peaks, hasPeakRules: hasPeakRules, now: now, english: english, inAlert: inAlert, calendar: calendar)
-    }
-    /// The reserve brightens under an alert only when a reset is there to use (V1-FINAL §2 item 5).
-    /// macrevb-1051-2: judged at presentation time; a positive count whose earliest expiry has passed is not spendable.
-    func hasResetAvailable(at now: Date) -> Bool {
-        guard let value = additionalRows.first(where: { $0.id == "reset-count" })?.value,
-              Int(String(value.drop { $0 == "↺" })).map({ $0 > 0 }) ?? false else { return false }
-        if let expiry = resetCountExpiry, expiry <= now { return false }
-        return true
-    }
-
-    /// card.js: one reserve line, reset cards and credits on the left and the earliest expiry on the right.
-    func cardAdditionalRows(at now: Date, english: Bool, usesTETime: Bool = false) -> [DockCardRow] {
-        let count = additionalRows.first { $0.id == "reset-count" }, credits = additionalRows.first { $0.id == "credits" }
-        guard count != nil || credits != nil else { return additionalRows }
-        var expiryText = ""
-        if let expiry = resetCountExpiry, count != nil {
-            let seconds = expiry.timeIntervalSince(now)
-            if seconds.isFinite, seconds < Double(Int.max) {
-                if seconds <= 0 { expiryText = english ? "expired" : "已到期" }
-                else if usesTETime {
-                    expiryText = TEWidgetTime.duration(until: expiry, now: now, chinese: !english)
-                        .map { english ? "expires in " + $0 : $0 + "后到期" } ?? ""
-                }
-                else {
-                    let duration = Self.expiryDuration(Int(ceil(seconds / 60)))
-                    expiryText = english ? "exp in " + duration : duration + " 后到期"
-                }
-            }
-        }
-        // The count and the credits can carry the same note; the folded line says it once.
-        var seen = Set<String>()
-        let notes = ([expiryText] + [count?.detail ?? "", credits?.detail ?? ""].flatMap { $0.components(separatedBy: " · ") })
-            .filter { !$0.isEmpty && seen.insert($0).inserted }
-        // The line is plain labelled text ("Resets 1 · Credits 19,614"), never an icon plus bare figures and never swapped on hover.
-        // Master spec §5.1 / C7 (D474): within 48 h the expiry clause is amber (the row tone colours only the clause, which
-        // leads the detail); never a dot, never the ring.
-        let soon = count != nil && ReserveExpiry.soon(resetCountExpiry, now: now)
-        let label = english ? "Reserve" : "储备"
-        var value = Self.reserveText(resets: count?.value, credits: credits?.value, creditsClass: credits?.hint ?? "", creditsLabel: credits?.label ?? "", english: english)
-        // Banked resets alone read "Reserve 1 · expires in 16d 23h" on the TE card.
-        if usesTETime, credits == nil, let resets = count?.value {
-            let number = String(resets.drop { $0 == "↺" })
-            value = number.isEmpty ? "--" : english ? number : number + " 次"
-        }
-        let reserve = DockCardRow(id: "reserve", kind: .reserve, label: label, value: value,
-            detail: notes.joined(separator: " · "), tone: soon ? .warning : .unknown)
-        var placed = false
-        return additionalRows.flatMap { row -> [DockCardRow] in
-            guard row.id == "reset-count" || row.id == "credits" else { return [row] }
-            if placed { return [] }
-            placed = true
-            return [reserve]
-        }
     }
     /// The reserve line's text with each figure named. `resets` is the reset-count row's value ("↺1");
     /// `creditsClass` is the producer's classification on the credits row ("credits", "money" or "" when the unit is unclassified).
@@ -262,11 +189,6 @@ public struct DockContentRow: Sendable {
         let minutes=Int(ceil(seconds/60))
         return english ? "resets in "+compactDuration(minutes):compactDuration(minutes)+" 后重置"
     }
-    /// card.js expiryDuration: an expiry under two days stays in hours, "30h", "30h05".
-    static func expiryDuration(_ minutes:Int) -> String {
-        guard minutes >= 60, minutes < 48*60 else { return compactDuration(minutes) }
-        return "\(minutes/60)h"+(minutes%60 == 0 ? "":String(format:"%02d",minutes%60))
-    }
     static func compactDuration(_ minutes:Int) -> String {
         if minutes < 60 { return "\(minutes)m" }
         if minutes < 1440 { return "\(minutes/60)h"+String(format:"%02d",minutes%60) }
@@ -301,14 +223,14 @@ enum CommunityUnboundDockRows {
             input.dataState = windows.contains { $0.remainingPercent != nil } ? .fresh : .unavailable
             // Local window locators are not engine window IDs. A finished card with
             // quota values needs the engine-backed host's window proof.
-            let card = answer?.card.flatMap { $0.windows.isEmpty && $0.balance.en.isEmpty && $0.balance.zh.isEmpty ? $0 : nil }
+            let card = answer?.card.flatMap { $0.hasFigures ? nil : $0 }
             let reason = card.map { words($0.keptReason) } ?? ""
             let step = card.map { words($0.guidance) } ?? ""
             var row = DockContentRow(input: input, reason: reason, nextStep: step, originalObservedAt: observed,
                                       cardReadingState: card.flatMap { DockCardReadingState(rawValue: $0.readingState) })
             row.actionLabel = card.map { words($0.actionLabel) } ?? ""
             row.surfaceCard = card
-            row.admittedMenuLine = card.map { words($0.menuLine) }
+            row.admittedMenuLine = card.map { words(input.showUsedPercent ? $0.usedMenuLine : $0.menuLine) }
             return row
         }
         var result: [CommunityUnboundDockRow] = [], represented = Set<String>(), emitted = Set<String>()

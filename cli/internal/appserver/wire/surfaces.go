@@ -16,9 +16,10 @@ type SurfacesQueryParams struct {
 	Order  []string `json:"order" schema:"maxItems=256"`
 	Hidden []string `json:"hidden" schema:"maxItems=256"`
 	// Seen (D474) are the members that had a good reading on this Mac. Absent means the host keeps no such memory.
-	Seen    *[]string      `json:"seen,omitempty" null:"forbidden"`
-	Aliases []SurfaceAlias `json:"aliases" schema:"maxItems=256"`
-	Basis   SurfaceBasis   `json:"basis"`
+	Seen      *[]string         `json:"seen,omitempty" null:"forbidden"`
+	LastReads []SurfaceLastRead `json:"lastReads,omitempty" null:"forbidden" schema:"maxItems=256"`
+	Aliases   []SurfaceAlias    `json:"aliases" schema:"maxItems=256"`
+	Basis     SurfaceBasis      `json:"basis"`
 	// TimeZone is the IANA name the clock times are written in.
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
@@ -28,6 +29,12 @@ type SurfacesQueryParams struct {
 	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
 	// of that instant (#3272). An old reading keeps showing now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
+}
+
+// SurfaceLastRead dates a previously successful reading on this Mac (#3820).
+type SurfaceLastRead struct {
+	MemberID string    `json:"memberId" schema:"minLength=1,maxLength=256"`
+	At       time.Time `json:"at"`
 }
 
 type SurfaceAlias struct {
@@ -288,6 +295,9 @@ type SurfaceCard struct {
 	WrapBasis      bool            `json:"wrapBasis"`
 	// The menu can keep this line while the host holds a reading across a restart.
 	HeldMenuLine rows.Text `json:"heldMenuLine"`
+	// The preference can change even while the engine is restarting.
+	UsedMenuLine     rows.Text `json:"usedMenuLine"`
+	HeldUsedMenuLine rows.Text `json:"heldUsedMenuLine"`
 	// The hover card and menu use the same admitted reading as the tile.
 	Conclusion   rows.Text       `json:"conclusion"`
 	Basis        rows.Text       `json:"basis"`

@@ -87,9 +87,12 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, target in EntrySyntheticClient(store: target, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await entry.composition.stop(); entry.composition.dock.close() }
+        tearDownOnMain { await entry.composition.stop(); entry.composition.dock.close() }
         await entry.prepare(); entry.allowDockPresentation(); await entry.composition.start()
-        try teAnswerAgain(entry.composition, [observed ? "native-hours" : "native-no-time"])
+        let tool = source == "claude-code" ? "-claude" : ""
+        let binding = bound ? "" : "-unbound"
+        let scene = observed ? "native-hours" + tool + binding : "native-no-time"
+        try teAnswerAgain(entry.composition, [scene])
         let id = try XCTUnwrap(entry.composition.presentedContent.snapshot.inputs.first?.id)
         XCTAssertEqual(id, bound ? "0123456789abcdef" : (source == "claude-code" ? "claude" : source) + "#saved_login_api")
         let host = entry.composition.dock

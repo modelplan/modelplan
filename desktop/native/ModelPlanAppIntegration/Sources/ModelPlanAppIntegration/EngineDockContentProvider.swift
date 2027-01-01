@@ -353,6 +353,22 @@ public enum EngineDeadlineFacts {
         }
         return (dates, tools)
     }
+    /// #3820: send only the dates missing from the current, consented subscription list.
+    func savedReadsForSurface(now: Date) -> [String: Date] {
+        let value = source.dockContent
+        guard value.status == .ready else { return [:] }
+        let dates = lastReadDates(value, now: now).dates
+        let members = EngineAccountMemberCatalogue(rows: value.dockRows).members
+        var result: [String: Date] = [:]
+        for member in members where member.isStable && member.subscriptionRef == member.id {
+            let row = member.row
+            guard row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired,
+                  member.account.observedAt == nil, member.account.lastFailure != nil,
+                  let date = dates[member.id] else { continue }
+            result[member.id] = date
+        }
+        return result
+    }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
     }
@@ -709,7 +725,7 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: value.status == .ready ? inputs.compactMap { input in
                          guard let card = reasons[input.id]?.surfaceCard else { return nil }
-                         return EngineMenuBarTitle.menuLine(text(card.menuLine), input: input, window: card.mainWindowId)
+                         return text(input.showUsedPercent ? card.usedMenuLine : card.menuLine)
                      } : [status], emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
         // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.

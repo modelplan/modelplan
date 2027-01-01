@@ -16,8 +16,7 @@ extension StaticDockPreviewHost {
                        revision: UInt64, links: () -> [DockCardLink]) throws -> DockCardContent? {
         // An engine-backed tile has no hover content until its own answer arrives.
         guard let row else { return nil }
-        let preview = previewing ? row.previewCard : nil
-        guard let card = preview ?? row.surfaceCard else { return nil }
+        guard let card = previewing ? row.previewCard : row.surfaceCard else { return nil }
         // A late timer must never redraw a finished line past its own window's proof.
         guard card.windows.allSatisfy({ window in
             guard let fact = row.input.windows.first(where: { $0.id == window.windowId }) else { return false }
@@ -35,19 +34,11 @@ extension StaticDockPreviewHost {
         let pinned = memberSafePreferences.applying(to: row.input).selectedWindowID
         let pinnedAge = card.windows.first { $0.windowId == pinned }?.hover?.age
         let basis = state == .stale ? pinnedAge ?? card.basis : card.basis
-        var conclusion = words(card.conclusion), reason = words(basis), lastOK = words(card.lastOk)
-        // #3820: a failed read with no quota keeps no observation, so the engine has no date; this Mac kept it.
-        if failureID != nil, lastOK.isEmpty, card.windows.isEmpty,
-           let read = row.cardFailure?.lastSuccessfulReadAt, read <= now {
-            lastOK = (language == .english ? "last ok " : "上次成功 ")
-                + TEWidgetTime.lastRead(read, now: now, chinese: language == .chinese)
-            if reason.isEmpty { conclusion += " · " + lastOK } else { reason += " · " + lastOK }
-        }
-        var lines = teCardLines(conclusion: conclusion, reason: reason,
-                                step: failureID == nil ? "" : words(card.guidance),
-                                failureID: failureID, language: language)
+        let lastOK = words(card.lastOk)
+        var lines = teCardLines(conclusion: words(card.conclusion), reason: words(basis),
+                                step: words(card.guidance), failureID: failureID, language: language)
         for window in card.windows {
-            guard let windowID = window.windowId, let hover = window.hover else { continue }
+            guard let windowID = window.windowId, let hover = window.hover else { throw DockLogicError.invalidCatalogue }
             let fact = row.input.windows.first { $0.id == windowID }
             let kind: DockCardRow.Kind = fact?.isGeneral == false ? .extraQuota : .quota
             let tone = try cardTone(window, fact: fact, input: row.input, now: now)

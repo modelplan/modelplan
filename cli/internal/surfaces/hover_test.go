@@ -370,6 +370,10 @@ func TestOverflowCardsKeepTheirOwnMenuAndWindow(t *testing.T) {
 }
 
 func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) {
+	restricted := five(38, hour)
+	restricted.Limit, restricted.Pool = "code_review", "code_review"
+	count := mcp(5, hour)
+	count.MCPRemaining = ptr(int64(3))
 	// The Deck reads the row and the account's verdict. The two compact
 	// faces may draw a number instead of the sentence, but the reason and
 	// the two languages must still belong to that same account.
@@ -380,6 +384,16 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 		tile  wire.SurfaceTile
 	}{
 		{"current", plan("codex", week(34, day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"judged to last", lasting("codex"), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"restricted pool", plan("codex", restricted), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"kept restricted pool", sub{tool: "codex", age: hour, windows: []rows.WindowInput{restricted}}, rows.QuotaStateStale, wire.SurfaceTileNothing},
+		{"kept without reset", sub{tool: "codex", age: hour, windows: []rows.WindowInput{noReset(five(30, hour))}}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"kept beside unproved window", sub{tool: "codex", age: hour, windows: []rows.WindowInput{noReset(five(30, hour)), week(60, day)}}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"MCP calls only", plan("zai", count), rows.QuotaStateNormal, wire.SurfaceTileNothing},
+		{"MCP calls beside quota", plan("zai", count, week(60, day)), rows.QuotaStateNormal, wire.SurfaceTileNormal},
+		{"expired recent reading", sub{tool: "codex", age: 5 * time.Minute, windows: []rows.WindowInput{five(30, -hour)}}, rows.QuotaStateNone, wire.SurfaceTileNothing},
+		{"kept credits", sub{tool: "codex", age: hour, windows: []rows.WindowInput{week(34, day)}, credits: credits(12.5, "credits", "")}, rows.QuotaStateStale, wire.SurfaceTileKept},
+		{"kept model", sub{tool: "antigravity", age: hour, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}}, rows.QuotaStateStale, wire.SurfaceTileNothing},
 		{"early", plan("codex", runsOut(week(34, day), hour)), rows.QuotaStateRunsOut, wire.SurfaceTileNormal},
 		{"spent", plan("codex", week(0, day)), rows.QuotaStateUsedUp, wire.SurfaceTileUsedUp},
 		{"overage", plan("codex", full(week(0, day))), rows.QuotaStateNormal, wire.SurfaceTilePaidUse},
@@ -444,6 +458,13 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 			if deck.Headline != nil {
 				main = deck.Headline.WindowID
 			}
+			// The card omits unproved windows and a kept model's headline stands alone.
+			if tc.name == "kept model" || tc.name == "kept restricted pool" || tc.name == "kept without reset" {
+				main = ""
+			}
+			if tc.name == "kept beside unproved window" {
+				main = "weekly:604800:main:main"
+			}
 			if c.MainWindowID != main || c.Conclusion.EN == "" || c.Conclusion.ZH == "" {
 				t.Fatalf("card %+v, Deck %+v", c, deck)
 			}
@@ -459,8 +480,10 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 			if tile.Reason == nil || glance.Reason == nil || *tile.Reason != reason || *glance.Reason != reason || c.Reason != reason {
 				t.Fatalf("Deck %+v, widget %+v, Glance %+v, hover %+v", reason, tile.Reason, glance.Reason, c.Reason)
 			}
-			if !strings.Contains(c.MenuLine.EN, reason.EN) || !strings.Contains(c.MenuLine.ZH, reason.ZH) {
-				t.Fatalf("menu %+v, reason %+v", c.MenuLine, reason)
+			for _, line := range []rows.Text{c.MenuLine, c.UsedMenuLine} {
+				if !strings.Contains(line.EN, reason.EN) || !strings.Contains(line.ZH, reason.ZH) {
+					t.Fatalf("menu %+v, reason %+v", line, reason)
+				}
 			}
 		})
 	}
