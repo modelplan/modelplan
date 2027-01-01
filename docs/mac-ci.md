@@ -996,7 +996,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    It builds the pinned merge, runs the headless leg, the GUI selection (below), the
    `desktop/native` checks and the tests of the touched packages. Compile, contract checks and tests block.
    The job has 90 minutes.
-3. **`mac / pictures`** (hosted `macos-15`, 35 minutes) takes its own lane for a `Design-captures:` declaration.
+3. **`mac / pictures`** (hosted `macos-15`, 52 minutes) takes its own lane for a `Design-captures:` declaration.
    It builds the integration target with the harnesses, renders the [design captures](design-captures.md) and uploads
    them as soon as they are ready. The tests may still be running.
 4. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
