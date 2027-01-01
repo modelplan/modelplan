@@ -5813,6 +5813,9 @@
     "QuotaCell": {
       "additionalProperties": false,
       "properties": {
+        "planWindowId": {
+          "type": "string"
+        },
         "scoped": {
           "type": "boolean"
         },

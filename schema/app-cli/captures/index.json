@@ -550,6 +550,14 @@
       "type": "RowsQuotaCell",
       "optional": [
         {
+          "field": "planWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "windowId",
           "omission": true,
           "null": false,

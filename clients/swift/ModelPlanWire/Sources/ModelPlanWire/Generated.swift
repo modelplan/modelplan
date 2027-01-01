@@ -1451,19 +1451,24 @@ public struct RowsQuotaBalance: Codable, Sendable {
 }
 
 public struct RowsQuotaCell: Codable, Sendable {
+    public let `planWindowId`: String?
     public let `windowId`: String?
     public let `scoped`: Bool?
     private enum CodingKeys: String, CodingKey {
+        case `planWindowId`
         case `windowId`
         case `scoped`
     }
-    public init(`windowId`: String? = nil, `scoped`: Bool? = nil) throws {
+    public init(`planWindowId`: String? = nil, `windowId`: String? = nil, `scoped`: Bool? = nil) throws {
+        self.`planWindowId` = `planWindowId`
         self.`windowId` = `windowId`
         self.`scoped` = `scoped`
         try validate()
     }
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
+        if c.contains(.`planWindowId`), try c.decodeNil(forKey: .`planWindowId`) { throw WireDecodeError.invalidIdentity }
+        self.`planWindowId` = try? c.decodeIfPresent(String.self, forKey: .`planWindowId`)
         if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
         self.`windowId` = try? c.decodeIfPresent(String.self, forKey: .`windowId`)
         if c.contains(.`scoped`), try c.decodeNil(forKey: .`scoped`) { throw WireDecodeError.invalidIdentity }
@@ -1473,6 +1478,7 @@ public struct RowsQuotaCell: Codable, Sendable {
     public func encode(to encoder: Encoder) throws {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encodeIfPresent(`planWindowId`, forKey: .`planWindowId`)
         try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
         try c.encodeIfPresent(`scoped`, forKey: .`scoped`)
     }

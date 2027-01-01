@@ -60,7 +60,7 @@ type Row struct {
 	Accounts         []Account    `json:"accounts"`
 	ExpiresAt        *time.Time   `json:"expiresAt" null:"coalesced"`
 	StateAfterExpiry *ExpiryState `json:"stateAfterExpiry" null:"coalesced"`
-	// QuotaDisplay (Q2, quotaDisplayV1) is the verdict of a row that has no account, such as one waiting for consent.
+	// QuotaDisplay (Q2, quotaDisplayV1) is the tool verdict for a row without accounts or one waiting for consent.
 	QuotaDisplay []QuotaDisplay `json:"quotaDisplay,omitempty" null:"forbidden" schema:"maxItems=24"`
 	// LocalUsage (localUsageV1, #2991) is what is known of the tool's local usage records, the same code the cockpit's
 	// provider history carries: not_offered, consent_required, empty, not_counted or the reader's own failure code.
@@ -350,8 +350,10 @@ type QuotaAvailabilityNotice struct {
 // QuotaCell names the window one overview cell shows; absent when the group has no plan-wide window. Scoped marks a
 // model-scoped window standing in because it is strictly tighter.
 type QuotaCell struct {
-	WindowID string `json:"windowId,omitempty" null:"forbidden"`
-	Scoped   bool   `json:"scoped,omitempty" null:"forbidden"`
+	// PlanWindowID names the underlying plan column when the cell highlights a narrower scope.
+	PlanWindowID string `json:"planWindowId,omitempty" null:"forbidden"`
+	WindowID     string `json:"windowId,omitempty" null:"forbidden"`
+	Scoped       bool   `json:"scoped,omitempty" null:"forbidden"`
 }
 
 type QuotaWindowDisplay struct {
