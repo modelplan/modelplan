@@ -19,22 +19,38 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"common.unknown": {"unknown"},
 		"consent.waiting": {"Waiting for consent"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
+		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
+		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
+		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
+		"reading.cantRead": {"can't read"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
+		"widget.spokenFailure": {", ", "{state}", ". ", "{step}", ". ", "{cause}"},
+		"widget.spokenForecast": {", ", "{timing}"},
+		"widget.spokenLastRead": {". ", "{lastRead}"},
 	}},
 	{"zh-CN", map[string][]string{
+		"common.unknown": {"未知"},
 		"consent.waiting": {"等你同意"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
+		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
+		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
+		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
+		"reading.cantRead": {"读不到"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
+		"widget.spokenFailure": {"，", "{state}", "。", "{step}", "。", "{cause}"},
+		"widget.spokenForecast": {"，", "{timing}"},
+		"widget.spokenLastRead": {"。", "{lastRead}"},
 	}},
 }
 
@@ -64,6 +80,11 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// CommonUnknown is the message "common.unknown".
+func CommonUnknown() Message {
+	return Message{Key: "common.unknown", Params: map[string]any{}}
+}
+
 // ConsentWaiting is the message "consent.waiting".
 func ConsentWaiting() Message {
 	return Message{Key: "consent.waiting", Params: map[string]any{}}
@@ -84,6 +105,26 @@ func GlanceExtraReset() Message {
 	return Message{Key: "glance.extraReset", Params: map[string]any{}}
 }
 
+// GlanceFailedReadingDate is the message "glance.failedReadingDate".
+func GlanceFailedReadingDate(pDate string) Message {
+	return Message{Key: "glance.failedReadingDate", Params: map[string]any{"date": pDate}}
+}
+
+// GlanceOneLasts is the message "glance.oneLasts".
+func GlanceOneLasts(pAll string, pSome string) Message {
+	return Message{Key: "glance.oneLasts", Params: map[string]any{"all": pAll, "some": pSome}}
+}
+
+// GlanceWaitingForConsent is the message "glance.waitingForConsent".
+func GlanceWaitingForConsent() Message {
+	return Message{Key: "glance.waitingForConsent", Params: map[string]any{}}
+}
+
+// ReadingCantRead is the message "reading.cantRead".
+func ReadingCantRead() Message {
+	return Message{Key: "reading.cantRead", Params: map[string]any{}}
+}
+
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
 func RowsAccountQuotaConclusionPreview() Message {
 	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
@@ -97,4 +138,19 @@ func SubscriptionsSavedSignInPermission() Message {
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// WidgetSpokenFailure is the message "widget.spokenFailure".
+func WidgetSpokenFailure(pCause string, pState string, pStep string) Message {
+	return Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": pCause, "state": pState, "step": pStep}}
+}
+
+// WidgetSpokenForecast is the message "widget.spokenForecast".
+func WidgetSpokenForecast(pTiming string) Message {
+	return Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": pTiming}}
+}
+
+// WidgetSpokenLastRead is the message "widget.spokenLastRead".
+func WidgetSpokenLastRead(pLastRead string) Message {
+	return Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": pLastRead}}
 }
