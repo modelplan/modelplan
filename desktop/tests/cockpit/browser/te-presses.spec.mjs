@@ -396,7 +396,16 @@ for (const row of table) {
   for (const locale of LOCALES) {
     const cases = ['P20', 'P21'].includes(row.id) ? table.find(item => item.id === 'P20').from.toLowerCase().split(', ') : [row.id === 'P32' ? 'where' : row.from];
     for (const from of cases) {
-      const difference = row.code_differs ? ', differs: ' : ' ';
+      if (row.id === 'P32' && row.code_differs) {
+        test(`state P32 (${locale}), differs: session details must be open before the model press`, async ({ page }) => {
+          const d = deck(page, locale, { expect });
+          const first = await where(d, { unknown: true });
+          await title(first).click();
+          differs(row);
+          await expect(lower(d)).toContainText('Work 0', { timeout: 1000 });
+        });
+      }
+      const difference = row.code_differs && row.id !== 'P32' ? ', differs: ' : ' ';
       test(`state ${row.id} (${locale})${difference}${from} · ${row.press} → ${row.to}`, async ({ page }) => {
         await checks[row.id](deck(page, locale, { expect }), row, from);
       });

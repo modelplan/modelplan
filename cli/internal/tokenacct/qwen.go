@@ -33,15 +33,22 @@ type qwenUsage struct {
 	Total      json.RawMessage `json:"totalTokenCount"`
 }
 
-// QwenEntry is a Qwen record with ccusage's dedupe identity.
+// QwenEntry retains the reported total and whether output was absent for replay matching.
 type QwenEntry struct {
 	Entry
-	key qwenKey
+	key           qwenKey
+	reportedTotal int64
+	missingOutput bool
+}
+
+type qwenAnswer struct {
+	session, timestamp, model string
+	input, cacheRead          int64
 }
 
 type qwenKey struct {
-	session, timestamp, model       string
-	input, output, cacheRead, extra int64
+	qwenAnswer
+	output, extra int64
 }
 
 func (u *qwenUsage) buckets() Buckets {
@@ -106,21 +113,27 @@ func Qwen(b []byte, project, stem string, _ time.Time) []QwenEntry {
 		if model == "" {
 			model = "unknown"
 		}
-		key := qwenKey{session, stamp, model, usage.Input, usage.Output, usage.CacheRead, usage.Reasoning + usage.Unclassified}
+		answer := qwenAnswer{session, stamp, model, usage.Input, usage.CacheRead}
+		key := qwenKey{answer, usage.Output, usage.Reasoning + usage.Unclassified}
+		total := u64(u.Total)
 		// A partial record can match a complete copy without treating its
 		// unexplained total as output in the report.
-		if u.Candidates == nil && u64(u.Total) > 0 && key.output == 0 {
+		if u.Candidates == nil && total > 0 && key.output == 0 {
 			key.output, key.extra = key.extra, 0
 		}
-		out = append(out, QwenEntry{entry(at, usage), key})
+		out = append(out, QwenEntry{entry(at, usage), key, total, u.Candidates == nil})
 	}
 	return out
 }
 
-// DedupeQwen keeps the first record of each identity across files, as
-// ccusage does: session, timestamp text, model and the token buckets.
+// DedupeQwen keeps the first record of each identity across files.
 func DedupeQwen(files ...[]QwenEntry) []Entry {
+	type replay struct {
+		qwenAnswer
+		total int64
+	}
 	seen := map[qwenKey]bool{}
+	partialByTotal := map[replay]bool{}
 	out := []Entry{}
 	for _, file := range files {
 		for _, e := range file {
@@ -128,6 +141,16 @@ func DedupeQwen(files ...[]QwenEntry) []Entry {
 				continue
 			}
 			seen[e.key] = true
+			// A missing candidate count makes the output/reasoning split
+			// ambiguous. Compare the reported total only for such copies.
+			if e.reportedTotal > 0 {
+				id := replay{e.key.qwenAnswer, e.reportedTotal}
+				partial, found := partialByTotal[id]
+				partialByTotal[id] = e.missingOutput
+				if found && (partial || e.missingOutput) {
+					continue
+				}
+			}
 			out = append(out, e.Entry)
 		}
 	}

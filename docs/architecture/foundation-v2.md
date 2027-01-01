@@ -529,7 +529,7 @@ The working process lives in the private repo's development-process document, wh
 | Document | What changes |
 |---|---|
 | `clients-and-readers.md` §2 | The additive rule stays for stores whose meaning does not change. Consent moves to schema 2, which shipped copies reject (see "Store boundary for old writers") |
-| `clients-and-readers.md` §3–§6 | Three changes; the one-read definition (a fixed set of at most two requests) is unchanged. First-run "pre-check all standard" becomes per-scope defaults. ADR 0003 replaces the `/usr/bin/security` stable-identity rule. The advanced browser-session class is unchanged: CodexBar keeps its session cookie in its own Keychain item, and Forget clears it |
+| `clients-and-readers.md` §3–§6 | Three changes; the one-read definition (a fixed set of at most two requests) is unchanged. First-run "pre-check all standard" becomes per-scope defaults. ADR 0003 replaces the `/usr/bin/security` stable-identity rule. |
 | `rows-design.md` v4 | Classifier rows 3↔4 swap; scope extends from display projection to the whole app; `route` added per account; empty states split between engine and app as above |
 | `integration-standard.md` | Cards are written reader by reader, but admission gates apply now and override the transition: the POST gate, known red-line violations (the MiniMax retry), readers off and every revoke. Only a reader that already meets the red lines keeps running until its card is written. U2a delivers the first-batch gates |
 | ADR 0006 | Synced with the proof and review rules above |

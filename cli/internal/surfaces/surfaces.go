@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -181,9 +182,9 @@ func (b *builder) view(list []member, slots int, draw func(member) wire.SurfaceR
 	return out
 }
 
-func (b *builder) base(m member, showBalance bool) wire.SurfaceRow {
+func (b *builder) base(m member, showBalance bool, speech *wire.SurfaceSpeech) wire.SurfaceRow {
 	row := wire.SurfaceRow{Kind: wire.SurfaceRowSubscription, MemberID: m.id, RowID: m.row.ID, VendorKey: m.row.VendorKey, Name: m.name,
-		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance)}
+		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance, speech)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
 	}
@@ -220,7 +221,7 @@ func (b *builder) bar(w *rows.Window) *wire.SurfaceBar {
 // reading is one window in words: its number or "used up", and what happens to it next.
 func (b *builder) reading(w *rows.Window) (value, unit, detail rows.Text) {
 	spent := *w.RemainingPercent <= 0
-	if spent && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed {
+	if spent && !w.Full {
 		return text("用完", "Used"), rows.Text{}, b.usedBack(w.ResetsAt)
 	}
 	value, unit = b.number(w)
@@ -234,8 +235,6 @@ func (b *builder) reading(w *rows.Window) (value, unit, detail rows.Text) {
 			until = wordf("%s后恢复", "resets in %s", b.span(at))
 		}
 		detail = wordf("超额按量 · %s", "Overage · %s", until)
-	case spent:
-		detail = b.back(w.ResetsAt)
 	default:
 		detail = b.after(w.ResetsAt)
 	}
@@ -349,7 +348,17 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 	case b.dense:
 		out.Detail = wait
 	}
-	out.Detail, out.DetailShort = joined(" · ", name, out.Detail), joined(" ", name, metered, brief)
+	out.DetailShort = joined(" ", name, metered, brief)
+	if spent && !w.Full && !w.OneTime && !ahead {
+		// Keep the window name when there is only room for the missing-value mark (CR-4412b).
+		out.DetailShort = joined(" ", name, same("—"))
+		if name != (rows.Text{}) {
+			out.Detail = briefUnknownReturn
+		} else if b.dense {
+			out.DetailShort = briefUnknownReturn
+		}
+	}
+	out.Detail = joined(" · ", name, out.Detail)
 	if w.OneTime {
 		out.DetailShort = wait
 	}
@@ -363,7 +372,7 @@ func (m member) balance() bool {
 }
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
-	row := b.base(m, m.balance())
+	row := b.base(m, m.balance(), nil)
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
@@ -377,7 +386,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.reading:
 		row.Plan = text("读取中", "reading")
 	case m.waiting:
-		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open the Deck to see what is read")
+		row.Plan = catalogueText(catalogue.Message{Key: "glance.waitingForConsent"})
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
@@ -389,7 +398,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		short, long := b.lastOK(m)
 		row.Detail = short
 		if long != (rows.Text{}) {
-			row.Spoken = plus(b.spoken(m, false), wordf("。%s", ". %s", long), opensDeck)
+			row.Spoken = plus(b.spoken(m, false, nil), wordf("。%s", ". %s", long), opensDeck)
 		}
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
@@ -411,6 +420,10 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Mark, row.Plan, row.Emphasis = wire.SurfaceMarkQuestion, cause(m), wire.SurfaceEmphasisNone
 	} else if m.old() && row.Mark != wire.SurfaceMarkQuestion {
 		row.Plan, _ = b.readAt(m)
+		if at := m.readTime(); m.keptAfterFailure() && at != nil && b.daysSince(*at) > 0 {
+			// failed-reading-earlier-day: the date fits beside the reset, the tooltip keeps the clock.
+			row.Plan = catalogueText(catalogue.Message{Key: "glance.failedReadingDate", Params: map[string]any{"date": b.timeOrDate(*at).EN}})
+		}
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
 	// From five rows there is no plan line: a kept reading says "old" and when it was read, behind the name (D946). With two
@@ -448,6 +461,10 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
 	case m.overage() && !m.old():
 		out = row.Detail
+	case m.displayUsedUp() && m.returnsAt == nil:
+		// A cell can have room for "—" alone (CR-4412b), so the whole sentence is here for any number of rows. An old
+		// reading's age is left out of it: read says when that was.
+		out = joined(" · ", plus(m.name, b.usedUpSaid(m), runningWords(m)), read)
 	case m.ReadingUsable && m.returnsAt != nil && !m.old():
 		out = joined(" · ", b.returns(&m), read)
 	default:
@@ -639,8 +656,15 @@ func runningWords(m member) rows.Text {
 	return text("，运行中", ", running")
 }
 
+// spokenText formats each message with the speech fields in its own language.
+func spokenText(en, zh catalogue.Message) rows.Text {
+	english, _ := en.Text("en")
+	chinese, _ := zh.Text("zh-CN")
+	return text(chinese, english)
+}
+
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
-func (b *builder) spoken(m member, showBalance bool) rows.Text {
+func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech) rows.Text {
 	running, out := runningWords(m), m.name
 	switch {
 	case m.reading:
@@ -650,6 +674,15 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 	case m.headline() != nil:
 		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
+		if speech != nil && speech.NextStep != (rows.Text{}) {
+			// Keep the widget's remedy beside the unreadable state and still name the failure.
+			step := text(strings.TrimSuffix(speech.NextStep.ZH, "。"), strings.TrimSuffix(speech.NextStep.EN, "."))
+			failure := cause(m)
+			return plus(out, spokenText(
+				catalogue.Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": failure.EN, "state": speech.State.EN, "step": step.EN}},
+				catalogue.Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": failure.ZH, "state": speech.State.ZH, "step": step.ZH}},
+			))
+		}
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:
 		out = plus(out, text("，按量付费", ", pay as you go"), running)
@@ -668,8 +701,7 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 			_, blocker := m.words(*m.blocker)
 			out = plus(out, wordf("，%s额度用完", ", %s quota used up", blocker))
 		case m.displayUsedUp():
-			_, blocker := m.words(*m.blocker)
-			out = plus(out, wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt)))
+			out = plus(out, b.usedUpSaid(m))
 		case m.overage():
 			out = plus(out, wordf("，%s额度用完，超额按量，%s", ", %s quota used up, pay as you go now, %s", window, b.back(until)))
 		default:
@@ -679,6 +711,11 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 			}
 			out = plus(out, wordf("，%s", ", %s", said))
 			switch {
+			case speech != nil && m.risk():
+				out = plus(out, spokenText(
+					catalogue.Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": speech.Timing.EN}},
+					catalogue.Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": speech.Timing.ZH}},
+				))
 			case m.risk() && m.forecast != m.window:
 				_, forecast := m.words(*m.forecast)
 				out = plus(out, wordf("，按当前速度，%s额度约 %s后用完", ", at this pace %s runs out in %s", forecast, b.span(m.runsOutAt)))
@@ -695,17 +732,29 @@ func (b *builder) spoken(m member, showBalance bool) rows.Text {
 		out = plus(out, running)
 	}
 	if m.old() {
+		if speech != nil {
+			return plus(out, spokenText(
+				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.EN}},
+				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.ZH}},
+			))
+		}
 		_, long := b.readAt(m)
 		out = plus(out, wordf("。%s", ". %s", long))
 	}
 	return out
 }
 
+// usedUpSaid is what follows the name of a used-up subscription: the quota that stops it and when that one is back.
+func (b *builder) usedUpSaid(m member) rows.Text {
+	_, blocker := m.words(*m.blocker)
+	return wordf("，%s额度用完，%s", ", %s quota used up, %s", blocker, b.back(m.returnsAt))
+}
+
 // quotaSaid is one quota and its figure as a row says them.
 func (b *builder) quotaSaid(name rows.Text, w *rows.Window) rows.Text {
 	value, unit := b.number(w)
 	switch {
-	case *w.RemainingPercent <= 0 && !w.Full && b.in.Params.Basis != wire.SurfaceBasisUsed:
+	case *w.RemainingPercent <= 0 && !w.Full:
 		return wordf("%s额度用完", "%s quota used up", name)
 	case b.in.Params.Basis == wire.SurfaceBasisUsed:
 		return wordf("%s额度已用 %s", "%s quota %s used", name, plus(value, unit))

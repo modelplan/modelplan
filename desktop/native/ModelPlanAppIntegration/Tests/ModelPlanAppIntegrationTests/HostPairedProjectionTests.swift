@@ -1211,12 +1211,12 @@ actor EntrySyntheticClient: EngineClient {
         }
         // #3494: the app judges no reset itself, and "an absent answer means \"cannot tell\"": the card claims neither way.
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
+        XCTAssertTrue(text(dock.card).contains("额外重置（已确认）"))
         XCTAssertFalse(text(dock.card).contains("本机读到的每周额度还没重置"), "no answer is not \"not arrived\"")
-        // D166: a confirmation shows its time; the balance stays the local reading.
+        // #4573: the fixture supplies no confirmation time. The account answer only changes the detail.
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(answer: "not_arrived")))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
+        XCTAssertTrue(text(dock.card).contains("额外重置（已确认）"))
         XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.detail == "本机读到的每周额度还没重置" } == true)
         XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.label == "官方额度重置" } == true)
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })
@@ -1237,6 +1237,17 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("extra reset ") }, "an arrived reset is no longer news")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
+        // #4384: the arrival ends the news dot, but the event still has its sources.
+        let arrival = try XCTUnwrap(dock.cardContent(for: id, at: wall))
+        let links = arrival.links.map(\.url.absoluteString)
+        // This test file is also staged independently by the reset-click capture.
+        let tableURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../desktop/tests/shared/states/widget.json")
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: tableURL)) as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { $0["id"] as? String == "card-arrived-reset" })
+        let pending = (row["code_differs"] as? String)?.hasSuffix("[differs: native]") == true
+        XCTAssertEqual(links == [aihotURL, originalURL, officialURL], !pending,
+                       "card-arrived-reset: links remain after the news dot goes out")
         XCTAssertEqual(try reserve().value, "1")
         XCTAssertTrue(text(dock.card).contains("expired"))
         let confirmedAction = try XCTUnwrap(dock.card.onOpenURL)

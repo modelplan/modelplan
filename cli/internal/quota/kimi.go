@@ -100,7 +100,7 @@ func (a kimiAdapter) DiagnosticRoute(p Paths, keySet bool) string {
 	return "none"
 }
 
-func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	return parseKimi(raw, now)
 }
 
@@ -117,9 +117,9 @@ func KimiHost(region string) string {
 	return kimiHosts[region]
 }
 
-func fetchKimi(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+func fetchKimi(ctx context.Context, c *http.Client, region, key string, now time.Time) nativeCacheEntry {
 	c = accountReadClient(consent.ScopeKimiAccountUsageAPIKey, c)
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC(), Plan: "Kimi Code"}
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Plan: "Kimi Code"}
 	host := kimiHosts[region]
 	if host == "" {
 		e.Error = "unknown region"
@@ -142,8 +142,8 @@ func fetchKimi(ctx context.Context, c *http.Client, region, key string, now time
 	return parseKimi(raw, now)
 }
 
-func parseKimi(b []byte, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Plan: "Kimi Code", Error: "unsupported Kimi quota format"}
+func parseKimi(b []byte, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Plan: "Kimi Code", Error: "unsupported Kimi quota format"}
 	var body map[string]json.RawMessage
 	if err := json.Unmarshal(b, &body); err != nil {
 		e.ErrorCode = jsonErrorCode(err)

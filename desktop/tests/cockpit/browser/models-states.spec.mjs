@@ -4,7 +4,7 @@
 // failure (test.fail) and the row carries code_differs. No pictures. Fixed clock, synthetic models only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, modelsData, NOW, PAGES, readTable, wordsOf } from '../page-states-fixture.mjs';
-import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { modelsScoreScene, teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -49,6 +49,7 @@ async function teaches(d, form) {
 }
 
 /* ---------- the states ---------- */
+const both = change => ({ en: change, 'zh-CN': change });
 
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
@@ -111,6 +112,39 @@ const STATES = {
       await open(d, notAllowed(), { subscription: 1 });
       for (const sentence of words('models-no-permission', d.locale)) await d.says(sentence);
     }),
+  ],
+  'models-earlier-score': [
+    check('the dated score and its limits in both views', async d => {
+      const data = teEdgeFixture('models-pending', NOW);
+      await open(d, data);
+      for (const threeD of [false, true]) {
+        await d.page.evaluate(modelsScoreScene, { data, state: 'earlier-score', locale: d.locale, now: Date.parse(NOW), threeD });
+        await expect(d.page.locator('.te-earlier-scores circle')).toHaveAttribute('stroke-dasharray', '2.4 2.31');
+        const copy = words('models-earlier-score', d.locale);
+        // The English date sentence has a semicolon of its own.
+        const label = copy[0], date = copy.slice(1, -2).join('; ');
+        const [withLevel, withoutLevel] = copy.slice(-2);
+        for (const word of [label, date, withLevel]) await d.says(word);
+        await d.never(withoutLevel);
+        await d.page.evaluate(modelsScoreScene, { data, state: 'earlier-score-successor', locale: d.locale, now: Date.parse(NOW), threeD });
+        for (const word of [label, date, withoutLevel]) await d.says(word);
+        await d.never(withLevel);
+      }
+    }),
+  ],
+  'models-no-score': [
+    check('the named successor', async d => {
+      const data = teEdgeFixture('models-pending', NOW);
+      await open(d, data);
+      await d.page.evaluate(modelsScoreScene, { data, state: 'successor', locale: d.locale, now: Date.parse(NOW) });
+      await expect(d.page.locator('.te-lower button[data-act^="chart-model:"]')).toHaveText('Astra 6.3');
+    }),
+    check('the missing score sentence', async d => {
+      await open(d, teEdgeFixture('models-pending', NOW));
+      await d.page.locator('[data-role=te-model-key]').first().press('Enter');
+      const row = table.find(entry => entry.id === 'models-no-score');
+      await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(d.locale === 'en' ? row.en : row.zh, { timeout: 1000 });
+    }, both('#4062')),
   ],
 };
 

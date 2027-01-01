@@ -134,7 +134,6 @@ import ModelPlanWire
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
     }
     var refresh: (() -> Void)?
-    var openOriginal: ((String) -> Void)?
     private var observer: UUID?
     private var editorObserver: UUID?
 
@@ -284,8 +283,7 @@ import ModelPlanWire
             guard catalogue.scopes.contains(where: { $0.owner == tool && $0.route == "saved_login_api" && $0.externalKeyStore != true })
             else { break }
             if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
-            return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
-                        "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
+            return WireCatalogue.sentence("subscriptions.savedSignInPermission", locale: text("en", "zh-CN"))!
         case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
         case .statusLine: return quotaSourceLabel("status", for: tool)
         case .apiKeyApi:
@@ -465,12 +463,6 @@ import ModelPlanWire
         let catalogue = editor.context.subscriptions.filter { !stableOnly || !$0.isUnstable }.map(\.id)
         guard let preferences = editor.snapshot?.preferences else { return catalogue }
         return (try? preferences.presentedSubscriptionIDs(catalogue, includingHidden: true)) ?? catalogue
-    }
-
-    func move(tool id: String, to target: String, window: NSWindow) {
-        guard window.attachedSheet == nil, let edit = moveEdit(tool: id, to: target) else { return }
-        notices[id] = nil
-        commitPresentation(edit, window: window)
     }
 
     /// The editor orders stable subscriptions only, so the index and the expected order leave unstable ones out.
@@ -697,8 +689,7 @@ import ModelPlanWire
         case "allow":
             let eligible = Set(controller.deckQuotaSources(forTool: tool))
             guard !eligible.isEmpty else {
-                if let openOriginal { openOriginal(tool) }
-                else { entry.view.setPathDetailsExpanded(true) }
+                entry.view.setPathDetailsExpanded(true)
                 return
             }
             guard window.attachedSheet == nil,
@@ -748,8 +739,7 @@ import ModelPlanWire
             let confirmation = controller.requestToolRevoke(tool)
             if let confirmation { pending = .init(id: id, action: action, confirmation: confirmation.id) }
         case "paths":
-            if let openOriginal { openOriginal(tool) }
-            else { entry.view.setPathDetailsExpanded(true) }
+            entry.view.setPathDetailsExpanded(true)
         case "remove":
             // Every consent scope of the tool goes in one confirmation; the sheet below is the only way to confirm it.
             guard window.attachedSheet == nil,

@@ -6,7 +6,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import { plan, toTsv } from "../mac-compile/plan.mjs";
+import { forHosted, plan, toTsv } from "../mac-compile/plan.mjs";
 
 const runSh = new URL("../mac-compile/run.sh", import.meta.url).pathname;
 
@@ -29,6 +29,84 @@ function setupTests(mode, out) {
   return d;
 }
 
+function replayGuard(guard, log, flags, hosted, wholePackage = false) {
+  const pkg = "desktop/native/ModelPlanCockpitWeb";
+  const file = `${pkg}/Tests/ModelPlanCockpitWebTests/PluginDeliveryTests.swift`;
+  const sibling = `${pkg}/Tests/ModelPlanCockpitWebTests/V2BridgeContractTests.swift`;
+  const inputs = {
+    [`${pkg}/Package.swift`]: "",
+    [sibling]: "final class V2BridgeContractTests: XCTestCase { func testSibling() {} }",
+  };
+  if (wholePackage) {
+    inputs[sibling] += Array.from({ length: 70 }, (_, i) => `\nclass LongSiblingName${i}: XCTestCase {}`).join("");
+  }
+  inputs[file] = `#if ${guard}\nfinal class PluginDeliveryTests: XCTestCase { func testPlugin() {} }\n#endif`;
+  const rows = plan([file], Object.keys(inputs), (f) => inputs[f], {}, undefined, {}, flags);
+  assert.equal(rows[0].mode, wholePackage ? "skip" : "filter");
+  const d = setupTests(rows[0].mode, `if [ "$1" = test ]; then\ncat <<'RESULTS'\n${log}\nRESULTS\nfi`);
+  fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(hosted ? forHosted(rows) : rows) + "\n");
+  return run(d, { PHASE: hosted ? "test" : "all" });
+}
+
+for (const hosted of [false, true]) {
+  test(`#4079: ${hosted ? "hosted" : "owner"} requires a trusted exclusion or a result from the changed file`, () => {
+    const passed = (name, method) => `Test Case '-[ModelPlanCockpitWebTests.${name} ${method}]' passed (0.001 seconds).`;
+    const siblingLog = passed("V2BridgeContractTests", "testSibling");
+    const ownLog = passed("PluginDeliveryTests", "testPlugin");
+    const disabled = "MODELPLAN_TEST_ONLY_SPI || MODELPLAN_U6_DRIVE";
+    const trusted = { MODELPLAN_TEST_ONLY_SPI: "SPI leg", MODELPLAN_U6_DRIVE: "manual" };
+    const excluded = replayGuard(disabled, siblingLog, trusted, hosted);
+    assert.equal(excluded.status, 0, excluded.stdout);
+    assert.match(excluded.stdout, /PluginDeliveryTests\.swift.*MODELPLAN_TEST_ONLY_SPI.*MODELPLAN_U6_DRIVE/);
+    const unknown = replayGuard(disabled, siblingLog, { MODELPLAN_TEST_ONLY_SPI: "SPI leg" }, hosted);
+    assert.notEqual(unknown.status, 0, unknown.stdout);
+    assert.match(unknown.stdout, /PluginDeliveryTests\.swift/);
+    const active = "DEBUG && os(macOS)";
+    for (const log of [siblingLog, siblingLog + "\n" + passed("OtherPluginDeliveryTests", "testPlugin")]) {
+      const missing = replayGuard(active, log, {}, hosted);
+      assert.notEqual(missing.status, 0, missing.stdout);
+      assert.match(missing.stdout, /PluginDeliveryTests\.swift/);
+    }
+    assert.equal(replayGuard(active, siblingLog + "\n" + ownLog, {}, hosted).status, 0);
+    assert.notEqual(replayGuard(active, siblingLog, {}, hosted, true).status, 0);
+    assert.equal(replayGuard(active, siblingLog + "\n" + ownLog, {}, hosted, true).status, 0);
+  });
+}
+
+test("#4079: an unscannable extension without a selected owner warns with its path", () => {
+  const pkg = "desktop/native/Sub";
+  const file = `${pkg}/Tests/UnknownTests.swift`;
+  const inputs = {
+    [`${pkg}/Package.swift`]: "",
+    [file]: 'extension UnknownTests { func testValue() { let value = """\ntext\n""" } }',
+    [`${pkg}/Tests/Suite.swift`]: "final class Suite: XCTestCase { func testOriginal() {} }",
+  };
+  const rows = forHosted(plan([file], Object.keys(inputs), (f) => inputs[f]));
+  const d = setupTests("filter", `echo "Test Case '-[SubTests.Suite testOriginal]' passed (0.1 seconds)."`);
+  fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+  const result = run(d, { PHASE: "test" });
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /::warning::.*UnknownTests\.swift.*could not be scanned/);
+});
+
+test("#4079: an extension needs its own result even when another method of the class passed", () => {
+  const pkg = "desktop/native/Sub";
+  const file = `${pkg}/Tests/AdditionalTests.swift`;
+  const inputs = {
+    [`${pkg}/Package.swift`]: "",
+    [file]: "extension Suite { func testAdditional() {} }",
+    [`${pkg}/Tests/Suite.swift`]: "final class Suite: XCTestCase { func testOriginal() {} }",
+  };
+  const rows = plan([file], Object.keys(inputs), (f) => inputs[f]);
+  const d = setupTests("filter", `echo "Test Case '-[SubTests.Suite testOriginal]' passed (0.1 seconds)."
+  if [ "\${ADDITIONAL:-0}" = 1 ]; then echo "Test Case '-[SubTests.Suite testAdditional]' passed (0.1 seconds)."; fi`);
+  fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+  const missing = run(d);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /AdditionalTests.swift/);
+  assert.equal(run(d, { ADDITIONAL: "1" }).status, 0);
+});
+
 test("#3970: a display-dependent failure in the owner plan fails the compile check", () => {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const file = `${pkg}/Tests/ModelPlanAppIntegrationTests/NativeShellBatchTests.swift`;
@@ -48,7 +126,7 @@ fi`);
 });
 
 // Model the trusted runner checkout and the separate PR working directory.
-function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false, olderJob = false, snapshot } = {}) {
+function runWithSkips(log, allowed, { mode = "filter", exit = 0, filter = "Suite", replacePartition = false, olderJob = false, snapshot, evidence } = {}) {
   const pkg = "desktop/native/ModelPlanAppIntegration";
   const partition = "desktop/native/tools/ci/native-test-partition.json";
   const d = setupTests(mode, `if [ "$1" = test ]; then
@@ -71,7 +149,9 @@ fi`);
     const app = { packagePath: pkg, testModule: "ModelPlanAppIntegrationTests", allowedSkips };
     fs.writeFileSync(file, JSON.stringify({ packages: { "app-integration": app } }));
   }
-  fs.writeFileSync(path.join(d, "plan.tsv"), `${pkg}\tapp\t${mode}\t${filter}\tNone\n`);
+  const fields = [pkg, "app", mode, filter, "None", "-"];
+  if (evidence) fields.push(JSON.stringify(evidence));
+  fs.writeFileSync(path.join(d, "plan.tsv"), fields.join("\t") + "\n");
   const script = path.join(scripts, "run.sh");
   if (!olderJob) return run(d, {}, script);
   // Its definition lays only the scripts down and runs two phases; between them PR code writes its own list there.
@@ -83,6 +163,51 @@ fi`);
 }
 
 const skippedCase = "Test Case '-[ModelPlanAppIntegrationTests.Suite testListed]' skipped (0.001 seconds).";
+
+test("#4079: ActualClientTests reports its own skip beside a passing sibling", () => {
+  const pkg = "desktop/native/ModelPlanCockpitWeb";
+  const file = `${pkg}/Tests/ModelPlanCockpitWebTests/ActualClientTests.swift`;
+  const sibling = file.replace("ActualClientTests", "V2BridgeContractTests");
+  const files = [`${pkg}/Package.swift`, file, sibling];
+  const read = (f) => fs.readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  const rows = forHosted(plan([file], files, read));
+  const passed = "Test Case '-[ModelPlanCockpitWebTests.V2BridgeContractTests testFrozenLoadIncludesInitialClosedShellAndNativeTier]' passed (0.001 seconds).";
+  const skipped = "Test Case '-[ModelPlanCockpitWebTests.ActualClientTests testPublishedCLIQueryAndClearThroughActualClientConstructor]' skipped (0.001 seconds).";
+  const replay = (log) => {
+    const d = setupTests("filter", `cat <<'RESULTS'\n${log}\nRESULTS`);
+    fs.writeFileSync(path.join(d, "plan.tsv"), toTsv(rows) + "\n");
+    return run(d, { PHASE: "test" });
+  };
+  const missing = replay(passed);
+  assert.notEqual(missing.status, 0);
+  assert.match(missing.stdout, /No test result for .*ActualClientTests\.swift/);
+  const result = replay(passed + "\n" + skipped);
+  assert.equal(result.status, 0, result.stdout);
+  assert.match(result.stdout, /::warning::.*ActualClientTests\.swift/);
+  const ownPass = replay(passed + "\n" + skipped.replace("skipped", "passed"));
+  assert.equal(ownPass.status, 0, ownPass.stdout);
+  assert.doesNotMatch(ownPass.stdout, /::warning::.*ActualClientTests\.swift/);
+  const onlySkip = replay(skipped);
+  assert.notEqual(onlySkip.status, 0);
+  assert.match(onlySkip.stdout, /no tests ran/);
+});
+
+test("#4079: a skipped case accounts for a changed file beside a passing sibling regardless of the partition", () => {
+  const sibling = "Test Case '-[ModelPlanAppIntegrationTests.Other testSibling]' passed (0.001 seconds).";
+  const evidence = [{ file: "Tests/Suite.swift", classes: ["Suite"] }];
+  const log = sibling + "\n" + skippedCase;
+  for (const allowed of [["Suite/testListed"], []]) {
+    const result = runWithSkips(log, allowed, { evidence });
+    assert.equal(result.status, 0, result.stdout);
+    assert.match(result.stdout, /::warning::.*Tests\/Suite.swift/);
+  }
+  const mixed = runWithSkips(log + "\n" + skippedCase.replace("skipped", "passed"), [], { evidence });
+  assert.equal(mixed.status, 0, mixed.stdout);
+  assert.doesNotMatch(mixed.stdout, /::warning::.*Tests\/Suite.swift/);
+  const onlySkip = runWithSkips(skippedCase, [], { evidence, replacePartition: true });
+  assert.notEqual(onlySkip.status, 0);
+  assert.match(onlySkip.stdout, /no tests ran/);
+});
 
 const deckPasses = [
   "testADisplayLeftOfAndBelowTheMainOneCountsFromItsOwnCorner",

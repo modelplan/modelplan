@@ -39,7 +39,7 @@ import XCTest
         let now = Date(timeIntervalSince1970: 1_792_506_300)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1470, height: 956), visibleFrame: .init(x: 0, y: 0, width: 1470, height: 930))
         let environment = DockEdgeEnvironment(displays: [display], layouts: [], primaryDisplayID: "synthetic")
-        let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+        let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
         defer { host.close() }
         host.setDockContentProvider(WorkingFixture(now: now))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("working-host-" + UUID().uuidString)
@@ -79,7 +79,7 @@ import XCTest
         let now = Date(timeIntervalSince1970: 1_792_506_300)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1470, height: 956), visibleFrame: .init(x: 0, y: 0, width: 1470, height: 930))
         let environment = DockEdgeEnvironment(displays: [display], layouts: [], primaryDisplayID: "synthetic")
-        let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+        let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
         defer { host.close() }
         host.setDockContentProvider(WorkingFixture(now: now))
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("working-battery-" + UUID().uuidString)
@@ -106,7 +106,7 @@ import XCTest
         let now = Date(timeIntervalSince1970: 1_792_506_300)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1470, height: 956), visibleFrame: .init(x: 0, y: 0, width: 1470, height: 930))
         let environment = DockEdgeEnvironment(displays: [display], layouts: [], primaryDisplayID: "synthetic")
-        let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+        let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
         defer { host.close() }
         let content = WorkingContentFixture(now: now)
         host.setDockContentProvider(content)
@@ -178,7 +178,7 @@ import XCTest
         let now = Date(timeIntervalSince1970: 1_792_506_300)
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1470, height: 956), visibleFrame: .init(x: 0, y: 0, width: 1470, height: 930))
         let environment = DockEdgeEnvironment(displays: [display], layouts: [], primaryDisplayID: "synthetic")
-        let host = ProductionDockFactory.community(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
+        let host = ProductionDockFactory.rocketReference(createsNativePanels: false, nativeEnvironment: { environment }, currentDate: { now })
         defer { host.close() }
         let content = WorkingContentFixture(now: now)
         host.setDockContentProvider(content)

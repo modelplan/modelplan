@@ -143,6 +143,7 @@ private actor GateProbe {
             app.settingsHost.suspend()
             app.settingsHost.closeFirstRun()
             await gate?.letGo()
+            await holder.engine?.release()
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
         if prepares { await app.prepare() }
@@ -283,6 +284,7 @@ private actor GateProbe {
             let app = launch.app
             func titles() -> [String] { Array(((try? menuTitles(app)) ?? []).prefix(running.count)) }
             let setup = Task { await app.beginSetupAtLaunch() }
+            tearDownOnMain { await gate.letGo(); await setup.value }
             try await wait { app.setupActive }
             XCTAssertEqual(titles(), running, "setup runs")
             await gate.letGo()

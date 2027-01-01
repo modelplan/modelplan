@@ -5,9 +5,9 @@ import type { historyWaiting } from './usage-data.js';
 import { teModelWords } from '../strings/te/models.js';
 
 /** Actions address the full chart roster, even when the plot or the answers show only a subset. */
-export function modelLevelTarget(models: readonly ModelKey[], id: string, locale: keyof typeof teModelWords) {
+export function modelLevelTarget(models: readonly ModelKey[], id: string, locale: keyof typeof teModelWords, description: string) {
   const index = models.findIndex(key => key.model.id === id);
-  return { index, destination: teModelWords[locale].ladder };
+  return { index, accessibleName: description + ' · ' + teModelWords[locale].ladder };
 }
 
 export interface ChartOptions {

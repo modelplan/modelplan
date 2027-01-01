@@ -119,7 +119,11 @@ func relayCode(base string) string {
 	return "unsupported_login"
 }
 func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code string) {
-	b, err := zaiConfigFile(source.SettingsPath)
+	read := zaiConfigFile
+	if source.Tool == toolid.ZCodeSource {
+		read = zcodeProviderRead
+	}
+	b, err := read(source.SettingsPath)
 	if err != nil {
 		return "", "", "not_detected", errorCode(err)
 	}
@@ -206,17 +210,17 @@ func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code stri
 	}
 	return region, key, "", ""
 }
-func fetchZaiConfig(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
+func fetchZaiConfig(ctx context.Context, c *http.Client, _, _ string, now time.Time) nativeCacheEntry {
 	e, _ := fetchZaiConfigKey(ctx, c, now)
 	return e
 }
 
 // fetchZaiConfigKey also returns the key it read, so the caller can record which subscription
 // answered without opening the file again. The key itself is never stored.
-func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (codexbarEntry, string) {
+func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (nativeCacheEntry, string) {
 	source, ok := ctx.Value(zaiConfigSourceKey{}).(ZaiConfigSource)
 	if !ok {
-		return codexbarEntry{Status: "error", ErrorCode: "unsupported_login", Error: zaiConfigNext("not_supported_yet")}, ""
+		return nativeCacheEntry{Status: "error", ErrorCode: "unsupported_login", Error: zaiConfigNext("not_supported_yet")}, ""
 	}
 	if source.Tool == zcodeLoginTool {
 		// D369: ZCode's sign-in. Its credential never leaves fetchZCodeLogin: no key is returned,
@@ -241,14 +245,14 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 		return e, ""
 	}
 	if !zaiReadAdmitted(ctx) {
-		return codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: zaiConfigNext("consent_required")}, ""
+		return nativeCacheEntry{Status: "error", ErrorCode: "consent_required", Error: zaiConfigNext("consent_required")}, ""
 	}
 	region, key, state, code := zaiConfiguredKeyCode(source)
 	if state != "" {
-		return codexbarEntry{Status: "error", ErrorCode: code, Error: zaiConfigNext(state)}, ""
+		return nativeCacheEntry{Status: "error", ErrorCode: code, Error: zaiConfigNext(state)}, ""
 	}
 	if source.Region != "" && region != source.Region {
-		return codexbarEntry{Status: "error", ErrorCode: "unsupported_login", Error: zaiConfigNext("not_supported_yet")}, ""
+		return nativeCacheEntry{Status: "error", ErrorCode: "unsupported_login", Error: zaiConfigNext("not_supported_yet")}, ""
 	}
 	if c == nil {
 		c = nativeClient
@@ -256,7 +260,7 @@ func fetchZaiConfigKey(ctx context.Context, c *http.Client, now time.Time) (code
 	client := *c
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	if ref, hidden := hiddenAccountsOf(ctx).account(zaiKeyBasis, key); hidden || IdentityOff() && hiddenAccountsOf(ctx).unverified(toolid.Zai) {
-		return codexbarEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: region, ObservedAt: now.UTC()}, key
+		return nativeCacheEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: region, ObservedAt: now.UTC()}, key
 	}
 	authorization := "Bearer " + key
 	if source.Tool == "zcode" {

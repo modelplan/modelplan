@@ -238,7 +238,7 @@ func TestMiniMaxNativeCacheResetAndErrorBackoff(t *testing.T) {
 	reset := minimaxNow.Add(time.Minute)
 	e.Windows[0].ResetsAt = &reset
 	save := func() {
-		b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: minimaxNow, Providers: []codexbarEntry{e}})
+		b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: minimaxNow, Providers: []nativeCacheEntry{e}})
 		if err := writeAtomic(nativePath(p.Cache), b); err != nil {
 			t.Fatal(err)
 		}
@@ -262,7 +262,7 @@ func TestMiniMaxNativeCacheResetAndErrorBackoff(t *testing.T) {
 	if NativeDue(p, minimaxNow.Add(10*time.Minute)) || !NativeDue(p, minimaxNow.Add(30*time.Minute)) {
 		t.Fatal("error backoff")
 	}
-	for _, bad := range []QuotaSource{{Provider: "minimax", Backend: BackendCodexBar}, {Provider: "minimax", Backend: BackendNative, Region: "auto"}, {Provider: "minimax", Backend: BackendNative, KeyEnv: "bad name"}} {
+	for _, bad := range []QuotaSource{{Provider: "minimax", Backend: "codexbar-compat"}, {Provider: "minimax", Backend: BackendNative, Region: "auto"}, {Provider: "minimax", Backend: BackendNative, KeyEnv: "bad name"}} {
 		if err := SetConnection(p.ConnectionsFile, bad); err == nil {
 			t.Fatal(fmt.Sprintf("accepted invalid selection: %+v", bad))
 		}
@@ -279,7 +279,7 @@ func TestMiniMaxIdentityOffDoesNotReuseQuotaOrDefeatThrottle(t *testing.T) {
 	e, _ := parseMiniMax([]byte(minimaxModern), minimaxNow)
 	e.Provider, e.Region, e.KeyEnv = "minimax", "international", "MINIMAX_CODING_API_KEY"
 	e.SubscriptionRef = assignSubscription(p.Cache, "api-key:minimax:international", "synthetic-key", minimaxNow)
-	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: minimaxNow, Providers: []codexbarEntry{e}})
+	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: minimaxNow, Providers: []nativeCacheEntry{e}})
 	if err := writeAtomic(nativePath(p.Cache), b); err != nil {
 		t.Fatal(err)
 	}

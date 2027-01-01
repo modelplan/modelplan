@@ -217,6 +217,15 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	})
 	got, want = restLine(unjudged), facts(3, 2)[1]
 	row.holds(got == want, "some last: %+v, want %+v", got, want)
+	one := six(func(i int, s *sub) {
+		if i >= 4 {
+			s.windows = []rows.WindowInput{week(71, 4*day)}
+		}
+	})
+	want = facts(3, 1)[1]
+	want.EN = strings.Replace(want.EN, " last to their ", " lasts to its ", 1)
+	got = restLine(one)
+	row.holds(got == want, "one lasts: %+v, want %+v", got, want)
 	// Five run out: the three earliest have a lane, two more change.
 	changing := six(func(i int, s *sub) {
 		if i > 0 {
@@ -407,16 +416,17 @@ func TestGlanceIdentifiesTheSelectedAnnouncement(t *testing.T) {
 }
 
 func TestGlanceTableAnnouncedReset(t *testing.T) {
-	want := tableFacts(t, "announced-reset", "")[0]
+	// This scene ends at 20:42; the table's example ends at 16:00.
+	want := tableFacts(t, "announced-reset", "", "16:00", "20:42")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)
 	p := project(lasting("codex"), lasting("claude"))
 	event := announcedReset("codex", friday2042)
 	glance := at(p, now, told(event)).Glance
 	got := line(glance)
-	glanceRow(t, "announced-reset").holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
-	if glance.Note.EN != "(unconfirmed)" {
-		t.Errorf("basis: %+v", glance.Note)
-	}
+	row := glanceRow(t, "announced-reset")
+	row.holds(glance.Note == (rows.Text{}), "basis: %+v", glance.Note)
+	row.holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
+
 	places := func(s wire.Surface, tool string) []time.Time {
 		return s.Rows[tableRow(s, tool)].Lane.Announced
 	}
@@ -461,6 +471,56 @@ func freshResetSurfaces(when time.Time, events ...rows.ResetEvent) wire.Surfaces
 	w := judged(week(71, 4*day))
 	w.ResetsAt = ptr(when.Add(4 * day))
 	return at(projectAt(when, sub{tool: "codex", windows: []rows.WindowInput{w}}), when, told(events...))
+}
+
+func TestConfirmedResetAfterWake(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 3, 46, 0, 0, time.UTC) // 11:46 in the surface zone
+	confirmed := wake.Add(-156 * time.Minute)
+	restart := confirmed.Add(-2 * time.Minute)
+	const ref = "0000000000000001"
+	event := rows.ResetEvent{ID: "reset", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		PublishedAt: confirmed.Add(-time.Hour), ExpiresAt: wake.Add(day)}
+	for _, tc := range []struct {
+		name    string
+		at      *time.Time
+		basis   string
+		arrival string
+		want    string
+	}{
+		{"feed", &confirmed, "published", "", "extra reset 09:10 (confirmed)"},
+		{"own week", &confirmed, "published", ref, "extra reset 09:08 (confirmed)"},
+		{"other week", &confirmed, "published", "other", "extra reset 09:10 (confirmed)"},
+		{"fresh process", &wake, "firstSeen", "", "extra reset (confirmed)"},
+		{"status changed", &wake, "observed", "", "extra reset (confirmed)"},
+		{"no time", nil, "", "", "extra reset (confirmed)"},
+		{"arrival alone", nil, "", ref, "extra reset 09:08 (confirmed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := event
+			e.ConfirmedAt, e.ConfirmedAtBasis = tc.at, tc.basis
+			if tc.arrival != "" {
+				e.Arrivals = []rows.ResetArrival{{SubscriptionRef: tc.arrival, State: "arrived", ArrivedAt: &restart}}
+			}
+			got := freshResetSurfaces(wake, e)
+			if card := got.Widget.Rows[0].Card.ResetEvent.EN; card != tc.want {
+				t.Errorf("card %q, want %q", card, tc.want)
+			}
+			if glance := got.Glance.Sentence.EN; glance != "Codex "+tc.want {
+				t.Errorf("Glance %q, want Codex %s", glance, tc.want)
+			}
+		})
+	}
+}
+
+func TestGlanceConfirmedResetPreviousDay(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 2, 30, 0, 0, time.UTC)
+	confirmed := wake.Add(-13 * time.Hour)
+	event := rows.ResetEvent{ID: "reset", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		PublishedAt: confirmed.Add(-time.Hour), ConfirmedAt: &confirmed, ConfirmedAtBasis: "published",
+		ExpiresAt: confirmed.Add(day)}
+	if got := freshResetSurfaces(wake, event).Glance.Sentence.ZH; got != "Codex 周一 21:30 额外重置（已确认）" {
+		t.Errorf("Glance %q, want the full weekday for yesterday's confirmation", got)
+	}
 }
 
 func TestDateResetSurfaces(t *testing.T) {

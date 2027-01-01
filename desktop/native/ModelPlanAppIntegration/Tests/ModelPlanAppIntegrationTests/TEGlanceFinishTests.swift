@@ -171,6 +171,7 @@ import ModelPlanTEShell
         environment.finish = { TEAppearanceRule.glanceFinish(setting.preferences, systemIsDark: setting.systemDark) }
         environment.observeSystemAppearance = { [weak self] changed in self?.systemChanged = changed; return NSObject() }
         let glance = TEGlanceWindow(environment: environment)
+        tearDownOnMain { glance.closeAtOnce() }
         glance.show(origin: .mark, offersDeck: false, display: nil)
         return glance
     }

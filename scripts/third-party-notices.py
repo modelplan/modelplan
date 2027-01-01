@@ -200,9 +200,13 @@ def check(root, entries, files=None, go=None, evaluate_swift=False):
         entry = next(e for e in entries if e['id'] == 'font:' + family['id'])
         require(entry['licenseSpdxId'] == 'OFL-1.1' and entry['licenseTextPath'] == 'fonts/' + family['licenseFile'] and
                 entry['copyright'] == [family['copyright']], 'font attribution drift')
-    pin = json.loads((root / 'cli/internal/quota/codexbar-pin.json').read_text())
     cb = next(e for e in entries if e['id'] == 'codexbar')
-    require(cb['version'] == pin['version'] and cb['source'] == pin['release'], 'CodexBar pin drift')
+    revision = cb['sourceRevisions']['nativeProviderPorts']
+    require(cb['kind'] == 'source-port' and cb['version'] == revision and
+            cb['source'] == 'https://github.com/steipete/CodexBar/tree/' + revision and
+            all(revision in (root / path).read_text() for path in cb['paths'] if path.endswith(('/zai.go', '/opencodego.go'))) and
+            {'cli/internal/quota/zai.go', 'cli/internal/quota/opencodego.go'} <= set(cb['paths']),
+            'CodexBar source revision drift')
     require((root / BASE / cb['licenseTextPath']).read_bytes() == (root / 'LICENSES/CodexBar-MIT.txt').read_bytes(), 'CodexBar licence drift')
     vendored_coverage(root, files, entries)
     return go, pins
@@ -235,8 +239,7 @@ native Pulse shell port have separate entries pinned to their own source revisio
 Upstream third-party notices are reproduced as provenance; this does not mean
 Pulse's icons, providers or other unported components are bundled. three.js is
 listed only when a PR actually ships it.
-CodexBar covers the pinned optional helper and the already-ported native readers;
-its separate upstream binary retains its own bundled dependency notices.
+The CodexBar entry covers the native reader adaptations and their source revisions.
 
 The Go list is the union of actual non-test CLI dependency graphs for all six
 release targets (CGO disabled), resolved from cli/go.mod. Test/tool-only modules
