@@ -14,12 +14,10 @@ func editedTEWidget(_ surface: WireSurface, _ edit: (inout [[String: Any]]) thro
     return try JSONDecoder().decode(WireSurface.self, from: JSONSerialization.data(withJSONObject: object))
 }
 
-/// The widget of one engine scene (schema/app-cli/surfaces/scenes.json).
+/// The widget of one engine scene (schema/app-cli/surfaces/scenes/).
 func teWidgetScene(_ name: String) throws -> WireSurface {
     struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-        .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
-    let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
+    let scenes = try JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes
     return try XCTUnwrap(scenes.first { $0.name == name }, name).surfaces.widget
 }
 
