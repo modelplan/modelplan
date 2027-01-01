@@ -1,11 +1,7 @@
 // SPDX-License-Identifier: MIT
-// D512: the Mac job routing table. (a) a job listed self-hosted-only keeps exactly the if/os/task lines it had when the
-// table was written (a change is a deliberate routing decision: review it, then run node scripts/mac-ci-routing.mjs --write),
-// (b) no caller names a self-hosted label, (c) docs/mac-ci.md carries the same rows. The pinned trusted-mac.yml's own
-// fallback conditions (GUI switch, runner switch, actor, ref) are out of scope here (todo d512-gui-admission).
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { jobLines, read, snapshot } from "../mac-ci-routing.mjs";
+import { jobLines, read } from "../mac-ci-routing.mjs";
 import { NATIVE_HEADLESS_ROUTE, TRUSTED_MAC_ROUTE, TRUSTED_MAC_PATH, workflowProblems } from "../workflow-policy.mjs";
 
 import { SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
@@ -13,12 +9,6 @@ import { SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE } from "../trai
 const routing = JSON.parse(read("scripts/mac-ci-routing.json"));
 const code = (lines) => lines.filter((l) => !/^\s*#/.test(l)).join("\n");
 
-test("self-hosted-only jobs keep the routing lines they have on main", () => {
-  for (const e of routing.jobs.filter((x) => x.route === "self-hosted")) {
-    assert.ok(e.snapshot, e.workflow + " " + e.job + ": has a snapshot");
-    assert.equal(snapshot(e.workflow, e.job), e.snapshot, e.workflow + " " + e.job + ": if/os/task changed; a self-hosted-only job must not be re-routed");
-  }
-});
 
 test("hosted jobs follow their route and no caller names a self-hosted label", () => {
   for (const e of routing.jobs) {
@@ -26,8 +16,7 @@ test("hosted jobs follow their route and no caller names a self-hosted label", (
     const label = e.workflow + " " + e.job;
     if (e.via === "runs-on") {
       const ro = lines.find((l) => /^\s+runs-on:/.test(l)) ?? "";
-      if (e.route === "self-hosted") assert.match(ro, /self-hosted/, label + ": keeps its self-hosted label");
-      else assert.doesNotMatch(ro, /self-hosted/, label);
+      assert.doesNotMatch(ro, /self-hosted/, label);
       continue;
     }
     const text = code(lines);
@@ -42,31 +31,13 @@ test("hosted jobs follow their route and no caller names a self-hosted label", (
   }
 });
 
-test("#2130: pooled callers retain hosted fallbacks and bind native-headless selection to the run attempt", () => {
-  const expected = [
-    ["desktop.yml", "native-headless"],
-    ["u4b-engine-client.yml", "transport"],
-    ["u6-engine-store-core.yml", "sequences"],
-  ];
-  assert.deepEqual(routing.jobs.filter((e) => e.route === "pooled").map(({ workflow, job }) => [workflow, job]), expected);
-
-  assert.match(code(jobLines("desktop.yml", "native-headless")), /^\s+os: macos-latest$/m);
-  assert.match(code(jobLines("desktop.yml", "native-headless")),
-    /fallback_attempt: .*outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
-  for (const [workflow, job] of expected.slice(1)) {
+test("#4593: hosted callers pass no owner selection", () => {
+  for (const { workflow, job, route } of routing.jobs) {
+    assert.equal(route, "hosted");
     const caller = code(jobLines(workflow, job));
-    const picker = code(jobLines(workflow, "nongui-pool"));
-    assert.match(picker, /^\s+needs: queue-scope$/m);
-    assert.match(picker, /!cancelled\(\) && !failure\(\) && \(needs\.queue-scope\.outputs\.run == 'true' \|\| needs\.queue-scope\.result == 'skipped'\)/);
-    assert.match(picker, /github\.event_name == 'push'.*github\.event_name == 'workflow_dispatch'/);
-    assert.doesNotMatch(picker, /merge_group/);
-    assert.match(picker, /github\.event_name != 'pull_request'/);
-    assert.match(caller, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
+    assert.doesNotMatch(caller, /fallback_attempt|nongui-pool|gui-pool/);
   }
-  const picker = code(jobLines("nongui-pool.yml", "pick"));
-  assert.match(picker, /LABEL: modelplan-mac-nongui/);
-  assert.match(picker, /run: node scripts\/ci-pool\/select\.mjs/);
-  assert.match(code(jobLines("ci.yml", "claude-code-macos")), /^\s+runs-on: macos-latest$/m);
+  assert.match(code(jobLines("desktop.yml", "native-headless")), /^\s+os: macos-latest$/m);
 });
 
 test("#2130: workflow policy requires attempt-bound PR admission for the revised native-headless route", () => {

@@ -28,12 +28,6 @@ export const NATIVE_HEADLESS_ROUTE = TRUSTED_MAC_ROUTE
 // selectors fail; escaped YAML spellings are checked too.
 export const ALLOWED_ROUTES = new Set();
 
-// The workflow reviewer (owner 2026-11-15 pilot). Only pr-review.yml may name the review runner, with exactly
-// this line, and it may start only from workflow_run or workflow_dispatch: both run main's definition, so a PR
-// cannot change what runs next to the owner's Codex login. The enforced boundary is the runner group, which admits
-// only modelplan/modelplan/.github/workflows/pr-review.yml@refs/heads/main, and the runner's job-started hook.
-export const PR_REVIEW_PATH = ".github/workflows/pr-review.yml";
-export const PR_REVIEW_ROUTE = "runs-on: [self-hosted, Linux, ARM64, modelplan-review]";
 // The merge gate runs on GitHub-hosted runners only (D934). No workflow, merge-gates.yml included, may name the retired gates runner.
 export const MERGE_GATES_PATH = ".github/workflows/merge-gates.yml";
 export const MERGE_GATES_TRIGGERS = Object.freeze(["issue_comment", "workflow_run", "workflow_dispatch", "schedule"]);
@@ -257,19 +251,6 @@ export function trainOkProblems(text) {
   return problems;
 }
 
-export const PR_REVIEW_TRIGGERS = Object.freeze(["workflow_run", "workflow_dispatch"]);
-
-export function prReviewProblems(text) {
-  const problems = [];
-  const on = topLevelBlock(text, "on");
-  const keys = on ? [...on.matchAll(/^ {2}([A-Za-z_]+):/gm)].map((m) => m[1]) : [];
-  if (!keys.length || keys.some((k) => !PR_REVIEW_TRIGGERS.includes(k))) problems.push("pr-review.yml may start only from workflow_run or workflow_dispatch");
-  if (!/^permissions: \{\}$/m.test(text)) problems.push("pr-review.yml needs top-level permissions: {}");
-  if (!/^\s+persist-credentials: false$/m.test(text)) problems.push("pr-review.yml checkout must not persist credentials");
-  if (text.split("\n").filter((l) => l.trim() === PR_REVIEW_ROUTE).length !== 1) problems.push("pr-review.yml has exactly one review-runner job");
-  return problems;
-}
-
 // The Sol workflow reviewer (owner D352). Hosted runners only; it may start only from events that run main's
 // definition (workflow_run, workflow_dispatch). Every checkout is main's, without credentials. The model
 // credentials (OpenAI key, GLM key and base URL) appear once each, only in the review step, and the comment token only
@@ -468,8 +449,7 @@ export function reviewerCredentialProblems(text, path = "") {
   const dec = decodedVariant(text);
   // merge-gates.yml mints its own gates App token (pinned and constrained by gatesWorkflowProblems); only the reviewer App is barred.
   // train-ok.yml (D587 WP2) mints the same gates App token to write the publisher-only branch green, under trainOkAppProblems.
-  // mac-compile.yml's report job mints the same gates App token (1507; pinned and constrained by macCompileAppProblems).
-  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH || path === MAC_COMPILE_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
+  const credRe = path === MERGE_GATES_PATH || path === TRAIN_OK_WORKFLOW_PATH ? /REVIEWER_APP_/i : /REVIEWER_APP_|create-github-app-token/i;
   if (path === TRAIN_OK_WORKFLOW_PATH) for (const p of trainOkAppProblems(text)) problems.add(p);
   if (path === CODEX_LOOP_PATH) for (const p of codexLoopProblems(text)) problems.add(p);
   // pr-review-sol.yml and codex-loop.yml's worker-on job (checked above) are the only places the reviewer App is named.
@@ -636,7 +616,7 @@ export function prReviewSolProblems(whole) {
   const problems = claudeJobProblems(whole);
   const text = CLAUDE_JOBS.reduce(withoutJob, whole);
   const keys = onKeys(text);
-  if (!/^ {4}workflows: \[ci, mac-compile, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
+  if (!/^ {4}workflows: \[ci, review-label\]$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("pr-review-sol.yml's workflow_run follows only ci, mac-compile and review-label");
   if (keys.join(",") !== PR_REVIEW_SOL_TRIGGERS.join(",")) problems.push("pr-review-sol.yml may start only from workflow_run and workflow_dispatch");
   if (!/^permissions: \{\}$/m.test(text)) problems.push("pr-review-sol.yml needs top-level permissions: {}");
   if (/self-hosted|pull_request_target/.test(text)) problems.push("pr-review-sol.yml runs only on GitHub-hosted runners");
@@ -693,28 +673,7 @@ function reviewerAppProblems(text, steps) {
   return problems;
 }
 
-// The Mac compile check (owner 2026-11-15). Only mac-compile.yml may name the compile runners, with exactly this line,
-// in one job whose condition is exactly MAC_COMPILE_IF. Owner dispatch on main and the main nightly use the trusted
-// workflow: a pull_request run would execute the PR's own copy, so a fork could drop the condition. Read-only token
-// except one statuses: write job that checks nothing out, no secrets, no persisted checkout credentials. The enforced
-// boundary is the modelplan-compile runner group, restricted to mac-compile.yml@refs/heads/main. Pull requests compile
-// on a hosted Mac in mac-compile-pr.yml (#3032), pinned by macPrProblems.
-export const MAC_COMPILE_PATH = ".github/workflows/mac-compile.yml";
 export const REVIEW_LABEL_PATH = ".github/workflows/review-label.yml";
-export const MAC_COMPILE_ROUTE = "runs-on: [self-hosted, macOS, ARM64, modelplan-compile]";
-const MAC_COMPILE_MAIN = "github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main'";
-const MAC_COMPILE_DISPATCH = "(github.event_name == 'workflow_dispatch' && github.actor_id == '11829005')";
-const MAC_COMPILE_NIGHTLY = "(github.event_name == 'schedule' && github.workflow_ref == 'modelplan/modelplan/.github/workflows/mac-compile.yml@refs/heads/main' && github.event.schedule == '17 8 * * *')";
-// The status function is required: plan follows the inventory job, which is skipped on most runs, and GitHub skips every
-// later job without one behind a skipped ancestor (#2430).
-export const MAC_COMPILE_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.run == 'true' && needs.plan.outputs.pool == 'owner' && ${MAC_COMPILE_MAIN} && (${MAC_COMPILE_DISPATCH} || ${MAC_COMPILE_NIGHTLY}) }}`;
-// Per-runner seed renewal: one more job on the compile runners, pinned to a literal matrix of slot labels, started only
-// by the nightly schedule or an owner dispatch (never by a PR event). The plan's output may only exclude labels (#2260).
-export const MAC_COMPILE_SEED_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, modelplan-compile, "${{ matrix.slot }}"]';
-export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelplan-compile-slot-2]";
-export const MAC_COMPILE_SEED_STRATEGY = ["    strategy:", "      fail-fast: false", "      matrix:", "        " + MAC_COMPILE_SEED_MATRIX, "        exclude:",
-  ...["modelplan-compile-slot-1", "modelplan-compile-slot-2"].map((slot) => `          - slot: \${{ !contains(fromJSON(needs.plan.outputs.seed_slots), '${slot}') && '${slot}' || 'none' }}`)].join("\n");
-export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
 // #3032 and #4098: mac-compile-pr.yml decides (its plan job's condition is pinned line
 // for line: only this repository's branches, a draft only with the label "pictures"), and calls mac-compile-pr-job.yml:
 // a read-only "build" and a "verdict" job inside the build lane, and an independent "pictures" job in the caller. Only verdict has statuses:
@@ -727,166 +686,11 @@ const MAC_PR_PICTURES_IF = "if: ${{ needs.plan.outputs.mac == 'true' && needs.pl
 const MAC_PR_CONCURRENCY = "concurrency:\n  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}\n  cancel-in-progress: false";
 const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 
-// Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
-// label, with exactly this line, in one job gated to the owner on main's definition. It starts only from
-// workflow_dispatch, and the label choice may list only smoke-arm64-N names, so it can never name a production label.
-export const RUNNER_SMOKE_PATH = ".github/workflows/runner-smoke.yml";
-export const RUNNER_SMOKE_ROUTE = 'runs-on: [self-hosted, macOS, ARM64, "${{ inputs.label }}"]';
-export const RUNNER_SMOKE_GATE = "github.repository == 'modelplan/modelplan' && github.actor_id == '11829005' && github.actor == 'guanbear' && github.triggering_actor == 'guanbear' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && (inputs.ref == 'main' || startsWith(inputs.ref, 'refs/tags/'))";
-export const RUNNER_SMOKE_IF = `if: \${{ ${RUNNER_SMOKE_GATE} }}`;
-
-export const RUNNER_SMOKE_CHECKOUT_REF = "        ref: ${{ startsWith(inputs.ref, 'refs/tags/') && inputs.ref || github.sha }}";
-export const RUNNER_SMOKE_ON = [
-  "on:", "  workflow_dispatch:", "    inputs:", "      label:",
-  '        description: "Temporary unique smoke label of the runner under test"',
-  "        type: choice", "        required: true", "        options:", "<choice>",
-  "      ref:", '        description: "What to build: main (default) or a tag as refs/tags/<name>"',
-  "        type: string", "        required: false", "        default: main",
-].join("\n");
-
-// First step of the smoke job (macrevc-1107-3, ruling R11): refuse any runner whose registered name is not the opaque
-// smoke-arm64-N. A host-identifying default name therefore never reaches a build, and after this step the name is safe to
-// print. This also keeps the V1 host and the GUI Macs out. The refusal message never repeats the name. (GitHub's own job metadata shows the name before any step runs, which
-// is why the owner registers the runner under this opaque name; see docs/mac-ci.md.)
-export const RUNNER_SMOKE_NAME_STEP = Object.freeze({
-  name: "Refuse a runner without an opaque name",
-  id: "guard",
-  shell: "bash",
-  run: [
-    "# The runner must be registered as smoke-arm64-N: any other name may identify the host, so it is refused unprinted.",
-    "case \"${RUNNER_NAME:-}\" in",
-    "  smoke-arm64-[0-9]|smoke-arm64-[0-9][0-9]) ;;",
-    "  *) echo \"::error::the runner must be registered under the opaque name smoke-arm64-N; refusing to run\"; exit 1;;",
-    "esac",
-    "echo \"HEADLESS_SCRATCH=$RUNNER_TEMP/headless-build\" >> \"$GITHUB_ENV\"",
-    "",
-  ].join("\n"),
-});
-
 const onKeys = (text) => {
   const on = topLevelBlock(text, "on");
   return on ? [...on.matchAll(/^ {2}([A-Za-z_]+):/gm)].map((m) => m[1]) : [];
 };
 const significant = (block) => (block ?? "").split("\n").filter((l) => l.trim() && !/^\s*#/.test(l)).join("\n");
-
-const hasSecretExpression = (value) => {
-  const start = value.indexOf("${{");
-  return start !== -1 && /\bsecrets\b/i.test(value.slice(start));
-};
-
-// Step-ownership rules on the parsed document (reviewer 1507-2; same approach as mergeGatesProblems): the App token is minted by
-// exactly one pinned step of the report job with exactly the two secrets, consumed only as that job's status step GH_TOKEN, and no
-// other step, job or string reads a secret, the minted token or an environment.
-export function macCompileAppProblems(doc) {
-  const problems = [];
-  const jobsObj = doc?.jobs && typeof doc.jobs === "object" && !Array.isArray(doc.jobs) ? doc.jobs : {};
-  const stepsOf = (job) => (Array.isArray(job?.steps) ? job.steps : []);
-  const isMint = (st) => typeof st?.uses === "string" && /^actions\/create-github-app-token@/i.test(st.uses);
-  const TOKEN = "${{ steps.gates_app.outputs.token || github.token }}";
-  const mints = [];
-  let secretScan = doc;
-  for (const [name, job] of Object.entries(jobsObj)) for (const st of stepsOf(job)) if (isMint(st)) mints.push([name, job, st]);
-  if (mints.length !== 1 || mints[0][0] !== "report") problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
-  else {
-    const [, job, st] = mints[0];
-    if (job.environment !== "merge-gates") problems.push("the mac-compile report job runs in the merge-gates environment");
-    if (!GATES_APP_ACTION.test(st.uses)) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
-    const w = st.with ?? {};
-    if (st.id !== "gates_app" || Object.keys(w).length !== 2 || Object.entries(GATES_APP_SECRETS).some(([k, v]) => w[k] !== v)) problems.push("the mac-compile App-token step must be id gates_app with exactly the two gates App secrets");
-    if (GATES_APP_ACTION.test(st.uses)) {
-      const withInputs = Object.fromEntries(Object.entries(w).filter(([key, value]) => GATES_APP_SECRETS[key] !== value));
-      const steps = job.steps.map((step) => step === st ? { ...step, with: withInputs } : step);
-      secretScan = { ...doc, jobs: { ...jobsObj, report: { ...job, steps } } };
-    }
-  }
-  for (const [name, job] of Object.entries(jobsObj)) if (name !== "report" && job && typeof job === "object" && Object.hasOwn(job, "environment")) problems.push("only the mac-compile report job may use an environment");
-  for (const [name, job] of Object.entries(jobsObj)) {
-    if (job && typeof job === "object" && Object.hasOwn(job, "secrets")) problems.push("mac-compile.yml may not use secrets");
-    for (const st of stepsOf(job)) {
-      const hits = strings(st).filter((v) => /gates_app\.outputs/.test(v));
-      const ok = name === "report" && typeof st.run === "string" && st.env?.GH_TOKEN === TOKEN && hits.length === 1 && !/\$\{\{/.test(st.run);
-      if (hits.length && !ok) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
-    }
-  }
-  if (strings(secretScan).some(hasSecretExpression)) problems.push("mac-compile.yml may not use secrets");
-  return [...new Set(problems)];
-}
-
-export function macCompileProblems(text) {
-  const problems = [];
-  const keys = onKeys(text);
-  if (keys.join(",") !== "schedule,workflow_dispatch") problems.push("mac-compile.yml may start only from the nightly schedule and workflow_dispatch");
-  if (!/^  schedule:\n    - cron: "17 8 \* \* \*"\n  workflow_dispatch:$/m.test(topLevelBlock(text, "on") ?? "")) problems.push("mac-compile.yml must use its canonical nightly cron");
-  if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("mac-compile.yml needs top-level permissions: contents: read");
-  // The only secrets: the report job's pinned App-token action inputs (environment merge-gates, main only). With a parsed
-  // document the rules follow step ownership (macCompileAppProblems); the line rules are the fallback without PyYAML.
-  const parsed = parseWorkflowYaml(text);
-  const useParsed = !parsed.error && !parsed.unavailable && parsed.doc;
-  if (parsed.error) problems.push("mac-compile.yml requires a valid parsed YAML document");
-  if (useParsed) problems.push(...macCompileAppProblems(parsed.doc));
-  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
-  if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every mac-compile.yml checkout must set persist-credentials: false");
-  const jobs = jobBlocks(text);
-  const writes = text.split("\n").filter((l) => !/^\s*#/.test(l) && /:\s*write\b/.test(l));
-  const writer = jobs.filter((j) => j.lines.some((l) => /:\s*write\b/.test(l)));
-  const appUseLine = /^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@/;
-  if (parsed.unavailable) {
-    // Local fallback accepts only the canonical input block, under the pinned report step.
-    const report = jobs.find((job) => job.name === "report");
-    const steps = stepBlocks(report?.lines ?? []);
-    const mint = steps.find((step) => step[0] === "      - id: gates_app" && step.some((l) =>
-      /^ {8}uses: actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l)));
-    const withLine = mint?.indexOf("        with:") ?? -1;
-    const allowedInputs = Object.entries(GATES_APP_SECRETS).map(([key, value]) => `          ${key}: ${value}`);
-    const inputs = [];
-    if (withLine >= 0) for (const line of mint.slice(withLine + 1)) {
-      if (!line.trim() || /^\s*#/.test(line)) continue;
-      if (!/^ {9,}\S/.test(line)) break;
-      inputs.push(line);
-    }
-    const canonicalInputs = inputs.length === allowedInputs.length && allowedInputs.every((input, i) => inputs[i] === input);
-    const mintSource = mint ? "\n" + mint.join("\n") : "";
-    let secretScan = text;
-    const mintOffset = text.indexOf(mintSource);
-    if (canonicalInputs && mintOffset >= 0 && mintOffset === text.lastIndexOf(mintSource)) {
-      secretScan = text.replace(mintSource, () => "\n" + mint.map((line) => allowedInputs.includes(line) ? "" : line).join("\n"));
-    } else {
-      problems.push("mac-compile.yml cannot verify the pinned App-token inputs without PyYAML");
-    }
-    // Scan through line boundaries. Keep the whole suffix after the first expression opener:
-    // a closing brace in a quoted expression or an indented comment in scalar content is ambiguous here.
-    const live = decodedVariant(secretScan.replace(/^#.*$/gm, ""));
-    if (/\$\{\{[\s\S]*secrets/i.test(live) || /(?:^|[\s{,])["']?secrets["']?\s*:/i.test(live))
-      problems.push("mac-compile.yml may not use secrets");
-    const appJobs = jobs.filter((j) => j.lines.some((l) => appUseLine.test(l)));
-    if (appJobs.length !== 1 || appJobs[0].name !== "report" || writer.length !== 1 || writer[0] !== appJobs[0]) problems.push("mac-compile.yml mints the gates App token only in the report job, the statuses: write job");
-    else {
-      const r = appJobs[0].lines;
-      if (!r.some((l) => l === "    environment: merge-gates")) problems.push("the mac-compile report job runs in the merge-gates environment");
-      if (r.some((l) => appUseLine.test(l) && !/uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))) problems.push("mac-compile.yml must pin actions/create-github-app-token to a full commit SHA");
-    }
-    if (jobs.some((j) => j.name !== "report" && j.lines.some((l) => /^    environment:/.test(l)))) problems.push("only the mac-compile report job may use an environment");
-    if (text.split("\n").some((l) => !/^\s*#/.test(l) && /gates_app\.outputs/.test(l) && l.trim() !== "GH_TOKEN: ${{ steps.gates_app.outputs.token || github.token }}")) problems.push("the minted gates App token may be read only as the report step's GH_TOKEN");
-  }
-  if (writes.some((l) => l !== "      statuses: write") || writes.length > 1) problems.push("mac-compile.yml may ask only for statuses: write, in one job");
-  else if (writer.length === 1 && writer[0].lines.some((l) => l.trim() === MAC_COMPILE_ROUTE || (/^\s*(?:-\s*)?(?:uses|working-directory):/.test(l) && !/^\s*(?:-\s+)?uses:\s*actions\/create-github-app-token@[0-9a-f]{40}(?:\s+#.*)?\s*$/.test(l))))
-    problems.push("the statuses: write job may not check out or run repository code, nor run on the compile runners");
-  const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === MAC_COMPILE_ROUTE));
-  if (routed.length !== 1 || text.split("\n").filter((l) => l.trim() === MAC_COMPILE_ROUTE).length !== 1) problems.push("mac-compile.yml has exactly one compile-runner job");
-  else if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_IF) problems.push("the compile-runner job's condition must be exactly MAC_COMPILE_IF");
-  const seed = jobs.find((j) => j.name === "seed");
-  if (seed) {
-    const at = seed.lines.indexOf("    strategy:");
-    const end = seed.lines.findIndex((l, i) => i > at && /^ {4}\S/.test(l));
-    const strategy = at < 0 ? "" : significant(seed.lines.slice(at, end < 0 ? undefined : end).join("\n"));
-    if (seed.lines.filter((l) => /^    runs-on:/.test(l)).map((l) => l.trim()).join("\n") !== MAC_COMPILE_SEED_ROUTE || strategy !== MAC_COMPILE_SEED_STRATEGY)
-      problems.push("the seed job runs exactly on its literal slot matrix, less the current slots");
-    if (seed.lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + MAC_COMPILE_SEED_IF) problems.push("the seed job's condition must be exactly MAC_COMPILE_SEED_IF");
-  }
-  const otherMac = jobs.filter((j) => j.name !== "seed" && j.lines.some((l) => /^    runs-on:.*macos/i.test(l) && l.trim() !== MAC_COMPILE_ROUTE));
-  if (otherMac.length) problems.push("mac-compile.yml runs on the compile Macs only; pull requests compile in mac-compile-pr.yml");
-  return problems;
-}
 
 const jobLine = (job, pattern) => job.lines.filter((l) => pattern.test(l)).map((l) => l.trim()).join("\n");
 const writesOf = (job) => job.lines.filter((l) => !/^\s*#/.test(l) && /:\s*write\b/.test(l)).map((l) => l.trim());
@@ -925,81 +729,6 @@ export function macPrProblems(text, path) {
   return problems;
 }
 
-export function runnerSmokeProblems(text) {
-  const problems = [];
-  if (onKeys(text).join(",") !== "workflow_dispatch") problems.push("runner-smoke.yml may start only from workflow_dispatch");
-  if (significant(topLevelBlock(text, "permissions")) !== "permissions:\n  contents: read") problems.push("runner-smoke.yml needs top-level permissions: contents: read");
-  // Effective (non-comment) lines only: no secrets context in any spelling (dot, index or bare), no write permission in
-  // any form (block, flow or write-all), and no job-level or step-level permissions block at all.
-  const effective = text.split("\n").filter((l) => !/^\s*#/.test(l));
-  if (effective.some((l) => /\bsecrets\b/i.test(l) || /:\s*write(?:-all)?\b/.test(l) || /\bwrite-all\b/.test(l))) problems.push("runner-smoke.yml may not use secrets or write permissions");
-  if (effective.filter((l) => /^\s*["']?permissions["']?\s*:/.test(l)).length !== 1) problems.push("runner-smoke.yml may have only the top-level permissions block, none in a job");
-  // Public logs and the job summary must not carry the runner's host name or the file owner: the runner name is only
-  // compared inside the refusal guard, never printed, and no long directory listing (owner and group columns) is run.
-  if (effective.some((l) => /\brunner\.name\b/.test(l) || /\bls\s+-\w*l/.test(l))) problems.push("runner-smoke.yml may not print the runner name or a long directory listing");
-  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
-  if (checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("every runner-smoke.yml checkout must set persist-credentials: false");
-  // The whole on: block must equal the reviewed shape, with only the smoke choices free (`- smoke-arm64-N`, optionally
-  // followed by a comment). Any other line, including a multi-line or quoted list item, is a problem.
-  // Plain ASCII only (a non-breaking space would silently become part of a YAML scalar, e.g. the runner label).
-  if (/[^\x20-\x7e\n]/.test(text)) problems.push("runner-smoke.yml must be plain ASCII without tabs");
-  const onLines = significant(topLevelBlock(text, "on")).split("\n").map((l) => (/^ {10}- smoke-arm64-\d+(?: #[ -~]*)?$/.test(l) ? "<choice>" : l));
-  const choices = onLines.filter((l) => l === "<choice>").length;
-  const expectedOn = RUNNER_SMOKE_ON.replace("<choice>", Array(choices).fill("<choice>").join("\n"));
-  if (!choices || onLines.join("\n") !== expectedOn) problems.push("runner-smoke.yml's on: block must be the reviewed shape with only smoke-arm64-N label choices");
-  // The only checkout ref is the tag-or-own-commit expression, as an effective (non-comment) line of the checkout's with: block.
-  const refLines = text.split("\n").filter((l) => !/^\s*#/.test(l) && /^ {8}ref:/.test(l));
-  if (refLines.length !== 1 || refLines[0] !== RUNNER_SMOKE_CHECKOUT_REF) problems.push("runner-smoke.yml must check out a tag or its own commit, never a free-form branch (expressions compare case-insensitively)");
-  else {
-    const lines = text.split("\n");
-    const at = lines.indexOf(refLines[0]);
-    const before = lines.slice(0, at).filter((l) => !/^\s*#/.test(l));
-    const after = lines.slice(at + 1).find((l) => !/^\s*#/.test(l));
-    if (after === undefined || !/^ {0,8}\S/.test(after)) problems.push("the checkout ref must be a single-line value");
-    if (before.slice(-3).join("\n") !== "    - uses: actions/checkout@v4\n      with:\n        persist-credentials: false") problems.push("the checkout ref must belong to the actions/checkout step");
-  }
-  const parsed = parseWorkflowYaml(text);
-  if (parsed.error) problems.push(`runner-smoke.yml must parse as YAML: ${parsed.error}`);
-  else if (!parsed.unavailable) for (const p of runnerSmokeYamlProblems(parsed.doc)) if (!problems.includes(p)) problems.push(p);
-  // The runner name appears only after the opaque-name guard has opened the job, so the report may name the runner.
-  const smokeSteps = (parsed.doc?.jobs && Object.values(parsed.doc.jobs)[0]?.steps) || [];
-  if (!parsed.unavailable && JSON.stringify(smokeSteps[0] ?? null) !== JSON.stringify(RUNNER_SMOKE_NAME_STEP)) problems.push("runner-smoke.yml must open with the exact opaque-runner-name guard step (smoke-arm64-N only)");
-  problems.push(...runnerSmokeNameLeakProblems(text));
-  const jobs = jobBlocks(text);
-  const routed = jobs.filter((j) => j.lines.some((l) => l.trim() === RUNNER_SMOKE_ROUTE));
-  if (jobs.length !== 1 || routed.length !== 1) problems.push("runner-smoke.yml has exactly one job, on the smoke route");
-  else {
-    if (routed[0].lines.filter((l) => /^    if:/.test(l)).join("\n") !== "    " + RUNNER_SMOKE_IF) problems.push("the smoke job's condition must be exactly RUNNER_SMOKE_IF");
-    if (!routed[0].lines.some((l) => l === "    timeout-minutes: 40")) problems.push("the smoke job needs timeout-minutes: 40");
-  }
-  return problems;
-}
-
-// macrevc-1107-3: a rejected runner name never reaches a log or summary. After the guard fails no later step may run, so
-// the only step allowed to run on failure is the timing report, and only when the guard step succeeded; the runner name
-// is read nowhere but in the guard and that report. Text based, so it does not depend on a YAML parser.
-export const RUNNER_SMOKE_REPORT_IF = "      if: ${{ always() && steps.guard.outcome == 'success' }}";
-export function runnerSmokeNameLeakProblems(text) {
-  const problems = [];
-  const lines = text.split("\n");
-  const starts = lines.map((l, i) => (/^ {4}- /.test(l) ? i : -1)).filter((i) => i >= 0);
-  const steps = starts.map((s, k) => lines.slice(s, starts[k + 1] ?? lines.length).filter((l) => !/^\s*#/.test(l)));
-  steps.forEach((step, i) => {
-    const body = step.join("\n");
-    const isReport = step[0] === "    - name: Timings, runner name and smoke label";
-    if (i > 0 && /\b(?:always|failure|cancelled)\s*\(|\bsteps\.guard\b/.test(body)) {
-      const conds = step.filter((l) => /^ {6}if:/.test(l));
-      if (!(isReport && conds.length === 1 && conds[0] === RUNNER_SMOKE_REPORT_IF)) problems.push("runner-smoke.yml: only the timing report may run after the opaque-name guard failed, and only on steps.guard.outcome == 'success'");
-    }
-    if (i > 0 && !isReport && /RUNNER_NAME|runner\.name/.test(body)) problems.push("runner-smoke.yml: the runner name may be read only by the guard and the timing report");
-  });
-  if (!steps[0]?.includes("      id: guard")) problems.push("runner-smoke.yml: the opaque-name guard must be the first step and carry id: guard");
-  const report = steps.find((s) => s[0] === "    - name: Timings, runner name and smoke label");
-  if (!report || !report.includes(RUNNER_SMOKE_REPORT_IF)) problems.push("runner-smoke.yml: the timing report must run only when the opaque-name guard succeeded (if: always() && steps.guard.outcome == 'success')");
-  return problems;
-}
-
-// Structural YAML view (macrevc-1107-1/-2): text matching cannot see quoted keys, flow maps or matrix indirection, so the
 // runner and permission rules below read the parsed document. PyYAML is optional (see parseWorkflowYaml). A
 // duplicate key is an error (the last one would silently win), and anything that fails to parse is a policy problem.
 const YAML_TO_JSON = [
@@ -1033,10 +762,6 @@ export function parseWorkflowYaml(text) {
 }
 
 // Depth-first walk of every key/value pair of the parsed document.
-function walkYaml(node, visit, path = []) {
-  if (Array.isArray(node)) node.forEach((x, i) => walkYaml(x, visit, [...path, i]));
-  else if (node && typeof node === "object") for (const [k, v] of Object.entries(node)) { visit(k, v, path); walkYaml(v, visit, [...path, k]); }
-}
 
 const strings = (v) => (typeof v === "string" ? [v] : Array.isArray(v) ? v.flatMap(strings) : v && typeof v === "object" ? Object.values(v).flatMap(strings) : []);
 // A matrix value written as an expression is static when its only context is github.event_name and everything else is
@@ -1070,8 +795,8 @@ export function runsOnProblems(doc, path) {
     const labels = strings(job["runs-on"]);
     for (const label of labels) {
       if (/^modelplan-gates$/i.test(label.trim())) problems.push(`job ${name}: retired gates runner label`);
+      if (/^self-hosted$/i.test(label.trim())) problems.push(`job ${name}: self-hosted runner`);
       if (!label.includes("${{")) continue;
-      if (path === RUNNER_SMOKE_PATH && label === "${{ inputs.label }}") continue;   // the smoke route itself
       const m = /^\$\{\{\s*matrix\.([A-Za-z_][\w-]*)\s*\}\}$/.exec(label);
       const matrix = job.strategy && typeof job.strategy === "object" ? job.strategy.matrix : undefined;
       let values = null;
@@ -1084,27 +809,12 @@ export function runsOnProblems(doc, path) {
         values = [...listed, ...included];
         const flat = values.flatMap(strings);
         if (flat.some((v) => /^modelplan-gates$/i.test(v.trim()))) problems.push(`job ${name}: retired gates runner label`);
+        if (flat.some((v) => /^self-hosted$/i.test(v.trim()))) problems.push(`job ${name}: self-hosted runner`);
         if (!values.length || flat.length !== values.length || flat.some((v) => !SAFE_LABEL.test(v)) || typeof matrix.include === "string" || typeof matrix.exclude === "string") values = null;
       }
       if (!values) problems.push(`job ${name}: runner label expression ${label} cannot be resolved statically (only a literal strategy.matrix key is allowed)`);
     }
   }
-  return problems;
-}
-
-// The smoke workflow must keep a read-only token in every YAML spelling: exactly one permissions mapping (top level,
-// equal to {contents: read}), none inside a job or step, and no write level or write-all anywhere in the document.
-export function runnerSmokeYamlProblems(doc) {
-  const problems = [];
-  if (!doc || typeof doc !== "object") return ["runner-smoke.yml is not a YAML mapping"];
-  if (JSON.stringify(doc.permissions) !== JSON.stringify({ contents: "read" })) problems.push("runner-smoke.yml needs top-level permissions: contents: read");
-  walkYaml(doc, (k, v, path) => {
-    if (k === "permissions" && path.length) problems.push("runner-smoke.yml may have only the top-level permissions block, none in a job or step");
-  });
-  walkYaml({ permissions: doc.permissions, jobs: doc.jobs }, (k, v) => {
-    if (k === "permissions") for (const x of strings(v)) if (/write/i.test(x)) problems.push("runner-smoke.yml may not use write permissions");
-  });
-  if (JSON.stringify(doc).toLowerCase().includes("secrets")) problems.push("runner-smoke.yml may not use secrets");
   return problems;
 }
 
@@ -1478,13 +1188,14 @@ function decodedVariant(text) {
 function lineProblems(raw, problems, path = "") {
   const line = raw.trim();
   if (/modelplans-(publish|ci)/i.test(line)) problems.add("private runner label");
-  if (path !== PR_REVIEW_PATH && /modelplan-review(?!er\b)/i.test(line)) problems.add("review runner label outside pr-review.yml");
+  if (/modelplan-review(?!er\b)/i.test(line)) problems.add("review runner label outside pr-review.yml");
   // Runner labels match case-insensitively on GitHub, so every label guard does too.
-  if (path !== RUNNER_SMOKE_PATH && /\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
-  if (path !== MAC_COMPILE_PATH && /modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
+  if (/\bsmoke-arm64-\d+\b/i.test(line)) problems.add("smoke runner label outside runner-smoke.yml");
+  if (/modelplan-compile\b/i.test(line)) problems.add("compile runner label outside mac-compile.yml");
   if (!/^#/.test(line) && /^(?:runs-on:|-)\s*.*\bmodelplan-gates\b/i.test(line)) problems.add("retired gates runner label");
   if (/^runs-on:.*\b(format|join)\(/.test(line)) problems.add("dynamically constructed runner label");
-  if ((line.includes("self-hosted") || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
+  const selfHosted = path === TRUSTED_MAC_PATH ? line.includes("self-hosted") : /self-hosted/i.test(line);
+  if ((selfHosted || line.includes("pull_request_target")) && !ALLOWED_ROUTES.has(line))
     problems.add("non-canonical self-hosted route or pull_request_target");
 }
 
@@ -1501,84 +1212,6 @@ function runsOnBlocks(text) {
   return out;
 }
 
-// #4149: GitHub supplies the environment secret only when every call declares and passes it.
-export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
-const NONGUI_POOL_PATH = ".github/workflows/nongui-pool.yml";
-const INVENTORY_CALLS = new Map([
-  [".github/workflows/train.yml", ["nongui-pool", NONGUI_POOL_PATH]],
-  [NONGUI_POOL_PATH, ["inventory", RUNNER_INVENTORY_PATH]],
-  [".github/workflows/runner-inventory-proof.yml", ["read", RUNNER_INVENTORY_PATH]],
-]);
-const INVENTORY_VALUE = "${{ secrets.RUNNER_INVENTORY_TOKEN }}";
-const INVENTORY_BINDING = "RUNNER_INVENTORY_TOKEN: " + INVENTORY_VALUE;
-
-export function runnerInventoryProblems(text, path) {
-  const live = [text, decodedVariant(text)].map((t) => t.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"));
-  const reader = path === RUNNER_INVENTORY_PATH;
-  const declares = reader || path === NONGUI_POOL_PATH;
-  const call = INVENTORY_CALLS.get(path);
-  const problems = [];
-  if (!reader && live.some((t) => /environment\s*:[^\n]*runner-inventory|^\s*name\s*:\s*["']?runner-inventory\b/im.test(t)))
-    problems.push("the runner inventory environment belongs to runner-inventory.yml only");
-
-  const jobs = jobBlocks(text);
-  if (declares) {
-    const declaration = "  workflow_call:\n    secrets:\n      RUNNER_INVENTORY_TOKEN:\n        required: false\n";
-    if (!topLevelBlock(text, "on")?.includes("\n" + declaration))
-      problems.push("workflow_call must declare only the optional RUNNER_INVENTORY_TOKEN");
-  }
-  if (call) {
-    const [name, target] = call;
-    const lines = jobs.find((j) => j.name === name)?.lines ?? [];
-    const pass = ["    uses: ./" + target, "    secrets:", "      " + INVENTORY_BINDING];
-    if (!("\n" + lines.join("\n") + "\n").includes("\n" + pass.join("\n") + "\n"))
-      problems.push(name + " must pass RUNNER_INVENTORY_TOKEN by name to " + target);
-  }
-
-  // Count both the binding key and its expression, including case variants and escaped spellings.
-  const mentions = Number(declares) + (reader || call ? 2 : 0);
-  if (live.some((t) => (t.match(/RUNNER_INVENTORY_TOKEN/gi) ?? []).length !== mentions))
-    problems.push("RUNNER_INVENTORY_TOKEN is allowed only in the inventory declaration, approved calls and read step");
-  if (live.some((t) => INHERIT_SECRETS.test(t))) problems.push("secrets: inherit is refused");
-  if (!reader && !call) return problems;
-
-  const secretWords = Number(declares) + (call ? 2 : 1);
-  if (live.some((t) => (t.match(/\bsecrets\b/gi) ?? []).length !== secretWords))
-    problems.push("only the inventory credential may be declared, passed or read here");
-  // Check the YAML paths too, so a block scalar or a nested mapping cannot impersonate an approved binding.
-  const { doc, error } = parseWorkflowYaml(text);
-  if (error) problems.push("invalid inventory workflow YAML");
-  if (doc) {
-    const declaration = doc.on?.workflow_call?.secrets;
-    if (declares && (Object.keys(declaration ?? {}).length !== 1 || declaration?.RUNNER_INVENTORY_TOKEN?.required !== false))
-      problems.push("only RUNNER_INVENTORY_TOKEN may be declared under workflow_call.secrets");
-    if (call) {
-      const job = doc.jobs?.[call[0]];
-      if (job?.uses !== "./" + call[1] || Object.keys(job?.secrets ?? {}).length !== 1 || job?.secrets?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
-        problems.push("only the approved call may pass RUNNER_INVENTORY_TOKEN");
-    }
-    if (reader) {
-      const step = doc.jobs?.read?.steps?.[1];
-      if (step?.run !== "node scripts/ci-pool/inventory.mjs" || step?.env?.RUNNER_INVENTORY_TOKEN !== INVENTORY_VALUE)
-        problems.push("the inventory credential belongs in the read step's env");
-    }
-  }
-  if (!reader) return problems;
-
-  const holders = jobs.filter((j) => j.lines.some((l) => l.includes("secrets.") || /^    environment:/.test(l)));
-  if (live.some((t) => /\b(?:pull_request|merge_group)\b|\bwrite\b/.test(t))) problems.push("runner-inventory.yml has no pull request or merge group path and no write permission");
-  const body = holders[0]?.lines ?? [], gate = body.find((l) => /^    if:/.test(l)) ?? "";
-  if (holders.length !== 1 || !body.includes("    environment: runner-inventory")
-    || !gate.startsWith("    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && (")) problems.push("one main-only job reads the runner inventory in its environment");
-  const steps = stepBlocks(body), commands = steps.flat().filter((l) => /^\s*(?:-\s+)?(?:run|uses):/.test(l)).map((l) => l.trim().replace(/^-\s+/, ""));
-  if (commands.length !== 2 || !/^uses: actions\/checkout@[0-9a-f]{40}\b/.test(commands[0]) || commands[1] !== "run: node scripts/ci-pool/inventory.mjs") problems.push("the token's job only checks out and runs scripts/ci-pool/inventory.mjs");
-  const read = steps.find((step) => step.includes("        run: node scripts/ci-pool/inventory.mjs"));
-  if (holders[0]?.name !== "read" || !read?.includes("          " + INVENTORY_BINDING) || !read.includes("        env:"))
-    problems.push("only the inventory.mjs step may bind RUNNER_INVENTORY_TOKEN");
-  const checkouts = (text.match(/uses: actions\/checkout@/g) ?? []).length;
-  if (checkouts !== (text.match(/^\s+ref: main$/gm) ?? []).length || checkouts !== (text.match(/^\s+persist-credentials: false$/gm) ?? []).length) problems.push("runner-inventory.yml checks out main only, without credentials");
-  return problems;
-}
 
 // Pin the dispatch, monitor and notification jobs, including their inputs and dependencies.
 const DAILY_WRITERS = {
@@ -1622,19 +1255,12 @@ export function workflowProblems(text, path = "") {
   const check = (raw) => {
     if (path === TRUSTED_MAC_PATH && [TRUSTED_MAC_ROUTE, NATIVE_HEADLESS_ROUTE, TRAIN_FALLBACK_ROUTE,
       "if: ${{ " + TRAIN_FALLBACK_IF + " }}", "if: ${{ " + TRAIN_U11_IF + " }}"].includes(raw.trim())) return;
-    if (path === PR_REVIEW_PATH && raw.trim() === PR_REVIEW_ROUTE) return;
-    if (path === MAC_COMPILE_PATH && [MAC_COMPILE_ROUTE, MAC_COMPILE_SEED_ROUTE].includes(raw.trim())) return;
-    if (path === RUNNER_SMOKE_PATH && raw.trim() === RUNNER_SMOKE_ROUTE) return;
     lineProblems(raw, problems, path);
   };
   if (Object.hasOwn(DAILY_WRITERS, path)) for (const p of dailyProblems(text, path)) problems.add(p);
-  if (path === PR_REVIEW_PATH) for (const p of prReviewProblems(text)) problems.add(p);
   if (path === MERGE_GATES_PATH) for (const p of mergeGatesProblems(text)) problems.add(p);
   if (path === PR_REVIEW_SOL_PATH) for (const p of prReviewSolProblems(text)) problems.add(p);
   for (const p of reviewerCredentialProblems(text, path)) problems.add(p);
-  for (const p of runnerInventoryProblems(text, path)) problems.add(p);
-  if (path === MAC_COMPILE_PATH) for (const p of macCompileProblems(text)) problems.add(p);
-  if (path === RUNNER_SMOKE_PATH) for (const p of runnerSmokeProblems(text)) problems.add(p);
   if (path === REVIEW_LABEL_PATH) for (const p of reviewLabelProblems(text)) problems.add(p);
   if (path === MAC_PR_PATH || path === MAC_PR_JOB_PATH) for (const p of macPrProblems(text, path)) problems.add(p);
   // A call, not a mention: repo-checks names the file for actionlint.
@@ -1643,10 +1269,9 @@ export function workflowProblems(text, path = "") {
   if (path === DESKTOP_PATH) for (const p of desktopOwnerTestProblems(text)) problems.add(p);  for (const p of macosReleaseProblems(text, path)) problems.add(p);
   if (path !== ".github/workflows/trusted-mac.yml" && text.includes("MAC_GUI_LEND")) problems.add("GUI lending switch outside trusted-mac.yml");
   for (const raw of text.split("\n")) check(raw);
-  // A runner label chosen at run time from an input or variable could name the smoke label from any workflow.
+  // Runner labels must resolve statically.
   if (path !== ".github/workflows/trusted-mac.yml") for (const route of runsOnBlocks(text)) {
-    if (path === RUNNER_SMOKE_PATH && route === RUNNER_SMOKE_ROUTE) continue;
-    if (/\$\{\{[^}]*\b(?:inputs|github\.event\.inputs|vars|secrets|env|needs|steps)\b/.test(route)) problems.add("runner label chosen from an input or variable outside runner-smoke.yml");
+    if (/\$\{\{[^}]*\b(?:inputs|github\.event\.inputs|vars|secrets|env|needs|steps)\b/.test(route)) problems.add("runner label chosen from an input or variable");
   }
   // Structural check (macrevc-1107-1): the runner label of every job must resolve statically, whatever the YAML spelling.
   if (path !== ".github/workflows/trusted-mac.yml" && (text.includes("runs-on") || decodedVariant(text).includes("runs-on"))) {

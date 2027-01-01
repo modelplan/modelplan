@@ -1934,14 +1934,13 @@ export function queueCheckState(queueRuns, queueCheckRuns, repo = REPO, { hosted
 // ok only when queue-scope's "GUI share not needed" step succeeded (desktop.yml's design decision), or (D488) when
 // gui-defer's "GUI covered by a later group" step succeeded AND guiCoverState verifies the covering run itself
 // (`cover`, read by evaluate.mjs; the step's claim alone never passes). Otherwise the leg must have actually run:
-// one pool green (native, or native-hosted + native-owner-gui). A skip for any other reason, or no GUI job at all,
+// the hosted GUI job and its full-share proof must be green. A skip for any other reason, or no GUI job at all,
 // fails closed. null jobs = not read: no check.
 export const GUI_NOT_NEEDED_STEP = "GUI share not needed";
 export function guiLegState(jobs, { cover = null, groupSha = null, runId = null, repo = REPO } = {}) {
   if (jobs == null) return { state: SUCCESS, why: "GUI leg not read" };
   if (jobs.some((j) => j.name === "queue-scope" && (j.steps ?? []).some((s) => s.name === GUI_NOT_NEEDED_STEP && s.conclusion === "success"))) return { state: SUCCESS, why: "GUI share not needed" };
-  // A recorded deferral stands in for native-owner-gui only; the hosted half must still be green.
-  const leg = guiPoolState(jobs, { ownerSkipped: ownerLegDeferred(jobs) });
+  const leg = queueGuiProof(jobs);
   if (!leg.missing) return leg;
   if (jobs.some((j) => j.name === GUI_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_COVERED_STEP && s.conclusion === "success")))
     return guiCoverState(cover, { groupSha, runId, repo });
@@ -1964,14 +1963,6 @@ export function guiLegState(jobs, { cover = null, groupSha = null, runId = null,
 // before main can verify its cover.
 export const GUI_COVER_MARKER = "D547-v1";
 export const GUI_DEFER_JOB = "gui-defer";
-// Owner 2026-12-02 (gui-pool): in the merge queue native-owner-gui may be deferred when the owner
-// GUI Macs started no GUI job for 30 minutes. desktop.yml's gui-owner-deferral job (and its recording step) then runs in place
-// of that leg; native-hosted must still be green. The marker lets desktop.yml defer only once main's gate can verify it.
-export const GUI_OWNER_DEFER_MARKER = "D530-v1";
-export const GUI_OWNER_DEFER_JOB = "gui-owner-deferral";
-// Historical step name is part of the gate record.
-export const GUI_OWNER_DEFER_STEP = "Owner GUI leg deferred to the nightly main GUI run";
-export const ownerLegDeferred = (jobs) => jobs.some((j) => j.name === GUI_OWNER_DEFER_JOB && j.conclusion === "success" && (j.steps ?? []).some((s) => s.name === GUI_OWNER_DEFER_STEP && s.conclusion === "success"));
 export const GUI_COVERED_STEP = "GUI covered by a later group";
 export const GUI_COVER_TITLE = "D488 GUI covered by";
 export const parseCoverRecord = (msg) => {
@@ -1997,10 +1988,7 @@ export const DESKTOP_HOSTED_JOBS = Object.freeze(["cockpit-spi-tests", "app-smok
 export function coverGuiState(jobs) {
   if (!Array.isArray(jobs)) return { state: PENDING, why: "covering run's jobs not read" };
   if (!jobs.some((j) => j.name === "gui-scope" && j.conclusion === "success")) return { state: PENDING, why: "covering run has no successful gui-scope job" };
-  // A covering run whose owner leg was validly deferred (recorded gui-owner-deferral, hosted half green) covers like the
-  // tail's own leg does. Owner evidence remains owed for a public release.
-  const ownerSkipped = ownerLegDeferred(jobs);
-  const leg = guiPoolState(jobs, { ownerSkipped });
+  const leg = queueGuiProof(jobs);
   if (leg.missing) return { state: PENDING, why: "covering run's GUI leg has not run" };
   if (leg.state !== SUCCESS) return leg;
   const H = jobs.filter((j) => HEADLESS_JOB.test(j.name));
@@ -2028,7 +2016,19 @@ export function guiCoverState(cover, { groupSha = null, runId = null, repo = REP
   return { state: SUCCESS, why: `GUI leg covered by #${queuePrOf(r.head_branch)} merge_group run ${r.id}` };
 }
 
-// The GUI leg jobs of one desktop run: one pool green (native, or native-hosted + native-owner-gui), none failed.
+// The full hosted share must have run, including on the group that covers an earlier entry.
+function queueGuiProof(jobs) {
+  const leg = guiPoolState(jobs, { ownerSkipped: true });
+  if (leg.state !== SUCCESS) return leg;
+  const hosted = jobs.filter((job) => job.name === "native-hosted (macos-15) / native-hosted-gui (macos-15)");
+  if (!hosted.length) return leg; // Historical full native runs.
+  const steps = hosted[0].steps?.filter((step) => step.name === "Hosted GUI leg: every mapped class ran and passed");
+  if (hosted.length !== 1 || steps?.length !== 1 || steps[0].conclusion !== "success")
+    return { state: FAILURE, why: "Hosted GUI leg has no full-share proof" };
+  return leg;
+}
+
+// Older job records include the full native job or an additional owner leg.
 export function guiPoolState(jobs, { ownerSkipped = false } = {}) {
   // Only the actual GUI leg jobs count (names from a real merge-group run: the reusable workflow's job named after the
   // task, "<caller> (os) / <task> (os)"). Its other child jobs (probe, sequences, transport, u11-native, ...) are skipped

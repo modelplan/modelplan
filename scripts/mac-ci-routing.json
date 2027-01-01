@@ -1,49 +1,6 @@
 {
-  "_doc": "D512 (2026-11-30): per-job Mac CI routing. Checked by scripts/tests/mac-ci-routing.test.mjs against the workflows and docs/mac-ci.md. route self-hosted = keeps exactly the if/os/task lines in snapshot (refresh with node scripts/mac-ci-routing.mjs --write after a deliberate decision); hosted = must not name a self-hosted label. pooled = a hosted selector chooses the non-GUI owner pool where the pinned admission allows it.",
+  "_doc": "D512: hosted Mac jobs and their reasons, checked against workflows and docs/mac-ci.md.",
   "jobs": [
-    {
-      "workflow": "desktop.yml",
-      "job": "native",
-      "route": "self-hosted",
-      "via": "trusted-mac",
-      "os": "macos-latest",
-      "reason": "GUI leg needs the owner GUI Macs (window server, Keychain prompts); the full suite hit the 70 minute limit on hosted",
-      "snapshot": "e9d23be328788d7f"
-    },
-    {
-      "workflow": "desktop.yml",
-      "job": "native-owner-gui",
-      "route": "self-hosted",
-      "via": "trusted-mac",
-      "os": "macos-latest",
-      "reason": "ownerGui classes cannot pass on a hosted Mac (signature, Keychain or a system permission of the signed app)",
-      "snapshot": "ab456200e1737141"
-    },
-    {
-      "workflow": "desktop.yml",
-      "job": "runner-probe",
-      "route": "self-hosted",
-      "via": "trusted-mac",
-      "os": "macos-latest",
-      "reason": "probes the owner runners themselves",
-      "snapshot": "1b5e75dc2cf77396"
-    },
-    {
-      "workflow": "mac-compile.yml",
-      "job": "compile",
-      "route": "self-hosted",
-      "via": "runs-on",
-      "reason": "owner compile pool (D486), started by hand; pull requests compile in the hosted build job (#3032)",
-      "snapshot": "48629dbd02171c5b"
-    },
-    {
-      "workflow": "mac-compile.yml",
-      "job": "seed",
-      "route": "self-hosted",
-      "via": "runs-on",
-      "reason": "the build seed lives on the runner that wrote it; one leg per runner slot label",
-      "snapshot": "90f97977f5c84bef"
-    },
     {
       "workflow": "mac-compile-pr-job.yml",
       "job": "build",
@@ -61,10 +18,10 @@
     {
       "workflow": "desktop.yml",
       "job": "native-headless",
-      "route": "pooled",
+      "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-latest",
-      "reason": "An admitted main dispatch prefers an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-latest."
+      "reason": "Hosted macos-latest runs the headless tests"
     },
     {
       "workflow": "desktop.yml",
@@ -85,18 +42,18 @@
     {
       "workflow": "u4b-engine-client.yml",
       "job": "transport",
-      "route": "pooled",
+      "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs."
+      "reason": "Hosted macos-15 runs the Mac leg. Linux covers PRs."
     },
     {
       "workflow": "u6-engine-store-core.yml",
       "job": "sequences",
-      "route": "pooled",
+      "route": "hosted",
       "via": "trusted-mac",
       "os": "macos-15",
-      "reason": "Admitted dispatches and standalone pushes on protected main prefer an idle non-GUI owner Mac in fresh inventory (#4211). Otherwise use hosted macos-15. Linux still covers PRs."
+      "reason": "Hosted macos-15 runs the Mac leg. Linux covers PRs."
     }
   ]
 }

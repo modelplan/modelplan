@@ -321,8 +321,8 @@ test("mac legs: every queue workflow knows the macOS jobs a cover must have run"
 test("workflows: Linux never depends on the macOS tail decision (macrev2-1467-3)", () => {
   for (const [file, linux, mac, macDependencies] of [
     ["u14-engine-drive.yml", "engine-drive-linux", "engine-drive", "queue-scope, mac-tail"],
-    ["u4b-engine-client.yml", "transport-linux", "transport", "queue-scope, mac-tail, nongui-pool"],
-    ["u6-engine-store-core.yml", "sequences-linux", "sequences", "queue-scope, mac-tail, nongui-pool"],
+    ["u4b-engine-client.yml", "transport-linux", "transport", "queue-scope, mac-tail"],
+    ["u6-engine-store-core.yml", "sequences-linux", "sequences", "queue-scope, mac-tail"],
   ]) {
     const text = readFileSync(join(root, ".github/workflows", file), "utf8");
     const block = (id) => new RegExp(`^  ${id}:\\n((?:(?:    .*)?\\n)+)`, "m").exec(text)[1];

@@ -7,8 +7,6 @@ import { join } from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import test from "node:test";
-import { waitForIdle, WAIT_MS } from "../ci-pool/inventory.mjs";
-import { decide, main as selectPool } from "../ci-pool/select.mjs";
 import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, REPORT_LABEL, runOwnerEvidence, tellReports } from "../train/owner-evidence.mjs";
 import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
@@ -24,105 +22,15 @@ const NOW = Date.parse("2026-12-21T12:00:00Z");
 const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), G = "0".repeat(40);
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
-// --- selection ---------------------------------------------------------------------------------------------------------
-const GUI = "modelplan-mac-gui";
-const stock = (online, idle, at = NOW) => ({ at, pools: { [GUI]: { online, idle } } });
-// states: [ms after the start, inventory]; the last one reached is what a read returns.
-async function waited(states) {
-  let clock = NOW, reads = 0;
-  const result = await waitForIdle(GUI, { now: () => clock, pause: async (ms) => { clock += ms; },
-    read: async () => { reads++; const value = states.findLast(([at]) => clock - NOW >= at)[1]; return value.pools ? { ...value, at: clock } : value; } });
-  return { result, ms: clock - NOW, reads };
-}
-const pick = (inventory, jobs = [], over = {}) => decide({ label: GUI, inventory, jobs, now: inventory?.at ?? NOW, ownRunId: "9", ...over });
-
-test("#2507: an unavailable GUI pool goes hosted at once, without a wait", async () => {
-  for (const value of [stock(0, 0), { at: NOW, error: "runner group 3: HTTP 401" }]) {
-    const r = await waited([[0, value]]);
-    assert.deepEqual([r.ms, r.reads, pick(r.result).pool], [0, 1, "hosted"]);
-  }
-  assert.equal(pick(null).pool, "hosted", "no inventory: the switch is off or the read failed");
-  assert.equal(pick(stock(1, 1), [], { now: NOW + 91_000 }).pool, "hosted", "older than 90 seconds");
-});
-
-test("#2507: a healthy idle pool is used at once; an occupied one goes hosted after exactly five minutes", async () => {
-  const idle = await waited([[0, stock(2, 1)]]);
-  assert.deepEqual([idle.ms, pick(idle.result).pool], [0, "owner"]);
-  assert.equal(WAIT_MS, 5 * 60_000);
-  const busy = await waited([[0, stock(1, 0)]]);
-  assert.deepEqual([busy.ms, pick(busy.result).pool], [WAIT_MS, "hosted"]);
-  assert.equal(busy.result.at, NOW + WAIT_MS, "the decision rests on the last read, not the first");
-});
-
-test("#2507: the wait ends early when a Mac frees up or the pool goes away", async () => {
-  const freed = await waited([[0, stock(1, 0)], [100_000, stock(1, 1)]]);
-  assert.equal(pick(freed.result).pool, "owner");
-  assert.ok(freed.ms >= 100_000 && freed.ms <= 130_000);
-  for (const lost of [stock(0, 0), { at: NOW, error: "runner inventory request failed" }]) {
-    const r = await waited([[0, stock(1, 0)], [100_000, lost]]);
-    assert.equal(pick(r.result).pool, "hosted");
-    assert.ok(r.ms <= 130_000);
-  }
-  assert.equal(pick(freed.result, [{ status: "queued", labels: [GUI], run_id: 5, created_at: new Date(freed.result.at).toISOString() }]).pool, "hosted", "another queued job has the Mac");
-});
-
-test("#2507: full hosted capacity never sends a train to the owner pool", () => {
-  const full = [21, 22].map((run_id) => ({ run_id, status: "in_progress", name: "native-hosted-gui (macos-15)", labels: ["macos-15"], created_at: new Date(NOW).toISOString() }));
-  for (const value of [stock(1, 0), stock(0, 0)]) assert.equal(pick(value, full).pool, "hosted");
-});
-
-test("#2507: a required owner GUI leg never queues on Macs that the inventory shows to be gone", async (t) => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "owner-gone-")), out = join(dir, "out"), partition = join(dir, "partition.json");
-  fs.writeFileSync(partition, JSON.stringify({ packages: { a: { ownerGui: ["OwnerOnlyTests"] } } }));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  t.mock.method(globalThis, "fetch", async () => ({ ok: true, json: async () => ({ workflow_runs: [], total_count: 0 }) }));
-  const dispatch = async (inventory, over = {}) => {
-    fs.writeFileSync(out, "");
-    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted", GUI_CLASSES: "full", PARTITION_MANIFEST: partition, EVENT_NAME: "workflow_dispatch", GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: out, RUNNER_INVENTORY: inventory && JSON.stringify(inventory), ...over });
-    const text = fs.readFileSync(out, "utf8"), value = (key) => new RegExp(`^${key}=(.*)$`, "m").exec(text)?.[1];
-    return [value("pool"), value("owner_gui"), value("owner_gone")];
-  };
-  assert.deepEqual(await dispatch(stock(0, 0, Date.now())), ["hosted", "true", "true"], "every owner GUI Mac is offline");
-  assert.deepEqual(await dispatch({ at: Date.now(), error: "runner group 3: HTTP 401" }), ["hosted", "true", "true"], "the read failed: not known to be online");
-  assert.deepEqual(await dispatch(stock(1, 0, Date.now())), ["hosted", "true", "false"], "online but busy: the leg waits for its turn");
-  assert.deepEqual(await dispatch(stock(1, 1, Date.now())), ["owner-mac", "true", "false"]);
-  assert.deepEqual(await dispatch(null), ["hosted", "true", "false"], "no inventory: the owner leg waits");
-  assert.deepEqual(await dispatch(null, { EVENT_NAME: "merge_group", RUNNER_INVENTORY: "" }), ["hosted", "true", "false"], "the merge queue never reads one: as before");
-  assert.deepEqual(await dispatch(stock(0, 0, Date.now()), { GUI_CLASSES: "none" }), ["hosted", "false", "false"], "nothing required");
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
-  assert.equal(jobs["gui-pool"].outputs.owner_gone, "${{ steps.pick.outputs.owner_gone }}");
-  assert.match(jobs["native-owner-gui"].if, /&& needs\.gui-pool\.outputs\.owner_gone != 'true' &&/);
-  assert.match(jobs["gui-pool"].steps.at(-1).if, /&& \(steps\.pick\.outputs\.owner_gone == 'true' \|\| /);
-});
-
 test("#3382: the nightly runs only hosted GUI classes and a public release still requires the owner classes", async (t) => {
-  const dir = fs.mkdtempSync(join(tmpdir(), "nightly-gui-")), out = join(dir, "out");
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const fetch = t.mock.method(globalThis, "fetch", async () => { throw new Error("no owner discovery on a nightly"); });
   const { jobs } = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
   const event = { event_name: "schedule" };
   const needs = { "gui-scope": { result: "success", outputs: { run: "true", classes: "full" } } };
   const runs = (job) => new Function("github", "needs", "steps", "cancelled",
-    "return " + job.if.slice(3, -2).replaceAll(/needs\.([a-z-]+)/g, 'needs["$1"]'))(event, needs, { pick: needs["gui-pool"] }, () => false);
-  assert.equal(runs(jobs["gui-inventory"]), false);
-  assert.equal(runs(jobs["gui-pool"]), true);
-  assert.equal(jobs["gui-owner-unavailable"], undefined);
-  for (const inventory of [null, stock(0, 0, Date.now()), stock(1, 1, Date.now())]) {
-    fs.writeFileSync(out, "");
-    await selectPool({ LABEL: GUI, OWNER_VALUE: "owner-mac", OWNER_GUI_ELIGIBLE: "true", OWNER_GUI_RUNNER_MODE: "self-hosted",
-      GUI_CLASSES: "full", EVENT_NAME: "schedule", GITHUB_OUTPUT: out, RUNNER_INVENTORY: JSON.stringify(inventory) });
-    const outputs = Object.fromEntries(fs.readFileSync(out, "utf8").trim().split("\n").map((line) => line.split("=")));
-    needs["gui-pool"] = { result: "success", outputs };
-    assert.deepEqual([outputs.pool, outputs.owner_gui, outputs.owner_gone, outputs.owner_admitted], ["hosted", "false", "false", "false"]);
-    assert.equal(runs(jobs["native-hosted"]), true);
-    assert.equal(runs(jobs.native), false);
-    assert.equal(runs(jobs["native-owner-gui"]), false);
-    assert.equal(runs(jobs["gui-pool"].steps.at(-1)), false);
-  }
-  const alert = jobs["gui-deferral-alert"];
-  assert.equal(alert.needs, "native-hosted");
-  assert.match(alert.if, /needs\.native-hosted\.result == 'failure'/);
-  assert.equal(fetch.mock.callCount(), 0);
+    "return " + job.if.slice(3, -2).replaceAll(/needs\.([a-z-]+)/g, 'needs["$1"]'))(event, needs, {}, () => false);
+  assert.equal(runs(jobs["native-hosted"]), true);
+  assert.equal(jobs.native, undefined);
+  assert.equal(jobs["native-owner-gui"], undefined);
   const r = trainRun(A);
   const hosted = jobsOf(r, "hosted", { proven: true });
   const owner = jobsOf(r, "owner");
@@ -486,7 +394,7 @@ test("#4336: a candidate proven by the hosted GUI leg and a passing measurement 
 
 test("#3053: owner evidence is owed per release candidate, never per train", async () => {
   const r = trainRun(A, ago(3 * HOLD_MS)), entry = [r, "hosted", UNMEASURED];
-  assert.deepEqual((await sweep([entry], { inventory: stock(1, 1) })).writes, [], "no incident and no recovery train");
+  assert.deepEqual((await sweep([entry])).writes, [], "no incident and no recovery train");
   const issues = [issueBy("<!-- train-owner-deferred since=1 -->")];
   assert.deepEqual((await sweep([entry, [trainRun(B, ago(4 * HOLD_MS)), "hosted"]], { issues })).writes, ["/issues/7/comments", "/issues/7"], "it covers an older deferred train");
   const candidate = { event: "workflow_dispatch", head_branch: "main", conclusion: "success", created_at: new Date(NOW - 3600_000).toISOString(), display_title: "train-ok candidate " + A };
@@ -805,26 +713,22 @@ test("#2507: with the switch off a train recovers from hosted misses exactly as 
   }
 });
 
-test("#2507: the owner pool is read after the miss, on the selector's condition, only with the switch on", () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc, pick = jobs["select-fallback"];
-  assert.equal(jobs["fallback-inventory"].uses, "./.github/workflows/runner-inventory.yml");
-  assert.equal(jobs["fallback-inventory"].if.replace("vars.MAC_POOL_INVENTORY == 'on' && ", ""), pick.if);
-  assert.notEqual(jobs["fallback-inventory"].if, pick.if);
-  assert.deepEqual(pick.needs.filter((n) => n !== "fallback-inventory"), jobs["fallback-inventory"].needs);
-  assert.equal(pick.steps.at(-1).env.RUNNER_INVENTORY, "${{ needs.fallback-inventory.outputs.inventory }}");
-  assert.equal(pick.steps.at(-1).env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}");
+test("#4593: the train has no inventory or owner retry jobs", () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  for (const name of ["fallback-inventory", "select-fallback", "fallback", "nongui-pool"]) {
+    assert.equal(jobs[name], undefined);
+  }
 });
-
 // --- obligation and recovery -------------------------------------------------------------------------------------------
 const ago = (ms) => {
   const time = new Date(NOW - ms).toISOString();
   return { run_started_at: time, updated_at: time };
 };
 const issueBy = (body = "", user = 41898282) => ({ number: 7, body, user: { id: user } });
-async function sweep(list, { inventory = null, ...rest } = {}) {
+async function sweep(list, rest = {}) {
   const jobs = Object.fromEntries(list.map(([r, mode, over]) => [r.id, jobsOf(r, mode, over)]));
   const gh = github({ trains: list.map(([r]) => r), jobs, ...rest });
-  const out = await runOwnerEvidence({ gh, git: line(...new Set(list.map(([r]) => r.head_sha)), G), inventory, repo: "o/r", now: () => NOW });
+  const out = await runOwnerEvidence({ gh, git: line(...new Set(list.map(([r]) => r.head_sha)), G), repo: "o/r", now: () => NOW });
   return { ...out, writes: gh.writes.map(([path]) => path), bodies: gh.writes.map(([, body]) => body) };
 }
 
@@ -833,7 +737,6 @@ test("#2507: one incident after two hours, none before, updated in place across 
   const opened = await sweep([[trainRun(B, ago(1000)), "hosted"], [trainRun(A, ago(HOLD_MS)), "hosted"]]);
   assert.deepEqual(opened.writes, ["/labels", "/issues"]);
   assert.match(opened.bodies[1].title, /^TRAIN-OWNER-DEFERRED/);
-  assert.match(opened.bodies[1].body, /Route: Mac maintenance/);
   assert.match(opened.bodies[1].body, /The `train-deferred` check on each commit/);
   const list = [[trainRun(C, ago(500)), "hosted"], [trainRun(A, ago(HOLD_MS)), "hosted"]];
   const updated = await sweep(list, { issues: [issueBy(opened.bodies[1].body)] });
@@ -868,24 +771,11 @@ test("#2507: only a full train with passing GUI legs on owner hardware resolves 
   assert.deepEqual((await sweep(many, { issues })).writes, []);
 });
 
-test("#2507: recovery repeats the deferred train at main's head, only with an idle GUI Mac and an idle train", async () => {
-  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1), incident = ["/labels", "/issues"];
-  const r = trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) });
-  const ok = await sweep([[r, "hosted"]], { inventory });
-  assert.deepEqual([ok.writes, ok.bodies.at(-1)], [[...incident, D], { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]);
-  for (const age of [HOLD_MS, WINDOW_MS - 1]) {
-    const recent = { ...r, run_started_at: ago(age).run_started_at };
-    assert.deepEqual((await sweep([[recent, "hosted"]], { inventory })).writes, incident);
-  }
-  const rerun = { ...r, run_attempt: 2 };
-  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => n === 2 ? [rerun] : undefined })).writes, incident);
-  for (const bad of [null, stock(0, 0), stock(1, 0), stock(1, 1, NOW - 91_000), { at: NOW, error: "HTTP 401" }]) assert.deepEqual((await sweep([[r, "hosted"]], { inventory: bad })).writes, incident, JSON.stringify(bad));
-  assert.deepEqual((await sweep([[r, "owner"]], { inventory })).writes, [], "nothing outstanding");
-  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, head: B })).writes, incident, "main moved");
-  const active = trainRun(B, { status: "queued", conclusion: null });
-  assert.deepEqual((await sweep([[active, "hosted"], [r, "hosted"]], { inventory })).writes, incident, "a train is waiting");
-  assert.deepEqual((await sweep([[r, "hosted"]], { inventory, onList: (n) => (n === 2 ? [active, r] : undefined) })).writes, incident, "a train appeared before the write");
-  assert.deepEqual((await sweep([[trainRun(A, { event: "workflow_dispatch", ...ago(HOLD_MS - 1000) }), "hosted"]], { inventory })).writes, [], "under two hours");
+test("#4593: a deferred train opens an incident without dispatching another train", async () => {
+  const r = trainRun(A, { event: "workflow_dispatch", ...ago(2 * WINDOW_MS) });
+  const out = await sweep([[r, "hosted"]]);
+  assert.deepEqual(out.writes, ["/labels", "/issues"]);
+  assert.equal(out.dispatched, false);
 });
 
 test("#2732: the publisher and the sweep judge the same train alike, with the switch on or off", async () => {
@@ -916,8 +806,8 @@ test("#2732: the publisher and the sweep judge the same train alike, with the sw
     const published = await as(publisher, variable, state);
     assert.equal(published[0], want, "publisher, variable " + JSON.stringify(variable));
     assert.deepEqual(await as(sweeper, variable, state), published, "sweep, variable " + JSON.stringify(variable));
-    const swept = await as(sweeper, variable, (gh) => runOwnerEvidence({ gh, git: line(A, G), inventory: stock(1, 1), repo: "o/r", now: () => NOW }));
-    assert.equal(swept.dispatched, want === "deferred", "recovery starts for the deferred train only");
+    const swept = await as(sweeper, variable, (gh) => runOwnerEvidence({ gh, git: line(A, G), repo: "o/r", now: () => NOW }));
+    assert.equal(swept.dispatched, false);
   }
 });
 
@@ -944,14 +834,6 @@ test("#2751: every release verification judges a train by the publisher's rules"
   }
 });
 
-test("#2751: the maintenance notice tells a busy pool from an offline one", async () => {
-  const body = async (inventory) => (await sweep([[trainRun(A, ago(HOLD_MS)), "hosted"]], { inventory })).bodies[1].body;
-  const busy = await body(stock(1, 0)), offline = await body(stock(0, 0)), unknown = await body({ at: NOW, error: "HTTP 401" });
-  assert.match(busy, /this is no outage/);
-  assert.doesNotMatch(busy, /back online|unavailable/);
-  assert.match(offline, /No GUI Mac is online\. Bring one back online\./);
-  assert.match(unknown, /does not show whether a GUI Mac is online/);
-});
 
 // --- refused at admission (#2751) --------------------------------------------------------------------------------------
 // The step records of the refused perf and native legs of main trains 51080525110 and 51192030854: the job-started hook failed,
@@ -1014,13 +896,7 @@ test("#2751: a refused headless leg is retried as well", async () => {
 
 test("#4149: a lost headless runner gets one hosted retry before publication", async () => {
   const key = "native-headless";
-  const input = parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt;
-  const selection = new Function("github", "needs", "return " + input.slice(3, -2).replaceAll("needs.nongui-pool", 'needs["nongui-pool"]'));
-  const route = (run_attempt) => selection({ run_attempt }, {
-    "nongui-pool": { result: "success", outputs: { pool: "owner", attempt: String(run_attempt) } },
-  });
-  assert.equal(route(1), "1");
-  assert.equal(route(2), "", "even a refreshed selection cannot send the retry to the owner");
+  assert.equal(parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt, undefined);
   const lost = firstAttempt({ [key]: { conclusion: "cancelled", steps: steps([["Set up runner", "success"], ["Run actions/checkout@v4", "skipped"]]) } });
   const plan = (train) => redPlan({ green: G, records: [{ sha: A, train }], open: [] });
   const first = judge(lost.run, lost.jobs[0]);
@@ -1099,35 +975,18 @@ test("#2751: a refusal never leads to a revert", async () => {
 });
 
 test("#2507: a failed train is never repeated by recovery, also when some of its GUI evidence is deferred", async () => {
-  const D = "/actions/workflows/train.yml/dispatches", inventory = stock(1, 1), old = { event: "workflow_dispatch", ...ago(2 * HOLD_MS) };
+  const D = "/actions/workflows/train.yml/dispatches", old = { event: "workflow_dispatch", ...ago(2 * HOLD_MS) };
   const failure = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
   for (const over of [{ transport: failure }, { native: failure }]) {
     const r = trainRun(A, { ...old, conclusion: "failure" }), verdict = judge(r, jobsOf(r, "hosted", over));
     assert.equal(verdict.state, "fail");
     assert.ok(verdict.deferred.length, "it carries deferred evidence as well");
-    const out = await sweep([[r, "hosted", over]], { inventory });
+    const out = await sweep([[r, "hosted", over]]);
     assert.equal(out.dispatched, false);
     assert.ok(!out.writes.includes(D), JSON.stringify(over));
   }
 });
 
-test("#2507: a pool that never takes the legs gets a bounded number of recovery trains", async () => {
-  const { MAX_RECOVERIES } = await import("../train/owner-evidence.mjs"), inventory = stock(1, 1);
-  // Every train falls back again. One sweep per window for two days, main does not move.
-  const list = [[trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) }), "hosted"]];
-  let started = 0;
-  for (let n = 0; n < 24; n++) {
-    if (!(await sweep(list, { inventory, issues: [issueBy("<!-- train-owner-deferred since=1 -->")] })).dispatched) continue;
-    started++;
-    list.unshift([trainRun(A, { event: "workflow_dispatch", ...ago(WINDOW_MS) }), "hosted"]);
-  }
-  assert.equal(MAX_RECOVERIES, 2);
-  assert.equal(started, MAX_RECOVERIES);
-  // A new commit has no train yet. The cadence starts it once; a sweep never does.
-  const jobs = Object.fromEntries(list.map(([r, mode]) => [r.id, jobsOf(r, mode)]));
-  const gh = github({ trains: list.map(([r]) => r), jobs, head: B });
-  assert.equal((await runOwnerEvidence({ gh, git: line(B, A, G), inventory, repo: "o/r", now: () => NOW })).dispatched, false);
-});
 
 // --- #3250 -------------------------------------------------------------------------------------------------------------
 const FAILED_TEST = { conclusion: "failure", steps: [{ name: "Test", conclusion: "failure" }] };
@@ -1406,6 +1265,6 @@ test("#2507: the sweep runs the obligation check with the workflow token only", 
   const job = jobs["owner-evidence"];
   assert.deepEqual(job.permissions, { contents: "read", checks: "read", actions: "write", issues: "write" });
   assert.equal(job.environment, undefined);
-  assert.deepEqual(job.steps.at(-1).env, { RUNNER_INVENTORY: "${{ needs.gui-inventory.outputs.inventory }}", INVENTORY_SWITCH: "${{ vars.MAC_POOL_INVENTORY }}", GITHUB_TOKEN: "${{ github.token }}" });
+  assert.deepEqual(job.steps.at(-1).env, { INVENTORY_SWITCH: "${{ vars.MAC_POOL_INVENTORY }}", GITHUB_TOKEN: "${{ github.token }}" });
   assert.match(job.if, /^\$\{\{ !cancelled\(\) && .*github\.ref == 'refs\/heads\/main' && vars\.MAIN_TRAIN == 'on' \}\}$/);
 });

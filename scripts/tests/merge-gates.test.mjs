@@ -3536,7 +3536,7 @@ test("shipped files: design rules parse, gate workflows pass the workflow policy
   const scope = new RegExp(/^\s+QUEUE_PATHS: (.+)$/m.exec(desktop)[1]);
   for (const p of prPathList) assert.match(p.replace(/\*\*$/, "x"), scope, `queue-scope misses ${p}`);
   assert.doesNotMatch("docs/mac-ci.md", scope);
-  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: \[queue-scope, pr-scope, gui-defer, nongui-pool\]/);
+  assert.match(/^  native-headless:\n(?:.*\n){1,3}/m.exec(desktop)[0], /needs: \[queue-scope, pr-scope, gui-defer\]/);
   // D112: every other queue workflow is Linux-only and decides with its own pull_request path list.
   // D508: the workflows that gained a queue run for their hosted macOS legs may name a Mac; the D112 five stay Linux-only.
   // repo-checks has no path filter at all (it runs in full on every push, so in every group).
@@ -4445,7 +4445,13 @@ test("merge-group GUI leg: skipped is ok only when desktop.yml declared the GUI 
   assert.equal(R.guiLegState([job("queue-scope", "success")]).state, R.FAILURE, "no GUI job at all");
   assert.equal(R.guiLegState([job(gui, "success")]).state, R.SUCCESS);
   assert.equal(R.guiLegState([job(gui, "failure")]).state, R.FAILURE);
-  assert.equal(R.guiLegState([job("native (${{ matrix.os }})", "skipped"), job("native-hosted (macos-15) / native-hosted-gui (macos-15)", "success"), job("native-owner-gui (macos-latest) / native-owner-gui (macos-latest)", "success")]).state, R.SUCCESS, "hosted pair green, native skipped whole");
+  const hosted = "native-hosted (macos-15) / native-hosted-gui (macos-15)";
+  const proof = { name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" };
+  assert.equal(R.guiLegState([job(hosted, "success", [proof])]).state, R.SUCCESS);
+  assert.equal(R.guiLegState([job(hosted, "success")]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "success", [{ ...proof, conclusion: "skipped" }])]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "success", [proof, proof])]).state, R.FAILURE);
+  assert.equal(R.guiLegState([job(hosted, "failure", [proof])]).state, R.FAILURE);
   // macrevb-997-3: the live job list of merge-group run 43781966202 shape, GUI leg green, child jobs skipped by design.
   const live = [job("queue-scope", "success"), job("gui-scope", "success"), job("native-partition", "success"),
     job("native-headless (macos-latest) / native-headless (macos-latest)", "success"), job("native-headless (macos-latest) / probe", "skipped"),
@@ -5200,8 +5206,8 @@ const deferred = [djob("queue-scope", "success"), djob("gui-scope", "success"),
 
 test("D524: native-headless waits for gui-defer and skips only on an explicit own=false in the queue", () => {
   const desktop = readFileSync(join(root, ".github/workflows/desktop.yml"), "utf8");
-  const job = desktop.split("\n  native-headless:\n")[1].split("\n  runner-probe:\n")[0];
-  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer, nongui-pool\]/);
+  const job = desktop.split("\n  native-headless:\n")[1].split("\n  perf:\n")[0];
+  assert.match(job, /needs: \[queue-scope, pr-scope, gui-defer\]/);
   const cond = /if: \$\{\{ (.*) \}\}\n/.exec(job)[1];
   // Evaluate the queue clause for each gui-defer outcome: only result=success with own=false may skip.
   const clause = /\(github\.event_name != 'merge_group' \|\| \(needs\.gui-defer\.result != 'success' \|\| needs\.gui-defer\.outputs\.own != 'false'\)\)/;

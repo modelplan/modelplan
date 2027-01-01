@@ -9,7 +9,7 @@
 // Needs GITHUB_TOKEN (statuses: write to post) and GITHUB_REPOSITORY; the working directory is a clone
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
-import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
+import { effectiveCompileStatuses } from "../mac-compile/result.mjs";
 import { blob, designSource, generatedRevert, ownIssues, targetOnly } from "../approved-target.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
@@ -590,7 +590,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls, parent
   }
   const { files, base: macBase } = comparison;
   const { comments, reviews } = reviewEvidence;
-  combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? [], () => activeCompileRuns(gh));
+  combined.statuses = await effectiveCompileStatuses(gh, repo, head, number, combined.statuses ?? []);
   const policyRuns = prPolicyRuns(runs, prPaths(files), { dataSync: !!dataSyncRunId(pr), base: pr.base.ref, strictVisual: skinSplit(pr) });
   const current = await selectRuns(policyRuns.filter((r) => !isPrGuiRun(r)), prRunScope(pr), classifyCancellation);
   await readJobs(current.filter((r) => !Array.isArray(r.jobs) && !(r.status === "completed" && ["success", "skipped", "neutral"].includes(r.conclusion))));

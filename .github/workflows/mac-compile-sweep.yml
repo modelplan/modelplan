@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT
-# #2507: the main train's deferred owner GUI evidence (the sweep for a missing mac-compile ended with #3032: a pull
-# request's own "mac pr" run compiles it). Keeps one TRAIN-OWNER-DEFERRED issue and, once a GUI Mac is back, starts one
-# full train on the newest main commit.
+# Recover the train publisher and report outstanding release evidence.
 name: mac-compile sweep
 on:
   schedule:
@@ -13,11 +11,7 @@ concurrency:
   group: mac-compile-sweep
   cancel-in-progress: false
 jobs:
-  gui-inventory:
-    if: github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on'
-    uses: ./.github/workflows/runner-inventory.yml
   owner-evidence:
-    needs: gui-inventory
     if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -45,6 +39,5 @@ jobs:
       - if: ${{ !cancelled() }}
         run: node scripts/train/owner-evidence.mjs
         env:
-          RUNNER_INVENTORY: ${{ needs.gui-inventory.outputs.inventory }}
           INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }} # as train-ok.yml: both judge a train by the same rules
           GITHUB_TOKEN: ${{ github.token }}

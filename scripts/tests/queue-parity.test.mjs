@@ -25,12 +25,8 @@ const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after th
 export const ALLOW = Object.freeze({
   "mac-pr-moved-base.yml:start": "#4305: no check and nothing gates on it; it acts on a landing (a moved base of another pull request), and a merge group has landed nothing",
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
-  "train.yml:select-fallback": TRAIN_WHY,
-  "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
-  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:hosted-mac-cockpit": TRAIN_WHY,
   "train.yml:hosted-mac-dock": TRAIN_WHY,
@@ -42,8 +38,6 @@ export const ALLOW = Object.freeze({
   "train.yml:hosted-u11-native": TRAIN_WHY,
   "train.yml:hosted-u14-engine-drive": TRAIN_WHY,
   "train.yml:hosted-u4-swift-wire": TRAIN_WHY,
-  "u4b-engine-client.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs transport on hosted macOS",
-  "u6-engine-store-core.yml:nongui-pool": "#2130: selects the runner for standalone pushes; the queue still runs sequences on hosted macOS",
 });
 
 // D523 (owner 2026-11-30, narrows D508): in a merge group the hosted claude-code-macos job runs only when the group touches its
@@ -205,9 +199,9 @@ const dir = join(root, ".github/workflows");
 test("#2130: omitting standalone pool selection keeps both merge queue checks eligible", () => {
   for (const [file, task] of [["u4b-engine-client.yml", "transport"], ["u6-engine-store-core.yml", "sequences"]]) {
     const all = jobs(readFileSync(join(root, ".github/workflows", file), "utf8"));
-    assert.equal(canRun(all, "nongui-pool", "merge_group"), false);
+    assert.equal(all.has("nongui-pool"), false);
     assert.notEqual(canRun(all, task, "merge_group"), false, `${task} can still run when its queue tail owns it`);
-    assert.match(all.get(task).text, /outputs\.attempt == github\.run_attempt && 'macos-latest' \|\| 'macos-15'/);
+    assert.match(all.get(task).text, /os: macos-15/);
   }
 });
 

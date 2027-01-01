@@ -63,7 +63,9 @@ function commit({ sha = G, pr = 7, over = {}, drop = [], desktopSteps = [] } = {
   const runs = [
     qrun(CI, pick([job("queue-reuse", "success", LINUX, "completed", { steps: decided({ run: true }) }), job("checks"), job("cli"), job("codex"), job("mac-tail / defer"), job("claude-code-macos", "success", HOSTED_MAC)], "ci.yml"), { sha, pr }),
     qrun(DESKTOP, pick([qscope(desktopSteps), job("native-partition"), job("cockpit-pins"), job("native-smoke", "success", HOSTED_MAC), job("gui-scope"), job("gui-defer"),
-      job("gui-pool"), job("native (macos-latest) / native (macos-latest)", "success", OWNER_GUI),
+      job("native-hosted (macos-15) / native-hosted-gui (macos-15)", "success", HOSTED_MAC, "completed", {
+        steps: [{ name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" }],
+      }),
       job("native-headless (macos-latest) / native-headless (macos-latest)", "success", HOSTED_MAC),
       job("cockpit-spi-tests", "success", { labels: ["macos-15"], runner_group_name: "GitHub Actions" }), job("app-smoke", "success", HOSTED_MAC)], "desktop.yml"), { sha, pr }),
     qrun(REPO_CHECKS, pick([job("checks"), job("mac-tail / defer"), job("notices-macos", "success", HOSTED_MAC)], "repo-checks.yml"), { sha, pr }),
@@ -97,14 +99,14 @@ test("mode: only train activates; GitHub's case-insensitive == is mirrored; anyt
 });
 
 test("a red macOS-only or GUI-only leg fails the group in legacy mode and passes in train mode", () => {
-  for (const name of ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native (macos-latest) / native (macos-latest)",
+  for (const name of ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native-hosted (macos-15) / native-hosted-gui (macos-15)",
     "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)"]) {
     const [legacy, train] = both(commit({ over: { [name]: red } }));
     assert.equal(legacy.state, R.FAILURE, `legacy: ${name}`);
     assert.equal(train.state, R.SUCCESS, `train: ${name} ${train.why}`);
   }
   // Waiters (D488 gui-defer, D547 mac-tail) that failed or timed out: legacy fails, train sets them aside too.
-  for (const name of ["gui-defer", "mac-tail / defer", "gui-pool", "gui-scope"]) {
+  for (const name of ["gui-defer", "mac-tail / defer", "gui-scope"]) {
     const [legacy, train] = both(commit({ over: { [name]: red } }));
     assert.equal(legacy.state, R.FAILURE, `legacy: ${name}`);
     assert.equal(train.state, R.SUCCESS, `train: ${name} ${train.why}`);
@@ -199,8 +201,8 @@ test("a group with a workflow-changing PR gets no set-aside (hosted.mjs rule 3)"
   const steps = [{ pr: 6, sha: M1, prResult: { ...okPr, hostedExempt: false }, mergeProof: { ok: true } }, { pr: 7, sha: G, prResult: okPr, mergeProof: { ok: true } }];
   assert.equal(R.evaluateGroup({ steps, ...c, groupSha: G, repo: REPO, now: T0, queueMac: "train", members: [m] }).state, R.FAILURE);
   // The full macOS legs are skipped in train mode. The required smoke and Linux jobs still have to pass.
-  const offInTrain = ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native (macos-latest) / native (macos-latest)",
-    "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer", "gui-pool"];
+  const offInTrain = ["claude-code-macos", "app-smoke", "cockpit-spi-tests", "notices-macos", "native-hosted (macos-15) / native-hosted-gui (macos-15)",
+    "native-headless (macos-latest) / native-headless (macos-latest)", "native / u11-native (macos-15)", "mac-tail / defer", "gui-scope", "gui-defer"];
   const fresh = commit({ over: Object.fromEntries(offInTrain.map((n) => [n, () => ({ status: "completed", conclusion: "skipped", labels: [] })])) });
   assert.equal(group(fresh, { prResult: { ...okPr, hostedExempt: false } }).state, R.SUCCESS);
 });
@@ -218,8 +220,7 @@ test("replay #1376: Linux green, GUI defer failed, a macOS retry queued: legacy 
   // ci.yml claude-code-macos queued on the hosted pool. Every Linux job green.
   const replay = () => commit({ over: {
     "gui-defer": () => ({ status: "completed", conclusion: "failure" }),
-    "native (macos-latest) / native (macos-latest)": () => ({ status: "completed", conclusion: "skipped", labels: [] }),
-    "gui-pool": () => ({ status: "completed", conclusion: "skipped" }),
+    "native-hosted (macos-15) / native-hosted-gui (macos-15)": () => ({ status: "completed", conclusion: "skipped", labels: [] }),
     "native-headless (macos-latest) / native-headless (macos-latest)": () => ({ status: "queued", conclusion: null, created_at: at(-200), started_at: at(-200) }),
     "claude-code-macos": () => ({ status: "queued", conclusion: null, created_at: at(-200), started_at: at(-200) }),
   } });
@@ -267,7 +268,7 @@ test("macrevb-1541-1: a train verdict needs every expected Linux job listed, and
     ["ci checks skipped while cli and codex ran (completed run, red macOS leg)", { over: { "claude-code-macos": red, "ci.yml:checks": skip } }, R.FAILURE],
     ["u11-cockpit visual skipped under a recorded visual=false", { over: { "visual": skip, "u11-cockpit.yml:queue-scope": () => ({ steps: decided({ run: true, visual: false }) }) } }, R.SUCCESS],
     ["u11-cockpit visual skipped under a recorded visual=true", { over: { "visual": skip } }, R.FAILURE],
-    ["desktop native-partition missing beside a queued GUI leg", { drop: ["native-partition"], over: { "native (macos-latest) / native (macos-latest)": () => ({ status: "queued", conclusion: null }) } }, R.PENDING],
+    ["desktop native-partition missing beside a queued GUI leg", { drop: ["native-partition"], over: { "native-hosted (macos-15) / native-hosted-gui (macos-15)": () => ({ status: "queued", conclusion: null }) } }, R.PENDING],
     ["desktop cockpit-pins skipped while native-partition ran", { over: { "cockpit-pins": skip, "app-smoke": () => ({ status: "queued", conclusion: null }) } }, R.FAILURE],
     ["repo-checks checks missing beside notices-macos red", { drop: ["repo-checks.yml:checks"], over: { "notices-macos": red } }, R.PENDING],
   ];
@@ -316,7 +317,7 @@ test("train mode reads no GUI or macOS cover and never judges a GUI leg", () => 
   // GUI leg skipped with no "not needed" step and no cover: legacy fails closed, train does not read it.
   const c = commit({ over: {
     "queue-scope": (j) => ({ steps: j.steps.filter((s) => s.name !== R.GUI_NOT_NEEDED_STEP) }),
-    "native (macos-latest) / native (macos-latest)": () => ({ status: "completed", conclusion: "skipped" }),
+    "native-hosted (macos-15) / native-hosted-gui (macos-15)": () => ({ status: "completed", conclusion: "skipped" }),
   } });
   assert.equal(group(c, { mode: "legacy" }).state, R.FAILURE);
   assert.equal(group(c).state, R.SUCCESS);
@@ -415,7 +416,7 @@ test("producers defer the full macOS legs and waiters in train mode", () => {
       // Each other train job starts in a merge group only through mac-tail's output, desktop queue-scope's outputs (all false
       // in train mode), or a job that itself depends on them; dispatch- or schedule-only jobs never start in a group.
       const guarded = [/needs\.mac-tail\.outputs\.mac == 'true'/, /needs\.queue-scope\.outputs\.(hosted|headless|gui) == 'true'/,
-        /needs\.gui-scope\.result == 'success'/, /needs\.gui-pool\.result == 'success'/, /github\.event_name == 'schedule'/,
+        /needs\.gui-scope\.result == 'success'/, /github\.event_name == 'schedule'/,
         /github\.event_name == 'workflow_dispatch' }}/];
       const osLine = jobs.get(l.key).find((x) => /^        os:/.test(x)) ?? "";
       assert.ok(guarded.some((re) => re.test(cond) || re.test(osLine)) || !/merge_group/.test(wfText(wf)), `${wf} ${l.key}: ${cond}`);

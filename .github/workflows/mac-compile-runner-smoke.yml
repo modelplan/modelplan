@@ -1,8 +1,7 @@
 # SPDX-License-Identifier: MIT
-# Smoke for scripts/mac-compile/run.sh on a GitHub-hosted Mac. The compile Macs run main's trusted copy of the script
-# (mac-compile.yml), so a PR that edits it is never exercised there; this job runs the PR's own copy against one small
+# Smoke for scripts/mac-compile/run.sh on a GitHub-hosted Mac. This job runs the PR's own copy against one small
 # real SwiftPM package and asserts the build-once path: one `swift build --build-tests`, then `swift test --skip-build`
-# that executes tests without compiling again. It has no secrets and never touches the compile Macs.
+# that executes tests without compiling again. It has no secrets.
 name: mac-compile runner smoke
 on:
   pull_request:

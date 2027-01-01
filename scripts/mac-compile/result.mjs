@@ -10,14 +10,6 @@ const missingRun = (error) => {
   throw error;
 };
 
-export async function activeCompileRuns(gh) {
-  const workflow = "/actions/workflows/mac-compile.yml";
-  const pages = await Promise.all(["queued", "in_progress", "waiting", "pending", "requested"].map(
-    (status) => gh.pages(`${workflow}/runs?status=${status}`, "workflow_runs", 1000)));
-  if (pages.some(({ complete }) => !complete)) throw new Error("incomplete active Mac compile list");
-  return pages.flatMap(({ items }) => items);
-}
-
 // Older reports sometimes published the runner disposition directly in the commit status.
 const RUNNER_FAULT_REPORT = /^COMPILE fail(?: @ [0-9a-f]{8})? \((?:runner[ _-]+)?(?:abandoned|lost|not[ _-]+(?:acquired|assigned)), (?:owner|hosted)\)$/i;
 const runnerSignatures = INFRA.filter(({ kind }) => kind.startsWith("runner-"));
@@ -40,7 +32,7 @@ async function finishedFailure(gh, path, run, status) {
   return annotations !== null && !annotations.some(({ message }) => runnerSignatures.some(({ re }) => re.test(message ?? "")));
 }
 
-export async function compileResult(gh, repo, sha, pr, { retryFailure = false, ignoreActive = false, activeRuns } = {}) {
+export async function compileResult(gh, repo, sha, pr, { retryFailure = false, ignoreActive = false } = {}) {
   const history = await gh.all(`/commits/${sha}/statuses`, undefined, Infinity);
   const pending = { context: COMPILE_CONTEXT, state: "pending" };
   const runs = new Map();
@@ -76,14 +68,12 @@ export async function compileResult(gh, repo, sha, pr, { retryFailure = false, i
       break;
     }
   }
-  if (!ignoreActive && result && activeRuns &&
-      (await activeRuns()).some((run) => !compileRunIdentityProblem(run, repo, sha, pr) && run.status !== "completed")) return pending;
   return result;
 }
 
-export async function effectiveCompileStatuses(gh, repo, sha, pr, statuses, activeRuns) {
+export async function effectiveCompileStatuses(gh, repo, sha, pr, statuses) {
   if (!statuses.some((status) => status.context === COMPILE_CONTEXT)) return statuses;
-  const effective = await compileResult(gh, repo, sha, pr, { activeRuns });
+  const effective = await compileResult(gh, repo, sha, pr);
   const others = statuses.filter((status) => status.context !== COMPILE_CONTEXT);
   return effective ? [...others, effective] : others;
 }
