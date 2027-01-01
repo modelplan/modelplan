@@ -4,11 +4,23 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "calendar.today": [
+      "today"
+    ],
+    "recovery.manualUpdateSuffix": [
+      " · Update ModelPlan"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "calendar.today": [
+      "今天"
+    ],
+    "recovery.manualUpdateSuffix": [
+      " · 更新 ModelPlan"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +31,14 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function calendarToday(locale: string): string {
+  return format(patterns, locale, "calendar.today", {});
+}
+
+export function recoveryManualUpdateSuffix(locale: string): string {
+  return format(patterns, locale, "recovery.manualUpdateSuffix", {});
 }
 
 export function summaryReadersOff(locale: string): string {

@@ -1,3 +1,5 @@
 {
+  "calendar.today": "today",
+  "recovery.manualUpdateSuffix": " · Update ModelPlan",
   "summary.readersOff": "Reading is off"
 }

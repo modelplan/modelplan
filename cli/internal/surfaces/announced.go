@@ -141,7 +141,7 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 	switch {
 	case days == 0:
 		// #4288: by its weekday today would read as the same day next week, which the seven days ahead end on.
-		return text("今天", "today")
+		return todayText
 	case days >= -6 && days <= 6:
 		return text("周"+weekdaysZH[local.Weekday()], local.Format("Mon"))
 	}

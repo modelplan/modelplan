@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "calendar.today": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "today"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "今天"
+          }
+        }
+      }
+    },
+    "recovery.manualUpdateSuffix": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · Update ModelPlan"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " · 更新 ModelPlan"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {

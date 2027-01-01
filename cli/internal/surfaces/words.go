@@ -9,11 +9,19 @@ import (
 	"strings"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
+
+var todayText = func() rows.Text {
+	message := catalogue.CalendarToday()
+	en, _ := message.Text("en")
+	zh, _ := message.Text("zh-CN")
+	return text(zh, en)
+}()
 
 // wordf fills both languages of a pattern. Every argument is a Text; %s takes its own language.
 func wordf(zh, en string, args ...rows.Text) rows.Text {

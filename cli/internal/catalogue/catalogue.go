@@ -19,9 +19,13 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"calendar.today": {"today"},
+		"recovery.manualUpdateSuffix": {" · Update ModelPlan"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"calendar.today": {"今天"},
+		"recovery.manualUpdateSuffix": {" · 更新 ModelPlan"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +54,16 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// CalendarToday is the message "calendar.today".
+func CalendarToday() Message {
+	return Message{Key: "calendar.today", Params: map[string]any{}}
+}
+
+// RecoveryManualUpdateSuffix is the message "recovery.manualUpdateSuffix".
+func RecoveryManualUpdateSuffix() Message {
+	return Message{Key: "recovery.manualUpdateSuffix", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

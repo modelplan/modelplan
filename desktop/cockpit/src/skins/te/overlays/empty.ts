@@ -84,12 +84,13 @@ export function unread(c: TE, selected: QuotaRow, now: number) {
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && signIn;
   // #4288: keep the instruction when the app cannot offer its own update button.
-  const manualUpdate = !c.appearance.teCanUpdate && stepHint === c.text('checkUpdates');
+  const checkUpdates = c.text('checkUpdates');
+  const manualUpdate = !c.appearance.teCanUpdate && stepHint === checkUpdates;
   const hint = expired ? words.expiredUntilSignIn : manualUpdate ? teFirstRunWords[c.appearance.locale].update : stepHint;
   const mark = asks ? '<span class="te-badge">?</span> ' : '';
   const title = asks || format || code === 'unsupported_client' ? `<span class="te-cause-text">${label}</span>` : label;
   const button = action === 'subscriptions' ? subscriptions : action === 'permission' ? words.openSystemSettings :
-    action === 'update' ? c.text('checkUpdates') : quiet ? c.text('retry') : words.retry;
+    action === 'update' ? checkUpdates : quiet ? c.text('retry') : words.retry;
   const primary = action ? `<button type="button" data-primary data-act="${action}">${button}${quiet || action === 'subscriptions' ? '' : ' ⏎'}</button>` : '';
   const details = !quiet && kept && action && action !== 'subscriptions'
     ? `<button type="button" class="te-outline" data-glass-stop data-act="subscriptions">${subscriptions}</button>` : '';

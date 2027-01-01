@@ -7,9 +7,13 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "calendar.today": ["today"],
+            "recovery.manualUpdateSuffix": [" · Update ModelPlan"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "calendar.today": ["今天"],
+            "recovery.manualUpdateSuffix": [" · 更新 ModelPlan"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +31,14 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func calendarToday(locale: String) -> String {
+        sentence("calendar.today", locale: locale)!
+    }
+
+    public static func recoveryManualUpdateSuffix(locale: String) -> String {
+        sentence("recovery.manualUpdateSuffix", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

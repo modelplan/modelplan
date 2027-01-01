@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanWire
 
 /// D87 slice 6/7 and D371 (B5): the Subscriptions rows. Every row sits on one column grid (`SettingsGrid`): mark, name and
 /// status line, alias field, display switch, grip, up, down. The status line carries the fix action as a blue word
@@ -453,7 +454,8 @@ import AppKit
     func statusLine(_ line: SettingsText, for row: SubscriptionRow) -> SettingsText {
         guard row.withCapabilityFix.fix?.target == .checkUpdate, !configuration.fixAvailable(row),
               configuration.management[row.id]?.actions.contains("update") != true else { return line }
-        return .init(line.english + " · Update ModelPlan", line.chinese + " · 更新 ModelPlan")
+        let suffix = SettingsText(catalogue: WireCatalogue.recoveryManualUpdateSuffix)
+        return .init(line.english + suffix.english, line.chinese + suffix.chinese)
     }
 
     func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
