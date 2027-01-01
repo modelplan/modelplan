@@ -65,6 +65,10 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 		ID: "saved-key-waits", Scene: sceneNames{},
 		Gaps: map[string]int{"a scene": 4291},
 	})
+	out = append(out, glanceRef{
+		ID: "key-removal-unfinished", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4633},
+	})
 	// The native face test supplies the date-only marker at the start of the lane.
 	out = append(out, glanceRef{
 		ID: "date-reset-today", Scene: sceneNames{},
@@ -297,6 +301,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
 	earlier := words("failed-reading-earlier-day", "")[0]
 	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
+	removal := words("key-removal-unfinished", "")
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -527,6 +532,13 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			conclusion(longName(announced)),
 		},
 		"saved-key-waits": {said("the unresolved saved key", wholeCell(t, "saved-key-waits"))},
+		"key-removal-unfinished": {
+			anyRow("grey kept numbers with a question mark and the removal cause", func(r wire.SurfaceRow) bool {
+				return r.Mark == wire.SurfaceMarkQuestion && r.Emphasis == wire.SurfaceEmphasisNone &&
+					len(cells(r)) > 0 && reads(r.Plan, removal[1])
+			}),
+			said("the next step after unfinished removal", removal[2]),
+		},
 		"date-reset-today": {fact("the date-only marker at the start of the lane", func(s scene) bool {
 			return slices.ContainsFunc(stripLanes(s), func(l wire.SurfaceStripLane) bool {
 				return slices.ContainsFunc(l.Lane.Announced, func(at time.Time) bool { return at.Equal(now) })
