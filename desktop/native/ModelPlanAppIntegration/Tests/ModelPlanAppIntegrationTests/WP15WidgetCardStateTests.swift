@@ -89,7 +89,12 @@ enum WP15Rows {
             "order": "000000000000000000.00", "cells": cells, "windows": shown.map { ["id": $0, "state": state] }
         ] as [String: Any]]
         if let failure {
-            account["lastFailure"] = ["code": failure, "at": formatter.string(from: now)]
+            let cause = try XCTUnwrap(CauseWords.of("codex").first { $0.code == failure })
+            account["lastFailure"] = [
+                "code": failure, "at": formatter.string(from: now), "class": cause.class,
+                "text": ["en": cause.text.en, "zh": cause.text.zh],
+                "nextStep": ["en": cause.nextStep.en, "zh": cause.nextStep.zh]
+            ] as [String: Any]
         }
         row["id"] = "codex"
         row["name"] = ["en": "Codex", "zh": "Codex"]
@@ -1045,6 +1050,7 @@ actor WP15Engine: EngineClient {
         var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [weekly])
         input.dataState = .unavailable
         var row = DockContentRow(input: input, reason: "", nextStep: "")
+        row.monthlyCreditsUntil = base.addingTimeInterval(300)
         row.mayRunOverWindowIDs = ["weekly"]
         row.lastingWindowIDs = ["weekly", "unproven"]
         row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
@@ -1064,6 +1070,7 @@ actor WP15Engine: EngineClient {
         }
         let proved = try rebuilt([proof])
         let kept = try XCTUnwrap(proved.snapshot.presentationRows["member"])
+        XCTAssertEqual(kept.monthlyCreditsUntil, row.monthlyCreditsUntil)
         XCTAssertEqual(kept.mayRunOverWindowIDs, ["weekly"])
         XCTAssertEqual(kept.lastingWindowIDs, ["weekly"], "a forecast holds for a proven window only")
         XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")

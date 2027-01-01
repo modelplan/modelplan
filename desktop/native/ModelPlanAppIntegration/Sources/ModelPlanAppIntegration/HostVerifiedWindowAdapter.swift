@@ -174,6 +174,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             rows[input.id]?.actionLabel = row.actionLabel
             rows[input.id]?.failureCause = row.failureCause
+            rows[input.id]?.monthlyCreditsUntil = admitted ? row.monthlyCreditsUntil : nil
             if let subscription = subscriptions[input.id], !subscription.isUnstable,
                subscription.source == .unavailable || admitted {
                 rows[input.id]?.cardFailure = row.cardFailure

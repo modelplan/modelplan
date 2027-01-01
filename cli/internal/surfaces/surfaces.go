@@ -663,6 +663,13 @@ func spokenText(en, zh catalogue.Message) rows.Text {
 	return text(chinese, english)
 }
 
+func spokenSentence(sentence rows.Text) rows.Text {
+	return spokenText(
+		catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": sentence.EN}},
+		catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": sentence.ZH}},
+	)
+}
+
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
 func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech) rows.Text {
 	running, out := runningWords(m), m.name
@@ -673,6 +680,18 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
 	case m.headline() != nil:
 		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
+	case speech != nil && !m.api() && m.left == nil && speech.Value != (rows.Text{}):
+		if b.plain {
+			out = plus(out, same(" "), speech.State)
+		} else {
+			out = plus(out, same(" "), speech.Value)
+			if m.keptAfterFailure() || m.State == rows.QuotaStateFailed {
+				out = plus(out, spokenSentence(speech.State))
+			}
+		}
+		if speech.NextStep != (rows.Text{}) {
+			out = plus(out, spokenSentence(speech.NextStep))
+		}
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		if speech != nil && speech.NextStep != (rows.Text{}) {
 			// Keep the widget's remedy beside the unreadable state and still name the failure.
@@ -733,10 +752,7 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 	}
 	if m.old() {
 		if speech != nil {
-			return plus(out, spokenText(
-				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.EN}},
-				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.ZH}},
-			))
+			return plus(out, spokenSentence(speech.LastRead))
 		}
 		_, long := b.readAt(m)
 		out = plus(out, wordf("。%s", ". %s", long))

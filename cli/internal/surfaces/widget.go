@@ -133,7 +133,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	var speech *wire.SurfaceSpeech
 	if !m.reading {
 		card = b.card(m)
-		speech = b.speech(m, twin, card)
+		speech = b.speech(m, twin, card, credits)
 	}
 	row := b.base(m, showBalance && !unreadable, speech)
 	row.Plan = twin
@@ -190,11 +190,6 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	if m.left == nil && credits != nil {
 		amount := creditAmount(*credits)
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(amount)
-		usage := catalogueText(catalogue.Message{Key: "widget.monthlyCredits", Params: map[string]any{"amount": amount}})
-		if amount == "1" {
-			usage = catalogueText(catalogue.Message{Key: "widget.monthlyCredit", Params: map[string]any{"amount": amount}})
-		}
-		row.Spoken = plus(m.name, same(" "), usage)
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
@@ -403,7 +398,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	return c
 }
 
-func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.SurfaceSpeech {
+func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard, credits *float64) *wire.SurfaceSpeech {
 	s := &wire.SurfaceSpeech{Name: m.name, Tag: tag, Running: runningWords(m), NextStep: c.NextStep}
 	// #3206: without a plan-wide window the reading is the engine's headline, one model's or pool's quota. Its parts are
 	// given apart, so that a hidden percentage can be left out here too.
@@ -420,6 +415,16 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 		}
 	}
 	switch {
+	case m.left == nil && !m.api() && credits != nil:
+		amount := creditAmount(*credits)
+		s.Value = catalogueText(catalogue.Message{Key: "widget.monthlyCredits", Params: map[string]any{"amount": amount}})
+		if amount == "1" {
+			s.Value = catalogueText(catalogue.Message{Key: "widget.monthlyCredit", Params: map[string]any{"amount": amount}})
+		}
+		s.State = catalogueText(catalogue.Message{Key: "quota.monthlyCredits"})
+		if c.Cause != (rows.Text{}) {
+			s.State = c.Cause
+		}
 	case m.left == nil && c.Cause != (rows.Text{}):
 		s.State = text("读不到额度", "quota can't be read")
 	case m.api() && said == nil:

@@ -39,6 +39,31 @@ func TestMonthlyCreditsTile(t *testing.T) {
 	}
 }
 
+func TestMonthlyCreditsSpeechKeepsAgeAndFailure(t *testing.T) {
+	for _, code := range []rows.Code{"", rows.CodeNetwork, rows.CodeLoginExpired} {
+		reading := sub{tool: "codex", plan: "pro", age: 45 * time.Minute, failed: string(code),
+			windows: []rows.WindowInput{{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(hour)}}}
+		tile := at(project(reading), now).Widget.Rows[0]
+		if tile.Tile != wire.SurfaceTileKept || tile.SpokenPlain == nil || tile.Speech == nil {
+			t.Fatalf("%q: missing kept tile or speech: %+v", code, tile)
+		}
+		for _, get := range []func(rows.Text) string{func(t rows.Text) string { return t.EN }, func(t rows.Text) string { return t.ZH }} {
+			said, plain := get(tile.Spoken), get(*tile.SpokenPlain)
+			age := get(tile.Speech.LastRead)
+			if age == "" || !strings.Contains(said, age) || !strings.Contains(plain, age) ||
+				!strings.Contains(said, "12.5") || strings.Contains(plain, "12.5") {
+				t.Errorf("%q: age %q, spoken %q, hidden figures %q", code, age, said, plain)
+			}
+			if code != "" && (!strings.Contains(said, get(tile.Card.Cause)) || !strings.Contains(plain, get(tile.Card.Cause))) {
+				t.Errorf("%q: missing failure in %q", code, said)
+			}
+			if step := strings.TrimRight(get(tile.Card.NextStep), ".。"); step != "" && (!strings.Contains(said, step) || !strings.Contains(plain, step)) {
+				t.Errorf("%q: missing remedy in %q or %q", code, said, plain)
+			}
+		}
+	}
+}
+
 func TestCountedUsedUpCardShowsBothReturns(t *testing.T) {
 	scene := sceneNamed(t, "card_counted_used_up")
 	tiles := scene.Surfaces.Widget.Rows
