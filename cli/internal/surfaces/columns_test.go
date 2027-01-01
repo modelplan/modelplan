@@ -219,8 +219,11 @@ func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
 	if s.Glance.Sentence != want {
 		t.Errorf("Glance = %+v, want %+v", s.Glance.Sentence, want)
 	}
-	if s.Widget.Sentence != want {
-		t.Errorf("widget = %+v, want %+v", s.Widget.Sentence, want)
+	if detail := text("下次成功读取后更新", "Updates after the next successful read."); s.Widget.Note != detail {
+		t.Errorf("widget note = %+v, want %+v", s.Widget.Note, detail)
+	}
+	if s.Widget.Sentence != (rows.Text{}) {
+		t.Errorf("tucked strip = %+v, want silence for the unmarked reading", s.Widget.Sentence)
 	}
 }
 

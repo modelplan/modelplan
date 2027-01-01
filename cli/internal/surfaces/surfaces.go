@@ -87,7 +87,7 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	widget.Unread = b.unread()
 	widget.Rows, tiles = b.widgetRows(tiles)
 	widget.RestRows = []wire.SurfaceRow{}
-	widget.Sentence = tucked(tiles, widget.Rows, widget.Unread, expired)
+	widget.Sentence = tucked(tiles, widget.Rows, widget.Unread)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -936,9 +936,9 @@ func (b *builder) calm(list []member) (sentence, note rows.Text) {
 	return text("都够用到下次重置", "All last to their reset"), paceBasis
 }
 
-// tucked follows the widget state with the unread count, marks in cell order and any expiry notice. cells are the members
+// tucked follows the widget state with the unread count, and marks in cell order. cells are the members
 // with a tile of their own; tiles begins with what is drawn for them, in the same order.
-func tucked(cells []member, tiles []wire.SurfaceRow, open int, expired rows.Text) rows.Text {
+func tucked(cells []member, tiles []wire.SurfaceRow, open int) rows.Text {
 	out := rows.Text{}
 	add := func(said rows.Text) {
 		if out != (rows.Text{}) {
@@ -960,9 +960,6 @@ func tucked(cells []member, tiles []wire.SurfaceRow, open int, expired rows.Text
 			name = same("Claude")
 		}
 		add(plus(name, say))
-	}
-	if expired != (rows.Text{}) {
-		add(expired)
 	}
 	return out
 }

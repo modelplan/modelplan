@@ -987,11 +987,11 @@ func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
 		heading  rows.Text
 		widget   rows.Text
 	}{
-		{"clock-only expiry", []sub{expiring}, deadline, false, every, every},
-		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, codex},
+		{"clock-only expiry", []sub{expiring}, deadline, false, every, rows.Text{}},
+		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, rows.Text{}},
 		{"forecast still comes first in Glance", []sub{expiring, zcodeRisk}, deadline, true, codex,
-			text("ZCode / GLM 会提前用完；Codex 读数已过期", "ZCode / GLM runs out early; Codex reading is out of date")},
-		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, every},
+			text("ZCode / GLM 会提前用完", "ZCode / GLM runs out early")},
+		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, rows.Text{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			projection := project(c.subs...)
@@ -1029,12 +1029,12 @@ func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
 	}{
 		{"two old beside a current one", []sub{old("codex"), old("claude"), gravity},
 			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date"),
-			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date")},
+			rows.Text{}},
 		{"old beside a current one that is used up", []sub{old("codex"), spentBeyondTheRange},
 			text("Codex 读数已过期", "Codex reading is out of date"),
-			text("Cursor 已用完；Codex 读数已过期", "Cursor used up; Codex reading is out of date")},
+			text("Cursor 已用完", "Cursor used up")},
 		{"every reading old", []sub{old("codex"), old("claude")}, text("读数已过期", "Readings are out of date"),
-			text("读数已过期", "Readings are out of date")},
+			rows.Text{}},
 	} {
 		got := at(project(c.subs...), now)
 		if got.Glance.Sentence != c.want || got.Widget.Sentence != c.widget {
@@ -1384,8 +1384,8 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		{"two records", "2 条未读", "2 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
 		{"before the marks", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
-		{"before the expiry notice", "1 条未读；读数已过期", "1 unread; Readings are out of date", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
-		{"records, marks, then the expiry notice", "1 条未读；ZCode / GLM 会提前用完；Codex 读数已过期", "1 unread; ZCode / GLM runs out early; Codex reading is out of date",
+		{"only the count beside an expired reading", "1 条未读", "1 unread", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"count and marks beside an expired reading", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early",
 			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence

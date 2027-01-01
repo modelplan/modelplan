@@ -66,8 +66,8 @@ type Surface struct {
 	// Columns are the titles over the two quota columns of the Glance. Absent on the widget.
 	Columns *SurfaceColumns `json:"columns,omitempty" null:"forbidden"`
 	// Sentence and Note are the Glance's conclusion and its second line. On the widget Sentence is what VoiceOver says
-	// of the tucked-away strip, empty when nothing is remarkable. While a reading is out of date the sentence says so after
-	// the strip's marks, and Note is that notice's second line.
+	// after the tucked-away strip's state: the unread count and marks in cell order. It is empty when there are no
+	// unread records or marks. Note carries the expiry notice's second line for the open widget.
 	Sentence rows.Text `json:"sentence"`
 	Note     rows.Text `json:"note"`
 	// NoteDrops: the Glance's note is only what a forecast assumes and goes first when there is no room. Any other note is

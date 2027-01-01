@@ -64374,8 +64374,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Codex reading is out of date",
-            "zh": "Codex 读数已过期"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "Updates after the next successful read.",
@@ -68028,8 +68028,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Claude Code reading is out of date",
-            "zh": "Claude Code 读数已过期"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "Updates after the next successful read.",
@@ -72128,8 +72128,8 @@
             "zh": ""
           },
           "sentence": {
-            "en": "Codex reading is out of date",
-            "zh": "Codex 读数已过期"
+            "en": "",
+            "zh": ""
           },
           "note": {
             "en": "Updates after the next successful read.",
@@ -112092,8 +112092,8 @@
         "zh": ""
       },
       "sentence": {
-        "en": "Readings are out of date",
-        "zh": "读数已过期"
+        "en": "",
+        "zh": ""
       },
       "note": {
         "en": "Updates after the next successful read.",

@@ -875,10 +875,13 @@ import ModelPlanWire
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
             }
             let old = try await launch("strip-old", language: language, autoHide: true)
+            let strip = try sliver(old)
+            let expected = language == .english ? "Widget (tucked away)" : "挂件（已收起）"
             check("strip-old", language,
-                  try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
-            XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
-            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
+                  strip.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil }
+                      && strip.accessibilityLabel() == expected)
+            XCTAssertEqual(strip.teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(strip.teStrip?.unread, 0)
         }
     }
 
