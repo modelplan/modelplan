@@ -118,19 +118,21 @@ export function rowsHTML(lines: QuotaLine[]) {
 
 function tapeLine(line: Extract<Conclusion, { kind: 'tape' }>) {
   const { event, state, stamp, preview, factName, heading, count, clock, more, note, shape, title, spoken, member } = line;
-  const name = factName ? leadName(nameHTML(factName, 'span', 'te-tape-event-name'), true) + ' ' : '';
+  const label = factName ? nameHTML(factName, 'span', 'te-tape-event-name') : '';
+  const name = !label ? '' : event?.forecast ? `<span class="te-lead-name">${label} <span aria-hidden="true">›</span></span> ` :
+    leadName(label, !!member) + ' ';
   const announced = event?.announced ? ' data-announced' + (event.shorter ?
     ` data-unpaged="${html(event.shorter.unpaged)}" data-brief="${html(event.shorter.brief)}"` : '') : '';
   const eventHTML = event ? `<i class="te-tape-event-mark" data-mark="${event.mark}" aria-hidden="true"></i>${
-    event.pace ? `<small data-role="pace-lead">${html(event.pace)}</small>` : ''}${name}<span${
-    event.compact ? `${event.forecast ? ' data-role="deck-run-out"' : ''} data-compact="${html(event.compact)}"${event.tight ? ` data-tight="${html(event.tight)}"` : ''} title="${html(event.text)}"` : ''}${announced} data-estimate="${event.estimate}">${html(event.text)}</span>` : '';
+    name}<span${
+    event.compact ? `${event.forecast ? ' data-role="deck-run-out"' : ''} data-compact="${html(event.compact)}" title="${html(event.text + event.basis)}"` : ''}${announced}${event.paid ? ' data-paid' : ''} data-estimate="${event.estimate}">${html(event.text)}</span>${event.basis ? `<small data-role="pace-basis">${html(event.basis)}</small>` : ''}` : '';
   const stateHTML = state ? `${name}<span data-role="tape-state" data-compact="${html(state.compact)}" data-tight="${html(state.tight)}"${state.model ? ` data-model="${html(state.model)}"` : ''}${
     state.hourless ? ` data-hourless="${html(state.hourless)}"` : ''} title="${html(state.full)}" data-estimate="${state.estimate}">${html(state.full)}</span>` : '';
   const plate = clock ? ` data-whole="${html(stamp)}" data-clock="${html(clock)}"` : '';
   const stampHTML = `<span class="te-tape-preview"><span data-role="tape-preview-word">${preview}</span> <span class="te-tape-plate"${plate}>${html(stamp)}</span></span>`;
   const headingHTML = count ? `<span data-compact="${html(count)}" title="${html(heading)}">${html(heading)}</span>` : html(heading);
   const separator = state ? '<span data-role="tape-separator"> · </span>' : factName ? ' ' : ' · ';
-  const fact = eventHTML || stateHTML;
+  const fact = eventHTML || stateHTML || html(line.available);
   const factHTML = stamp ? stampHTML + (fact ? separator + fact : '') : eventHTML || headingHTML;
   const detail = more ? `<small class="te-conclusion-more"> · <span${note ? ' class="te-tape-note"' : ''}>${html(more)}</span></small>` : '';
   const navigation = `<span class="te-tape-event-controls">

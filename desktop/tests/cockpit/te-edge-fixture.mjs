@@ -6,6 +6,7 @@ import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
 import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
+import { quotaCapture } from './te-quota-capture-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
@@ -251,6 +252,7 @@ function refill(restarted, clock, tool) {
 }
 
 export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario === 'quota-verdict') return quotaCapture(clock);
   if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';

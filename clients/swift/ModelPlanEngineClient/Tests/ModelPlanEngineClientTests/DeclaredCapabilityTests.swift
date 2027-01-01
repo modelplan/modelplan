@@ -27,6 +27,16 @@ final class DeclaredCapabilityTests: XCTestCase {
         }
     }
 
+    /// #4205: the Quota page needs the engine's statements, daily readings and past weeks in either login mode.
+    func testHandshakeDeclaresQuotaStatementsAndHistory() {
+        for withCredentials in [false, true] {
+            let declared = ProcessEngineClient.declaredCapabilities(withCredentials: withCredentials)
+            for capability in ["quotaDisplayV1", "quotaConclusionV1", "cockpitHistoryV1", "cockpitQuotaDaysV1"] {
+                XCTAssertTrue(declared.contains(capability), capability)
+            }
+        }
+    }
+
     func testCredentialsAreDeclaredOnlyWithACredentialAgent() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("credentials"))
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))

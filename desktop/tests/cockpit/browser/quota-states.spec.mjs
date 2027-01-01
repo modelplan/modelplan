@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
-import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, resetEvent, scene, screenText,
+import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, quotaHistoryScene, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
@@ -201,13 +201,10 @@ async function standsAt(d, id) {
   });
   expect(overflows, `the line has room for "${opening}"`).toBe(true);
 }
-/** A week of the Deck on one subscription, with its local history. */
-const dayRows = what => scene([sub('codex', what)], { scope: 'codex', history: true });
-const pastWeeks = () => dayRows();
-/** The same page a week later, so that the newest days are those of the table's dates. */
-const laterWeek = now => scene([sub('codex', { observed: after(-1, now),
-  windows: [win('five', { reset: after(120, now) }), win('week', { reset: after(4 * 1440, now) })] })],
-{ scope: 'codex', history: true, now });
+const someWeeks = { state: 'some_ran_out', counted: 8, ranOut: 3, lasted: 5, averageLeft: 35 };
+const late = { state: 'since', usedPercent: 12, since: '2026-12-29T09:10:00Z' };
+const recent = { state: 'complete', usedPercent: 9 };
+const historyRow = kind => `[data-role=quota-${kind}]`;
 
 /* ---------- the states ---------- */
 
@@ -226,11 +223,12 @@ const beside = (id, what) => check('the window says it', async d => {
   await d.open(opened(...what()));
   await d.says(words(id, d.locale)[0]);
 }, NOT_BUILT);
-/** A row of one subscription's page whose clauses the page does not show yet. */
-const shows = (id, what) => check('the row says it', async d => {
-  await d.open(what());
-  for (const clause of words(id, d.locale)) await d.says(clause);
-}, NOT_BUILT);
+const shows = (id, options) => check('the row says it', async d => {
+  await d.open(quotaHistoryScene(options));
+  const row = historyRow(id.split('-')[0]);
+  await d.count(row, 1);
+  for (const clause of words(id, d.locale)) await d.says(clause, row);
+});
 /** One thing a state must do. `differs` names the languages where main does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -347,36 +345,69 @@ const STATES = {
       await d.says(words('show-used', d.locale)[0]);
     }, zh(PAGE_4205)),
   ],
-  'today-used': [shows('today-used', () => dayRows())],
-  'today-late': [shows('today-late', () => dayRows())],
-  'today-nothing': [shows('today-nothing', () => dayRows())],
-  'today-no-reading': [shows('today-no-reading', () => dayRows({ observed: '2026-12-22T23:10:00Z' }))],
-  'today-incomplete': [shows('today-incomplete', () => dayRows())],
-  'days-used': [shows('days-used', () => laterWeek('2026-12-30T10:40:00Z'))],
-  'days-incomplete': [shows('days-incomplete', () => dayRows())],
+  'today-used': [shows('today-used')],
+  'today-late': [
+    shows('today-late', { today: late }),
+    check('the first reading of a monthly quota', async d => {
+      await d.open(quotaHistoryScene({ kind: 'month', id: 'claude', today: late }));
+      const [, sentence] = words('today-late', d.locale);
+      await d.says(sentence.replace('weekly', 'monthly').replace('周额度', '月额度'), historyRow('today'));
+      await d.count(historyRow('weeks'), 0);
+      await d.count(historyRow('days'), 1);
+    }),
+  ],
+  'today-nothing': [shows('today-nothing', { today: { state: 'nothing_used', usedPercent: 0 } })],
+  'today-no-reading': [shows('today-no-reading', { today: { state: 'no_reading' } })],
+  'today-incomplete': [shows('today-incomplete', { today: { state: 'not_enough_readings' } })],
+  'days-used': [
+    shows('days-used', { today: recent, id: 'claude' }),
+    check('only the newest three dates', async d => {
+      await d.open(quotaHistoryScene({ today: recent }));
+      const row = d.page.locator(historyRow('days'));
+      await expect(row).not.toContainText(/Dec 26|12\/26/);
+      await expect(row.locator('.te-bar')).toHaveCount(0);
+    }),
+  ],
+  'days-incomplete': [
+    shows('days-incomplete', { today: recent, incomplete: true }),
+    check('the missing share has an explanation', async d => {
+      await d.open(quotaHistoryScene({ today: recent, incomplete: true }));
+      const day = d.page.locator(historyRow('days')).locator('[title]').filter({ hasText: words('days-incomplete', d.locale)[0] });
+      await expect(day.last()).toHaveAttribute('title', d.locale === 'en' ? /Dec 28: not enough readings/ : /12\/28.*记录不足/);
+    }),
+  ],
   'days-first': [
-    check('no row of days', async d => {
-      await d.open(dayRows());
-      await d.never(words('days-used', d.locale)[0]);
+    check('today alone', async d => {
+      await d.open(quotaHistoryScene({ first: true }));
+      await d.count(historyRow('today'), 1);
+      await d.count(historyRow('days'), 0);
     }),
   ],
   'daily-none': [
-    check('no row of days', async d => {
-      await d.open(opened(sub('cursor'), { history: true }));
-      await d.never(words('days-used', d.locale)[0]);
+    check('neither daily row nor token rows', async d => {
+      for (const options of [{ id: 'cursor' }, { kind: null }]) {
+        await d.open(quotaHistoryScene(options));
+        await d.count(historyRow('today'), 0);
+        await d.count(historyRow('days'), 0);
+        await noTokenRows(d);
+      }
     }),
-    check('no token rows', async d => {
-      await d.open(opened(sub('cursor'), { history: true }));
-      await noTokenRows(d);
-    }, NOT_BUILT),
   ],
-  'weeks-some': [shows('weeks-some', pastWeeks)],
-  'weeks-all-lasted': [shows('weeks-all-lasted', pastWeeks)],
-  'weeks-all-out': [shows('weeks-all-out', pastWeeks)],
+  'weeks-some': [
+    shows('weeks-some', { weeks: someWeeks }),
+    check('one week lasted', async d => {
+      await d.open(quotaHistoryScene({ weeks: { ...someWeeks, lasted: 1, ranOut: 7 } }));
+      const sentence = d.locale === 'en' ? 'Lasted 1 of 8 weeks · ~35% left' : '8 周中 7 周用完，剩下那周剩约 35%';
+      await d.reads(historyRow('weeks'), sentence);
+    }),
+  ],
+  'weeks-all-lasted': [shows('weeks-all-lasted', { weeks: {
+    state: 'none_ran_out', counted: 8, ranOut: 0, lasted: 8, averageLeft: 41 } })],
+  'weeks-all-out': [shows('weeks-all-out', { weeks: { state: 'all_ran_out', counted: 8, ranOut: 8, lasted: 0 } })],
   'weeks-too-few': [
     check('no sentence of past weeks', async d => {
-      await d.open(pastWeeks());
-      for (const id of ['weeks-some', 'weeks-all-lasted', 'weeks-all-out']) await d.never(words(id, d.locale)[0]);
+      await d.open(quotaHistoryScene({ weeks: { state: 'insufficient', counted: 2, ranOut: 1, lasted: 1 } }));
+      await d.count(historyRow('weeks'), 0);
     }),
   ],
   'conclusion-calm': [
@@ -396,7 +427,8 @@ const STATES = {
     check('name, window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'), LINE);
-    }, NOT_BUILT),
+      await expect(d.page.locator(`${LINE} [data-role=pace-basis]`)).toBeVisible();
+    }),
     check('"!" on the window, no calm sentence', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await expect(d.page.locator('[data-reading$=":week"] .te-warning').first()).toHaveText('!');
@@ -413,17 +445,17 @@ const STATES = {
     check('the line without a name', async d => {
       await d.open(opened(runningOut(), { forecasts: { codex: { week: '2026-12-26T11:30:00Z' } } }));
       await d.says(words('run-out-one', d.locale)[0], LINE);
-    }, NOT_BUILT),
+    }),
   ],
   'run-out-long-name': [
     check('name, window and time; the basis in the hover', async d => {
       await d.open(longRunOut());
       await d.says(words('run-out-long-name', d.locale)[0], LINE);
       const [basis] = words('conclusion-run-out', d.locale)[0].match(trailingNote);
-      await d.never(basis.trim());
+      await expect(d.page.locator(`${LINE} [data-role=pace-basis]`)).toBeHidden();
       expect(await d.page.locator(`${LINE} [title]`).evaluateAll(all => all.map(e => e.title).join(' ')))
         .toContain(basis.trim().slice(1, -1));
-    }, NOT_BUILT),
+    }),
   ],
   'preview-used-up': [
     check('the strip stands at the previewed moment', async d => {
@@ -433,7 +465,8 @@ const STATES = {
     check('the line says what is likely then', async d => {
       await previewUsedUp(d);
       await d.says(words('preview-used-up', d.locale)[0], LINE);
-    }, NOT_BUILT),
+      await expect(d.page.locator(LINE)).toHaveAttribute('title', words('preview-used-up', d.locale)[0]);
+    }),
   ],
   'preview-quota-left': [
     check('the strip stands at the previewed moment', async d => {
@@ -443,7 +476,8 @@ const STATES = {
     check('the line says there is quota', async d => {
       await previewQuotaLeft(d);
       await d.says(words('preview-quota-left', d.locale)[0], LINE);
-    }, NOT_BUILT),
+      await expect(d.page.locator(LINE)).toHaveAttribute('title', words('preview-quota-left', d.locale)[0]);
+    }),
   ],
   'line-paid-use': [
     check('the return time and that use is billed now', async d => {
@@ -451,7 +485,7 @@ const STATES = {
       await d.open(scene([sub('codex', { observed: after(-1, now),
         windows: [win('five', { left: 0, full: true, reset: '2026-12-23T07:29:00Z' }), win('week')] })], { now }));
       await d.says(words('line-paid-use', d.locale)[0], LINE);
-    }, en(PAGE_4205)),
+    }),
   ],
   old: [
     check('the age stands in place of the plan', async d => {
@@ -1281,7 +1315,8 @@ async function facts(page) {
   return page.locator('[data-role=te-screen]').evaluate(screen => {
     const all = selector => [...screen.querySelectorAll(selector)];
     const text = screen.textContent;
-    return { percentages: (text.match(/\d+%/g) ?? []).sort(), times: (text.match(/\d{1,2}:\d{2}/g) ?? []).sort(),
+    const history = all('[data-role=quota-today], [data-role=quota-days], [data-role=quota-weeks]').map(e => e.dataset.role);
+    return { history, percentages: (text.match(/\d+(?:\.\d+)?%/g) ?? []).sort(), times: (text.match(/\d{1,2}:\d{2}/g) ?? []).sort(),
       keys: all('button[data-act]').map(e => e.dataset.act).sort(), marks: all('.te-badge').map(e => e.textContent),
       rows: all('[role=row]').length, lit: all('.te-bar i.lit').length, lanes: all('[data-role=tape-lane]').length };
   });
@@ -1289,7 +1324,9 @@ async function facts(page) {
 
 test('rule: both languages state the same facts', async ({ page }) => {
   test.slow();
-  const scenes = { two, one, usedUp: () => scene([usedUp()]), runningOut: () => scene([runningOut()], { forecasts: runOut }),
+  const scenes = { two, one, daily: () => quotaHistoryScene({ today: late, weeks: someWeeks }),
+    monthly: () => quotaHistoryScene({ kind: 'month', today: recent, incomplete: true, showUsed: true }),
+    usedUp: () => scene([usedUp()]), runningOut: () => scene([runningOut()], { forecasts: runOut }),
     old, failed: () => opened(failed('network')), mustAct: () => opened(failed('login_expired')),
     allFailed: () => allFailed('network'), six, announced: () => nextReset('announced'),
     peaks: () => opened(sub('codex'), { peaks: weekdayPeaks('codex') }), firstRun, noneRead };

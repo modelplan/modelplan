@@ -48,7 +48,7 @@ const peakLineWidth = (text: string) => [...text].reduce((width, char) => width 
 /** #4237: what a lane's band holds at one moment. */
 export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow; window?: QuotaWindow; hours?: string; tentative?: boolean }
 /** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
-export interface Moment { at: number; facts: MomentFact[] }
+export interface Moment { at: number; facts: MomentFact[]; available?: boolean }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
 export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment; members?: readonly QuotaRow[] }
 
@@ -284,7 +284,8 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return [];
       if (row.stale || windows.some(window => start >= lapsesAt(window))) return [];
       const kind = bandKind(windows, start, now, metered, row.account?.kind === 'api');
-      if (view.moment && (kind === 'empty-rail' || kind === 'forecast') && holds(view.moment.at, start, stop, end)) {
+      if (view.moment && holds(view.moment.at, start, stop, end)) {
+        if (kind === 'available' && windows.some(planWide)) view.moment.available = true;
         const fact = blockedFact(row, windows, view.moment.at, now);
         if (fact) view.moment.facts.push(fact);
       }
@@ -361,6 +362,9 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       [...bands, ...peaks, ...gapBand, ...resets];
     if (view.moment && monthBands && !unread && !retained) {
       // #4237: a drawn stretch can join two windows' run-outs, so the window is the one that holds at the moment itself.
+      if (windows.some(planWide) && monthBands.bands.some(({ from, to, kind }) => kind === 'available' && holds(view.moment!.at, from, to, end))) {
+        view.moment.available = true;
+      }
       const blocked = monthBands.unavailableSpans.some(({ from, to }) => holds(view.moment!.at, from, to, end));
       const fact = blocked ? blockedFact(row, windows, view.moment.at, now, earlyReset) : undefined;
       if (fact) view.moment.facts.push(fact);

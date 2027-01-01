@@ -81,16 +81,16 @@ for (const [role, ids] of Object.entries(roles)) {
 return lamps;
 """
 
-/// Whether the page shows this state of the count-only fixtures. A usage figure on Quota can only come from the local
-/// counts, because those fixtures hold no other usage. It reads names and figures, not the wording
-/// or the layout under review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
+/// Whether the page shows this state of the count-only fixtures. Quota shows the plan windows.
+/// It reads names and figures, not the wording or the layout under review. `names` is `countTools` in te-edge-fixture.mjs. te-hardware.spec.mjs runs this too.
 private let edgeCountsShown = """
 const all = selector => [...document.querySelectorAll(selector)];
 const text = selector => document.querySelector(selector)?.textContent ?? '';
 switch (state) {
-  case 'quota-all': return all('[data-role=quota-home-usage] b').filter(figure => /[0-9]/.test(figure.textContent)).length === 4;
+  case 'quota-all': return all('.te-quota-home-row [data-role=quota-value]').length >= 4
+    && text('.te-quota-home-row').includes(names.first);
   case 'quota-single': return text('.te-screen-title').includes(names.first)
-    && /[0-9]/.test(text('[data-role=quota-home-single-usage] .te-home-usage-value b'));
+    && !!document.querySelector('[data-role=quota-home-window-scroll] [data-role=quota-value]');
   case 'usage': return text('[data-role=te-usage-rows]').includes(names.first);
   case 'where': return text('.te-screen-title').includes(names.noticed)
     && text('[data-role=te-where-sessions] .te-muted').includes(' · ');
@@ -296,6 +296,13 @@ extension G1SettingsJourneys {
           data.details.forecasts = data.projection.forecasts = [forecast];
           display.state = 'runs_out';
           Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
+        }
+        if (single && !kept) {
+          data.history.quotaDays = [{ subscriptionRef: account.subscriptionRef, windowId: windows[1].id,
+            kind: 'weekly', usedPercent: 40, days: [
+              { day: at(-1440).slice(0, 10), state: 'complete', usedPercent: 25 },
+              { day: clock.slice(0, 10), state: 'complete', today: true, usedPercent: 15 },
+            ] }];
         }
         if (reserve) {
           const expiry = at(7 * 1440);
@@ -1042,25 +1049,24 @@ extension G1SettingsJourneys {
                 images.append(try await image("\(area)-\(page)"))
             }
         case "quota-counted-used":
-            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 7")
-            try await waitDOM("!!document.querySelector('.te-home-usage-value .te-used-percent') && !!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row .te-used-percent').length === 6")
+            try await waitDOM("!!document.querySelector('.te-warning') && !!document.querySelector('.te-reading.stale')")
             images.append(try await image("quota-counted-used-all"))
             try await press("key-sub-1")
             try await waitDOM("document.querySelectorAll('.te-home-window-row .te-used-percent').length === 3")
             images.append(try await image("quota-counted-used-single"))
         case "no-usage-source":
             let prefix = "deck-no-usage-source-"
-            try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage] .te-home-line-two').length === 2")
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2")
             images.append(try await image(prefix + "quota-all"))
             for (index, variant) in ["reported", "fallback"].enumerated() {
                 try await press("key-sub-\(index + 1)")
                 let ref = try XCTUnwrap(fixture.projection.rows[index].accounts.first?.subscriptionRef)
                 let scope = "document.querySelector('[data-role=quota-home-window-scroll]')?.dataset.scope"
-                let lines = "document.querySelectorAll('[data-role=quota-home-single-usage] .te-home-usage-value .te-home-line-two')"
-                try await waitDOM("\(scope) === '\(ref)' && \(lines).length === 2")
+                try await waitDOM("\(scope) === '\(ref)' && !!document.querySelector('[data-role=quota-value]')")
                 images.append(try await image(prefix + "quota-single-" + variant))
                 try await press("key-all")
-                try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage]').length === 2")
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2")
             }
             try await press("key-page-usage")
             try await waitDOM("document.querySelectorAll('[data-role=te-usage-rows] .te-usage-caption').length === 2")
@@ -1110,15 +1116,7 @@ extension G1SettingsJourneys {
             let slot = shared ? 4 : 1
             try await waitDOM("document.querySelector('[data-role=te-subscription][data-act=\"\(slot - 1)\"]')?.ariaLabel.includes('Gemini CLI')")
             try await press("key-sub-\(slot)")
-            try await waitDOM("!!document.querySelector('[data-role=quota-home-balance]')")
-            try await waitDOM("""
-                ['today', '7d'].every(range => {
-                  const row = document.querySelector('[data-role=quota-home-single-usage][data-range="' + range + '"]');
-                  const link = row?.querySelector('button[data-act=page1]');
-                  return !!link && row.querySelector('.te-home-usage-value b')?.textContent.startsWith('$')
-                    && link.parentElement.textContent.includes('%') === \(shared);
-                })
-                """)
+            try await waitDOM("document.querySelector('[data-role=quota-home-balance] b')?.textContent.includes('12.50')")
             XCTAssertEqual(window.frame.size, NSSize(width: 580, height: 528))
             images.append(try await image("deck-" + area))
         case "quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets":
@@ -1127,21 +1125,19 @@ extension G1SettingsJourneys {
             images.append(try await image(area))
         case "share-no-record", "share-local-count", "share-unassigned":
             XCTAssertEqual(fixture.projection.rows.count, 3)
-            try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage]').length === 3")
+            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 3")
             try await press("key-sub-1")
             let ref = try XCTUnwrap(fixture.projection.rows.first?.accounts.first?.subscriptionRef)
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
-            let details = "[data-role=quota-home-single-usage] .te-home-usage-detail"
-            try await waitDOM("\(list)?.dataset.scope === '\(ref)' && \(list).querySelectorAll('\(details)').length === 2")
-            try await waitDOM("['today', '7d'].every(range => \(list).querySelector('[data-range=\"' + range + '\"] .te-home-line-two button[data-act=page1]'))")
-            try await waitDOM("[...\(list).querySelectorAll('\(details)')].every(el => el.querySelector('.te-home-line-one') && el.textContent.includes('%'))")
-            let fits = try await web.evaluateJavaScript("\(list).scrollHeight <= \(list).clientHeight") as? Bool
-            XCTAssertEqual(fits, true, "Both usage rows must be visible in \(area)-\(suffix)")
+            try await waitDOM("\(list)?.dataset.scope === '\(ref)' && \(list).querySelectorAll('[data-role=quota-value]').length === 2")
             images.append(try await image("deck-" + area))
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
-            try await waitDOM("\(list)?.querySelectorAll('.te-home-window-row').length === 6")
+            try await waitDOM("\(list)?.querySelectorAll('.te-home-window-row').length === 4")
+            if area == "rows-top" {
+                try await waitDOM("!!document.querySelector('[data-role=quota-days]')")
+            }
             if area == "rows-reading" {
                 deck.setEngineBusy(true)
                 defer { deck.setEngineBusy(false) }

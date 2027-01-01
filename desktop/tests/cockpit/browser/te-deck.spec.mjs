@@ -658,7 +658,7 @@ for (const locale of ['en', 'zh-CN']) {
   });
 }
 
-test('Signed Deck redesign: use a tighter specialty in its own quota column and keep every window in detail', async ({ page }) => {
+test('Signed Deck redesign: keep the plan in its two columns and every specialty in detail', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const [account] = data.projection.rows[0].accounts;
@@ -672,37 +672,30 @@ test('Signed Deck redesign: use a tighter specialty in its own quota column and 
   expect(await receive('display', { data })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
   const quotas = row.locator('[data-role=quota-value]');
-  await expect(quotas).toHaveCount(3);
+  await expect(quotas).toHaveCount(2);
   await expect(quotas.nth(0)).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
   await expect(quotas.nth(1)).toHaveAttribute('data-reading', account.subscriptionRef + ':week');
-  // #2607: the ZCode call count, as Go sends it, is tighter than the week and still never takes the column.
+  await expect(row.locator('[data-role=quota-verdict]')).toHaveCount(1);
   await expect(row).not.toContainText('MCP');
-  await expect(quotas.nth(1)).toHaveClass(/te-secondary/);
-  await expect(quotas.nth(2)).toContainText('Credit pool');
-  await expect(quotas.nth(2)).not.toHaveClass(/te-secondary/);
-  // The tightest reading leads the row in white 19/600, also in the last column.
-  await expect(quotas.nth(2).locator('b')).toHaveCSS('font-size', '19px');
-  await expect(quotas.nth(2).locator('b')).toHaveCSS('color', 'rgb(240, 240, 236)');
+  await expect(row).not.toContainText('Credit pool');
   await expect(row).not.toContainText('Opus weekly');
 
   await page.locator('[data-role=te-subscription]').first().press('Enter');
   const windows = page.locator('[data-role=quota-home-window-scroll]');
-  const usage = page.locator('[data-role=quota-home-single-usage]');
   await expect(windows.locator('.te-window-row')).toHaveCount(account.windows.length);
   await expect(windows).toContainText('Opus weekly');
   await expect(windows).toContainText('MCP');
-  await expect(usage.locator('.te-home-usage-value b')).toHaveText(['300M', '3.9B']);
-  expect(await usage.first().evaluate(row => row.offsetTop)).toBe(40 + 48 * account.windows.length);
+  await expect(windows).toContainText('Credit pool');
   // More than four rows: the list scrolls without a system scroll bar in the glass, and Tab reaches it with a focus mark.
   expect(await windows.evaluate(node => [node.offsetWidth - node.clientWidth, node.scrollHeight > node.clientHeight])).toEqual([0, true]);
   expect(await windows.evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').display)).toBe('none');
   await windows.focus();
   await expect(windows).toHaveCSS('outline-style', 'solid');
-  // #3295: the arrows walk every reading of the list, down to the usage links and back, and each stands whole in the glass.
+  // #3295: the arrows walk every reading of the list, down to the last window and back, and each stands whole in the glass.
   await page.locator('[data-role=te-screen]').focus();
   const stops = windows.locator('[data-reading-row], [data-lead]');
   const count = await stops.count();
-  expect(count).toBe(account.windows.length + 2);
+  expect(count).toBe(account.windows.length);
   const whole = row => row.evaluate(node => {
     const list = node.closest('[data-role=quota-home-window-scroll]').getBoundingClientRect(), box = node.getBoundingClientRect();
     return box.top >= list.top - 1 && box.bottom <= list.bottom + 1;
@@ -786,9 +779,9 @@ for (const [locale, words] of Object.entries({
     claude.accounts[0].windows = [week, { ...monthOf(week, 1, '2026-11-16T08:00:00Z'), limitKey: 'mcp', label: { en: 'MCP', zh: 'MCP' } }];
     expect(await receive('display', { data })).toBe(true);
     await expect(header).toHaveText(words.week);
-    // #2607: the count takes neither quota column. #2086: nearly used up, it is the extra window that stands under Usage.
+    // #2607: the count takes neither quota column and does not speak for the subscription.
     for (const quota of await page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').all()) await expect(quota).not.toContainText('MCP');
-    await expect(page.locator('.te-quota-home-row').nth(1).locator('.te-home-usage-value')).toContainText('MCP');
+    await expect(page.locator('.te-quota-home-row').nth(1).locator('[data-role=quota-verdict]')).not.toContainText('MCP');
 
     // All monthly: the title says it, so the small text does not.
     claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
@@ -981,16 +974,12 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(conclusion).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(screen.locator('[data-back]')).toBeVisible();
-    // The list of this subscription scrolls: its quota readings come first, then Today and 7 days.
+    // The list of this subscription leads from its quota readings to the timeline.
     const readingRows = screen.locator('[data-reading-row]');
     await expect(readingRows).not.toHaveCount(0);
     for (const row of await readingRows.all()) {
       await page.keyboard.press('ArrowDown');
       await expect(row).toBeFocused();
-    }
-    for (const range of ['today', '7d']) {
-      await page.keyboard.press('ArrowDown');
-      await expect(screen.locator(`[data-role=quota-home-single-usage][data-range="${range}"]`)).toBeFocused();
     }
     await page.keyboard.press('ArrowDown');
     await expect(tape).toBeFocused();
@@ -1400,8 +1389,8 @@ test('D700: a full window that allows overage leaves the subscription available'
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('[data-role=tape-lane]').filter({ hasText: 'Copilot' }).locator('.te-tape-metered').first()).toBeVisible();
   // #2501: where the whole sentence is wider than the line, the short form stands and the hover keeps the rest.
-  await expect(page.locator('.te-quota-conclusion')).toContainText('back within quota 13:00');
-  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', /back within quota 13:00 \(pay-as-you-go now\)$/);
+  await expect(page.locator('.te-quota-conclusion')).toContainText('quota resets 13:00');
+  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', /quota resets 13:00 \(now pay as you go\)$/);
 });
 
 test('D712: quota shows the complete overage reset beneath 0% on one line when there is room', async ({ page }) => {
@@ -1938,7 +1927,7 @@ test('D710 N2 and N3: All emphasizes the limiting window and the run-out conclus
   await expect(values.nth(1)).toHaveCSS('color', 'rgb(240, 240, 236)');
   await expect(values).toHaveCount(2);
   const conclusion = page.locator('.te-lower h2');
-  await expect(conclusion).toContainText(/At this pace, Codex weekly runs out ~\d\d:\d\d/);
+  await expect(conclusion).toContainText(/Codex › weekly quota runs out ~\d\d:\d\d/);
   // D756: the warning states the fact only; it never recommends another subscription.
   await expect(conclusion).not.toContainText(/ first|then |PAYG/);
   const badge = values.nth(1).locator('.te-warning');
@@ -2828,7 +2817,7 @@ test.describe('P2-58 Deck forecasts', () => {
     const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('.te-lower h2');
-    await expect(conclusion).toHaveText('At this pace, Codex 5-hour runs out ~12:30');
+    await expect(conclusion).toHaveText('Codex › 5-hour quota runs out ~12:30 (at this pace)');
     await expect(page.locator('.te-lower .te-tape-note')).toHaveCount(0);
     await expect(conclusion.locator('.te-badge')).toHaveCount(0);
     await expect(conclusion.locator('i[aria-hidden="true"]')).toBeVisible();
@@ -2839,7 +2828,7 @@ test.describe('P2-58 Deck forecasts', () => {
         id: node.matches('.te-tape-event-name') ? 'name' : node.matches('small') ? 'basis' : 'event',
         pos: node.getBoundingClientRect().left,
       })));
-    assertChartOrder(parts, ['basis', 'name', 'event'], 'D759 run-out line');
+    assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
     const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
     await expect(usage).toContainText('561 K tokens');
     await expect(usage).toContainText('≈$1.1 est.');
@@ -2847,12 +2836,12 @@ test.describe('P2-58 Deck forecasts', () => {
     const longName = structuredClone(data);
     longName.projection.rows[0].name.en = 'Codex ' + 'Workspace '.repeat(12).trim();
     expect(await receive('display', { data: longName })).toBe(true);
-    await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveText('runs out ~12:30');
-    await expect(conclusion.locator('[data-role=pace-lead]')).toBeHidden();
+    await expect(conclusion.locator('[data-role=deck-run-out]')).toHaveText('5-hour quota runs out ~12:30');
+    await expect(conclusion.locator('[data-role=pace-basis]')).toBeHidden();
 
     expect(await receive('display', { data })).toBe(true);
     expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-    await expect(conclusion).toHaveText('按当前速度，Codex 5 小时额度约 12:30 用完');
+    await expect(conclusion).toHaveText('Codex › 5 小时额度约 12:30 用完（按当前速度）');
 
     if (!captureDir) return;
     for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
@@ -3455,14 +3444,14 @@ test.describe('#2086 Deck Quota layout', () => {
       runsOutAt: '2026-11-06T08:00:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt }];
     expect(await receive('display', { data })).toBe(true);
     const conclusion = glass.locator('.te-quota-conclusion');
-    await expect(conclusion).toHaveText('按当前速度，每周额度约 周五 08:00 用完');
+    await expect(conclusion).toHaveText('周额度约 周五 08:00 用完（按当前速度）');
     const marker = conclusion.locator('.te-tape-event-mark');
     const copy = conclusion.locator('[data-role=deck-run-out]');
     expect((await marker.boundingBox()).x - origin.x).toBe(30);
-    // #3192: the pace opens the line where the sentence stood, and the sentence follows it.
-    const lead = await conclusion.locator('[data-role=pace-lead]').boundingBox();
-    expect(lead.x - origin.x).toBe(46);
-    expect(Math.abs((await copy.boundingBox()).x - (lead.x + lead.width))).toBeLessThan(1);
+    // #4205: the basis follows the forecast.
+    const lead = await conclusion.locator('[data-role=pace-basis]').boundingBox();
+    expect((await copy.boundingBox()).x - origin.x).toBe(46);
+    expect(Math.abs(lead.x - (await copy.boundingBox()).x - (await copy.boundingBox()).width)).toBeLessThan(1);
     await expect(conclusion.locator('small')).toHaveCSS('font-weight', '500');
 
     const selected = { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 };
@@ -4144,7 +4133,7 @@ for (const [locale, words] of [['en', 'No current reading'], ['zh-CN', '没有�
 
 // #2501 design review, item 2: with the longest name, a later day and another page, the billed line still states the time
 // and that use is paid now, and cuts nothing.
-for (const [locale, paid, pageNote] of [['en', /PAYG/, '(page 2)'], ['zh-CN', /按量/, '（第 2 页）']]) {
+for (const [locale, paid, pageNote] of [['en', /pay as you go/, '(page 2)'], ['zh-CN', /按量/, '（第 2 页）']]) {
   for (const [dated, paged] of [[false, false], [true, false], [false, true], [true, true]]) {
     test(`#2501: the ${locale} billed conclusion is whole for GitHub Copilot${dated ? ' on a later day' : ''}${paged ? ' on page 2' : ''}`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });

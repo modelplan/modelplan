@@ -40,44 +40,44 @@ const six = () => ['codex', 'claude', 'cursor', 'gemini', 'kimi', 'antigravity']
 /** Claude Code's peak with no end, and Codex beside it. */
 const openPeak = startsAt => scene(usual(), { scope: 'claude', peaks: [{ rowId: 'claude', status: 'published', startsAt, endsAt: null }] });
 const LOCALES = [
-  { locale: 'en', preview: 'Preview', quota: 'Quota', all: 'All', thu: 'Thu 12:40', fri: 'Fri 10:40', sat: 'Sat 10:40',
+  { locale: 'en', preview: 'Preview', available: 'quota left', quota: 'Quota', all: 'All', thu: 'Thu 12:40', fri: 'Fri 10:40', sat: 'Sat 10:40',
     row: { used: 'Used', likely: 'Likely out', wait: 'Wait for the reset' },
-    back: { one: 'Week resets', all: 'Codex week resets', billed: '5-hour resets within quota (pay-as-you-go now)' },
+    back: { one: 'Week resets', all: 'Codex week resets', billed: '5-hour resets (now pay as you go)' },
     used: { one: 'Used up, resets Fri 15:30', oneFull: 'Weekly used up, resets Fri 15:30', all: 'Codex used up until Fri 15:30',
       allFull: 'Codex weekly used up, resets Fri 15:30' },
-    expected: { one: 'Likely used up until Sun 10:40', oneFull: 'Weekly likely used up until Sun 10:40',
-      all: 'Codex likely out until Sun 10:40', allFull: 'Codex weekly likely used up until Sun 10:40' },
+    expected: { one: 'Codex likely used up until Sun 10:40', oneFull: 'Codex likely used up until Sun 10:40',
+      all: 'Codex likely out until Sun 10:40', allFull: 'Codex likely used up until Sun 10:40' },
     model: { used: 'Fable used up, resets Fri 15:30', usedFull: 'Fable used up, resets Fri 15:30',
       other: 'Other model used up until Fri 15:30', otherFull: 'Other model used up, resets Fri 15:30', otherClock: '12:40',
       likely: 'Fable likely out until Sun 10:40', likelyFull: 'Fable likely used up until Sun 10:40',
       long: /^Son[\w ]*… used up until Fri 15:30$/ },
-    ranked: { drawn: 'Likely used up until Sun 10:40', full: 'Weekly likely used up until Sun 10:40' },
+    ranked: { drawn: 'Codex likely used up until Sun 10:40', full: 'Codex likely used up until Sun 10:40' },
     peakAll: 'Claude Code peak hours 10:00–18:00', peakPlate: null,
     // The hours fit by a point or two here, and English tentative hours may go: either is right.
     tentativeName: /^Claude[A-Za-z ]*…$|^Claude Code$/, tentativeDrawn: /^Claude Code peak 10:00–18:00 \(tentative\)$/,
     tentativeFull: 'Claude Code peak hours 10:00–18:00 (tentative)',
     openTentative: { drawn: 'Claude Code peak from Tue 10:00 (tentative)', full: 'Claude Code peak hours from Tue 10:00 (tentative)' }, longDate: 'Dec 31 22:40', paged: 'Jan 9 10:40',
     chain: { stamp: 'Fri 10:40', drawn: 'Codex likely out until Mon 10:40',
-      full: 'Codex weekly likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
+      full: 'Codex likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
     from: { earlier: 'Peak hours from Tue 10:00', sameDay: 'Peak hours from 10:00' },
     peak: { one: 'Peak hours 10:00–18:00', tentative: 'Peak hours 10:00–18:00 (tentative)', all: 'Claude Code peak hours 10:00–18:00' },
     reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^In / },
-  { locale: 'zh-CN', preview: '预演', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
+  { locale: 'zh-CN', preview: '预演', available: '有额度', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
     row: { used: '用完', likely: '预计已用完', wait: '等它恢复' },
     back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
     used: { one: '已用完，周五 15:30 恢复', oneFull: '每周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
       allFull: 'Codex 每周额度已用完，周五 15:30 恢复' },
-    expected: { one: '预计已用完，周日 10:40 恢复', oneFull: '预计每周额度已用完，周日 10:40 恢复',
-      all: 'Codex 预计周日 10:40 才恢复', allFull: 'Codex 预计每周额度已用完，周日 10:40 恢复' },
+    expected: { one: 'Codex 预计已用完，周日 10:40 恢复（估算）', oneFull: 'Codex 预计已用完，周日 10:40 恢复（估算）',
+      all: 'Codex 预计周日 10:40 才恢复', allFull: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
     model: { used: 'Fable额度已用完，周五 15:30 恢复', usedFull: 'Fable额度已用完，周五 15:30 恢复',
       other: '其他模型 周五 15:30 才恢复', otherFull: '其他模型额度已用完，周五 15:30 恢复', otherClock: '周四 12:40',
       likely: 'Fable 预计周日 10:40 才恢复', likelyFull: '预计 Fable额度已用完，周日 10:40 恢复',
       long: /^Son[\w ]*… 周五 15:30 才恢复$/ },
-    ranked: { drawn: '预计已用完，周日 10:40 恢复', full: '预计每周额度已用完，周日 10:40 恢复' },
+    ranked: { drawn: 'Codex 预计已用完，周日 10:40 恢复（估算）', full: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
     peakAll: 'Claude Code 高峰时段 10:00–18:00', peakPlate: '12:40', tentativeName: 'Claude Code', tentativeDrawn: 'Claude Code 高峰时段 10:00–18:00（暂定）',
     tentativeFull: 'Claude Code 高峰时段 10:00–18:00（暂定）',
     openTentative: { drawn: 'Claude Code 高峰时段 周二 10:00 起（暂定）', full: 'Claude Code 高峰时段 周二 10:00 起（暂定）' }, longDate: '12月31日 22:40', paged: '1月9日 10:40',
-    chain: { stamp: '周五 10:40', drawn: 'Codex 预计周一 10:40 才恢复', full: 'Codex 预计每周额度已用完，周一 10:40 恢复' }, billed: /^按量 · \d+天\d+时后$/,
+    chain: { stamp: '周五 10:40', drawn: 'Codex 预计周一 10:40 才恢复', full: 'Codex 预计已用完，周一 10:40 恢复（估算）' }, billed: /^按量 · \d+天\d+时后$/,
     from: { earlier: '高峰时段 周二 10:00 起', sameDay: '高峰时段 10:00 起' },
     peak: { one: '高峰时段 10:00–18:00', tentative: '高峰时段 10:00–18:00（暂定）', all: 'Claude Code 高峰时段 10:00–18:00' },
     reset: /后重置$/, returns: /后恢复$/, restore: '恢复', hover: '周 · 额度内可用', atRest: /后$/ },
@@ -325,11 +325,11 @@ for (const words of LOCALES) {
     await expect(voice(page)).toContainText(words.restore);
   });
 
-  test(`none of these leaves the chosen time alone (${locale})`, async ({ page }) => {
+  test(`an available band says quota is left (${locale})`, async ({ page }) => {
     await open(page, scene(usual(), { scope: 'codex' }), locale);
     await choose(page, 72);
-    await expect.poll(() => flat(line(page))).toBe(`${preview} ${words.sat}`);
-    await expect(line(page)).toHaveAttribute('title', `${preview} ${words.sat}`);
+    await expect.poll(() => flat(line(page))).toBe(`${preview} ${words.sat} · ${words.available}`);
+    await expect(line(page)).toHaveAttribute('title', `${preview} ${words.sat} · ${words.available}`);
     for (const time of await rowTimes(page)) expect(time).toMatch(words.reset);
     // Back to now, the title and the rows read as before.
     await page.locator('.te-tape-back').click();
@@ -573,8 +573,8 @@ for (const range of ['7d', '30d']) {
     const day = chainedRun ? ['Mon', '周一'] : ['Sun', '周日'];
     NEIGHBOURS.push({ id: `likely used up, plan, ${view}, ${range}`, at: inRange(range, 48),
       what: () => chainedRun ? scene(chained(), { range, forecasts: chain, ...scope }) : scene(usual(), { forecasts, ...scope }),
-      en: [who, all ? `likely out until ${day[0]} 10:40` : `Likely used up until ${day[0]} 10:40`],
-      zh: [who, all ? `预计${day[1]} 10:40 才恢复` : `预计已用完，${day[1]} 10:40 恢复`] });
+      en: ['Codex', all ? `likely out until ${day[0]} 10:40` : `likely used up until ${day[0]} 10:40`],
+      zh: ['Codex', all ? `预计${day[1]} 10:40 才恢复` : `预计已用完，${day[1]} 10:40 恢复（估算）`] });
     // A model's own limit has a lane, and so a fact, only in its subscription's view.
     NEIGHBOURS.push({ id: `used up, one model, ${view}, ${range}`, at: inRange(range, 26),
       what: () => withModel(scene(all ? usual() : [sub('codex')], { range, ...scope }), 'Fable'),
@@ -608,7 +608,7 @@ for (const words of LOCALES) for (const near of NEIGHBOURS) {
     await choose(page, near.at);
     const expected = words.locale === 'en' ? near.en : near.zh;
     if (!expected) {
-      await expect.poll(() => drawn(page)).toBe('');
+      await expect.poll(() => drawn(page)).toBe(words.available);
       return;
     }
     const [name, fact] = expected;
@@ -631,7 +631,7 @@ const PICTURES = {
   '30d-chain': { what: () => scene(chained(), { range: '30d', forecasts: chain }), at: 48 * 168 / 720,
     line: words => words.chain.drawn, name: () => 'Codex' },
   event: { what: () => scene(usedUp(), { scope: 'codex', peaks: weekdayPeaks('codex') }), at: 52.8, said: words => words.back.one },
-  plain: { what: () => scene(usual()), at: 72, said: words => `${words.preview} ${words.sat}` },
+  plain: { what: () => scene(usual()), at: 72, said: words => `${words.preview} ${words.sat} · ${words.available}` },
   hint: { what: () => scene(usedUp(), { scope: 'codex' }), hint: true },
   one: { what: () => scene(usedUp(), { scope: 'codex' }), line: words => words.used.one,
     title: words => `${words.quota} · Codex · ${words.thu}` },
@@ -640,9 +640,9 @@ const PICTURES = {
   'one-model': { what: () => withModel(single(), 'Fable'), line: words => words.model.used },
   'one-model-expected': { what: () => withModel(single({ forecasts: modelForecast }), 'Fable', modelLeft()), at: 48,
     line: words => words.model.likely },
-  // All's lanes hold the plan's windows only, so a model's own limit leaves its line without a claim.
+  // All's lanes hold the plan's windows only, so a model's own limit leaves quota on the plan.
   'all-model-expected': { what: () => withModel(scene(usual(), { forecasts: modelForecast }), 'Fable', modelLeft()), at: 48,
-    line: () => '' },
+    line: words => words.available },
   'paged-30d': { what: () => scene(six(), { range: '30d' }), at: 408 * 168 / 720,
     title: words => new RegExp(`(^| )${words.paged}$`) },
   'paged-30d-long-date': { what: () => scene(six(), { range: '30d' }), at: 204 * 168 / 720,

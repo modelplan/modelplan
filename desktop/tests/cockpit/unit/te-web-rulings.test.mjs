@@ -60,13 +60,35 @@ function gapPage(locale, rows, gapRow = rows[0], gapWindow = gapRow.windows[0]) 
   return conclusions(c, undefined, rows, now, false);
 }
 
+test('#4205: the run-out keeps the name, window and time when the basis moves into the hover', () => {
+  const codex = other('codex', 'Codex', { runOut: now + 3 * HOUR + 10 * 60_000, pace: 'tight' });
+  for (const [locale, line, basis] of [
+    ['en', 'weekly quota runs out ~15:00', ' (at this pace)'],
+    ['zh-CN', '周额度约 15:00 用完', '（按当前速度）'],
+  ]) {
+    const all = conclusions(stub(locale, [codex]), undefined, [codex], now, false);
+    assert.ok(all.includes('title="Codex › ' + line + basis + '"'));
+    assert.ok(all.includes('data-compact="' + line + '"'));
+    const one = conclusions(stub(locale, [codex], { scope: codex.id }), codex, [codex], now, false);
+    assert.ok(one.includes('title="' + line[0].toUpperCase() + line.slice(1) + basis + '"'));
+  }
+});
+
+test('#4205: an unreadable tape never implies quota left at a chosen moment', () => {
+  const inactive = other('codex', 'Codex', { remaining: null });
+  const c = stub('en', [inactive], { tapeOffset: HOUR, tapeReadingAt: now + HOUR });
+  assert.doesNotMatch(conclusions(c, undefined, [inactive], now, false), /quota left/);
+  const current = other('codex', 'Codex', { remaining: 50 });
+  assert.match(conclusions({ ...c, rows: [current] }, undefined, [current], now, false), /Preview 13:00 · quota left/);
+});
+
 test('#1932: the All view keeps the run-out headline and the expired reading detail', () => {
   const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/rows-quota-display-rebuilt.json', import.meta.url), 'utf8')).result.data;
   const [expired] = quotaRows({ ...capture, subscriptions: [] }, now);
   const current = row('claude', 'Claude Code', [win(five, { runOut: now + HOUR, pace: 'tight' })]);
   const rows = [expired, current];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /^<h2[^>]*title="At this pace, Claude Code 5-hour runs out ~13:00 · Kimi Code reading[^"]*"[^>]*>.*<small data-role="pace-lead">At this pace, <\/small>/);
+  assert.match(markup, /^<h2[^>]*title="Claude Code › 5-hour quota runs out ~13:00 \(at this pace\) · Kimi Code reading[^"]*"[^>]*>.*<small data-role="pace-basis"> \(at this pace\)<\/small>/);
   assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
@@ -370,9 +392,9 @@ test('#2233: the quota conclusion orders a factual return within quota and a for
   const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
   const rows = [forecast, metered];
   const all = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(all, /title="Cursor back within quota 13:00 \(pay-as-you-go now\)"/);
+  assert.match(all, /title="Cursor quota resets 13:00 \(now pay as you go\)"/);
   forecast.windows[0].runOut = now + HOUR / 2;
-  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude 5-hour runs out ~12:30/);
+  assert.match(conclusions(stub('en', rows), undefined, rows, now, false), /Claude › 5-hour quota runs out ~12:30/);
   const selected = conclusions(stub('zh-CN', rows, { scope: 'cursor' }), metered, rows, now, false);
   assert.match(selected, /13:00 恢复额度（现在按量付费）/);
 });
@@ -385,10 +407,10 @@ test('#2233: a retained overage window on a fresh row does not replace a current
   const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
   const rows = [metered, forecast];
   const all = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(all, /Claude 5-hour runs out ~14:00/);
-  assert.doesNotMatch(all, /back within quota/);
+  assert.match(all, /Claude › 5-hour quota runs out ~14:00/);
+  assert.doesNotMatch(all, /quota resets/);
   const selected = conclusions(stub('en', rows, { scope: 'cursor' }), metered, rows, now, false);
-  assert.doesNotMatch(selected, /back within quota/i);
+  assert.doesNotMatch(selected, /quota resets/i);
 });
 
 test('#2233: the next return within quota stays visible alongside an expired-reading notice', () => {
@@ -398,7 +420,7 @@ test('#2233: the next return within quota stays visible alongside an expired-rea
   const forecast = row('claude', 'Claude Code', [win(five, { runOut: now + 2 * HOUR, pace: 'tight' })]);
   const rows = [expired, metered, forecast];
   const markup = conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(markup, /title="Cursor back within quota 13:00 \(pay-as-you-go now\) · /);
+  assert.match(markup, /title="Cursor quota resets 13:00 \(now pay as you go\) · /);
   assert.match(markup, /title="[^"]* · Kimi Code reading is out of date · Updates after the next successful read\."/);
   assert.doesNotMatch(markup, /te-tape-note/);
 });
@@ -411,16 +433,16 @@ test('#2013: returning within quota requires every exhausted plan window to rese
   const forecast = row('claude', 'Claude', [win(five, { runOut: now + 2 * HOUR })]);
   const rows = [metered, forecast];
   const render = () => conclusions(stub('en', rows), undefined, rows, now, false);
-  assert.match(render(), /Claude 5-hour runs out ~14:00/);
+  assert.match(render(), /Claude › 5-hour quota runs out ~14:00/);
   forecast.windows[0].runOut = now + 4 * HOUR;
-  assert.match(render(), /Cursor back within quota 15:00/);
+  assert.match(render(), /Cursor quota resets 15:00/);
   for (const reset of [NaN, now]) {
     metered.windows[1].reset = reset;
-    assert.doesNotMatch(render(), /back within quota/);
+    assert.doesNotMatch(render(), /quota resets/);
   }
   metered.windows[1].reset = now + 3 * HOUR;
   metered.windows[1].stale = true;
-  assert.doesNotMatch(render(), /back within quota/);
+  assert.doesNotMatch(render(), /quota resets/);
 });
 
 test('#3050: the English line of one selected subscription opens with a capital', () => {
@@ -438,16 +460,16 @@ test('#3050: the English line of one selected subscription opens with a capital'
 test('spec section 5: without a time every event kind reads as the preview text after the plate', () => {
   const texts = locale => {
     const words = teGlanceConclusion[locale], window = locale === 'en' ? 'weekly' : '周';
-    return [words.restore(''), words.overage(''), words.forecast(window, ''), words.forecast('', ''),
+    return [words.restore(''), words.overage(''), words.forecast(window, ''),
       words.reset(window, ''), words.reset('', ''), words.announced(''), words.confirmed('')];
   };
-  assert.deepEqual(texts('en'), ['back', 'back within quota (pay-as-you-go now)', 'weekly runs out',
-    'runs out', 'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
-  assert.deepEqual(texts('zh-CN'), ['恢复', '恢复额度（现在按量付费）', '周额度用完', '用完',
+  assert.deepEqual(texts('en'), ['resets', 'resets (now pay as you go)', 'weekly quota runs out',
+    'weekly resets', 'resets', 'announced reset (unconfirmed)', 'extra reset (confirmed)']);
+  assert.deepEqual(texts('zh-CN'), ['恢复', '恢复额度（现在按量付费）', '周额度用完',
     '周额度重置', '重置', '官方公告重置（待确认）', '额外重置（已确认）']);
   // #2501: the short overage line states the same two facts as the full one.
-  assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'back within quota 13:00 (PAYG now)');
-  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '13:00 恢复额度（现在按量付费）');
+  assert.equal(teGlanceConclusion.en.overageShort('13:00'), 'pay as you go until 13:00');
+  assert.equal(teGlanceConclusion['zh-CN'].overageShort('13:00'), '按量付费至 13:00');
   // The live line keeps its time.
   assert.equal(teGlanceConclusion.en.reset('weekly', '13:00'), 'weekly resets 13:00');
   assert.equal(teGlanceConclusion['zh-CN'].reset('周', '13:00'), '周额度 13:00 重置');
@@ -481,8 +503,8 @@ test('#2708 D791: the All page puts a known return first and names the old subsc
   const used = other('cursor', 'Cursor', { remaining: 0, reset: now + 30 * HOUR });
   const routine = other('kimi', 'Kimi', { reset: now + 2 * HOUR });
   const rows = [codex, used, routine];
-  assert.match(headingOf(deck('en', rows)), /Cursor ?back /);
-  assert.match(deck('en', rows), /title="Cursor back [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
+  assert.match(headingOf(deck('en', rows)), /Cursor ?resets /);
+  assert.match(deck('en', rows), /title="Cursor resets [^"]* · Codex reading is out of date · Updates after the next successful read\."/);
   // A return beyond the seven days of the engine's sentence does not.
   used.windows[0].reset = now + 8 * 24 * HOUR;
   assert.equal(headingOf(deck('en', rows)), 'Codex reading is out of date');

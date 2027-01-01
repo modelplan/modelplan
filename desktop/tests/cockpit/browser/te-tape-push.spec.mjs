@@ -621,7 +621,7 @@ test('TS-18 next event on the second bank leaves the first bank on screen', asyn
   await expect(page.locator('.te-quota-conclusion')).toContainText('（第 2 页）');
 });
 
-test('TS-16 overage shows a thin band and the reset says back within quota', async ({ page }) => {
+test('TS-16 overage shows a thin band and the reset says quota resets', async ({ page }) => {
   await open(page, { locale: 'en' }, data => {
     for (const [index, row] of data.projection.rows.entries()) {
       const account = row.accounts[0];
@@ -634,8 +634,8 @@ test('TS-16 overage shows a thin band and the reset says back within quota', asy
   await expect(lane.locator('.te-tape-metered')).toHaveCount(1);
   await expect(lane.locator('.te-tape-available')).toHaveCount(1);
     // #2501: the whole sentence is wider than the line, so the short form stands and the hover keeps the rest.
-  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI back within quota 13:00 (PAYG now)');
-  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', 'Gemini CLI back within quota 13:00 (pay-as-you-go now)');
+  await expect(page.locator('.te-quota-conclusion')).toHaveText('Gemini CLI quota resets 13:00 (now pay as you go)');
+  await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', 'Gemini CLI quota resets 13:00 (now pay as you go)');
 });
 
 test('TS-01 the divider sits at glass y 264.5 and four lanes share the ruler origin', async ({ page }) => {
@@ -942,23 +942,23 @@ test('P2-49 the strip paints forecasts dotted and distinguishes open announcemen
 });
 
 // #2501 design review, item 1: the fourth column counts the home range, and its heading keeps naming it while the ruler is wider.
-test('#2501: after a push widens the ruler, the Usage heading and its figures still name the home range', async ({ page }) => {
+test('#4205: a push that widens the ruler keeps the quota question in column four', async ({ page }) => {
   const deck = await open(page);
-  const header = page.locator('[data-role=quota-home-usage-header]'), cells = page.locator('[data-role=quota-home-usage]');
-  await expect(header).toHaveText('用量 · 今天');
-  // The rows without an extra window hold usage before and after; the push may only add one back to the column.
-  const figures = () => cells.evaluateAll(nodes => Object.fromEntries(nodes.map(node =>
-    [node.closest('[role=row]').querySelector('.te-reading-name').textContent, node.textContent])));
-  const before = await figures();
+  const header = page.locator('.te-quota-home-labels small').last(), cells = page.locator('[data-role=quota-verdict]');
+  await expect(header).toHaveText('能撑到重置吗');
+  // The preview can change an answer, but the same subscriptions retain their verdict cells.
+  const names = () => cells.evaluateAll(nodes => nodes.map(node => node.closest('[role=row]').querySelector('.te-reading-name').textContent));
+  const before = await names();
+  expect(before.length).toBeGreaterThan(0);
   await deck.reachEnd();
   await page.mouse.move(deck.band.x + deck.band.width + 28, deck.y);
   await expect(deck.tape).toHaveAttribute('data-range', '7d');
-  await expect(header).toHaveText('用量 · 今天');
-  expect(await figures()).toMatchObject(before);
+  await expect(header).toHaveText('能撑到重置吗');
+  expect(await names()).toEqual(before);
 });
 
 // #2501 design review: the conclusion states the time and that use is paid now, in both languages, with the longest names.
-for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (PAYG now)'], ['zh-CN', name => name + ' 13:00 恢复额度（现在按量付费）']]) {
+for (const [locale, line_] of [['en', name => name + ' quota resets 13:00 (now pay as you go)'], ['zh-CN', name => name + ' 13:00 恢复额度（现在按量付费）']]) {
   for (const name of ['Gemini CLI', 'Claude Code', 'GitHub Copilot']) {
     test(`#2501: the ${locale} overage conclusion keeps "${name}" whole and clear of the arrow keys`, async ({ page }) => {
       await open(page, { locale }, data => {
@@ -970,9 +970,9 @@ for (const [locale, line_] of [['en', name => name + ' back within quota 13:00 (
       const heading = page.locator('.te-quota-conclusion'), member = heading.locator('.te-tape-event-name');
       // The mark of a row that opens takes the place of the last words here: this one name reads the approved short form,
       // and its title keeps the whole sentence.
-      const short = locale === 'en' && name === 'GitHub Copilot';
-      await expect(heading).toHaveText(short ? name + ' PAYG until 13:00' : line_(name));
-      if (short) await expect(heading).toHaveAttribute('title', name + ' back within quota 13:00 (pay-as-you-go now)');
+      const short = locale === 'en' && name !== 'Gemini CLI';
+      await expect(heading).toHaveText(short ? name + ' pay as you go until 13:00' : line_(name));
+      if (short) await expect(heading).toHaveAttribute('title', name + ' quota resets 13:00 (now pay as you go)');
       expect(await member.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       expect(await heading.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       const [line, keys] = await Promise.all([heading.boundingBox(), page.locator('.te-tape-event-controls').boundingBox()]);

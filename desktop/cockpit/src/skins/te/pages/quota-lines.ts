@@ -161,16 +161,17 @@ export function fitQuotaConclusion(c: TE) {
   else {
     const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
     if (previewWord) previewWord.hidden = false;
-    // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
-    const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
-    if (pace) pace.hidden = false;
+    // #4205: the name, window and time stay when the basis moves to the hover.
+    const pace = heading.querySelector<HTMLElement>('[data-role=pace-basis]');
+    // "Claude Code" takes the room of a long name in both languages.
+    if (pace) pace.hidden = !!name && Array.from(name.textContent ?? '').length > 10;
     const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     if (detail) {
-      detail.textContent = detail.title;
+      detail.style.fontSize = '';
+      detail.textContent = pace ? detail.dataset.compact! : detail.title;
       if (cut()) {
         if (pace) pace.hidden = true;
         detail.textContent = detail.dataset.compact!;
-        if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
         // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
         if (previewWord && detail.hasAttribute('data-announced')) {
           for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
@@ -179,6 +180,8 @@ export function fitQuotaConclusion(c: TE) {
     }
     // #4311: at a chosen moment "Preview" goes before the name is cut: the plate and "Back to now" already say it.
     if (previewWord && cut()) previewWord.hidden = true;
+    // A billed line can still be too wide with its day or page. Keep the name and time at the smaller caption size.
+    if (detail?.hasAttribute('data-paid') && cut()) detail.style.fontSize = '11px';
     const excess = heading.scrollWidth - heading.clientWidth;
     // One point more than measured: both widths are whole numbers, the text is not.
     if (name && excess > 0) {

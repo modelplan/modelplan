@@ -1,0 +1,4 @@
+{
+  "en": "The weekly quota ran out in {ranOut} of {counted} recorded weeks. In the {lasted} weeks it lasted, about {left}% was left on average.",
+  "zh-CN": "记录的 {counted} 周里，有 {ranOut} 周用完了周额度。其余 {lasted} 周平均剩约 {left}%。"
+}
