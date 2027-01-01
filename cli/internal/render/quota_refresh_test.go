@@ -2,9 +2,11 @@ package render
 
 import (
 	"bytes"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/modelplan/modelplan/cli/internal/advise"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
@@ -28,6 +30,61 @@ func TestQuotaSaysWhatARefreshDidAndWhenAReadingIsOld(t *testing.T) {
 		{Source: "codex", Stale: true}, {Source: "claude-code", Windows: []quota.Window{{Kind: "weekly", Stale: true}}}}})
 	if s := out.String(); !strings.Contains(s, "--refresh-account refreshes it") || strings.Count(s, "old reading") != 2 || strings.Contains(s, "asked") {
 		t.Fatalf("stale lines: %q", s)
+	}
+}
+
+func TestQuotaRoundsHalfPercentUp(t *testing.T) {
+	for _, tc := range []struct {
+		used     float64
+		usedText string
+		leftText string
+	}{
+		{57.5, "58%", "43%"},
+		{58.5, "59%", "42%"},
+	} {
+		left := 100 - tc.used
+		account := quota.Account{Source: "codex", Windows: []quota.Window{{
+			Kind: "weekly", UsedPercent: &tc.used, RemainingPercent: &left,
+		}}}
+		for _, style := range []Style{{T: EN}, {T: ZH}} {
+			var out bytes.Buffer
+			style.Quota(&out, quota.Report{Accounts: []quota.Account{account}})
+			want := tc.usedText + "    " + style.qt().Remaining + " " + tc.leftText
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("used %.1f: want %q in %q", tc.used, want, out.String())
+			}
+			if got, want := style.QuotaSegment(&account, ""), fmt.Sprintf(style.qt().Left, tc.leftText); !strings.Contains(got, want) {
+				t.Errorf("used %.1f: want %q in %q", tc.used, want, got)
+			}
+		}
+	}
+}
+
+// Each value sits above an even number, where %.0f alone would round down.
+func TestQuotaNoticeAndProjectionRoundHalfPercentUp(t *testing.T) {
+	notice := advise.QuotaNotice{Kind: "fast", Window: "weekly", ResetsIn: 60, Used: 58.5, EvenShare: 12.5, DaysBegun: 1, DaysTotal: 8}
+	used, projected := 40.0, 112.5
+	account := quota.Account{Source: "codex", Windows: []quota.Window{{
+		Kind: "weekly", UsedPercent: &used, ProjectedPercent: &projected, Pace: "tight",
+	}}}
+	for _, tc := range []struct {
+		style              Style
+		usedText, evenText string
+	}{
+		{Style{T: EN}, "59% used", "even share 13%"},
+		{Style{T: ZH}, "已用 59%", "均匀份额 13%"},
+	} {
+		got := tc.style.QuotaNotice(notice)
+		for _, want := range []string{tc.usedText, tc.evenText} {
+			if !strings.Contains(got, want) {
+				t.Errorf("want %q in %q", want, got)
+			}
+		}
+		var out bytes.Buffer
+		tc.style.Quota(&out, quota.Report{Accounts: []quota.Account{account}})
+		if want := tc.style.qt().Projected + " 113%"; !strings.Contains(out.String(), want) {
+			t.Errorf("want %q in %q", want, out.String())
+		}
 	}
 }
 
