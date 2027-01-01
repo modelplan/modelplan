@@ -25,6 +25,7 @@ export const checksSurfaces = (step) => step.split("\n").some((line) => SURFACE_
 // Why the journeys did not run green in this train, or null. The train's own rules judge skipped, missing and foreign records.
 export function journeyProblem(train, action) {
   if (!action.split("\n").some((line) => line.trim().startsWith(JOURNEY_CHECK))) return "its train step does not check that the journeys ran";
+  if (!train) return null;
   const failed = train.failed.find((f) => f.key === JOURNEY_LEG);
   if (failed) return "the journey step did not pass: " + failed.why;
   const leg = train.legs.find((l) => l.key === JOURNEY_LEG);
@@ -95,13 +96,18 @@ async function optionalSurfaces(candidate, train, readLog) {
   return [...missing, ...unproven];
 }
 
+export function commitRoutes({ show, main, sha, train }) {
+  const action = show(sha, JOURNEY_ACTION);
+  const candidate = JSON.parse(show(sha, REGISTRY));
+  const journey = journeyProblem(train, action);
+  const routes = routeProblems({ main, candidate, journey, action });
+  return { routes, candidate, action, journey };
+}
+
 export async function checkCandidate({ gh, git, show, main, sha, version, readLog = readJourneyLog }) {
   const milestone = await milestoneProblems({ gh, version });
   const { train } = await verify({ gh, git, sha });
-  const action = show(sha, JOURNEY_ACTION);
-  const candidate = JSON.parse(show(sha, REGISTRY));
-  const journey = journeyProblem(train.train, action);
-  const routes = routeProblems({ main, candidate, journey, action });
+  const { routes, candidate, action, journey } = commitRoutes({ show, main, sha, train: train.train });
   if (!journey && checksSurfaces(action)) {
     routes.unproven.push(...await optionalSurfaces(candidate, train.train, readLog));
   }

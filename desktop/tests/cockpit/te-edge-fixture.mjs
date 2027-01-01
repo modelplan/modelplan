@@ -11,7 +11,10 @@ export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
 // What the native capture needs beside the display data. Its Swift file names no provider itself.
 export const deckTools = { second: 'Claude Code',
-  waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] };
+  waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }],
+  // #4042: a tool that is read with its saved sign-in, as the host reports it before reading is allowed.
+  signIn: { id: 'cursor', name: 'Cursor', detected: true, quotaSources: [], quotaLocations: ['saved-login'] },
+  signInFile: '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb' };
 // CR-4503a (#4486): a tool that waits for consent with no reading place, one that was only detected, and one whose saved
 // sign-in is known. The detected-only tool has no engine row.
 export const consentTools = [{ id: 'zai', name: 'ZCode', detected: true }, { id: 'gemini', name: 'Gemini CLI', detected: true },
