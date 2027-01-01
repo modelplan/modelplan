@@ -35,7 +35,7 @@ extension G1SettingsJourneys {
                 }
                 /// The same Deck with measured use for each subscription, counted this many days ago. Without
                 /// figures Usage shows no record, and no date for kept readings.
-                func counted(daysAgo: Int) throws -> WireCockpitData {
+                @MainActor func counted(daysAgo: Int) throws -> WireCockpitData {
                     let clock = ISO8601DateFormatter().string(from: Date())
                     var wire = try XCTUnwrap(JSONSerialization.jsonObject(
                         with: self.edgeOutput(["models-five", clock])) as? [String: Any])
