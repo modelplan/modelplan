@@ -129,6 +129,61 @@ func TestProviderDescriptorInventory(t *testing.T) {
 	}
 }
 
+// Keep the expected copy independent of the generator. The native tests check
+// that each surface actually uses these names and its own alias policy.
+func TestProviderPresentationNames(t *testing.T) {
+	type names struct {
+		heading, app, subscription, reader string
+	}
+	want := map[string]names{
+		"claude":      {"Claude Code", "Claude", "Claude Code", "Claude"},
+		"codex":       {"Codex", "Codex", "Codex", "Codex"},
+		"cursor":      {"Cursor", "Cursor", "Cursor", "Cursor"},
+		"copilot":     {"GitHub Copilot", "", "GitHub Copilot", "Copilot"},
+		"gemini":      {"Gemini", "Gemini", "Gemini CLI", "Gemini"},
+		"grok":        {"Grok Build", "Grok", "Grok", "Grok"},
+		"kimi":        {"Kimi", "Kimi", "Kimi", "Kimi"},
+		"zai":         {"ZCode", "ZCode", "ZCode", "Z.ai"},
+		"qwen":        {"Qwen", "", "Qwen", "Qwen"},
+		"opencodego":  {"OpenCode Go", "OpenCode", "OpenCode Go", "OpenCode"},
+		"kiro":        {"Kiro", "", "Kiro", "Kiro"},
+		"amp":         {"Amp", "", "amp", "Amp"},
+		"droid":       {"Droid", "", "droid", ""},
+		"antigravity": {"Antigravity", "Antigravity", "Antigravity", "Antigravity"},
+		"minimax":     {"MiniMax", "", "MiniMax", "MiniMax"},
+		"deepseek":    {"DeepSeek API", "", "DeepSeek", ""},
+	}
+	providers := providerdesc.All().Providers
+	if len(providers) != len(want) {
+		t.Fatalf("got %d providers, want %d", len(providers), len(want))
+	}
+	for _, p := range providers {
+		native := p.Native
+		if native == nil {
+			native = &providerdesc.NativePresentation{}
+		}
+		got := names{native.ScopeTitle, native.AppName, native.SubscriptionTitle, native.ReaderName}
+		if got.heading == "" {
+			got.heading = p.EN
+		}
+		if got.subscription == "" {
+			got.subscription = p.EN
+		}
+		if got != want[p.ID] {
+			t.Errorf("%s: got %+v, want %+v", p.ID, got, want[p.ID])
+		}
+		// Only OpenCode has a display alias for both Settings surfaces.
+		for alias, label := range p.DisplayAliases {
+			if p.ID != "opencodego" || alias != "opencode" || label != "OpenCode" {
+				t.Errorf("%s: unexpected display alias %q = %q", p.ID, alias, label)
+			}
+		}
+		if p.ID == "opencodego" && (!slices.Contains(p.Aliases, "opencode") || p.DisplayAliases["opencode"] != "OpenCode") {
+			t.Error("OpenCode display alias missing")
+		}
+	}
+}
+
 func TestProviderDescriptorRowTitles(t *testing.T) {
 	providers := providerdesc.All().Providers
 	input := rows.Input{Now: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
