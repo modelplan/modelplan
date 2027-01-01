@@ -154,7 +154,6 @@ test("#4149: every inventory credential declaration and pass is required", () =>
   for (const [name, blocks] of [
     ["runner-inventory", [declaration]],
     ["nongui-pool", [declaration, pass]],
-    ["train", [pass]],
     ["runner-inventory-proof", [pass]],
   ]) {
     const file = ".github/workflows/" + name + ".yml", text = read(file);
@@ -170,12 +169,8 @@ test("#4149: every inventory credential declaration and pass is required", () =>
 test("#4149: the inventory credential cannot move to a different call or step", () => {
   const pass = "    secrets:\n      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
   const train = ".github/workflows/train.yml", text = read(train);
-  const fallback = "    uses: ./.github/workflows/runner-inventory.yml\n";
-  const moved = text.replace(pass, "").replace(fallback, fallback + pass);
-  assert.notDeepEqual(workflowProblems(moved, train), []);
-  assert.notDeepEqual(workflowProblems(text, ".github/workflows/other.yml"), []);
-  assert.notDeepEqual(workflowProblems(text.replace(fallback, fallback + pass), train), []);
-  assert.notDeepEqual(workflowProblems(text.replace("secrets.RUNNER_INVENTORY_TOKEN", "secrets.OTHER"), train), []);
+  assert.deepEqual(workflowProblems(text, train), []);
+  assert.notDeepEqual(workflowProblems(text + pass, train), []);
   const file = ".github/workflows/runner-inventory.yml", inventory = read(file);
   const binding = "          RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}\n";
   const second = "      - run: true\n        env:\n" + binding;
@@ -1071,7 +1066,7 @@ const pooledMacFamilies = [
 test("#4149: every non-GUI caller uses the protected main selector", () => {
   const callers = fs.readdirSync(new URL("../../.github/workflows/", import.meta.url))
     .filter((name) => name.endsWith(".yml") && read(".github/workflows/" + name).includes("uses: ./.github/workflows/nongui-pool.yml"));
-  assert.deepEqual(callers.sort(), [...pooledMacFamilies.map(([name]) => name), "train.yml"].sort());
+  assert.deepEqual(callers.sort(), [...pooledMacFamilies.map(([name]) => name)].sort());
   const pick = parseWorkflowYaml(read(".github/workflows/nongui-pool.yml")).doc.jobs.pick;
   assert.match(pick.if, /github.ref == 'refs\/heads\/main' && github.ref_protected && \(github.event_name == 'push' \|\| github.event_name == 'workflow_dispatch'\)/);
   assert.doesNotMatch(pick.if, /pull_request|merge_group/);
@@ -1171,14 +1166,10 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   const reusable = read(".github/workflows/nongui-pool.yml");
   assert.match(reusable, /run: node scripts\/ci-pool\/select\.mjs/);
   const workflow = read(".github/workflows/train.yml");
-  const picker = job_(workflow, "nongui-pool");
   const headless = job_(workflow, "native-headless");
-  assert.match(picker, /^    needs: \[plan, release-inputs\]$/m);
-  assert.match(picker, /uses: \.\/.github\/workflows\/nongui-pool\.yml/);
-  assert.match(headless, /^    needs: \[plan, release-inputs, nongui-pool\]$/m);
+  assert.match(headless, /^    needs: \[plan, release-inputs\]$/m);
   assert.match(headless, /^    if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' && needs\.release-inputs\.result == 'success' \}\}$/m);
-  assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
-  assert.match(headless, /fallback_attempt: .*github.run_attempt == 1/);
+  assert.doesNotMatch(headless, /fallback_attempt|nongui-pool/);
 });
 
 test("#3053: a hosted-only dispatch asks for no owner GUI Mac, and nightlies independently select hosted", async (t) => {

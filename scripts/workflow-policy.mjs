@@ -1505,7 +1505,6 @@ function runsOnBlocks(text) {
 export const RUNNER_INVENTORY_PATH = ".github/workflows/runner-inventory.yml";
 const NONGUI_POOL_PATH = ".github/workflows/nongui-pool.yml";
 const INVENTORY_CALLS = new Map([
-  [".github/workflows/train.yml", ["nongui-pool", NONGUI_POOL_PATH]],
   [NONGUI_POOL_PATH, ["inventory", RUNNER_INVENTORY_PATH]],
   [".github/workflows/runner-inventory-proof.yml", ["read", RUNNER_INVENTORY_PATH]],
 ]);
