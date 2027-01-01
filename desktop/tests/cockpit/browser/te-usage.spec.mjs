@@ -1315,7 +1315,7 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 }
 
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
-for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
+for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
   const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') ? ['day', 'night'] : ['night'];
   for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
@@ -1334,6 +1334,24 @@ for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (c
         : (locale === 'en' ? 'Excluded from this account: 2 sessions could not be verified.' : '未计入此账号：有 2 个会话无法确认归属。');
       await expect(notice).toContainText(sentence);
       await expect(notice).toContainText(locale === 'en' ? 'Records without an account' : '没对上账号的记录');
+      if (scene === 'usage-unconfirmed-mixed' || scene === 'usage-unconfirmed-only') {
+        // Run the native check before Playwright can scroll the notice into view.
+        expect(ready).toBeTruthy();
+        await expect.poll(() => page.evaluate(ready)).toBe(true);
+        const glass = page.locator('.te-top').filter({ has: notice });
+        const [offset, end] = await glass.evaluate(node => [node.scrollTop, node.scrollHeight - node.clientHeight]);
+        expect(Math.abs(end - offset)).toBeLessThan(2);
+        if (scene === 'usage-unconfirmed-mixed') {
+          // A redraw between polls can put the glass back at the first row.
+          await glass.evaluate(node => { node.scrollTop = 0; });
+          await expect.poll(() => page.evaluate(ready)).toBe(true);
+        } else {
+          const chart = page.locator('[data-role=te-usage-chart]');
+          await expect(chart.locator('h2')).toContainText(locale === 'en' ? 'No confirmed use' : '没有已确认的用量');
+          await expect(chart.locator('.te-usage-bars')).toBeInViewport({ ratio: 1 });
+        }
+        await expect(notice).toBeInViewport({ ratio: 1 });
+      }
       await notice.scrollIntoViewIfNeeded();
       await expect(notice).toBeInViewport({ ratio: 1 });
       const size = await notice.evaluate(node => [node.scrollWidth, node.clientWidth, node.scrollHeight, node.clientHeight]);

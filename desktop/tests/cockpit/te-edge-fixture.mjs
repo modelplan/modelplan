@@ -28,14 +28,33 @@ const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWr
 const all = selector => `document.querySelectorAll('${selector}').length`;
 const shownColumns = (unconfirmed, own) => `${all('[data-role=te-usage-unconfirmed]')} === ${unconfirmed} && ` +
   `${all('[data-role=te-usage-bar]')} === ${own} && ${all('[data-role=te-usage-key]')} === 1`;
+// The rows grow to fit their contents. The upper glass scrolls, and a redraw can reset its offset.
+// Resolve the live elements on every poll and check the result on the next pass after scrolling.
+const usageNoticeReady = `(() => {
+  const list = document.querySelector('[data-role=te-usage-rows]');
+  const glass = list?.closest('.te-top');
+  const notice = list?.lastElementChild;
+  if (!glass?.clientHeight || !notice?.matches('[data-role=te-usage-unbound]') ||
+      !notice.querySelector('b')?.textContent.trim() || !notice.querySelector('br')?.nextSibling?.textContent.trim()) return false;
+  const end = glass.scrollHeight - glass.clientHeight;
+  if (end > 0 && (glass.scrollTop <= 0 || Math.abs(end - glass.scrollTop) >= 2)) {
+    glass.scrollTop = glass.scrollHeight;
+    return false;
+  }
+  const box = notice.getBoundingClientRect();
+  const clip = glass.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && getComputedStyle(notice).visibility === 'visible' &&
+    box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right &&
+    notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
+})()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
 export const unconfirmedScenes = {
   'usage-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
     " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
     " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
-  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6) },
-  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) },
+  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
+  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0), ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },

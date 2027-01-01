@@ -38,7 +38,7 @@ private struct EdgeDeckTools: Decodable {
 
 /// One state of records that match no account (`unconfirmedScenes` in te-edge-fixture.mjs): the keys to press, then
 /// what the page must show.
-private struct EdgeUnconfirmedScene: Decodable { let keys: [String], shown: String }
+private struct EdgeUnconfirmedScene: Decodable { let keys: [String], shown: String, ready: String? }
 
 /// The lamps that the page shows, by part id: the rule of `lamps()` in skins/te/hardware.ts. te-hardware.spec.mjs runs it.
 private let edgePageLamps = """
@@ -868,7 +868,7 @@ extension G1SettingsJourneys {
             }
         }
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
-                   holdingComparison: Bool = false) async throws -> [String: Any] {
+                   holdingComparison: Bool = false, ready: String? = nil) async throws -> [String: Any] {
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             if dateReset {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
@@ -877,6 +877,7 @@ extension G1SettingsJourneys {
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
+            if let ready { try await waitDOM(ready) }
             let captureScale: CGFloat = area == "no-usage-source" || area == "unsubscribed-counts" ? 2 : scale
             var result = try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale,
                                                    scale: captureScale)
@@ -1277,13 +1278,7 @@ extension G1SettingsJourneys {
             let scene = try XCTUnwrap(scenes[name], name)
             for key in scene.keys { try await press(key) }
             try await waitDOM(scene.shown)
-            if name == "usage-unconfirmed-mixed" {
-                // The four model rows fill the list. Show its last entry and keep the chart in view.
-                let list = "document.querySelector('[data-role=te-usage-rows]')"
-                _ = try await web.evaluateJavaScript("\(list).scrollTop = \(list).scrollHeight")
-                try await waitDOM("\(list).scrollTop > 0 && Math.abs(\(list).scrollHeight - \(list).clientHeight - \(list).scrollTop) < 2")
-            }
-            images.append(try await image(name, scale: 2))
+            images.append(try await image(name, scale: 2, ready: scene.ready))
         case "range":
             try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             let lever = try XCTUnwrap(mount.input.parts["range-lever"])
