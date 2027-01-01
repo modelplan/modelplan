@@ -795,6 +795,14 @@ private actor KeyEngine: EngineClient {
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }, "Settings opens")
+        tearDownOnMain {
+            if let sheet = window.attachedSheet {
+                window.endSheet(sheet, returnCode: .cancel)
+                sheet.orderOut(nil)
+            }
+            window.orderOut(nil)
+            window.close()
+        }
         let pane = try XCTUnwrap(window.contentView)
         // The detected tools are behind the page's Add control. Wait for the engine's
         // accepted facts before opening it, then use the row's own secure key action.

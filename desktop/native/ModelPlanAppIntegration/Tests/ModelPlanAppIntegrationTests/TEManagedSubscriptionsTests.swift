@@ -32,6 +32,7 @@ import ModelPlanWire
             sheet.orderOut(nil)
         }
         preview.hide()
+        window.close()
     }
 
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
