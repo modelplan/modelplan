@@ -22,6 +22,7 @@ planning remains CLI-only. `common.json` contains shared definitions.
 | `plugin install claude-code --json` / `plugin install codex --json` | [plugin-install.json](plugin-install.json) | Explicit foreground host marketplace commands; host output goes to stderr. |
 | Same plugin commands with `--offline` | [plugin-install.json](plugin-install.json) | Plan only; no host lookup, execution or network. |
 | `--help` | [help.json](help.json) | Human text, no collection. |
+| `version` | [version.json](version.json) | About checks the CLI on PATH. One text line, no collection or writes. |
 | `app-reset-files --preview` | [app-reset-preview.json](app-reset-preview.json) | The Mac app lists the paths its helper would clear. |
 | `app-reset-files --confirm` | [app-reset-confirm.json](app-reset-confirm.json) | After confirmation and Keychain deletion, the app replaces itself with the helper. The helper checks for a running app and applies the file reset. |
 | `connections --json` | [connections.json](connections.json) | Cached status/presence only. |
@@ -105,8 +106,9 @@ before normalization; read-only views must leave the synthetic home unchanged.
 A retired record's `readerId` is logical display/revocation metadata. If its
 stored route is missing or invalid, the CLI emits `native:<toolId>` without
 persisting that fallback or claiming reader availability. New grants still
-require current detection. The backend enum includes `codexbar-compat` as a
-compatibility alias; the CLI normalizes persisted alias values to `codexbar`.
+require current detection. The backend enum keeps `codexbar` and
+`codexbar-compat` so that clients can decode older stored receipts; the CLI
+drops such a persisted selection when it reads it.
 
 退役授权的样例覆盖真实 CLI 的授权、目录移除、拒绝重新授权、撤销回执与读回，
 也覆盖缺少旧读取器元数据的记录。显示用的回退标识不写回授权，也不允许新授权。
@@ -147,6 +149,9 @@ With `displayMessagesV1`, `cockpit/query` can include `summaryMessage`. Its key 
 `tools` and `action` arguments represent the same summary as `projection.rowsSummary.text`.
 The Go summary functions supply both the compatibility text and the generated catalog.
 Clients preserve the delivered text if the message is absent or the catalog has drifted.
+A key held by the text catalogue in `scripts/catalogue` is left out of `display-messages.json`:
+the client shows the catalogue's sentence for that key, whatever the delivered text says, and
+the delivered text when it does not know the key.
 
 `displayEventsV1` together with `quotaDisplayV1` adds `events` to current account timeline
 entries on the `cockpit/query` projection. A candidate expires at the earliest of the next
@@ -429,6 +434,19 @@ available subscriptions. Clients without the capability receive neither field.
 The generator captures the timeline in `rows-quota-display.json` and the
 snapshot rebuilt at its last window's deadline in `rows-quota-display-rebuilt.json`.
 
+`quotaDisplayV1` together with `quotaConclusionV1` adds one statement over all
+windows of a subscription: `conclusion` on each timeline entry. Its `state` is the
+first that applies of `used_up`, `model_used_up` (either with `payAsYouGo` when
+further use is billed per use), `runs_out`, `cannot_tell` and `lasts`. `windowId` names the window
+it speaks of and `returnsAt` that window's reset, absent when unknown. `runs_out`
+also gives `runsOutAt` and `span`, how long before the reset that is, in days from
+36 hours on and in hours below. A subscription that cannot be read, one without a
+quota value and an API account have no conclusion. The account's
+`quotaConclusionPreview` gives the statement at later preview moments, projected
+from the same reading as the window forecasts are: each entry holds from `from` on,
+and before the first one the first timeline entry's conclusion holds. It does not
+age as the timeline does. Without the capability neither is sent.
+
 `widgetRefillV1` (D875) adds optional `widgetRefill` on the account in
 the rows stream. `windowId` matches the displayed window's ID. `at` is the
 observation time of a confirmed fresh increase across that window's reset.
@@ -476,6 +494,9 @@ records a look and replans queued reads under the usual limits. Widget queries,
 previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+When the Glance conclusion shows an announcement, including a conditional deadline,
+its optional `subject.resetEventId` names the selected reset event. Older clients
+can ignore it. Older engines omit it.
 For a live query, optional `glanceExpiries` gives successive Glance pictures in
 time order. At each entry's `at`, use its `glance` until the next entry or a new
 answer, even during a pending query. These pictures change expired readings
@@ -516,6 +537,19 @@ engine still lacks there, is in `desktop/tests/shared/glance-scenes.json`;
 `go test ./internal/surfaces` holds the two together.
 
 Clients that also declare `cockpitLocalCountsV1` receive optional `history.localCounts` from existing admitted local count caches. Each entry has an exact source identity, reader availability and observed counts for today, seven and thirty local calendar days. Each range specifies its measure (`reader-total`, `input-output`, or `output`) and has nullable tokens. A range without usable observations is unknown. A current verified source-wide display binding may provide a subscription reference, but carries no historical session ownership. These observations do not establish complete range coverage, billed usage, cost, generation speed, or quota. Older clients continue to receive their existing history contract. Antigravity's UTC cache view remains available to existing readers; local-day rows are computed from the admitted deduplicated events during refresh.
+
+Clients declaring both `cockpitHistoryV1` and `cockpitQuotaDaysV1` receive
+`history.quotaDays`, one entry per verified subscription with a weekly quota, else
+a monthly one (`kind`, `windowId`). `usedPercent` is what the present cycle has
+used, from the present reading and never a sum of days. `days` lists the local
+dates of that cycle through today. Each has a `state`: `complete`, `since` (the
+first reading came more than an hour after midnight; `since` gives its time),
+`nothing_used`, `no_reading` or `not_enough_readings` (one reading, a long gap, a
+drop or a reset inside the day); `usedPercent` is present for the first three. A
+rise across midnight belongs to neither date, and nothing is subtracted across a
+cycle or a plan change. Only Codex and Claude Code have daily values, under the
+source's local history scope and with history recording on; elsewhere `days` is
+empty.
 
 Clients declaring both `cockpitHistoryV1` and `cockpitDisplayCoverageV1` receive the ledger `accountingVersion` and, when priced, the verified `pricingPublicationId` in `history.usage`. The windows give the number of omitted subscription scopes (`otherSubscriptionProjects`) and unbound models (`otherUnboundModels`). Each listed scope gives its omitted model count (`otherModels`). A negotiated reply omits zero counts. Earlier replies give no guarantee that a bounded list is complete. The counts describe the ranking after grouping by safe model identity, before clipping it for transport.
 

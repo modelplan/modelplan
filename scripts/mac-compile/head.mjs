@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
 // #4330: compares a "mac pr" run's commit with the pull request's head, for the plan (pr.mjs) and for the Mac job
-// (mac-compile-pr-job.yml) before its tests and before its design captures. The job's start step holds a token and runs no
+// (mac-compile-pr-job.yml) before its tests and for the pictures job (mac-compile-pr.yml) before captures. Each start step holds a token and runs no
 // file, so it has a comparison of its own.
 //
 //   node head.mjs tests | captures   reads the head. Only another full SHA refuses; without an answer the run goes on.
@@ -41,7 +41,8 @@ function main(point) {
   const head = liveHead(GITHUB_REPOSITORY, PR);
   const state = headState(head, SHA);
   if (state === "replaced") {
-    console.log(`::error::${superseded(PR, head, SHA, LEFT[point])}`);
+    const left = point === "tests" && process.argv[3] === "later" ? "no further tests run" : LEFT[point];
+    console.log(`::error::${superseded(PR, head, SHA, left)}`);
     process.exitCode = 1;
   } else if (state === "unreadable") console.log(`::warning::cannot read the head of PR #${PR}; the run goes on`);
 }

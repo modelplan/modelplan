@@ -234,6 +234,14 @@ const shows = (id, what) => check('the row says it', async d => {
 /** One thing a state must do. `differs` names the languages where main does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
+const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
+  check(`the ${kind} window just reset`, async d => {
+    const reset = after((kind === 'week' ? 7 * 1440 : 300) - 5);
+    const subscription = sub('codex', { windows: [win(kind, { reset })] });
+    await d.open(view(subscription));
+    await d.says(words(id, d.locale)[0].split(' / ')[index]);
+  }, both('#4257')));
+
 const STATES = {
   'current-all': [
     check('title, weekly column and reset time', async d => {
@@ -272,6 +280,7 @@ const STATES = {
   'all-model-used-up': [column('all-model-used-up', d => d.open(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })])))],
   'all-paid-use': [column('all-paid-use', d => d.open(scene([overage()])))],
+  'all-just-reset': justReset('all-just-reset', subscription => scene([subscription])),
   'all-cannot-tell': [column('all-cannot-tell', d => d.open(scene([sub('codex')])))],
   'all-unreadable': [
     check('the row keeps its reason', async d => {
@@ -329,6 +338,7 @@ const STATES = {
     }),
   ],
   'one-early-hours': [beside('one-early-hours', () => early(4 * 1440 - 18 * 60))],
+  'one-just-reset': justReset('one-just-reset', opened),
   'one-cannot-tell': [beside('one-cannot-tell', () => [sub('codex')])],
   'show-used': [
     check('the figure says what is used', async d => {
@@ -567,6 +577,14 @@ const STATES = {
       expect(await d.labels()).toContain(keys('no-permission-system', d.locale)[0]);
       await d.press('permission', 'openReaderPermissions');
     }),
+  ],
+  'saved-key-waits': [
+    check('the unresolved key and its next step', async d => {
+      const what = opened(expired('saved_key_waits', 'opencodego'));
+      await d.open(what);
+      for (const sentence of words('saved-key-waits', d.locale)) await d.says(sentence, '.te-lower');
+      await d.count('[data-role=quota-value], .te-bar', 0);
+    }, both('#4291')),
   ],
   'failed-without-last-reading': [
     check('the subscription is not shown', async d => {
@@ -951,24 +969,107 @@ const STATES = {
     },
   )),
   'announced-reset': [
-    check('the line with the time', async d => {
-      await d.open(nextReset('announced'));
+    check('the announced window', async d => {
+      const what = nextReset('announced');
+      const event = what.data.details.resetEvents[0];
+      event.schedule = { from: '2026-12-23T16:00:00Z', through: '2026-12-25T16:00:00Z', precision: 'range' };
+      await d.open(what);
       await d.says(words('announced-reset', d.locale)[0]);
-    }),
+    }, both('#4384')),
     check('a mark on the lane, previous and next event', async d => {
       await d.open(nextReset('announced'));
       await d.count('.te-tape-announced', 1);
       await eventKeys(d);
     }),
   ],
+  'announced-reset-short': [
+    check('deadline after the window begins', async d => {
+      await d.open(nextReset('announced'));
+      await d.says(words('announced-reset-short', d.locale)[0].replace('16:00', '20:42'));
+    }, both('#4384')),
+  ],
+  'announced-reset-due': [
+    check('the expired window', async d => {
+      const what = nextReset('announced');
+      what.data.details.resetEvents[0].schedule = { from: after(-60), through: after(-10), precision: 'range' };
+      await d.open(what);
+      await d.says(words('announced-reset-due', d.locale)[0].replace(/周五 16:00|Fri 16:00/, '10:30'));
+    }, both('#4384')),
+  ],
   'confirmed-reset': [
-    check('the line with the time, not "unconfirmed"', async d => {
+    check('previous and next event', async d => {
       await d.open(nextReset('confirmed'));
-      for (const part of around(words('confirmed-reset', d.locale)[0])) await d.says(part);
-      await d.says('20:42');
-      await d.never(words('announced-reset', d.locale)[0].match(trailingNote)[0].trim());
       await eventKeys(d);
     }),
+    check('time before the confirmation', async d => {
+      await d.open(nextReset('confirmed'));
+      await d.says(words('confirmed-reset', d.locale)[0].replace('03:10', '20:42'));
+      // The new announcement drops the suffix. Keep checking the retired words on confirmations.
+      const suffix = d.locale === 'en' ? '(unconfirmed)' : '（待确认）';
+      await d.never(suffix.match(trailingNote)[0].trim());
+    }),
+    check('the source beside the confirmation', async d => {
+      const what = nextReset('confirmed');
+      what.data.details.resetEvents[0].source.links = [{ type: 'aihot', url: 'https://aihot.news/codex-reset' }];
+      await d.open(what);
+      const label = ROW.get('confirmed-reset').visible_facts.match(/AIHot ↗/)[0];
+      await d.says(label, '.te-quota-conclusion');
+    }, both('#4384')),
+  ],
+  'confirmed-reset-no-time': [
+    check('the confirmation without an invented clock', async d => {
+      const what = nextReset('confirmed');
+      const event = what.data.details.resetEvents[0];
+      delete event.schedule;
+      delete event.confirmedAt;
+      delete event.confirmedAtBasis;
+      await d.open(what);
+      await d.reads('.te-quota-conclusion', words('confirmed-reset-no-time', d.locale)[0]);
+    }, both('#4573')),
+  ],
+  'arrived-reset': [
+    check('the account arrival', async d => {
+      const what = nextReset('confirmed');
+      const event = what.data.details.resetEvents[0];
+      event.arrivals = [{ state: 'arrived', arrivedAt: after(-10),
+        subscriptionRef: what.data.projection.rows[0].accounts[0].subscriptionRef }];
+      await d.open(what);
+      await d.says(words('arrived-reset', d.locale)[0].replace(/周五 03:10|Fri 03:10/, '10:30'));
+    }, both('#4384')),
+  ],
+  'announced-reset-preview': [
+    check('the full announcement in the mark description', async d => {
+      const what = nextReset('announced');
+      what.data.details.resetEvents[0].schedule = {
+        from: '2026-12-23T16:00:00Z', through: '2026-12-25T16:00:00Z', precision: 'range',
+      };
+      await d.open(what);
+      const mark = d.page.locator('.te-tape-announced');
+      const description = await mark.getAttribute('aria-label');
+      expect(description).toContain(words('announced-reset-preview', d.locale)[0]);
+    }, both('#4384')),
+  ],
+  'date-reset-today': [
+    check('the marker clears the start of the tape', async d => {
+      const now = '2026-12-30T10:00:00Z';
+      await d.open({ ...scene([], { now }), data: teEdgeFixture('capture-date-reset-today', now) });
+      await expect(d.page.locator('.te-tape-announced')).toHaveAttribute('data-tape-left', '8px');
+    }),
+    check('today replaces the weekday', async d => {
+      const now = '2026-12-30T10:00:00Z';
+      await d.open({ ...scene([], { now }), data: teEdgeFixture('capture-date-reset-today', now) });
+      await d.says(words('date-reset-today', d.locale)[0], '.te-quota-conclusion [data-announced]');
+    }, both('#4288')),
+  ],
+  'format-step-no-updater': [
+    check('the manual step and the sole button', async d => {
+      const what = opened(failed('schema_changed'));
+      what.data.projection.rows[0].accounts[0].lastFailure.action = 'update_cli';
+      await d.open(what);
+      await d.receive('appearance', { ...d.settings, teCanUpdate: false });
+      expect(await d.labels()).toEqual(keys('format-step-no-updater', d.locale));
+      await d.says(words('format-step-no-updater', d.locale)[0], '.te-lower');
+    }, both('#4288')),
   ],
   'peak-known': [
     check('the legend', async d => {
@@ -1098,6 +1199,8 @@ for (const row of table) for (const locale of LOCALES) {
   const checks = STATES[row.id] ?? [];
   const passing = checks.filter(c => !c.differs[locale]);
   if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
+    // The wallet checks reopen the Deck for several readings, sign-in failures and spend layouts.
+    if (row.id === 'prepaid-balance') test.slow();
     for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale)));
   });
   for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {
@@ -1207,14 +1310,15 @@ const HOST_ACTIONS = readFileSync(new URL('../../../cockpit/src/bridge.ts', impo
 /** Every enabled key on the glass, except the gap key of a list row, which has the check below to itself. */
 const KEYS = '[data-role=te-screen] button[data-act]:not([disabled]):not(.te-quota-home-row [data-act=quota-gap])';
 
-for (const locale of LOCALES) test(`rule: every key on the screen leads somewhere that exists (${locale})`, async ({ page }) => {
-  test.slow();
-  const d = deck(page, locale);
-  const pages = new RegExp(`^(${[words('current-all', locale)[0].split(' · ')[0], usageWord(locale)].join('|')})`);
-  const scenes = [two, one, () => scene([usedUp()]), () => opened(runningOut(), { forecasts: runOut }),
-    () => opened(failed('login_expired')), () => opened(failed('file_unreadable')), () => opened(failed('keychain_denied')),
-    () => scene([]), () => scene([], { readersOff: true }), () => nextReset('announced'), six];
-  for (const [which, make] of scenes.entries()) {
+const keyScenes = [two, one, () => scene([usedUp()]), () => opened(runningOut(), { forecasts: runOut }),
+  () => opened(failed('login_expired')), () => opened(failed('file_unreadable')), () => opened(failed('keychain_denied')),
+  () => scene([]), () => scene([], { readersOff: true }), () => nextReset('announced'), six];
+// Each scene reopens the Deck once per key. Give each its own time budget and report the failing scene.
+for (const locale of LOCALES) for (const [which, make] of keyScenes.entries()) {
+  test(`rule: every key on the screen leads somewhere that exists (${locale}, scene ${which})`, async ({ page }) => {
+    test.slow();
+    const d = deck(page, locale);
+    const pages = new RegExp(`^(${[words('current-all', locale)[0].split(' · ')[0], usageWord(locale)].join('|')})`);
     await d.open(make());
     const total = await page.locator(KEYS).count();
     for (let index = 0; index < total; index++) {
@@ -1230,8 +1334,8 @@ for (const locale of LOCALES) test(`rule: every key on the screen leads somewher
       if (await title.count()) await (await title.getAttribute('data-forms') ?
         expect(title).toHaveAttribute('title', pages) : expect(title).toHaveText(pages));
     }
-  }
-});
+  });
+}
 
 for (const locale of LOCALES) test(`rule: the gap key of a used-up window in the list leads to the gap (${locale})`, async ({ page }) => {
   // With the app's subscription list the All view drops the gap on every render, so the key does nothing there.

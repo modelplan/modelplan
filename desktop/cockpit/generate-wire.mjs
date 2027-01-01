@@ -32,7 +32,7 @@ let output='// SPDX-License-Identifier: MIT\n// Generated from schema/app-cli/ap
 output+="import type { Schema } from '../src/schema.js';\n\n";
 output+=names.map(name=>`export type Wire${name} = ${type(schema.$defs[name])};`).join('\n\n');
 const catalog = await readFile(new URL('../../schema/app-cli/display-messages.json', import.meta.url), 'utf8');
-output+='\n\nexport const displayMessages = '+catalog.trim()+' as const satisfies Record<WireDisplayMessage["key"], WireText>;';
+output+='\n\nexport const displayMessages = '+catalog.trim()+' as const satisfies Partial<Record<WireDisplayMessage["key"], WireText>>;';
 output+='\n\nexport const definitions: Readonly<Record<string, Schema>> = '+JSON.stringify(Object.fromEntries(names.map(name=>[name,schema.$defs[name]])),null,2)+';\n';
 const generatedDir = new URL('./generated/', import.meta.url);
 const checking = process.argv.includes('--check');
@@ -46,8 +46,8 @@ const providersOutput = '// SPDX-License-Identifier: MIT\n// Generated from sche
 const providersDestination = new URL('providers.ts', generatedDir);
 if (checking) {
   if (await readFile(providersDestination, 'utf8') !== providersOutput) throw Error('Provider catalogue drift: npm run generate');
-  // The hardware and TE parameter generators check their own outputs.
-  const expected = new Set(['wire.ts', 'providers.ts', 'hardware.ts', 'te-params.ts']);
+  // The hardware, TE parameter and text catalogue generators check their own outputs.
+  const expected = new Set(['wire.ts', 'catalogue.ts', 'providers.ts', 'hardware.ts', 'te-params.ts']);
   const unexpected = (await readdir(generatedDir)).filter(name => !expected.has(name)).sort();
   if (unexpected.length) throw Error(`Unexpected generated cockpit entries: ${unexpected.join(', ')}`);
 } else {

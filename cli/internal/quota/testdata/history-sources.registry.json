@@ -88,7 +88,7 @@
     "mappingVersion": 1,
     "capabilities": {
       "session": "supported",
-      "title": "supported",
+      "title": "unsupported",
       "speed": "supported",
       "counts": "supported",
       "project": "supported"

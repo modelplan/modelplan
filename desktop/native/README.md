@@ -26,9 +26,9 @@ Fake-process checks use the existing system Python, fixed read and account-refre
 
 ## Local test package
 
-`consent-cli-pin.json` is the single source for the native CLI version, archive SHA-256s and extracted Darwin thin-binary SHA-256s (`sourceSHA256ByArchitecture`). Archive, thin-binary and post-sign universal-helper hashes describe different bytes. After reviewing a pin update, run `python3 desktop/native/tools/generate-consent-cli-identity.py` from the repository root and commit the generated Swift constants and U5 scenario requirement. Python identity/candidate tooling reads the pin directly. The distribution test suite checks every current declaration against it and runs the generator with `--check`. Historical captures retain their original release identities. Runtime admission requires both thin-binary hashes and refuses the legacy single-architecture plist key.
+`consent-cli-pin.json` records the standalone consent capture and the test identity. Public packages generate their own Swift identity from the verified build. Runtime admission requires both thin-binary hashes and refuses the legacy single-architecture plist key.
 
-Obtain the arm64/amd64 CLI archives and `checksums.txt` selected by `desktop/native/consent-cli-pin.json`, which is reviewed with the native consent identity rather than following plugin upgrades. Pass their directory and a **new** output directory to `desktop/native/tools/package-neutral.sh`. It verifies archive hashes, compiles both architectures, merges app/helper slices, includes MIT/CLI third-party notices, and ad-hoc signs with Hardened Runtime and no App Sandbox entitlement. This is not Developer ID signing/notarisation; the test bundle ID is provisional. Apple silicon is the runtime target. Intel is untested and is labelled "Intel 未测试，3D 效果可能卡顿 / Intel untested; 3D may stutter".
+Run `python3 desktop/native/tools/distribution/source_cli.py --app --subject . --sha "$(git rev-parse HEAD)" --out <archives>` from a clean checkout. Pass that directory and a **new** output directory to `desktop/native/tools/package-neutral.sh`. It verifies the archives against a second build, compiles the arm64 app, includes MIT and CLI third-party notices, and ad-hoc signs with Hardened Runtime and no App Sandbox entitlement.
 
 For arbitrary CI/non-release source builds, pass `--unverified` as the packager's third argument. This explicitly selects the identity writer's `--mode unverified`: helper hashes and signing remain checked, but release version/source-helper admission fields are omitted (and stale fields removed), so the real consent port stays unverified with no API actions. The app-smoke job uses the current plugin CLI pin in this mode and `check-app-smoke.py --expect-unverified` asserts the actual first-run screen's human unverified-build guidance. Release distribution keeps the default `release` mode and the reviewed native pin; an unverified helper identity remains a hard packaging failure, with no automatic fallback.
 
@@ -59,7 +59,7 @@ The packaged neutral entry is now the upper `ModelPlanCommunityApp` product in `
 | --- | --- | --- |
 | Settings, cockpit scope/cautions, reset and forecast notification ledgers, legacy/self-test settings | `~/Library/Application Support/ModelPlan/` | `<root>/app/Application Support/ModelPlan/` |
 | App cache ("Clear app cache") and URL cache | `~/Library/Caches/<bundle id>/` | `<root>/app/Caches/` |
-| Engine config: consent (+ locks), connections, declared quota (`local.json`), CodexBar, local-usage, project labels | `~/.config/modelplan/` | `<root>/engine/config/` |
+| Engine config: consent (+ locks), connections, declared quota (`local.json`), local-usage, project labels | `~/.config/modelplan/` | `<root>/engine/config/` |
 | Engine store: publication cache, history, perf, cycles, observed readings, native snapshots | `$MODELPLAN_CACHE` or `~/Library/Caches/modelplan/` | `<root>/engine/cache/` (wins over `MODELPLAN_CACHE`) |
 | Status-item position (standard defaults domain) | saved | not saved (no autosave name) |
 | Window restoration | AppKit default | off (`ApplePersistenceIgnoreState`, registration domain only) |

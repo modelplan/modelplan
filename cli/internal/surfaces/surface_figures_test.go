@@ -231,7 +231,12 @@ func checkDrawn(t *testing.T, c figureCase, surface, lang string, basis wire.Sur
 		if m := percentRe.FindString(spoken); m != "" && m != value+"%" {
 			t.Errorf("%s: spoken differs from the figure", where)
 		}
-	case value == word("Used", "用完") && field == "left" && c.Expect.Left == "0": // nothing left is written as a word
+	case surface == "glance" && state == "used_up" && value == word("Used", "用完"):
+		// Glance spells out exhaustion in both modes. The word stands for zero left and all used.
+		if unit != "" || percentRe.MatchString(spoken) {
+			t.Errorf("%s: a used-up window also prints a percentage", where)
+		}
+		c.held(t, surface, field, map[string]string{"left": "0", "used": "100"}[field])
 	default:
 		t.Errorf("%s: no figure", where)
 	}

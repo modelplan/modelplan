@@ -66,18 +66,41 @@ func attachQuotaDisplays(all []Row, now time.Time) {
 		}
 		for j := range row.Accounts {
 			a := &row.Accounts[j]
-			a.QuotaDisplay = quotaTimeline(*row, *a, now)
+			a.QuotaDisplay, _ = quotaTimelineHeld(*row, *a, now, nil)
+			a.QuotaConclusionPreview = quotaPreview(*a, a.QuotaDisplay[0], now)
 		}
 	}
 }
 
-// quotaTimeline evaluates the verdict at the snapshot and at every later instant that can change it by the clock alone.
+// quotaTimeline evaluates the Q2 display at the snapshot and every later change by the clock alone.
 func quotaTimeline(row Row, a Account, now time.Time) []QuotaDisplay {
-	timeline, _ := quotaTimelineHeld(row, a, now, nil)
+	timeline, _ := buildQuotaTimeline(row, a, now, nil)
 	return timeline
 }
 
+// The account projection adds the optional window statements to the same timeline, including when a hold is active.
 func quotaTimelineHeld(row Row, a Account, now time.Time, held *windowHold) ([]QuotaDisplay, []windowHoldChange) {
+	timeline, changes := buildQuotaTimeline(row, a, now, held)
+	for i := range timeline {
+		display := &timeline[i]
+		if display.Conclusion == nil {
+			continue
+		}
+		at := now
+		if display.From != nil {
+			at = *display.From
+		}
+		for _, c := range claims(a, display.Windows) {
+			if c.plan {
+				j := slices.IndexFunc(display.Windows, func(w QuotaWindowDisplay) bool { return w.ID == c.ID })
+				display.Windows[j].Conclusion = c.statement(a.ValueState == ValueStateCurrent, at)
+			}
+		}
+	}
+	return timeline, changes
+}
+
+func buildQuotaTimeline(row Row, a Account, now time.Time, held *windowHold) ([]QuotaDisplay, []windowHoldChange) {
 	instants := []time.Time{}
 	add := func(at *time.Time, after time.Duration) {
 		if at != nil && at.Add(after).After(now) {
@@ -353,6 +376,10 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		out.ReadingUsable = false
 	}
 	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
+	// An unreadable subscription has no conclusion; its reason says why.
+	if !consent && !failed && !api && out.State != QuotaStateNone {
+		out.Conclusion = conclude(claims(a, out.Windows), a.ValueState == ValueStateCurrent, unjudgedPlanQuota(a, at), at)
+	}
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
 }

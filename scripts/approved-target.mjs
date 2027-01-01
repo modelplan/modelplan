@@ -15,6 +15,7 @@
 //   node approved-target.mjs                in the checks job (reads the event)
 //   node approved-target.mjs --issue <n>    at the start of work, before a pull request exists
 // It stands alone (Node built-ins only), because the workflow takes this one file from the base.
+import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { resolve } from "node:path";
@@ -28,7 +29,7 @@ const ROUTE_DECISIONS = "scripts/required-route-decisions.json";
 // The approved target, in one place (docs/design-reference.md).
 export const TARGET_FILES = Object.freeze([
   STATE_TABLE, // words, states, actions, movement
-  /^desktop\/official-visuals\/cockpit-baselines\/.+\.png$/, // approved pictures of the pages that are switched
+  /^desktop\/official-visuals\/cockpit-baselines\/.+\.png$/, // regression pictures and explicitly registered looks
   /^docs\/adr\//, // architecture
   /^docs\/design-reference\.md$/, // where each fact lives
   /^scripts\/required-route-decisions\.json$/, // separate from the registry it authorises
@@ -261,7 +262,7 @@ async function judgeRoutes({ number, base, head }, pull, main, env) {
 // They carry no issue and skip the first two questions. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
-  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
+  return own === true && bot === true && /^(train-revert\/pr-|data\/sync-)/.test(ref);
 }
 
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
@@ -339,9 +340,196 @@ export function hasDoneWhen(body) {
   });
 }
 
+const VISUAL_LINE = /^\s*\**Visual-change(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i;
+// The PR body's declaration: every `Visual-change:` line counts (names split on commas or spaces, lower-cased).
+export function parseVisualChange(body) {
+  const areas = new Set();
+  let present = false;
+  for (const line of String(body ?? "").split("\n")) {
+    const m = VISUAL_LINE.exec(line.replace(/\r$/, ""));
+    if (!m) continue;
+    present = true;
+    for (const name of m[1].replace(/[`*]/g, "").split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))
+      if (name !== "none") areas.add(name);
+  }
+  return { present, areas: [...areas] };
+}
+
+// Every lane posts through this account; anybody can comment on a public repo, so nothing else counts.
+// The numeric id is checked too, so a renamed or recycled login never inherits the trust.
+export const TRUSTED = Object.freeze({ login: "guanbear", id: 11829005 });
+export function isTrusted(user) {
+  return !!user && user.login === TRUSTED.login && user.id === TRUSTED.id;
+}
+
+// Only the configured trusted account's issue comments can supply design evidence.
+export function* designReviews(items) {
+  for (const x of items) {
+    if (x.kind !== "comment" || !isTrusted(x.user)) continue;
+    const body = x.body.split("\n").map((line) => line.replace(/\r$/, ""));
+    // The designer writes the heading as Markdown; the bare line counts too.
+    if (body[0].replace(/^## /, "") !== "Design-conformance review") continue;
+    const markers = body.filter((line) => line.trimStart().startsWith("DESIGN:"));
+    const evidence = body.filter((line) => line.trimStart().startsWith("EVIDENCE:"));
+    const verdict = markers.length === 1 && /^DESIGN: (pass|fail) @ ([0-9a-f]{40})$/.exec(markers[0]);
+    const valid = verdict && evidence.length === 1 && /^EVIDENCE: \S.*$/.test(evidence[0]);
+    yield { head: verdict?.[2], decision: valid ? verdict[1] : "ambiguous", body, at: x.at };
+  }
+}
+
+export function designVerdict(items, head, digest) {
+  let pass = false, stale = false;
+  for (const review of designReviews(items)) {
+    if (review.head && review.head !== head) continue;
+    if (review.decision !== "pass") return review.decision;
+    if (digest) {
+      const sources = review.body.filter((line) => line.trimStart().startsWith("Design-source:"));
+      if (sources.length !== 1 || sources[0] !== digest) {
+        stale = true;
+        continue;
+      }
+    }
+    pass = true;
+  }
+  return pass ? "pass" : stale ? "stale" : "missing";
+}
+
+// #4554: only the index on main can register a source. The issue-order job has
+// no checkout, so it supplies a reader pinned to its workflow revision.
+const INDEX = "docs/design-reference.md";
+export const blob = (main, path, cwd = process.cwd()) => execFileSync("git", ["cat-file", "blob", `${main}:${path}`],
+  { cwd, maxBuffer: 64 * 1024 * 1024, stdio: "pipe" });
+
+// D489 cockpit areas share the Deck. A page covers the Deck as well as itself.
+const surfaces = {
+  deck: { aliases: ["band", "mfd", "tape", "strip", "canopy", "hull", "grip", "knob", "base",
+    "session-lamps", "session-cards", "levers", "faders", "big-screen", "sessions-tape",
+    "porthole", "header", "engine", "engine-table", "lamps", "cards", "bells", "flames", "shell", "frame"] },
+  quota: { page: true }, usage: { page: true }, where: { page: true }, models: { page: true },
+  alerts: { page: true }, presses: { page: true }, movements: { page: true }, launch: { page: true },
+  glance: {},
+  widget: { aliases: ["hover-card", "quota-widget", "quota-bar"] },
+  settings: { aliases: ["native-settings", "subscriptions-page"] },
+};
+
+// null means invisible. A visible declaration with no known name still needs a source.
+export function declaredSurfaces(body, looks = []) {
+  const names = new Map();
+  for (const [surface, { aliases = [] }] of Object.entries(surfaces)) {
+    for (const name of [surface, ...aliases]) names.set(name, surface);
+  }
+  for (const name of looks) if (!names.has(name)) names.set(name, name);
+  const required = new Set();
+  let change = false;
+  for (const line of visible(body).split("\n")) {
+    const value = VISUAL_LINE.exec(line)?.[1].toLowerCase().replace(/[`*]/g, "").trim();
+    if (!value || /^(?:none|no)\s*(?:$|[(,;.:]|\s[-–—]\s)/.test(value)) continue;
+    change = true;
+    // A comma separates two declarations, even when their words could form an alias.
+    const words = value.match(/[\w-]+|[^\s\w-]+/g) ?? [];
+    for (let i = 0; i < words.length; i++) {
+      const pair = names.get(`${words[i]}-${words[i + 1]}`);
+      if (pair) {
+        required.add(pair);
+        i++;
+      } else {
+        const word = words[i];
+        for (const part of names.has(word) ? [word] : word.split("-")) {
+          if (names.has(part)) required.add(names.get(part));
+        }
+      }
+    }
+  }
+  return change ? [...required] : null;
+}
+
+function designMaterial(number, body, main, repo, read, looks) {
+  const lines = [...visible(body).matchAll(/^[ \t]*Design:[ \t]*(.*)$/gmi)];
+  const reject = (reason) => ({ problem: `Issue #${number}: ${reason}. Name registered state rows or pictures in one Design: line from ${repo}'s ${INDEX} on main, or write "Design: none, <reason>" for invisible work.` });
+  if (lines.length !== 1) return reject("expected one Design: line");
+  const value = lines[0][1].trim();
+  if (value === "target only") return { registration: true };
+  if (/^none,.*[\p{L}\p{N}]/u.test(value)) return {};
+  const material = [];
+  try {
+    const index = read(main, INDEX).toString().split("\n");
+    const place = (fact) => index.find((line) => line.startsWith(`| ${fact} |`))?.split("|")[2];
+    const states = place("Words, states, actions, movement");
+    const look = place("Look") ?? "";
+    const pictures = [...look.matchAll(/(?:^|;)\s*([\w-]+) \/ ([\w-]+) \/ ([\w-]+) `(desktop\/official-visuals\/cockpit-baselines\/[\w./-]+\.png)`(?=\s*(?:;|$))/g)];
+    for (const [, surface] of pictures) looks.add(surface.toLowerCase());
+    for (const reference of value.split(/\s+/)) {
+      const [name, ids, extra] = reference.split("#");
+      const path = /^[\w-]+$/.test(name) ? `desktop/tests/shared/states/${name}.json` : name;
+      if (STATE_TABLE.test(path) && ids && !extra && states?.includes("`desktop/tests/shared/states/*.json`")) {
+        const surface = path.split("/").at(-1).slice(0, -5);
+        const table = rows(read(main, path).toString());
+        for (const id of ids.split(",")) {
+          const matches = table.filter(row => row.id === id);
+          if (!id || matches.length !== 1) return reject(`unknown state row ${path}#${id}`);
+          material.push([surface, path, matches[0]]);
+        }
+        continue;
+      }
+      const matches = pictures.filter(([, , , , file]) => file === reference ||
+        file.split("/").at(-1) === reference || file.split("/").at(-1).slice(0, -4) === reference);
+      if (matches.length !== 1) return reject(`unregistered or ambiguous reference "${reference}"`);
+      const [, surface, state, finish, file] = matches[0];
+      if (file.includes("..")) return reject(`invalid picture path "${file}"`);
+      material.push([surface.toLowerCase(), state, finish, file, read(main, file).toString("base64")]);
+    }
+  } catch {
+    return reject("cannot read the referenced material on main");
+  }
+  return { material };
+}
+
+export function designDigest(material) {
+  if (material.length) return "Design-source: " + createHash("sha256").update(JSON.stringify(material)).digest("hex");
+}
+
+export function targetOnly(paths, body) {
+  return paths.some(isTarget) && !paths.some(isProduct) && !declaredSurfaces(body);
+}
+
+export function designSource(issues, main, repo, prBody, read = blob, parent) {
+  const problems = [], material = [], looks = new Set();
+  for (const { number, body } of issues) {
+    const result = designMaterial(number, body, main, repo, read, looks);
+    if (result.problem) problems.push(result.problem);
+    if (result.registration && prBody !== undefined) problems.push(`Issue #${number}: reserve Design: target only for a registration. Name the source or give a reason for invisible work.`);
+    if (result.material) material.push(...result.material);
+  }
+  const visual = declaredSurfaces(prBody, looks);
+  const covered = new Set(material.map(([surface]) => surface));
+  if (material.some(([surface, path, row]) => surfaces[surface]?.page ||
+    (path === "desktop/tests/shared/states/about.json" && /\bDeck\b/.test(row.input_condition)))) {
+    covered.add("deck");
+  }
+  const missing = (visual ?? []).filter(area => !covered.has(area));
+  if (visual && !visual.length && !material.length) missing.push("the visible change");
+  if (missing.length) {
+    problems.push(`Missing registered sources for ${missing.join(", ")} in Visual-change. The sources cover ${[...covered].join(", ") || "no visible surface"}. Replace Design: none or the unrelated reference with a registered source for this change.`);
+  }
+  const digest = designDigest(material);
+  if (digest && parent && parent !== main && designSource(issues, parent, repo, prBody, read).digest !== digest) {
+    problems.push("The queued parent changes the selected design. Wait for it to land, then review against main again.");
+  }
+  return { problems, digest };
+}
+
+function checkDesign(mode, problems, ...args) {
+  if (mode === "off") return;
+  const result = designSource(...args);
+  if (mode === "on") problems.push(...result.problems);
+  else for (const problem of result.problems) console.error(`Design report: would refuse. ${problem}`);
+  if (result.digest) console.log(result.digest);
+  return result.digest;
+}
+
 // What is wrong with one issue, each with its repair; [] when work on it may go on. `issue` is a node of readBatch, null when
 // the number is no issue here.
-export function issueProblems(number, issue, repo) {
+export function issueProblems(number, issue, repo, main, { mode = "report", prBody, read } = {}) {
   if (!issue) return [`#${number} is not an issue of this repository. Name the issue, not a pull request.`];
   const problems = [];
   if (issue.state !== "OPEN") problems.push(`Issue #${number} is closed. Reopen it if work is left, or name the open issue this work belongs to.`);
@@ -364,6 +552,7 @@ export function issueProblems(number, issue, repo) {
   // #4251: dropped work is not done work. GitHub's summary counts open blockers only, so the list alone tells of it.
   const dropped = issue.blockedBy.nodes.filter((node) => node?.state === "CLOSED" && node.stateReason === "NOT_PLANNED");
   if (dropped.length) problems.push(`Issue #${number} has a blocker closed as not planned (${named(dropped, dropped.length)}), so that work was not done. Remove the "blocked by" link if it no longer holds, or reopen the blocker and finish it.`);
+  checkDesign(mode, problems, [{ number, body: issue.body }], main, repo, prBody, read);
   return problems;
 }
 
@@ -457,7 +646,7 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 // with the current bodies. Only bodies that name an issue which none of them gave cost a second one.
 // Returns Map number -> {problems, error} (of every issue the body names; error: one could not be read) or {skip} (nothing
 // to ask), with {pull}, the node read.
-export async function judgeIssues(members, { env, group, off = false }) {
+export async function judgeIssues(members, { env, group, off = false, main = "origin/main" }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
   const pulls = members.filter((member) => !member.draft).map(({ number }) => number);
   const readable = (n) => n > 0 && n < 2 ** 31; // GraphQL takes no other number
@@ -493,14 +682,24 @@ export async function judgeIssues(members, { env, group, off = false }) {
       verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
       continue;
     }
-    const problems = [];
+    const problems = [], ordered = [];
+    if (!member.draft && member.base && env.DESIGN_SOURCE_CHECK !== "off") {
+      member.comparison = judgeCommits(member.base, member.head);
+      const { targets, product } = member.comparison;
+      member.targetOnly = targets.length > 0 && !product.length;
+    }
+    const mode = member.targetOnly && !declaredSurfaces(pull.body) ? "off" : env.DESIGN_SOURCE_CHECK;
     let error;
     for (const issue of issues) {
       const found = read.issues.get(issue);
       if (found instanceof ReadError) error = found;
-      else problems.push(...issueProblems(issue, found, repo));
+      else {
+        problems.push(...issueProblems(issue, found, repo, main, { mode: "off" }));
+        if (found) ordered.push(found);
+      }
     }
-    verdicts.set(n, { pull, problems, error });
+    const digest = checkDesign(mode, problems, ordered, main, repo, pull.body, blob, group ? member.base : undefined);
+    verdicts.set(n, { pull, problems, error, digest });
   }
   return verdicts;
 }
@@ -537,14 +736,15 @@ function unreadable(error, group = false) {
   else annotate(ISSUE_TITLE, `${what}, so nothing shows that this work may go on. Re-run the failed job; the pull request needs no change.`);
 }
 
-function judgeTarget({ number, base, head, pr }, recorded = false) {
+function judgeTarget({ number, base, head, pr, comparison }, recorded = false) {
   if (recorded || isExempt(pr)) return console.log(`Approved target of #${number}: not asked, opened by a workflow of this repository.`);
-  const { product, targets, nullMarks, ok } = judgeCommits(base, head);
+  const { product, targets, nullMarks, ok } = comparison ?? judgeCommits(base, head);
   if (nullMarks.length) return annotate("approved target", `${nullMarks.map(JSON.stringify).join(", ")}: code_differs is null. Remove the key.`);
   const subject = number ? `Pull request #${number}` : "Local diff";
   if (ok) {
     const label = number ? `Approved target of #${number}` : subject;
-    return console.log(`${label}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
+    console.log(`${label}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
+    return targets.length > 0;
   }
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
   annotate("approved target", `${subject} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
@@ -553,7 +753,7 @@ function judgeTarget({ number, base, head, pr }, recorded = false) {
 
 async function preflight([base, head, bodyFile], env, repo) {
   const member = { base, head, pr: {} };
-  judgeTarget(member);
+  member.targetOnly = judgeTarget(member);
   if (process.exitCode) return;
   const skip = (reason) => {
     console.log(`approved target: SKIP ${reason}`);
@@ -564,7 +764,7 @@ async function preflight([base, head, bodyFile], env, repo) {
   const draft = { body, state: "OPEN" };
   const named = ownIssues(body, repo);
   try {
-    const verdicts = await judgeIssues([{ ...member, number: 0, draft, named }], { env });
+    const verdicts = await judgeIssues([{ ...member, number: 0, draft, named }], { env, main: base });
     const { problems, error } = verdicts.get(0);
     for (const problem of problems) annotate(ISSUE_TITLE, problem);
     if (error && !problems.length) skip(error.message);
@@ -574,14 +774,54 @@ async function preflight([base, head, bodyFile], env, repo) {
   }
 }
 
+function startMode(env, repo) {
+  if (env.DESIGN_SOURCE_CHECK) return env.DESIGN_SOURCE_CHECK;
+  try {
+    const mode = execFileSync("gh", ["api", `repos/${repo}/actions/variables/DESIGN_SOURCE_CHECK`, "--jq", ".value"],
+      { encoding: "utf8", stdio: "pipe", timeout: 13000 }).trim();
+    if (["off", "report", "on"].includes(mode)) return mode;
+  } catch {
+    // A local token may lack access to repository variables.
+  }
+  console.log("Cannot read DESIGN_SOURCE_CHECK from GitHub. Using report mode. Set DESIGN_SOURCE_CHECK explicitly if known.");
+  return "report";
+}
+
 async function startOfWork(argv, env, repo) {
   const number = argv.length === 2 && argv[0] === "--issue" && /^[1-9]\d{0,8}$/.test(argv[1]) ? Number(argv[1]) : null;
   if (!number) throw new Error("usage: approved-target.mjs [--issue <number>]");
   const found = (await readBatch({ issues: [number] }, env)).issues.get(number);
   if (found instanceof ReadError) throw found;
-  const problems = issueProblems(number, found, repo);
+  const problems = issueProblems(number, found, repo, "origin/main", { mode: startMode(env, repo) });
   for (const problem of problems) annotate(ISSUE_TITLE, problem);
   if (!problems.length) console.log(`Issue #${number}: work may start.`);
+}
+
+// A draft may have no review yet. An existing pass must cover the current material.
+async function checkPass({ number, head }, digest, env, repo) {
+  const sha = execFileSync("git", ["rev-parse", `${head}^2`], { encoding: "utf8" }).trim();
+  const items = [];
+  const api = env.GITHUB_API_URL || "https://api.github.com";
+  try {
+    for (let page = 1; ; page++) {
+      if (page > 10 && env.DESIGN_SOURCE_CHECK !== "on") throw new Error("report limit");
+      const response = await fetch(`${api}/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`, {
+        headers: { authorization: `Bearer ${env.GITHUB_TOKEN || env.GH_TOKEN}` }, signal: AbortSignal.timeout(13000),
+      });
+      const comments = await response.json();
+      if (!response.ok || !Array.isArray(comments)) throw new Error("incomplete comments");
+      items.push(...comments.map((item) => ({ ...item, kind: "comment" })));
+      if (comments.length < 100) break;
+    }
+    if (designVerdict(items, sha, digest) !== "stale") return;
+  } catch {
+    const text = `Pull request #${number}: cannot read design reviews. Re-run the job.`;
+    if (env.DESIGN_SOURCE_CHECK === "on") return annotate("design source", text);
+    return console.log(`Design report: would refuse. ${text}`);
+  }
+  const text = `Pull request #${number}: renew the design pass for this head with ${digest}. Then rerun checks with gh run rerun ${env.GITHUB_RUN_ID || "<run-id>"} --failed.`;
+  if (env.DESIGN_SOURCE_CHECK === "on") annotate("design source", text);
+  else console.log(`Design report: would refuse. ${text}`);
 }
 
 async function judgeEvent(env, repo) {
@@ -589,26 +829,29 @@ async function judgeEvent(env, repo) {
   const own = event.pull_request;
   const members = group ? groupMembers(event, repo) : [{ number: own.number, base: "HEAD^1", head: "HEAD", named: ownIssues(own.body, repo),
     pr: { ref: own.head.ref, own: own.head.repo?.full_name === repo, bot: own.user?.login === "github-actions[bot]" } }];
+  const main = "refs/remotes/origin/main";
+  const mode = env.DESIGN_SOURCE_CHECK;
   let verdicts = new Map(), failure;
   const off = env.ISSUE_CHECK === "off";
   if (off) console.log("::notice::The repository variable ISSUE_CHECK is off: no pull request is asked about its issue.");
   // Even with issue validation off, a candidate revert needs the train's record to skip the target check.
   const candidates = off ? members.filter(({ pr }) => pr.own && revertBranch.test(pr.ref) && !isExempt(pr)) : members;
   if (candidates.length && (group || !isExempt(candidates[0].pr))) {
-    try { verdicts = await judgeIssues(candidates, { env, group, off }); }
+    try { verdicts = await judgeIssues(candidates, { env, group, off, main }); }
     catch (error) { if (!(error instanceof ReadError)) throw error; if (!off) failure = error; }
   }
   for (const member of members) {
     const verdict = verdicts.get(member.number);
     judgeTarget(verdict?.pull ? { ...member, pr: headOf(verdict.pull) } : member, verdict?.exempt);
-    const main = group || (own.base && own.base.ref !== "main") ? "refs/remotes/origin/main" : member.base;
-    await judgeRoutes(member, verdict?.pull, main, env);
+    const routeMain = group || (own.base && own.base.ref !== "main") ? main : member.base;
+    await judgeRoutes(member, verdict?.pull, routeMain, env);
+    if (verdict?.digest) await checkPass(member, verdict.digest, env, repo);
   }
   if (off) return;
-  if (failure) unreadable(failure, group);
+  if (failure) unreadable(failure, group && mode !== "on");
   let red = false;
   for (const [number, { skip, error, problems = [] }] of verdicts) {
-    if (error) unreadable(error, group);
+    if (error) unreadable(error, group && mode !== "on");
     else if (!problems.length) console.log(`Issue of #${number}: ${skip ? `not asked, ${skip}` : "open, in an open milestone, with a done-when and no open blocker"}.`);
     for (const problem of problems) annotate(ISSUE_TITLE, `Pull request #${number}: ${problem}`);
     red ||= problems.length > 0;
@@ -616,9 +859,50 @@ async function judgeEvent(env, repo) {
   if (red) console.log("A changed issue starts no check: re-run this job after the repair. A changed pull request body starts it by itself.");
 }
 
+export function orderedIssue(issue) {
+  return issue.labels.some(({ name }) => ["cloud:auto", "cloud:codex", "needs-order"].includes(name))
+    && !/^No order:[ \t]*\S/m.test(visible(issue.body));
+}
+
+// Read-only rollout inventory. GitHub's issues endpoint includes pull requests.
+function dryRun(repo, main, milestone) {
+  const api = (path) => execFileSync("gh", ["api", `repos/${repo}/${path}`, "--paginate", "--jq", "if type == \"array\" then .[] else . end"],
+    { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+  const entries = api(`issues?state=open&milestone=${milestone}&per_page=100`).sort((a, b) => a.number - b.number);
+  const issues = entries.filter(item => !item.pull_request && orderedIssue(item));
+  const pulls = entries.filter((item) => item.pull_request);
+  const gaps = [], accepted = [];
+  for (const issue of issues) {
+    const { problems } = designSource([issue], main, repo);
+    if (problems.length) gaps.push(issue.number);
+    else accepted.push(issue.number);
+  }
+  console.log(`Main ${main}. Open orders: ${issues.length}, pull requests: ${pulls.length}.`);
+  console.log(`Issues accepted: ${accepted.join(", ") || "none"}`);
+  console.log(`Issues that would be refused: ${gaps.join(", ") || "none"}`);
+  for (const pull of pulls) {
+    const files = api(`pulls/${pull.number}/files?per_page=100`);
+    const paths = files.flatMap((file) => [file.filename, file.previous_filename].filter(Boolean));
+    const registration = targetOnly(paths, pull.body);
+    const named = ownIssues(pull.body, repo);
+    const linked = named.map((n) => issues.find((issue) => issue.number === n) ?? api(`issues/${n}`)[0]);
+    const { problems, digest } = designSource(linked, main, repo, pull.body);
+    if (digest) {
+      const comments = api(`issues/${pull.number}/comments?per_page=100`).map(item => ({ ...item, kind: "comment" }));
+      if (designVerdict(comments, api(`pulls/${pull.number}`)[0].head.sha, digest) === "stale") {
+        problems.push("stale pass");
+      }
+    }
+    console.log(`PR #${pull.number}: ${registration ? "target only" : problems.length ? "would refuse" : "accepted"} (issues: ${named.join(", ")})`);
+  }
+}
+
 async function main(argv, env) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   if (!argv.length) return judgeEvent(env, repo);
+  if (argv[0] === "--dry-run" && /^[1-9]\d*$/.test(argv[1]) && argv.length === 2) {
+    return dryRun(repo, execFileSync("git", ["rev-parse", "origin/main"], { encoding: "utf8" }).trim(), argv[1]);
+  }
   if (argv[0] === "--preflight") return preflight(argv.slice(1), env, repo);
   try { await startOfWork(argv, env, repo); } catch (error) { if (!(error instanceof ReadError)) throw error; unreadable(error); }
 }

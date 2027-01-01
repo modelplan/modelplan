@@ -245,6 +245,11 @@ extension TEGlanceContent {
         }
         // The window may have moved between the first read and subscription.
         updateAnchor(watch, origin: origin, display: display)
+        // AppKit can finish laying out the mark without another move or resize notification.
+        DispatchQueue.main.async { [weak self, weak watch] in
+            guard let watch else { return }
+            self?.updateAnchor(watch, origin: origin, display: display)
+        }
     }
 
     private func updateAnchor(_ watch: AnchorWatch, origin: TEEntryOrigin, display: CGRect?) {

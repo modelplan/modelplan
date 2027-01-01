@@ -1,7 +1,8 @@
 {
   "id": "4409-te-deck-no-tool",
   "surfaces": [],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture4409NoTool",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": ["deck-no-tool"],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

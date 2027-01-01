@@ -317,6 +317,33 @@ const (
 	QuotaStateNone    QuotaState = "none"
 )
 
+// QuotaConclusionReason explains a cannot_tell statement.
+type QuotaConclusionReason string
+
+const (
+	QuotaJustReset      QuotaConclusionReason = "just_reset"
+	QuotaTooFewReadings QuotaConclusionReason = "too_few_readings"
+)
+
+// QuotaConclusionState is the one statement about all windows of a subscription (#4253), in priority order.
+type QuotaConclusionState string
+
+const (
+	QuotaConclusionUsedUp      QuotaConclusionState = "used_up"
+	QuotaConclusionModelUsedUp QuotaConclusionState = "model_used_up"
+	QuotaConclusionRunsOut     QuotaConclusionState = "runs_out"
+	QuotaConclusionCannotTell  QuotaConclusionState = "cannot_tell"
+	QuotaConclusionLasts       QuotaConclusionState = "lasts"
+)
+
+// QuotaSpanUnit is the unit a span before a reset is told in.
+type QuotaSpanUnit string
+
+const (
+	QuotaSpanHours QuotaSpanUnit = "hours"
+	QuotaSpanDays  QuotaSpanUnit = "days"
+)
+
 type DisplayEventKind string
 
 const (

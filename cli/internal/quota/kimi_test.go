@@ -215,7 +215,7 @@ func TestKimiFailuresDoNotFollowRedirectsOrEchoBodies(t *testing.T) {
 			SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kimi", Backend: BackendNative, Enabled: true})
 			e.Provider, e.Region, e.KeyEnv = "kimi", "china", "KIMI_CODE_API_KEY"
 			os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0700)
-			snap, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: kimiNow, Providers: []codexbarEntry{e}})
+			snap, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: kimiNow, Providers: []nativeCacheEntry{e}})
 			os.WriteFile(nativePath(p.Cache), snap, 0600)
 			t.Setenv("KIMI_CODE_API_KEY", "synthetic-secret")
 			if NativeDue(p, kimiNow.Add(15*time.Minute)) || !NativeDue(p, kimiNow.Add(30*time.Minute)) {

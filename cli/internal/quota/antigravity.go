@@ -58,7 +58,7 @@ func (antigravityAdapter) Routes() []contract.Route {
 
 func (antigravityAdapter) DiagnosticRoute() string { return "loopback" }
 func (antigravityAdapter) Read() *nativeReader     { return antigravityReader }
-func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (antigravityAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	return parseAntigravity(raw, now)
 }
 
@@ -267,12 +267,12 @@ func antigravityCSRF(s string) bool {
 	return true
 }
 
-func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) codexbarEntry {
+func fetchAntigravity(ctx context.Context, c *http.Client, _, _ string, now time.Time) nativeCacheEntry {
 	return fetchAntigravityQuota(ctx, c, now, false)
 }
 
-func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, keepGrouped bool) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, keepGrouped bool) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	if s, ok := ctx.Value(antigravityServerKey{}).(AntigravityServer); ok {
 		return fetchAntigravityServer(ctx, c, s, now, keepGrouped)
 	}
@@ -297,14 +297,14 @@ func fetchAntigravityQuota(ctx context.Context, c *http.Client, now time.Time, k
 // A refusal (401/403) from one server is "not me", not a refused account, so the rest are asked before anything is
 // reported. Each candidate passes the same loopback verification before any token is sent to it.
 // Ported from: Pulse@7e24822 Sources/Pulse/Providers/AntigravityUsageService.swift:languageServer.
-func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
+func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []AntigravityServer, now time.Time, keepGrouped bool) nativeCacheEntry {
 	{
 		// Ported from Token Monitor@0bb85fd4 src/shared/providers/antigravity/probe.js: probe() walks
 		// PROCESS_KIND_ORDER, and within a kind groupedQuotaFromCandidates runs the same-kind processes at once
 		// (firstSnapshotOrAll: the first reading ends the kind); only when every process of a kind fails does the next
 		// kind start. Source priority is semantic and independent of ps order, so one account no longer flips between
 		// the Hub's weekly pool and an IDE server's per-model pools by arrival time (b8-owner-60).
-		best := codexbarEntry{}
+		best := nativeCacheEntry{}
 		haveBest := false
 		for _, kind := range antigravityKindOrder {
 			var group []AntigravityServer
@@ -327,7 +327,7 @@ func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []A
 				break
 			}
 			sctx, cancel := context.WithTimeout(ctx, budget/2)
-			results := make([]codexbarEntry, len(group))
+			results := make([]nativeCacheEntry, len(group))
 			done := make(chan int, len(group))
 			for i, s := range group {
 				go func(i int, s AntigravityServer) {
@@ -335,7 +335,7 @@ func fetchAntigravityCandidates(ctx context.Context, c *http.Client, servers []A
 					done <- i
 				}(i, s)
 			}
-			var won *codexbarEntry
+			var won *nativeCacheEntry
 			for range group {
 				if i := <-done; results[i].Status == "ok" {
 					won = &results[i]
@@ -374,8 +374,8 @@ func antigravityProcessKind(line string) string {
 	return "app"
 }
 
-func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	if s.Hub && s.Port == 0 {
 		// Missing or invalid descriptor: the app is running but its token cannot be read.
 		port, token, found := readAntigravityHubDescriptor(s.PID)
@@ -435,8 +435,8 @@ func fetchAntigravityServer(ctx context.Context, c *http.Client, s AntigravitySe
 	return e
 }
 
-func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s AntigravityServer, now time.Time, keepGrouped bool) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	if antigravityVerify(ctx, s) != nil {
 		e.Error = antigravityNext("not_supported_yet")
 		e.ErrorCode = "unsupported_login"
@@ -503,8 +503,8 @@ func fetchAntigravityEndpoint(ctx context.Context, c *http.Client, s Antigravity
 	allowed, _ := ctx.Value(antigravityRawMethodsKey{}).(map[string]bool)
 	planOnly := false
 	summaryUnavailable := false
-	rpc := func(ctx context.Context, method, body string) ([]byte, *codexbarEntry) {
-		fail := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+	rpc := func(ctx context.Context, method, body string) ([]byte, *nativeCacheEntry) {
+		fail := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 		if sink != nil && !allowed[method] {
 			// a shape capture requests only the responses its user approved
 			fail.ErrorCode = "not_requested"
@@ -732,8 +732,8 @@ const antigravityWeeklyBlockPrefix = "You have hit your weekly limit, the 5-hour
 
 // parseAntigravitySummary reads RetrieveUserQuotaSummary: groups of 5-hour and weekly buckets.
 // Reference: Token Monitor@417f84d2 probe.js:530-610 (quotaSummaryWindows and its helpers).
-func parseAntigravitySummary(b []byte, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("not_supported_yet")}
+func parseAntigravitySummary(b []byte, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("not_supported_yet")}
 	type bucket struct {
 		BucketID    string   `json:"bucketId"`
 		DisplayName string   `json:"displayName"`
@@ -983,8 +983,8 @@ func antigravityBucketKind(values ...string) string {
 	}
 	return ""
 }
-func parseAntigravity(b []byte, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("not_supported_yet")}
+func parseAntigravity(b []byte, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("not_supported_yet")}
 	var raw struct {
 		UserStatus *struct {
 			Config *struct {

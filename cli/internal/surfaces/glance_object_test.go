@@ -2,6 +2,7 @@
 package surfaces
 
 import (
+	"encoding/json"
 	"slices"
 	"strconv"
 	"strings"
@@ -216,6 +217,15 @@ func TestGlanceTableLanesRest(t *testing.T) {
 	})
 	got, want = restLine(unjudged), facts(3, 2)[1]
 	row.holds(got == want, "some last: %+v, want %+v", got, want)
+	one := six(func(i int, s *sub) {
+		if i >= 4 {
+			s.windows = []rows.WindowInput{week(71, 4*day)}
+		}
+	})
+	want = facts(3, 1)[1]
+	want.EN = strings.Replace(want.EN, " last to their ", " lasts to its ", 1)
+	got = restLine(one)
+	row.holds(got == want, "one lasts: %+v, want %+v", got, want)
 	// Five run out: the three earliest have a lane, two more change.
 	changing := six(func(i int, s *sub) {
 		if i > 0 {
@@ -365,17 +375,58 @@ func TestGlanceTightAnnouncedReset(t *testing.T) {
 	}
 }
 
+func TestGlanceIdentifiesTheSelectedAnnouncement(t *testing.T) {
+	first := announcedReset("codex", friday2042)
+	later := announcedReset("codex", friday2042+hour)
+	later.ID = "later"
+	tight := tightAnnouncement()
+	other := tightAnnouncement()
+	other.ID = "other"
+	other.Schedule.Through = tight.Schedule.Through.Add(hour)
+	for _, tc := range []struct {
+		name   string
+		plan   sub
+		events []rows.ResetEvent
+		want   string
+	}{
+		{"earliest", lasting("codex"), []rows.ResetEvent{later, first}, first.ID},
+		{"deadline", sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}}, []rows.ResetEvent{other, tight}, tight.ID},
+		{"ordinary return", sub{tool: "codex", windows: []rows.WindowInput{week(0, 2*hour)}}, []rows.ResetEvent{later, first}, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			glance := at(project(tc.plan), now, told(tc.events...)).Glance
+			if glance.Subject == nil {
+				t.Fatal("missing conclusion subject")
+			}
+			data, err := json.Marshal(glance.Subject)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var decoded struct {
+				ResetEventID string `json:"resetEventId"`
+			}
+			if err := json.Unmarshal(data, &decoded); err != nil {
+				t.Fatal(err)
+			}
+			if decoded.ResetEventID != tc.want {
+				t.Fatalf("resetEventId = %q, want %q", decoded.ResetEventID, tc.want)
+			}
+		})
+	}
+}
+
 func TestGlanceTableAnnouncedReset(t *testing.T) {
-	want := tableFacts(t, "announced-reset", "")[0]
+	// This scene ends at 20:42; the table's example ends at 16:00.
+	want := tableFacts(t, "announced-reset", "", "16:00", "20:42")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)
 	p := project(lasting("codex"), lasting("claude"))
 	event := announcedReset("codex", friday2042)
 	glance := at(p, now, told(event)).Glance
 	got := line(glance)
-	glanceRow(t, "announced-reset").holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
-	if glance.Note.EN != "(unconfirmed)" {
-		t.Errorf("basis: %+v", glance.Note)
-	}
+	row := glanceRow(t, "announced-reset")
+	row.holds(glance.Note == (rows.Text{}), "basis: %+v", glance.Note)
+	row.holds(got == want, "line: %+v / %+v, want %+v", got, glance.Note, want)
+
 	places := func(s wire.Surface, tool string) []time.Time {
 		return s.Rows[tableRow(s, tool)].Lane.Announced
 	}

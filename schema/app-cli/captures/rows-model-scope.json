@@ -142,7 +142,11 @@
               "windows": [
                 {
                   "id": "session:18000:main:main:1",
-                  "state": "normal"
+                  "state": "normal",
+                  "conclusion": {
+                    "state": "cannot_tell",
+                    "reason": "too_few_readings"
+                  }
                 },
                 {
                   "id": "session:18000:main:main:2",
@@ -152,7 +156,11 @@
                   "id": "session:18000:main:main:3",
                   "state": "normal"
                 }
-              ]
+              ],
+              "conclusion": {
+                "state": "cannot_tell",
+                "reason": "too_few_readings"
+              }
             },
             {
               "from": "2026-10-29T10:05:00Z",

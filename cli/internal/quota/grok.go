@@ -46,21 +46,21 @@ func (grokAdapter) DiagnosticRoute() string { return "saved-login" }
 var grokReader = &nativeReader{
 	Name: "Grok Build", Regions: []string{"oauth"},
 	Profiles: func() []ReaderProfile { return (grokAdapter{}).Detect(context.Background()).profiles },
-	Managed: collectGrok,
+	Managed:  collectGrok,
 }
 
 func (grokAdapter) Read() *nativeReader { return grokReader }
 
-func (grokAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (grokAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var billing grokBilling
 	if err := json.Unmarshal(raw, &billing); err != nil {
-		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+		return nativeCacheEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
 	}
 	account, ok := parseGrokBilling(billing, now)
 	if !ok {
-		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+		return nativeCacheEntry{Status: "error", ErrorCode: "schema_changed"}
 	}
-	return codexbarEntry{
+	return nativeCacheEntry{
 		Provider: toolid.Grok, Status: "ok", ObservedAt: account.ObservedAt,
 		Plan: account.Plan, Windows: account.Windows, Balance: account.Credits,
 	}

@@ -92,7 +92,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Fact | Place | Gate |
 |---|---|---|
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
-| Look | approved pictures of a switched page in `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
+| Look | where / where-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/where-zh.png`; where / where-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/where-en.png`; quota / quota-one-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-one-zh.png`; quota / quota-one-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-one-en.png`; quota / quota-all-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-all-zh.png`; quota / quota-all-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-all-en.png`; widget / others-1-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/others-1-zh.png`; widget / others-1-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/others-1-en.png`; models / others-2-zh / glass `desktop/official-visuals/cockpit-baselines/approved-4241/others-2-zh.png`; models / others-2-en / glass `desktop/official-visuals/cockpit-baselines/approved-4241/others-2-en.png`; settings / quota-bar / light `desktop/official-visuals/cockpit-baselines/approved-4058/settings-quota-bar-light.png`; settings / quota-bar / dark `desktop/official-visuals/cockpit-baselines/approved-4058/settings-quota-bar-dark.png`; settings / subscriptions / light `desktop/official-visuals/cockpit-baselines/approved-4058/settings-subscriptions-light.png`; settings / subscriptions / dark `desktop/official-visuals/cockpit-baselines/approved-4058/settings-subscriptions-dark.png`; launch / ignition / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-08-ignition-en.png`; launch / climb / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-11-climb-en.png`; launch / over / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-17-over-en.png`; launch / rest / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-19-rest-en.png`; launch / return / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-22-return-en.png`; launch / ignition / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-08-ignition-en.png`; launch / climb / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-11-climb-en.png`; launch / over / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-17-over-en.png`; launch / rest / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-19-rest-en.png`; launch / return / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-22-return-en.png`; What they show, which order each is for and what counts before them: [the picture notes](../desktop/official-visuals/cockpit-baselines/README.md) | Registered pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
 | Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | Generated files and recorded values tied by `desktop/tests/cockpit/unit/te-params.test.mjs`. Choice of values: review only |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
@@ -111,6 +111,18 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md`, `desktop/native/update/notes/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
 - Whether a new rule belongs in this index is for review. The gate for a row covers only the named facts.
+- The macOS icon target in `icons.json` records the C2 geometry and the graphite palette chosen in #4132.
+  The colour reference is the 1024 px entry of `desktop/official-visuals/icons/AppIcon.icns` at `1565263aa`.
+  The active source is `desktop/official-visuals/icons/source/app-icon-c2.svg`. Its sibling `build-app-icon.mjs` generates
+  `desktop/official-visuals/icons/AppIcon.icns` for the Mac bundle.
+- #4573 gives the confirmation without a clock on the Quota page, in Glance and on the hover card when neither the
+  account restart nor the feed supplies a time.
+- The About, Settings and first-run tables (`about.json`, `settings.json` and `first-run.json`) cover the named states. Their words and actions follow
+  the rulings cited in each row. The first-run plugin offer records the choice in #3761. The end of the page still needs its own decision (#3391).
+- #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck and hover card.
+  In Glance it changes the ordinary announcement. In Alerts it changes the announcement wording.
+  The card's account arrival is now `card-arrived-reset`. The tight Glance line and the timed Glance confirmation keep their wording. The date-only label of #4288
+  applies when the announcement supplies a day without a clock time.
 - The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
   `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
   out. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
@@ -123,14 +135,13 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   `clients/` and `desktop/`. Tests, their lists and folder READMEs may travel with them. One exception for product code: a table row
   loses its `code_differs` mark, or only names of the mark's closing `[differs: ...]` tag (the last name takes the tag with it),
   or names another engine scene in `scene` (where the engine's test finds the row, not what the row demands), and nothing else changes. `checks` enforces this on a pull request, and again on each pull request a
-  merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror, the CodexBar pin and the
-  automatic revert.
+  merge group adds. It does not ask the pull requests that this repository's workflows open: the data mirror and the automatic revert.
 - In the Deck tables a row that is right has no `code_differs` key at all: delete the key, do not set it to null.
   `scripts/approved-target.mjs` accepts the deletion, not a null.
 - A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
   the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
-  deletes the key and the expected failure, and neither goes alone. The test excludes `glance.json` and `widget.json` from
-  this comparison. Their native checks use the table rows directly.
+  deletes the key and the expected failure, and neither goes alone. The comparison covers Deck specs. Glance and widget have native checks.
+  About, Settings and first-run rows are checked in the same unit test for their sources, bilingual copy and shared plugin notes.
 - A table that goes ahead of the code marks the row. The Deck state specs expect the difference in their checks.
   Where a table test reads `[differs: engine]` or `[differs: native]` at the end of `code_differs`, it expects a difference
   on that side and fails once the code meets the row.
@@ -138,13 +149,56 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
 
+## Registering a look (#4554)
+
+First open a decision issue with `Design: target only`. In its own pull request, add the approved pictures under
+`desktop/official-visuals/cockpit-baselines/` and list each full PNG path in backticks in the **Place** cell of the
+**Look** row. Use one entry per picture, separated by semicolons, in the form `surface / state / finish` followed by the quoted path.
+For example, a registration could read
+
+```text
+models / ignition / silver `desktop/official-visuals/cockpit-baselines/launch/ignition.png`
+```
+
+Someone other than the author reviews the
+pictures against the decision before the registration merges. A folder, a regression capture or an approval in a
+comment alone registers nothing. The same separate review applies when replacing a picture.
+
+Start product work after the registration reaches main. Give the issue one line, with full paths and exact row IDs.
+Use commas between IDs and spaces between references. For example
+
+```text
+Design: desktop/tests/shared/states/widget.json#tile-prepaid,card-prepaid
+```
+
+A unique table stem such as `widget#tile-prepaid` or a unique registered picture name such as `ignition.png` also works.
+For a look, use the registered PNG paths in place of the table and IDs. A change to words and appearance can
+name both. Use `Design: none, <reason>` only for work nobody sees. A visible `Visual-change:` on the pull request
+requires a matching surface among the named issues. An invisible issue can accompany that order. Tables cover the
+area named by the file. Widget includes the hover card, and presses and movements cover the Deck.
+The target-only exception applies to the registration itself.
+
+Fetch main and run `node scripts/approved-target.mjs --issue <number>`. The checks job prints one
+`Design-source: <sha256>` line for the named material in the pull request. Copy that line into the trusted
+design-conformance review alongside the exact-head `DESIGN: pass @ <head>` and `EVIDENCE:` lines. The reviewer
+compares the actual result to the named material. If a selected row or picture changes, repeat the review against
+main, even for an unchanged head. If a queued parent changes the selected material, wait for it to land first.
+After renewal, rerun failed checks with `gh run rerun <run-id> --failed` using the run ID in the refusal.
+
+The repository variable `DESIGN_SOURCE_CHECK` defaults to `report`. It prints what would be refused.
+`off` skips the source check. After correcting the gaps, set it to `on` to enforce the rule at start, in
+`checks` and in the merge queue. Run `node scripts/approved-target.mjs --dry-run 4` with the GitHub CLI
+for the open beta.8 orders and pull requests. The inventory includes issues with an engine or `needs-order` label,
+except those with a reason for no order. A local start reads the variable with `gh` unless it is set in the shell.
+If GitHub denies the read, the command warns and reports. Supply the known mode explicitly in that case.
+
 ## What the cockpit pictures prove
 
 The pictures in `desktop/official-visuals/cockpit-baselines/behaviour/quota/` are of the Deck's Quota page (#3018).
 Comparing them shows whether a WebKit render of the Quota page on Linux arm64
 still draws the same. The comparison is opt-in: no required check reads them,
 and the page is not switched, so they do not replace its design review. All
-images here are implementation regression references, not owner-confirmed
+images under `behaviour/` are implementation regression references, not owner-confirmed
 prototype fidelity, not a WKWebView baseline and not native acceptance.
 See [the folder's README](../desktop/official-visuals/cockpit-baselines/README.md).
 

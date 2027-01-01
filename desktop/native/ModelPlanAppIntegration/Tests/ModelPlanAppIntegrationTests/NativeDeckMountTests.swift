@@ -134,10 +134,10 @@ extension NativeDeckMountTests {
             let client = RouteClient()
             await client.suspendCockpit()
             owner.coordinator = coordinator
+            tearDownOnMain { await client.stop() }
             defer {
                 coordinator.close()
                 owner.coordinator = nil
-                Task { await client.failCockpit() }
             }
             coordinator.bind(client: client)
             let delivery = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
@@ -198,6 +198,10 @@ extension NativeDeckMountTests {
                                                     .cockpit(.init(envelope: envelope, delivery: delivery))))
                 // RouteClient holds the call until the test releases it. The reply travels through consume().
                 await client.failCockpit()
+                #if DEBUG
+                // The next refresh must start a new query, even when the render arrives first.
+                await coordinator.joinCurrentQueryForVerification()
+                #endif
                 try await checkRendered(page, deck, after: count)
             }
 
@@ -207,6 +211,15 @@ extension NativeDeckMountTests {
             try await answerQuery(first, deck)
 
             func hideForReopen() async throws {
+                // A rendered receipt can precede the return of callAsyncJavaScript. Invalidation
+                // drops queued work but keeps the active call ahead of the clear on the hidden page.
+                try await waitFor("visible Deck with no outstanding page calls") {
+                    first.visibilityFence.isConfirmedVisible && !first.bridge.hasPendingDisplay &&
+                        first.delivery.outstanding == 0 && !first.awaitingShown && !first.arriving &&
+                        !first.animation.isMoving && first.fadeEntranceTiming == nil
+                }
+                let revision = first.bridge.viewRevision
+                print("Deck close skin=\(skin) appearance=\(system) revision=\(revision) outstanding=\(first.delivery.outstanding)")
                 first.keepClearedPageAfterClose = true
                 coordinator.requestClose()
                 // The coordinator leaves `presented` when the clear has ended: by the page's receipt, or with the page gone.
@@ -215,6 +228,11 @@ extension NativeDeckMountTests {
                 let window = try XCTUnwrap(first.window, "The app threw the hidden page away instead of keeping it: see the "
                     + "page-failure log line (clearDeadline: the page sent no clear receipt within the app's 2 s)")
                 XCTAssertFalse(window.isVisible)
+                XCTAssertFalse(first.bridge.blocked)
+                XCTAssertFalse(first.delivery.clearPending)
+                XCTAssertEqual(first.bridge.viewRevision, revision + 1)
+                try await waitFor("clear call completion") { first.delivery.outstanding == 0 }
+                print("Deck clear acknowledged revision=\(first.bridge.viewRevision) retained=\(owner.currentPage === first)")
             }
 
             // Exercise both the retained window and the next open after releasing it.
@@ -880,8 +898,12 @@ extension NativeDeckMountTests {
             @MainActor func wait(_ what: String, seconds: Double = 10, _ done: @MainActor (Glass) -> Bool) async throws -> Glass {
                 let end = ContinuousClock.now.advanced(by: .seconds(seconds))
                 while true {
+                    // Quota and All may already be lit. Read the glass after the input's frame arrives,
+                    // and sample again if the frame changed while WebKit answered.
+                    let pending = page.delivery.hardware.verificationAwaitingFrame
+                    let frame = deck.lastFrame
                     let glass = try await read()
-                    if let glass, done(glass) { return glass }
+                    if let glass, !pending, frame == deck.lastFrame, done(glass) { return glass }
                     guard ContinuousClock.now < end else {
                         let last = try XCTUnwrap(glass, "\(state): no page for \(what)")
                         XCTFail("\(state): no \(what); the Deck shows \(last.shown.filter { !$0.value.isEmpty })")
@@ -943,7 +965,9 @@ extension NativeDeckMountTests {
                 }
                 if all.shown["range"] != "0" {
                     try await pressPart("range-lever-0")
-                    _ = try await wait("Today for \(scene.id)") { $0.shown["range"] == "0" }
+                    _ = try await wait("Today for \(scene.id)") {
+                        $0.shown["range"] == "0" && ($0.shown["panel"] != "tape" || $0.shown["tapeRange"] == "today")
+                    }
                 }
                 if !["quota", "alerts"].contains(scene.page) {
                     try await pressPart("key-page-" + scene.page)

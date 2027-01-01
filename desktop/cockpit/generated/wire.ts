@@ -14,6 +14,7 @@ export type WireAccount = {
   readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
+  readonly "quotaConclusionPreview"?: ReadonlyArray<WireQuotaConclusionAt>;
   readonly "quotaDisplay"?: ReadonlyArray<WireQuotaDisplay>;
   readonly "refreshNotBefore"?: string | null | null;
   readonly "resetCards"?: WireResetCards;
@@ -32,6 +33,7 @@ export type WireAccountActivity = {
   readonly "phase": "model" | "tool" | "finished" | "fallback";
   readonly "recordAt": string;
   readonly "sessionRef": string;
+  readonly "subagentAt"?: string;
   readonly "subscriptionRef": string;
 };
 
@@ -244,6 +246,7 @@ export type WireCockpitHistory = {
   readonly "models": WireCockpitEntityRanking;
   readonly "projects": WireCockpitProjectRanking;
   readonly "providerHistory"?: ReadonlyArray<WireCockpitProviderHistory>;
+  readonly "quotaDays"?: ReadonlyArray<WireCockpitQuotaDays>;
   readonly "recordingSince": string | null;
   readonly "sources": ReadonlyArray<string>;
   readonly "subscriptions": ReadonlyArray<WireCockpitSubscriptionHistory>;
@@ -268,6 +271,14 @@ export type WireCockpitHistorySums = {
 export type WireCockpitLadderBaseline = {
   readonly "basis": string;
   readonly "effort": string;
+};
+
+export type WireCockpitLastModel = {
+  readonly "approx"?: boolean;
+  readonly "effort"?: string;
+  readonly "fast"?: boolean;
+  readonly "model"?: string;
+  readonly "modelDisplay"?: string;
 };
 
 export type WireCockpitLocalCountModel = {
@@ -383,6 +394,22 @@ export type WireCockpitPublicationModel = {
 export type WireCockpitQueryParams = {
   readonly "hiddenSubscriptions"?: ReadonlyArray<string>;
   readonly "redBelow"?: 10 | 15 | 20 | 25 | 30 | 40;
+};
+
+export type WireCockpitQuotaDay = {
+  readonly "day": string;
+  readonly "since"?: string;
+  readonly "state": "complete" | "since" | "nothing_used" | "no_reading" | "not_enough_readings";
+  readonly "today"?: boolean;
+  readonly "usedPercent"?: number;
+};
+
+export type WireCockpitQuotaDays = {
+  readonly "days": ReadonlyArray<WireCockpitQuotaDay>;
+  readonly "kind": "weekly" | "monthly";
+  readonly "subscriptionRef": string;
+  readonly "usedPercent": number;
+  readonly "windowId": string;
 };
 
 export type WireCockpitRangeUsage = {
@@ -537,6 +564,12 @@ export type WireCockpitToday = {
   readonly "source": string;
 };
 
+export type WireCockpitTokenShare = {
+  readonly "base": "all" | "subscription";
+  readonly "percent"?: number;
+  readonly "state": "known" | "under-one-percent" | "total-incomplete" | "account-unknown";
+};
+
 export type WireCockpitUsage = {
   readonly "accountingVersion"?: number;
   readonly "measure": string;
@@ -615,6 +648,7 @@ export type WireCockpitUsageSession = {
   readonly "costUsd": number | null;
   readonly "effort": string | null;
   readonly "firstObservedAt": string;
+  readonly "lastModel"?: WireCockpitLastModel;
   readonly "lastObservedAt": string;
   readonly "model": string | null;
   readonly "modelApprox": boolean;
@@ -624,11 +658,14 @@ export type WireCockpitUsageSession = {
   readonly "projectRef": string | null;
   readonly "projectState": "named" | "unnamed" | "hidden" | "none";
   readonly "running": boolean;
+  readonly "sameMinuteNumber"?: number;
   readonly "sessionRef": string;
   readonly "share": number;
   readonly "source": string;
   readonly "subscriptionRef": string | null;
   readonly "title": string | null;
+  readonly "titleOrigin"?: "named" | "first-message" | "unknown";
+  readonly "tokenShares"?: ReadonlyArray<WireCockpitTokenShare>;
   readonly "tokens": WireCockpitUsageTokens;
 };
 
@@ -795,11 +832,28 @@ export type WireQuotaCell = {
   readonly "windowId"?: string;
 };
 
+export type WireQuotaConclusion = {
+  readonly "modelCount"?: number;
+  readonly "payAsYouGo"?: boolean;
+  readonly "reason"?: "just_reset" | "too_few_readings";
+  readonly "returnsAt"?: string;
+  readonly "runsOutAt"?: string;
+  readonly "span"?: WireQuotaSpan;
+  readonly "state": "used_up" | "model_used_up" | "runs_out" | "cannot_tell" | "lasts";
+  readonly "windowId"?: string;
+};
+
+export type WireQuotaConclusionAt = {
+  readonly "conclusion": WireQuotaConclusion;
+  readonly "from": string;
+};
+
 export type WireQuotaDisplay = {
   readonly "availabilityNotice"?: WireQuotaAvailabilityNotice;
   readonly "available": boolean;
   readonly "balance"?: WireQuotaBalance;
   readonly "cells": ReadonlyArray<WireQuotaCell>;
+  readonly "conclusion"?: WireQuotaConclusion;
   readonly "events"?: ReadonlyArray<WireDisplayEventCandidate>;
   readonly "from"?: string;
   readonly "headline"?: WireQuotaHeadline;
@@ -818,7 +872,13 @@ export type WireQuotaHeadline = {
   readonly "windowId": string;
 };
 
+export type WireQuotaSpan = {
+  readonly "count": number;
+  readonly "unit": "hours" | "days";
+};
+
 export type WireQuotaWindowDisplay = {
+  readonly "conclusion"?: WireQuotaConclusion;
   readonly "id": string;
   readonly "runsOutAt"?: string;
   readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
@@ -975,10 +1035,6 @@ export const displayMessages = {
     "en": "No quota to show yet",
     "zh": "还没有可显示的额度"
   },
-  "summary.readersOff": {
-    "en": "Reading is off",
-    "zh": "读取已关闭"
-  },
   "summary.reading": {
     "en": "Reading {tools}…",
     "zh": "正在读取 {tools}…"
@@ -987,7 +1043,7 @@ export const displayMessages = {
     "en": "Readings and actions are available",
     "zh": "读数或操作可用"
   }
-} as const satisfies Record<WireDisplayMessage["key"], WireText>;
+} as const satisfies Partial<Record<WireDisplayMessage["key"], WireText>>;
 
 export const definitions: Readonly<Record<string, Schema>> = {
   "Account": {
@@ -1070,6 +1126,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "plan": {
         "$ref": "#/$defs/Plan"
+      },
+      "quotaConclusionPreview": {
+        "items": {
+          "$ref": "#/$defs/QuotaConclusionAt"
+        },
+        "maxItems": 16,
+        "type": "array"
       },
       "quotaDisplay": {
         "items": {
@@ -1189,6 +1252,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "sessionRef": {
+        "type": "string"
+      },
+      "subagentAt": {
+        "format": "date-time",
         "type": "string"
       },
       "subscriptionRef": {
@@ -2291,6 +2358,13 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 128,
         "type": "array"
       },
+      "quotaDays": {
+        "items": {
+          "$ref": "#/$defs/CockpitQuotaDays"
+        },
+        "maxItems": 128,
+        "type": "array"
+      },
       "recordingSince": {
         "anyOf": [
           {
@@ -2442,6 +2516,32 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "effort",
       "basis"
     ],
+    "type": "object"
+  },
+  "CockpitLastModel": {
+    "additionalProperties": false,
+    "properties": {
+      "approx": {
+        "type": "boolean"
+      },
+      "effort": {
+        "type": "string"
+      },
+      "fast": {
+        "type": "boolean"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [],
     "type": "object"
   },
   "CockpitLocalCountModel": {
@@ -2988,6 +3088,83 @@ export const definitions: Readonly<Record<string, Schema>> = {
       }
     },
     "required": [],
+    "type": "object"
+  },
+  "CockpitQuotaDay": {
+    "additionalProperties": false,
+    "properties": {
+      "day": {
+        "maxLength": 10,
+        "type": "string"
+      },
+      "since": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "state": {
+        "enum": [
+          "complete",
+          "since",
+          "nothing_used",
+          "no_reading",
+          "not_enough_readings"
+        ],
+        "type": "string"
+      },
+      "today": {
+        "type": "boolean"
+      },
+      "usedPercent": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+      }
+    },
+    "required": [
+      "day",
+      "state"
+    ],
+    "type": "object"
+  },
+  "CockpitQuotaDays": {
+    "additionalProperties": false,
+    "properties": {
+      "days": {
+        "items": {
+          "$ref": "#/$defs/CockpitQuotaDay"
+        },
+        "maxItems": 32,
+        "type": "array"
+      },
+      "kind": {
+        "enum": [
+          "weekly",
+          "monthly"
+        ],
+        "type": "string"
+      },
+      "subscriptionRef": {
+        "maxLength": 16,
+        "pattern": "^[a-f0-9]{16}$",
+        "type": "string"
+      },
+      "usedPercent": {
+        "maximum": 100,
+        "minimum": 0,
+        "type": "number"
+      },
+      "windowId": {
+        "maxLength": 160,
+        "type": "string"
+      }
+    },
+    "required": [
+      "subscriptionRef",
+      "kind",
+      "windowId",
+      "usedPercent",
+      "days"
+    ],
     "type": "object"
   },
   "CockpitRangeUsage": {
@@ -3725,6 +3902,37 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitTokenShare": {
+    "additionalProperties": false,
+    "properties": {
+      "base": {
+        "enum": [
+          "all",
+          "subscription"
+        ],
+        "type": "string"
+      },
+      "percent": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "state": {
+        "enum": [
+          "known",
+          "under-one-percent",
+          "total-incomplete",
+          "account-unknown"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "base",
+      "state"
+    ],
+    "type": "object"
+  },
   "CockpitUsage": {
     "additionalProperties": false,
     "properties": {
@@ -4161,6 +4369,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "lastModel": {
+        "$ref": "#/$defs/CockpitLastModel"
+      },
       "lastObservedAt": {
         "format": "date-time",
         "type": "string"
@@ -4226,6 +4437,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "running": {
         "type": "boolean"
       },
+      "sameMinuteNumber": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "sessionRef": {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
@@ -4260,6 +4475,21 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "titleOrigin": {
+        "enum": [
+          "named",
+          "first-message",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "tokenShares": {
+        "items": {
+          "$ref": "#/$defs/CockpitTokenShare"
+        },
+        "maxItems": 2,
+        "type": "array"
       },
       "tokens": {
         "$ref": "#/$defs/CockpitUsageTokens"
@@ -5111,6 +5341,71 @@ export const definitions: Readonly<Record<string, Schema>> = {
     "required": [],
     "type": "object"
   },
+  "QuotaConclusion": {
+    "additionalProperties": false,
+    "properties": {
+      "modelCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "payAsYouGo": {
+        "type": "boolean"
+      },
+      "reason": {
+        "enum": [
+          "just_reset",
+          "too_few_readings"
+        ],
+        "type": "string"
+      },
+      "returnsAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "runsOutAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "span": {
+        "$ref": "#/$defs/QuotaSpan"
+      },
+      "state": {
+        "enum": [
+          "used_up",
+          "model_used_up",
+          "runs_out",
+          "cannot_tell",
+          "lasts"
+        ],
+        "type": "string"
+      },
+      "windowId": {
+        "maxLength": 160,
+        "type": "string"
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "type": "object"
+  },
+  "QuotaConclusionAt": {
+    "additionalProperties": false,
+    "properties": {
+      "conclusion": {
+        "$ref": "#/$defs/QuotaConclusion"
+      },
+      "from": {
+        "format": "date-time",
+        "type": "string"
+      }
+    },
+    "required": [
+      "from",
+      "conclusion"
+    ],
+    "type": "object"
+  },
   "QuotaDisplay": {
     "additionalProperties": false,
     "properties": {
@@ -5130,6 +5425,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "maxItems": 2,
         "minItems": 2,
         "type": "array"
+      },
+      "conclusion": {
+        "$ref": "#/$defs/QuotaConclusion"
       },
       "events": {
         "items": {
@@ -5220,9 +5518,33 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "QuotaSpan": {
+    "additionalProperties": false,
+    "properties": {
+      "count": {
+        "minimum": 1,
+        "type": "integer"
+      },
+      "unit": {
+        "enum": [
+          "hours",
+          "days"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "count",
+      "unit"
+    ],
+    "type": "object"
+  },
   "QuotaWindowDisplay": {
     "additionalProperties": false,
     "properties": {
+      "conclusion": {
+        "$ref": "#/$defs/QuotaConclusion"
+      },
       "id": {
         "type": "string"
       },

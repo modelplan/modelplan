@@ -14,6 +14,7 @@ import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-r
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { plan as redPlan, runRed } from "../train/red.mjs";
 import { sharedMacJobs, sharedMacMembers } from "../train/shared-mac.mjs";
+import { planCandidate, proofFor, record, requestProof, trainEvidence } from "../train/daily-candidate.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
 import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLegs, owedText, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
@@ -1202,7 +1203,8 @@ test("#3250: a GUI test that failed on the owner Mac in a train from before #433
 // --- workflow wiring ---------------------------------------------------------------------------------------------------
 // Evaluates a workflow expression for one set of inputs and every former answer of the pool choice.
 function evaluate(expression, { MAC_POOL_INVENTORY, pool, result, attempt, owner_gui, u11 }) {
-  const needs = { plan: { result: "success", outputs: {} }, "gui-pool": { result, outputs: { pool, attempt } }, "hosted-u11-native": { result: u11 } };
+  const needs = { plan: { result: "success", outputs: {} }, "release-inputs": { result: "success" },
+    "gui-pool": { result, outputs: { pool, attempt } }, "hosted-u11-native": { result: u11 } };
   const js = String(expression).replace(/^\$\{\{|\}\}$/g, "").replace(/needs\.([a-z-]+)/g, 'needs["$1"]');
   return new Function("needs", "vars", "github", "inputs", "cancelled", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "2" }, { owner_gui }, () => false);
 }
@@ -1211,15 +1213,15 @@ test("#3250, #4336: every train runs the hosted GUI leg; owner_gui adds only the
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   assert.equal(jobs["gui-inventory"], undefined);
   assert.equal(jobs["gui-pool"], undefined);
-  assert.deepEqual(jobs.native.needs, ["plan", "hosted-u11-native"]);
+  assert.deepEqual(jobs.native.needs, ["plan", "release-inputs", "hosted-u11-native"]);
   assert.equal(jobs["native-owner"], undefined);
   assert.deepEqual(Object.keys(jobs).filter((name) => JSON.stringify([jobs[name].if, jobs[name].with, jobs[name].steps]).includes("inputs.owner_gui")), ["plan", "perf"]);
   assert.deepEqual(Object.keys(jobs).filter((name) => ["native", "native-owner-gui"].includes(jobs[name].with?.task)), [], "no GUI test leg asks for the owner GUI Mac");
   assert.deepEqual(jobs.perf.with, { task: "perf", os: "macos-15" });
-  assert.equal(jobs.perf.needs, "plan");
+  assert.deepEqual(jobs.perf.needs, ["plan", "release-inputs"]);
   for (const name of ["native", "perf"]) {
     assert.ok(jobs["start-train-ok"].needs.includes(name));
-    assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success'"), name);
+    assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success'"), name);
     assert.doesNotMatch(JSON.stringify([jobs[name].if, jobs[name].with]), /gui-pool|gui-inventory|MAC_POOL_INVENTORY/, name);
   }
   const marker = jobs.plan.steps.find((s) => s.name === POLICY.legs.find((l) => l.key === "perf").ordinaryPlanStep);
@@ -1285,6 +1287,72 @@ test("#4336: a release train needs the proven hosted GUI leg and a passing measu
   }
 });
 
+test("daily schedule requests performance once and reaches signing approval on the next green run", async () => {
+  const daily = parseWorkflowYaml(read(".github/workflows/daily-candidate.yml")).doc;
+  const release = parseWorkflowYaml(read(".github/workflows/macos-release.yml")).doc;
+  const train = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  const git = line(A, G);
+  const ordinary = trainRun(A, { event: "workflow_dispatch", created_at: new Date(NOW - 2 * WINDOW_MS).toISOString() });
+  const marker = { name: POLICY.legs.find(l => l.key === "perf").ordinaryPlanStep, conclusion: "success" };
+  const jobs = { [ordinary.id]: jobsOf(ordinary, "hosted", { proven: true, plan: { steps: [marker] } })
+    .filter(job => !job.name.startsWith("train-perf")) };
+  const trains = [ordinary];
+  const gh = github({ trains, jobs, green: A });
+  const walk = { ...trainRun(A), id: 77, path: ".github/workflows/test-build-walkthrough.yml",
+    event: "workflow_dispatch", display_title: "Test build walkthrough " + A };
+  const get = gh.get;
+  gh.get = async path => path === "/actions/runs/77" ? walk :
+    path.startsWith("/actions/workflows/test-build-walkthrough.yml/runs?") ? { workflow_runs: [] } : get(path);
+  const day = async () => {
+    const evidence = await trainEvidence(gh, A, {}, git);
+    const state = { ...evidence, sha: A, ready: null, base: G, deliveries: [] };
+    const plan = await planCandidate(gh, state, { git, changed: () => [A] });
+    return { plan, state };
+  };
+  const first = await day();
+  assert.deepEqual(first.plan, { request: A, ordinary: ordinary.id + "-1" });
+  assert.equal(daily.jobs.request.if, "${{ needs.plan.outputs.request != '' }}");
+  assert.equal(daily.jobs.dispatch.if, "${{ needs.plan.outputs.sha != '' }}");
+  assert.ok(daily.jobs.record.needs.includes("request"));
+  const request = () => requestProof(gh, first.plan.request, first.plan.ordinary, git);
+  assert.equal((await request()).dispatch, true);
+  assert.deepEqual(gh.writes, [["/actions/workflows/train.yml/dispatches",
+    { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]]);
+  assert.match(train.jobs.perf.if, /inputs.owner_gui/);
+  const full = trainRun(A, { event: "workflow_dispatch", status: "in_progress", conclusion: null });
+  trains.unshift(full);
+  jobs[full.id] = jobsOf(full, "hosted", { proven: true });
+  assert.deepEqual((await day()).plan, {});
+  assert.equal((await request()).dispatch, undefined);
+  assert.equal(gh.writes.length, 1);
+  Object.assign(full, { status: "completed", conclusion: "failure" });
+  const perf = jobs[full.id].find(job => job.name.startsWith("train-perf /"));
+  perf.conclusion = "failure";
+  const red = await day();
+  assert.deepEqual(red.plan, {});
+  const report = record(red.state, NOW);
+  assert.equal(report.name, "readiness-none");
+  assert.equal(report.data.candidate, null);
+  assert.match(report.summary, /measurement FAILED/);
+  assert.equal(gh.writes.length, 1);
+  full.conclusion = perf.conclusion = "success";
+  const next = await day();
+  assert.deepEqual(next.plan, { sha: A, walk: "" });
+  jobs[walk.id] = ["walkthrough (synthetic)", "notch-geometry"].map(name => ({ ...walk, name, run_id: walk.id, runner_name: "hosted" }));
+  const proof = await proofFor(gh, next.plan.sha, "77", git);
+  assert.equal(proof, full.id + "-1.77-1");
+  const delivery = spawnSync("bash", ["-c", 'gh() { echo "$@" >&2; echo 79; }\n' + daily.jobs.delivery.steps[0].run], {
+    encoding: "utf8", env: { SHA: A, WALK: "77", PROOF: proof, VERSION: daily.env.VERSION,
+      GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_OUTPUT: "/dev/null" },
+  });
+  assert.equal(delivery.status, 0, delivery.stderr);
+  assert.ok(delivery.stderr.includes("inputs[expected_sha]=" + A));
+  assert.ok(delivery.stderr.includes("inputs[daily_proof]=" + proof));
+  assert.equal(release.jobs.sign.environment, "macos-release");
+  assert.deepEqual(release.jobs.sign.needs, ["candidate", "build"]);
+  assert.equal(gh.writes.length, 1);
+});
+
 test("#3757: only the ordinary plan excuses the absent report and the release still needs the measurement", async () => {
   const r = trainRun(A, { event: "workflow_dispatch" });
   const marker = { name: "Ordinary train skips hosted performance", conclusion: "success" };
@@ -1322,11 +1390,7 @@ test("#3757: only the ordinary plan excuses the absent report and the release st
   assert.deepEqual([miss.state, miss.failed.map((f) => f.cls)], ["unverified", ["not-acquired"]]);
 });
 
-test("#3757: the daily dispatch uses the desktop measurement on green", () => {
-  const daily = parseWorkflowYaml(read(".github/workflows/desktop-perf-daily.yml")).doc;
-  assert.deepEqual(daily.on, { schedule: [{ cron: "41 4 * * *" }] });
-  const job = daily.jobs.dispatch;
-  assert.deepEqual(job.permissions, { contents: "read", actions: "write" });
+test("#3757: the manual desktop measurement remains available alongside train proof", () => {
   const desktop = parseWorkflowYaml(read(".github/workflows/desktop.yml")).doc;
   assert.equal(desktop.on.workflow_dispatch.inputs.perf.type, "boolean");
   assert.equal(desktop.jobs.perf.if, "${{ github.event_name == 'workflow_dispatch' && inputs.perf }}");
@@ -1334,17 +1398,7 @@ test("#3757: the daily dispatch uses the desktop measurement on green", () => {
   const harness = desktop.jobs.perf.steps.map((s) => s.run).join("\n");
   assert.match(harness, /testWP17CockpitMeasurement.*passed/);
   assert.match(harness, /perf_report\.py --dir/);
-  const script = `gh() {
-    if [[ "$2" = repos/modelplan/modelplan/git/ref/heads/green ]]; then echo "$GREEN"; else echo "$@"; fi
-  }
-  ${job.steps[0].run}`;
-  const dispatch = (GREEN) => spawnSync("bash", ["-e", "-c", script], {
-    encoding: "utf8", env: { GREEN, GITHUB_REF: "refs/heads/main", GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_SHA: B },
-  });
-  const result = dispatch(A);
-  assert.equal(result.status, 0);
-  assert.equal(result.stdout.trim().split("\n").at(-1), "api --method POST repos/modelplan/modelplan/actions/workflows/desktop.yml/dispatches -f ref=green -F inputs[perf]=true");
-  assert.equal(dispatch("").status, 1);
+  assert.doesNotMatch(read(".github/workflows/daily-candidate.yml"), /desktop.yml\/dispatches/);
 });
 
 test("#2507: the sweep runs the obligation check with the workflow token only", () => {

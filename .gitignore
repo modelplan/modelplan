@@ -20,3 +20,4 @@ __pycache__/
 # TE fidelity harness: the D26 prototype snapshot is an unreleased design (AGENTS.md); only snapshot/source.json is tracked
 /desktop/tests/cockpit/fidelity/snapshot/*
 !/desktop/tests/cockpit/fidelity/snapshot/source.json
+desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/AppEngineIdentity.generated.swift

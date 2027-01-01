@@ -37,6 +37,30 @@ type CockpitHistory struct {
 	// LocalCounts contains device-wide observations from count readers. The optional
 	// subscription reference is a current source-wide display binding, never session ownership.
 	LocalCounts []CockpitLocalCountSource `json:"localCounts,omitempty" null:"forbidden" schema:"maxItems=16"`
+	// QuotaDays (cockpitQuotaDaysV1, #4253) holds, per subscription with a weekly or monthly quota, how much of it the
+	// present cycle has used and how much each local date of that cycle.
+	QuotaDays []CockpitQuotaDays `json:"quotaDays,omitempty" null:"forbidden" schema:"maxItems=128"`
+}
+
+// CockpitQuotaDays is one subscription's used quota. UsedPercent is of the present cycle, from the present reading,
+// never a sum of days. Days is empty where no daily value exists: any tool but
+// Codex and Claude Code, no local history scope, recording off or an unknown reset.
+type CockpitQuotaDays struct {
+	SubscriptionRef string            `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	Kind            CockpitQuotaKind  `json:"kind"`
+	WindowID        string            `json:"windowId" schema:"maxLength=160"`
+	UsedPercent     float64           `json:"usedPercent" schema:"minimum=0,maximum=100"`
+	Days            []CockpitQuotaDay `json:"days" schema:"maxItems=32"`
+}
+
+// CockpitQuotaDay is one local date of the present cycle. UsedPercent, the share of the quota used on it, is present
+// for complete, since and nothing_used; Since, the time of the first reading, for since alone.
+type CockpitQuotaDay struct {
+	Day         string               `json:"day" schema:"maxLength=10"`
+	Today       bool                 `json:"today,omitempty" null:"forbidden"`
+	State       CockpitQuotaDayState `json:"state"`
+	UsedPercent *float64             `json:"usedPercent,omitempty" null:"forbidden" schema:"minimum=0,maximum=100"`
+	Since       *time.Time           `json:"since,omitempty" null:"forbidden"`
 }
 
 // CockpitLocalCountSource keeps count-native observations outside the performance ledger.
@@ -356,9 +380,10 @@ type CockpitUsageProject struct {
 	Effort          *string            `json:"effort" null:"coalesced"`
 }
 
-// CockpitUsageSession: one tool thread. Title is the tool's own generated or user-set title (a Codex thread with no name:
-// its first message, one bounded line), and present only while project labels are on. A folded background review is CockpitBackgroundReview,
-// never a session row.
+// CockpitUsageSession: one tool thread. Title is the title the person or the tool gave it, and present only while project
+// labels are on; a first message is never one. A folded background review is CockpitBackgroundReview, never a session row.
+// FirstObservedAt is the first record this device has of the session and LastObservedAt its last activity, both whatever
+// the window. Model is its largest configuration in the window, LastModel the one it used last.
 type CockpitUsageSession struct {
 	SessionRef      string              `json:"sessionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
 	Source          string              `json:"source"`
@@ -380,6 +405,35 @@ type CockpitUsageSession struct {
 	// ModelApprox: the model is the dated fallback for a row that has none, to be shown with "≈".
 	ModelApprox bool    `json:"modelApprox"`
 	Effort      *string `json:"effort" null:"coalesced"`
+	// The fields below are omitted by older engines (#4252).
+	//
+	// TitleOrigin says why there is or is no title; absent while project labels are off, when no title is read.
+	TitleOrigin CockpitTitleOrigin `json:"titleOrigin,omitempty" null:"forbidden"`
+	// TokenShares state the session's share of the tokens in this window, taken before the list is cut: of all tokens
+	// (Tokens.Total of the window), and of its subscription's when the account is known. Never a share of quota.
+	TokenShares []CockpitTokenShare `json:"tokenShares,omitempty" schema:"maxItems=2" null:"forbidden"`
+	LastModel   *CockpitLastModel   `json:"lastModel,omitempty" null:"forbidden"`
+	// SameMinuteNumber, from 1, tells apart sessions that would otherwise read the same: one project name (or none to
+	// show) and one minute of first record. The same in every window; absent for a session alone in its minute.
+	SameMinuteNumber int `json:"sameMinuteNumber,omitempty" schema:"minimum=1" null:"forbidden"`
+}
+
+// CockpitTokenShare: Percent is a whole number, present only when State is known.
+type CockpitTokenShare struct {
+	Base    CockpitShareBase  `json:"base"`
+	State   CockpitShareState `json:"state"`
+	Percent *int              `json:"percent,omitempty" schema:"minimum=1,maximum=100" null:"forbidden"`
+}
+
+// CockpitLastModel is the model a session used last. Exactly one of Model (a published ID) and ModelDisplay (the
+// readable name of an unlisted one) is present. Approx marks a dated fallback, to be shown with "≈". Effort is absent when
+// it was not reported. Fast is present (true) only for a request in the harness's fast mode.
+type CockpitLastModel struct {
+	Model        *string `json:"model,omitempty" null:"forbidden" schema:"minLength=1,maxLength=128"`
+	ModelDisplay *string `json:"modelDisplay,omitempty" null:"forbidden" schema:"minLength=1,maxLength=48"`
+	Approx       bool    `json:"approx,omitempty" null:"forbidden"`
+	Effort       *string `json:"effort,omitempty" null:"forbidden"`
+	Fast         *bool   `json:"fast,omitempty" null:"forbidden"`
 }
 
 // CockpitUsageOther: the rows past the 200 listed, summed.

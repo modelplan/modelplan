@@ -32,6 +32,7 @@
     "noteDrops": true,
     "subject": {
       "memberId": "0123456789abcdef",
+      "resetEventId": "reset",
       "name": {
         "en": "Weekly",
         "zh": "周"
@@ -489,6 +490,7 @@
     "noteDrops": true,
     "subject": {
       "memberId": "0123456789abcdef",
+      "resetEventId": "reset",
       "name": {
         "en": "Weekly",
         "zh": "周"
@@ -950,6 +952,7 @@
         "noteDrops": true,
         "subject": {
           "memberId": "0123456789abcdef",
+          "resetEventId": "reset",
           "name": {
             "en": "Weekly",
             "zh": "周"

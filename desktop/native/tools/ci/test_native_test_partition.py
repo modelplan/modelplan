@@ -442,8 +442,7 @@ class CheckTests(unittest.TestCase):
 
     def test_repository_manifest_passes(self):
         manifest = partition.load_manifest()
-        frozen = json.loads((ROOT / partition.FROZEN_PATH).read_text())
-        partition.load_rocket_report(manifest, frozen, require_reasons=True)
+        self.assertFalse((ROOT / partition.FROZEN_PATH).exists())
         self.assertEqual(partition.check(ROOT, manifest), [])
 
 
@@ -656,6 +655,14 @@ class StaticListTests(unittest.TestCase):
     def test_reads_what_xctest_discovers_for_the_headless_classes_only(self):
         ids = partition.static_ids(self.tree(), PKG)
         self.assertEqual(sorted(ids), ["Mod.Fast/testA", "Mod.Fast/testEnvGated", "Mod.Fast/testFromExtension"])
+
+    def test_module_qualified_headless_class_keeps_its_tests_and_extensions(self):
+        root = self.tree()
+        source = root / "Tests/Fast.swift"
+        source.write_text(STATIC_SOURCE.replace("class Fast: XCTestCase", "class Fast: XCTest.XCTestCase"))
+        self.assertIn("Fast", partition.source_classes(root, PKG))
+        self.assertEqual(sorted(partition.static_ids(root, PKG)),
+                         ["Mod.Fast/testA", "Mod.Fast/testEnvGated", "Mod.Fast/testFromExtension"])
 
     def test_a_headless_class_without_tests_or_declared_twice_fails(self):
         with self.assertRaisesRegex(partition.PartitionError, "Gone"):

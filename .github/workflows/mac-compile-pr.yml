@@ -1,7 +1,5 @@
 # SPDX-License-Identifier: MIT
-# #3032: the one hosted Mac job of a pull request head: one checkout, one build, then the tests, then the design captures
-# when the pull request needs them (docs/mac-ci.md, "Pull request Mac job"). The job and its compile verdict are in
-# mac-compile-pr-job.yml; this file decides whether it runs and in which lane.
+# #4098: one admission for the build and any declared pictures. Each Mac takes its own lane.
 #
 # Trust boundary (public repository): pull_request runs the pull request's own definition, only for branches of this
 # repository, with no secret and no runner of our own. A start by hand for one head is a dispatch on the pull request's
@@ -50,6 +48,10 @@ jobs:
       captures: ${{ steps.plan.outputs.captures }}
       p0: ${{ steps.plan.outputs.p0 }}
       lane: ${{ steps.plan.outputs.lane }}
+      picture_lane: ${{ steps.plan.outputs.picture_lane }}
+      missing_declaration: ${{ steps.plan.outputs.missing_declaration }}
+      main: ${{ steps.pin.outputs.main }}
+      tip: ${{ steps.pin.outputs.tip }}
       plan: ${{ steps.plan.outputs.plan }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -78,12 +80,22 @@ jobs:
           # Bootstrap only: until the change that adds this plan is on main, the scripts come from the head.
           [ -f scripts/mac-compile/pr.mjs ] || git checkout -q "$SHA" -- scripts desktop/native/tools/ci/design-captures.d
           node scripts/mac-compile/pr.mjs
+      # Both Macs use this fetch even if main moves while one waits for a lane.
+      - id: pin
+        if: steps.plan.outputs.mac == 'true'
+        env:
+          BASE: ${{ steps.plan.outputs.base }}
+        run: |
+          main=$(git rev-parse --verify refs/remotes/origin/main)
+          tip=$main
+          if [[ $BASE == parent:* ]]; then tip=${BASE#parent:}; fi
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "tip=$tip" >> "$GITHUB_OUTPUT"
 
   mac:
     needs: plan
     if: ${{ needs.plan.outputs.mac == 'true' }}
-    # #3032, #3163: one of the twenty pull request Mac lanes, a free one as plan read it; a priority:P0 pull request takes
-    # none, and anything but those names takes the lane 7-9 (docs/mac-ci.md).
+    # Admit the build and its verdict together. The verdict clock starts after the lane wait.
     concurrency:
       group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pr-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), needs.plan.outputs.lane) && needs.plan.outputs.lane || 'mac-pr-lane-7-9' }}
       queue: max
@@ -99,27 +111,406 @@ jobs:
       sha: ${{ needs.plan.outputs.sha }}
       base: ${{ needs.plan.outputs.base }}
       plan: ${{ needs.plan.outputs.plan }}
-      captures: ${{ needs.plan.outputs.captures }}
+      main: ${{ needs.plan.outputs.main }}
+      tip: ${{ needs.plan.outputs.tip }}
+
+  pictures:
+    name: mac / pictures
+    needs: plan
+    if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}
+    runs-on: macos-15
+    continue-on-error: true
+    timeout-minutes: 35
+    concurrency:
+      group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pictures-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), needs.plan.outputs.picture_lane) && needs.plan.outputs.picture_lane || (needs.plan.outputs.lane == 'mac-pr-lane-extra-1' && 'mac-pr-lane-extra-2' || 'mac-pr-lane-extra-1') }}
+      queue: max
+      cancel-in-progress: false
+    outputs:
+      captures: ${{ steps.captured.outputs.captures }}
+      missing_declaration: ${{ steps.captures.outputs.missing_declaration }}
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      MACOSX_DEPLOYMENT_TARGET: '14.0'
+      PR: ${{ needs.plan.outputs.pr }}
+      SHA: ${{ needs.plan.outputs.sha }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      # The lane can hold this job back for a long time: a head that was replaced meanwhile builds nothing, and neither
+      # does a pull request that was closed or went back to draft (a draft builds with the label pictures or by hand).
+      - name: Check that this is still the pull request's head
+        id: live
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          read -r head state draft pictures ref < <(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" \
+            --jq '"\(.head.sha) \(.state) \(.draft) \([.labels[].name] | index("pictures") != null) \(.base.ref)"')
+          [ "$head" = "$SHA" ] || { echo "::error::superseded, nothing built: PR #$PR is at $head, this run is for $SHA"; exit 1; }
+          [ "$state" = open ] || { echo "::error::nothing built: PR #$PR is $state"; exit 1; }
+          [ "$draft" = false ] || [ "$pictures" = true ] || [ "$GITHUB_EVENT_NAME" = workflow_dispatch ] ||
+            { echo "::error::nothing built: PR #$PR is back in draft"; exit 1; }
+          git check-ref-format "refs/heads/$ref" || { echo "::error::cannot read the current base"; exit 1; }
+          echo "ref=$ref" >> "$GITHUB_OUTPUT"
+      # A rerun keeps its run ID. Record the comparison and the actual merge inputs on this attempt.
+      - name: Mac comparison base ${{ needs.plan.outputs.base }}
+        # Older planners emit no base. Their builds carry no comparison proof.
+        if: needs.plan.outputs.base != ''
+        env:
+          BASE: ${{ needs.plan.outputs.base }}
+        run: '[[ "$BASE" =~ ^(main|parent):[0-9a-f]{40}$ ]]'
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      # The Linux plan pinned the merge needs.plan.outputs. Check the target still contains that tip.
+      - name: Resolve the live base
+        id: base
+        env:
+          REF: ${{ steps.live.outputs.ref }}
+          TIP: ${{ needs.plan.outputs.tip }}
+          MAIN: ${{ needs.plan.outputs.main }}
+        run: |
+          for sha in "$TIP" "$MAIN"; do
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]] && git cat-file -e "$sha^{commit}" || { echo "::error::cannot read pinned commit $sha"; exit 1; }
+          done
+          git merge-base --is-ancestor "$TIP" "refs/remotes/origin/$REF" || { echo "::error::The base changed. Re-run mac pr."; exit 1; }
+          base=$TIP
+          kind=parent
+          if [ "$REF" = main ]; then kind=main; fi
+          echo "base=$base" >> "$GITHUB_OUTPUT"
+          echo "kind=$kind" >> "$GITHUB_OUTPUT"
+      - name: Merge head ${{ needs.plan.outputs.sha }} into base ${{ steps.base.outputs.base }}
+        id: merge
+        timeout-minutes: 1
+        env:
+          BASE: ${{ steps.base.outputs.base }}
+          KIND: ${{ steps.base.outputs.kind }}
+          COMPARISON: ${{ needs.plan.outputs.base }}
+          MAIN: ${{ needs.plan.outputs.main }}
+        run: |
+          [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "::error::checked out $(git rev-parse HEAD), expected $SHA"; exit 1; }
+          if [ -n "$COMPARISON" ]; then
+            compared=$(git merge-base "$BASE" "$SHA")
+            if [ "$KIND" = parent ] && [ "$compared" != "$BASE" ]; then
+              echo "::error::Merge the base into your branch to update the stack."
+              exit 1
+            fi
+            if [ "$COMPARISON" != "$KIND:$compared" ]; then
+              echo "::error::The comparison changed from $COMPARISON to $KIND:$compared (merge base with $KIND $BASE). Re-run mac pr."
+              exit 1
+            fi
+          fi
+          git checkout -q --detach "$BASE"
+          if ! git -c user.name="mac pr" -c user.email="mac-pr@users.noreply.github.com" merge --no-edit "$SHA" > "$RUNNER_TEMP/merge.log" 2>&1; then
+            if [ -n "$(git ls-files --unmerged)" ]; then
+              echo "::error::Merge the base into your branch to resolve the conflict."
+            else
+              cat "$RUNNER_TEMP/merge.log"
+            fi
+            exit 1
+          fi
+          # Later build and test steps can move refs. Keep the inputs to selection in step outputs.
+          merged=$(git rev-parse HEAD)
+          main=$MAIN
+          echo "merged=$merged" >> "$GITHUB_OUTPUT"
+          echo "main=$main" >> "$GITHUB_OUTPUT"
+          echo "Head $SHA merged into $KIND $BASE as $merged" >> "$GITHUB_STEP_SUMMARY"
+      - name: Take the scripts from main
+        id: trusted
+        env:
+          MAIN: ${{ steps.merge.outputs.main }}
+        run: |
+          trusted="$RUNNER_TEMP/trusted"
+          mkdir -p "$trusted"
+          git archive "$MAIN" -- scripts | tar -x -C "$trusted"
+          # Until main has the head check of #4330, the head's. Only steps that hold no token run it.
+          check=scripts/mac-compile/head.mjs
+          if [ ! -f "$trusted/$check" ] && git cat-file -e "$SHA:$check"; then git archive "$SHA" -- "$check" | tar -x -C "$trusted"; fi
+          # Until #3787 lands, only the head has a planner that reads scene files.
+          list=desktop/native/tools/ci/design-captures.d
+          if git cat-file -e "$MAIN:$list"; then
+            git archive "$MAIN" -- "$list" | tar -x -C "$trusted"
+          else
+            git archive "$SHA" -- scripts/design-captures-plan.mjs | tar -x -C "$trusted"
+          fi
+          echo "TRUSTED=$trusted" >> "$GITHUB_ENV"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 24
+      - name: Record OS and selected toolchain
+        run: |
+          export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
+          sw_vers
+          xcodebuild -version
+          swift --version
+          launchctl managername
+          echo "Toolchain: $(xcodebuild -version | tr '\n' ' ')($DEVELOPER_DIR)" >> "$GITHUB_STEP_SUMMARY"
+      # Plan before building. The parser is main's, and only the head supplies scenes and their code.
+      - name: Read the Design-captures declaration
+        id: captures
+        continue-on-error: true
+        timeout-minutes: 3
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # The body is read from the API at run time, never from the PR's checkout.
+          PR_BODY=$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq '.body // ""')
+          export PR_BODY
+          # Changed names are used only to check for a missing declaration.
+          export CHANGED_FILES="$RUNNER_TEMP/design-capture-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/files?per_page=100" --jq '.[] | .filename, (.previous_filename // empty)' > "$CHANGED_FILES"
+          SCENES="$RUNNER_TEMP/own-scenes"
+          mkdir -p "$SCENES"
+          git archive "$SHA" -- desktop/native/tools/ci desktop/native/ModelPlanAppIntegration/Tests | tar -x -C "$SCENES"
+          echo "SCENES=$SCENES" >> "$GITHUB_ENV"
+          echo "MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA=$SHA" >> "$GITHUB_ENV"
+          list=desktop/native/tools/ci/design-captures.d
+          main=()
+          if [ -d "$TRUSTED/$list" ]; then main=("$TRUSTED/$list"); fi
+          unset GH_TOKEN
+          node "$TRUSTED/scripts/design-captures-plan.mjs" "$SCENES/$list" "${main[@]}"
+      # The jobs API keeps the request even when a scene fails and there is no complete artifact.
+      - name: "Requested scenes: ${{ steps.captures.outputs.plan && join(fromJSON(steps.captures.outputs.plan).scenarios.*.id, ',') }}"
+        if: ${{ steps.captures.outcome == 'success' }}
+        run: echo "Recorded the capture request"
+      - name: Check that this is still the pull request's head
+        id: captures_head
+        if: ${{ !cancelled() && steps.captures.outcome == 'success' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
+      # Design captures are a report with their own time limits (docs/design-captures.md).
+      - name: Capture the declared scenarios
+        id: capture
+        if: ${{ !cancelled() && steps.captures.outcome == 'success' && steps.captures_head.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 23
+        env:
+          PLAN: ${{ steps.captures.outputs.plan }}
+          MERGED: ${{ steps.merge.outputs.merged }}
+          MODELPLAN_DESIGN_CAPTURE_SHA: ${{ needs.plan.outputs.sha }}
+          MODELPLAN_DESIGN_CAPTURE_PR: ${{ needs.plan.outputs.pr }}
+        run: |
+          # Start with only this head's files, including on a rerun.
+          rm -rf "${RUNNER_TEMP:?}/design-captures" "$RUNNER_TEMP/design-captures-passed"
+          failed=0
+          report() {
+            echo "- $id: $1 ($((SECONDS - started))s, including build)" >> "${GITHUB_STEP_SUMMARY:?}"
+            echo "  - build: ${build_seconds}s, pictures: ${picture_seconds}s" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "::endgroup::"
+          }
+          fail() {
+            local reason="${1//\%/%25}"
+            echo "::error title=Design capture $id::$id: ${reason:0:500}"
+            failed=1
+            report "$coverage (failed)"
+          }
+          first() { grep -m1 -E "$1" "$log" | sed "s|${GITHUB_WORKSPACE:-$PWD}/||" || true; }
+          prepare() {
+            local tests=desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests
+            local file name stagedFiles
+            local keep=()
+            git checkout -q "$MERGED" -- "$tests" || return 1
+            stagedFiles=$(mktemp -d) || return 1
+            while IFS= read -r file; do
+              # Require the head's file, but compile its merged contents, including main's edits.
+              [ -f "$SCENES/$file" ] || return 1
+              name=${file##*/}
+              git show "$MERGED:$file" > "$stagedFiles/$name" || return 1
+              # Protect only selected regular files from clean, including untracked pilot sources.
+              if [ -f "$tests/$name" ] && [ ! -L "$tests/$name" ]; then
+                keep+=(-e "/$tests/$name")
+              fi
+            done < <(jq -r '.harnessFiles[]' <<< "$s")
+            git clean -fdq "${keep[@]}" -- "$tests" || return 1
+            for file in "$stagedFiles"/*.swift; do
+              [ -f "$file" ] || continue
+              name=${file##*/}
+              cmp -s "$file" "$tests/$name" || mv "$file" "$tests/$name" || return 1
+            done
+            rm -rf "$stagedFiles"
+          }
+          built=
+          ids=$(jq -r '.scenarios[].id' <<< "$PLAN")
+          for id in $ids; do
+            node "$TRUSTED/scripts/mac-compile/head.mjs" captures || exit 1
+            started=$SECONDS
+            build_seconds=0
+            picture_seconds=0
+            s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
+            echo "::group::$id"
+            log="$RUNNER_TEMP/design-capture-$id.log"
+            export MODELPLAN_DESIGN_CAPTURE_OUT="$RUNNER_TEMP/design-captures/$id"
+            staged="$RUNNER_TEMP/design-captures-passed/$id"
+            coverage=none
+            mkdir -p "$MODELPLAN_DESIGN_CAPTURE_OUT" || { fail "cannot create output directory"; continue; }
+            # Every scenario starts from the merged test target, then gets its harness files.
+            prepare || { fail "cannot prepare the test target"; continue; }
+            if [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ -z "$built" ]; then
+              built=failed
+              npm ci --prefix desktop/cockpit --ignore-scripts || { fail "npm ci of the cockpit failed"; continue; }
+              npm run build:official --prefix desktop/cockpit || { fail "the official cockpit build failed"; continue; }
+              built=1
+            elif [ "$(jq -r .npmBuild <<< "$s")" = true ] && [ "$built" = failed ]; then
+              fail "the shared cockpit build failed"
+              continue
+            fi
+            flags=()
+            while IFS= read -r flag; do flags+=(-Xswiftc "$flag"); done < <(jq -r '.swiftFlags[]' <<< "$s")
+            # SwiftPM tracks input changes within a build. Keep separate builds for different flags.
+            key=$(jq -c '.swiftFlags' <<< "$s" | shasum -a 256 | cut -d ' ' -f 1)
+            scratch="$RUNNER_TEMP/design-capture-build-$key"
+            package=desktop/native/ModelPlanAppIntegration
+            swift_status=0
+            build_started=$SECONDS
+            swift build --package-path "$package" --scratch-path "$scratch" --jobs 2 \
+              "${flags[@]}" --build-tests 2>&1 | tee "$log" || swift_status=$?
+            build_seconds=$((SECONDS - build_started))
+            if [ "$swift_status" -eq 0 ]; then
+              # --filter is a regular expression: the end anchor keeps ...Deck from also running ...DeckWaiting.
+              picture_started=$SECONDS
+              swift test --package-path "$package" --scratch-path "$scratch" --jobs 2 \
+                "${flags[@]}" --skip-build --filter "$(jq -r .filter <<< "$s")\$" 2>&1 | tee "$log" || swift_status=$?
+              picture_seconds=$((SECONDS - picture_started))
+            fi
+            # The harness publishes finished PNGs atomically. Preserve them before
+            # checking the test, verifier or inventory, including verifier-only pictures.
+            verifier=$(jq -r '.verifier // empty' <<< "$s")
+            declared=$(jq -r '.outputs[] | select(endswith(".png"))' <<< "$s")
+            pictures=$declared
+            if [ -z "$pictures" ] && [ -n "$verifier" ]; then
+              # The pilot verifier owns the inventory for scenes without listed PNGs.
+              pictures=$(python3 "$SCENES/$verifier" --picture-names) || pictures=
+            fi
+            if [ -z "$pictures" ] && [ "$id" = 2417-settings-alerts ]; then
+              # Older heads ignore --picture-names. Their 13 scenes each have four
+              # variants, even when Swift stops before it can write a manifest.
+              pictures=$(printf '%s\n' \
+                {about-{current,checking,available,automatic-off,updater-unavailable,after-read},diagnostics,menubar-{unread,read},te-deck-{closed,alerts}-{unread,read}}-{silver,black}-{en-US,zh-CN}.png)
+            fi
+            expected=0
+            made=0
+            missing_picture=
+            copy_error=
+            while IFS= read -r out; do
+              [[ "$out" == *.png && "$out" != */* ]] || continue
+              expected=$((expected + 1))
+              picture="$MODELPLAN_DESIGN_CAPTURE_OUT/$out"
+              if [ ! -f "$picture" ] || [ -L "$picture" ] || [ ! -s "$picture" ]; then
+                missing_picture=${missing_picture:-$out}
+              elif mkdir -p "$staged" && cp "$picture" "$staged/"; then
+                made=$((made + 1))
+              else
+                copy_error="cannot stage $out"
+              fi
+            done <<< "$pictures"
+            if [ "$made" -gt 0 ]; then
+              coverage="partial ($made/$expected)"
+              [ "$made" != "$expected" ] || coverage=complete
+            fi
+            if [ "$swift_status" -ne 0 ]; then
+              reason=$(first '\.swift:[0-9]+(:[0-9]+)?: error:')
+              [ -n "$reason" ] || reason=$(first 'Fatal error|^error:')
+              fail "${reason:-swift test failed; see the log of this step}"
+              continue
+            fi
+            if [ -n "$copy_error" ]; then
+              fail "$copy_error"
+              continue
+            fi
+            verifier_error=
+            if [ -n "$verifier" ] && ! MODELPLAN_DESIGN_CAPTURE_PLANNER="$TRUSTED/scripts/design-captures-plan.mjs" python3 "$SCENES/$verifier" 2>&1 | tee "$log"; then
+              verifier_error="verifier: $(tail -n 1 "$log")"
+            fi
+            while IFS= read -r out; do
+              [[ "$out" != *.png ]] || continue
+              file="$MODELPLAN_DESIGN_CAPTURE_OUT/$out"
+              [ -s "$file" ] && continue
+              echo "::warning title=Design capture $id::$id: missing or empty output $out"
+              [ ! -f "$file" ] || rm -f "$file"
+            done < <(jq -r '.outputs[]' <<< "$s")
+            if [ -n "$missing_picture" ] && [ -n "$declared" ]; then
+              fail "missing or empty output $missing_picture${verifier_error:+, $verifier_error}"
+              continue
+            fi
+            if [ -n "$verifier_error" ]; then
+              fail "$verifier_error"
+              continue
+            fi
+            # Only a passing scene contributes its supporting files.
+            for file in "$MODELPLAN_DESIGN_CAPTURE_OUT"/*; do
+              [[ "$file" != *.png ]] || continue
+              [ -f "$file" ] && [ ! -L "$file" ] && [ -s "$file" ] || continue
+              mkdir -p "$staged" && cp "$file" "$staged/" || copy_error="cannot stage ${file##*/}"
+            done
+            if [ -n "$copy_error" ]; then
+              fail "$copy_error"
+              continue
+            fi
+            report complete
+          done
+          exit "$failed"
+      - name: Check that this is still the pull request's head
+        id: upload_head
+        if: ${{ !cancelled() && steps.capture.outcome != 'skipped' }}
+        run: node "$TRUSTED/scripts/mac-compile/head.mjs" captures
+      - uses: actions/upload-artifact@v4
+        id: keep
+        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'success' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: design-captures-pr-${{ needs.plan.outputs.pr }}-${{ needs.plan.outputs.sha }}
+          path: ${{ runner.temp }}/design-captures/
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 14
+      - name: The captures are made and kept
+        if: ${{ !cancelled() && steps.keep.outcome == 'success' }}
+        run: echo "captures made and kept"
+      - name: Say what the captures gave
+        id: captured
+        if: ${{ !cancelled() && steps.captures.outcome != 'skipped' && steps.captures_head.outcome != 'failure' && steps.upload_head.outcome != 'failure' }}
+        env:
+          MADE: ${{ steps.keep.outcome == 'success' }}
+        run: |
+          result=not-made
+          [ "$MADE" != true ] || result=made
+          echo "captures=$result" >> "$GITHUB_OUTPUT"
+          echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
+      # Keep passed scenarios and finished pictures from every failed scene.
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}
+        continue-on-error: true
+        timeout-minutes: 4
+        with:
+          name: design-captures-partial-pr-${{ needs.plan.outputs.pr }}-${{ needs.plan.outputs.sha }}
+          path: ${{ runner.temp }}/design-captures-passed/
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 14
 
   # The captures' own visible result. It is a report: red here fails neither the run nor any required check.
   captures:
-    name: ${{ needs.mac.outputs.missing_declaration == 'true' && 'design captures (report only) - no Design-captures line' || 'design captures (report only)' }}
-    needs: [plan, mac]
-    if: ${{ !cancelled() && needs.plan.outputs.captures == 'true' && needs.mac.result != 'skipped' }}
+    name: ${{ (needs.plan.outputs.missing_declaration == 'true' || needs.pictures.outputs.missing_declaration == 'true') && 'design captures (report only) - no Design-captures line' || 'design captures (report only)' }}
+    needs: [plan, pictures]
+    if: ${{ !cancelled() && (needs.plan.outputs.missing_declaration == 'true' || (needs.plan.outputs.captures == 'true' && needs.pictures.result != 'skipped')) }}
     continue-on-error: true
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
     steps:
       - env:
-          MADE: ${{ needs.mac.outputs.captures }}
-          MISSING: ${{ needs.mac.outputs.missing_declaration }}
+          MADE: ${{ needs.pictures.outputs.captures }}
+          MISSING: ${{ needs.plan.outputs.missing_declaration == 'true' || needs.pictures.outputs.missing_declaration == 'true' }}
         run: |
           if [ "$MISSING" = true ]; then
             echo "::error::This PR has no Design-captures line. Add Design-captures: <id> or Visual-change: none when nothing visible changes. See docs/design-captures.md"
             exit 1
           fi
-          [ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see the Mac job"; exit 1; }
+          [ "$MADE" = made ] || { echo "::error::the design captures of this head were not made; see mac / pictures"; exit 1; }
 
   # Red when the Mac job was needed and failed, was cancelled or did not run.
   result:

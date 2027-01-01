@@ -20,6 +20,14 @@ import ModelPlanWire
         XCTAssertTrue(about.diagnosticText.contains("readers=\n"))
         XCTAssertTrue(about.diagnosticText.hasSuffix("errors=cliUnavailable"))
     }
+    func testTheBundledEnginesSourceCommitIsNotShown() {
+        var about = SettingsAbout(appVersion: "1.0.0", cliVersion: "0.5.102+app.0123456789ab", cliState: .ready)
+        XCTAssertEqual(about.displayCLIVersion, "0.5.102")
+        XCTAssertEqual(about.cliStatus.english, "CLI component verified (0.5.102). Usage permission is separate.")
+        XCTAssertEqual(about.cliStatus.chinese, "命令行工具正常（0.5.102）；读取用量要另外授权")
+        about.cliVersion = "0.5.102+owner.0123456789ab"
+        XCTAssertEqual(about.displayCLIVersion, "0.5.102+owner.0123456789ab", "a test build still names its commit")
+    }
     func testCopiedTextNeverCarriesFreeText() {
         var about = SettingsAbout(appVersion: "0.1.0")
         about.applyEngineFacts(cliVersion: "/Users/someone/0.5.55", allowedTools: ["/Users/someone", "codex"], reasonCodes: [.ok])

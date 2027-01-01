@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -48,6 +49,32 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 	if err := decoder.Decode(&out); err != nil {
 		t.Fatal(err)
 	}
+	// The announcement still carries the former wording. Its lane mark is required even with this gap.
+	for i := range out {
+		if out[i].ID == "announced-reset" {
+			out[i].Gaps = map[string]int{"the conclusion": 4384}
+		}
+	}
+	// The native picture reader needs a scene name for every shared reference.
+	// #4224 will supply the update version, the one new thing and the scene.
+	out = append(out, glanceRef{
+		ID: "glance-update-available", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4224},
+	})
+	out = append(out, glanceRef{
+		ID: "saved-key-waits", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4291},
+	})
+	// The native face test supplies the date-only marker at the start of the lane.
+	out = append(out, glanceRef{
+		ID: "date-reset-today", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4288},
+	})
+	// #4573 has no shared scene until the engine carries a confirmation without a clock.
+	out = append(out, glanceRef{
+		ID: "confirmed-reset-no-time", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4573},
+	})
 	return out
 }
 
@@ -87,7 +114,7 @@ func glanceRowIDs(t *testing.T) []string {
 	out := []string{}
 	refs := readGlanceRefs(t)
 	for _, row := range table {
-		if len(row.Scene) == 0 || !slices.ContainsFunc(refs, func(r glanceRef) bool {
+		if row.Scene == nil || !slices.ContainsFunc(refs, func(r glanceRef) bool {
 			if r.ID != row.ID || !slices.Equal(r.Scene, row.Scene) {
 				return false
 			}
@@ -280,7 +307,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	used, usedUnknown := words("used-up", "", when...), words("used-up-unknown-return", "")
 	api, wallet := words("paid-use-api", "", "$3.40", "{t}")[0], words("prepaid-balance", "", "¥12.50", "{t}")[0]
 	walletRow := func(r wire.SurfaceRow) bool { return r.RowID == "deepseek" }
-	announced := words("announced-reset", "", when...)[0]
+	announced := words("announced-reset", "", "16:00", "20:42")[0]
 	confirmed := words("confirmed-reset", "")[0]
 	longName := func(t rows.Text) rows.Text { return text("{name} "+t.ZH, "{name} "+t.EN) }
 	hidden, someHidden := words("all-hidden", ""), words("some-hidden-rest-empty", "")
@@ -298,7 +325,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 
 	return map[string][]glanceFact{
 		// The key and its word are the face's own.
-		"top-key-full-panel": {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"top-key-full-panel":      {fact("an open Glance", func(s scene) bool { return len(listed(s)) > 0 })},
+		"glance-update-available": {said("the versioned update line", wholeCell(t, "glance-update-available"))},
 		"glance-counted-used": {
 			fact("percentages count what is used", func(s scene) bool { return s.Basis == wire.SurfaceBasisUsed }),
 			glanceCellFact("a percentage with a bar", func(c wire.SurfaceCell) bool { return c.Unit.EN == "%" && c.Bar != nil }),
@@ -498,6 +526,13 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			conclusion(longName(announced)),
 		},
+		"saved-key-waits": {said("the unresolved saved key", wholeCell(t, "saved-key-waits"))},
+		"date-reset-today": {fact("the date-only marker at the start of the lane", func(s scene) bool {
+			return slices.ContainsFunc(stripLanes(s), func(l wire.SurfaceStripLane) bool {
+				return slices.ContainsFunc(l.Lane.Announced, func(at time.Time) bool { return at.Equal(now) })
+			})
+		})},
+		"confirmed-reset-no-time": {conclusion(longName(words("confirmed-reset-no-time", "")[0]))},
 		"confirmed-reset": {
 			conclusion(longName(confirmed)),
 			fact("the newest confirmation's subscription opens on the Deck", func(s scene) bool {
@@ -583,11 +618,23 @@ func glanceProblems(table []string, refs []glanceRef, scenes map[string]scene, f
 	}
 	for _, id := range table {
 		i := slices.IndexFunc(refs, func(r glanceRef) bool { return r.ID == id })
-		if i < 0 || len(refs[i].Scene) == 0 {
+		if i < 0 {
 			add("%s: names no scene", id)
 			continue
 		}
 		ref := refs[i]
+		if len(ref.Scene) == 0 {
+			issue, recorded := ref.Gaps["a scene"]
+			switch {
+			case !recorded || ref.Scene == nil:
+				add("%s: names no scene", id)
+			case issue <= 0:
+				add("%s: the gap a scene names no issue", id)
+			case len(ref.Gaps) != 1 || len(facts[id]) == 0:
+				add("%s: a missing scene needs row facts and only the scene gap", id)
+			}
+			continue
+		}
 		out = append(out, sceneProblems(id, ref.Scene, scenes, facts[id], ref.Gaps, marks.differs[id])...)
 	}
 	slices.Sort(out)
@@ -720,6 +767,19 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 		"a row without a scene": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
 			return table, slices.DeleteFunc(refs, func(r glanceRef) bool { return r.ID == "current" })
 		}, "current: names no scene"},
+		"an empty scene list without a gap": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "glance-update-available").Gaps = nil
+			return table, refs
+		}, "glance-update-available: names no scene"},
+		"a scene gap without an issue": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			at(refs, "glance-update-available").Gaps = map[string]int{"a scene": 0}
+			return table, refs
+		}, "glance-update-available: the gap a scene names no issue"},
+		"a scene without the update line": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
+			ref := at(refs, "glance-update-available")
+			ref.Scene, ref.Gaps = sceneNames{"normal"}, nil
+			return table, refs
+		}, "glance-update-available: scene normal lacks the versioned update line"},
 		"a new row": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
 			return append(table, "new-state"), refs
 		},
@@ -745,7 +805,7 @@ func TestTheGlanceSceneCheckRefuses(t *testing.T) {
 			return table, refs
 		}, `confirmed-reset: the gap "" is no fact of this row`},
 		"a gap for what is there": {func(table []string, refs []glanceRef) ([]string, []glanceRef) {
-			at(refs, "announced-reset").Gaps = map[string]int{"a mark on the lane": 3140}
+			at(refs, "announced-reset").Gaps["a mark on the lane"] = 3140
 			return table, refs
 		}, "announced-reset: scene announced has a mark on the lane: remove the gap"},
 	} {
@@ -792,6 +852,21 @@ func TestGlanceChecksEachScene(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("split facts: %q, want %q", got, want)
+	}
+}
+
+// An engine mark does not excuse the loss of a second, unrecorded fact.
+func TestMarkedAnnouncementStillRequiresTheLaneMark(t *testing.T) {
+	scenes := goldenScenes(t)
+	s := scenes["announced"]
+	for _, row := range s.Surfaces.Glance.Rows {
+		if row.Lane != nil {
+			row.Lane.Announced = nil
+		}
+	}
+	got := glanceProblems(glanceRowIDs(t), readGlanceRefs(t), scenes, glanceFacts(t), readTableMarks(t, "glance"))
+	if !slices.Contains(got, "announced-reset: scene announced lacks a mark on the lane") {
+		t.Fatalf("an engine mark hid the missing lane mark: %v", got)
 	}
 }
 

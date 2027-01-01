@@ -11,6 +11,9 @@ linkCompiledStudy();
 const {quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+const {deckModel}=await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
+const {conclusions}=await import('../quota-page-fixture.mjs');
+const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
 const at=minutes=>new Date(now+minutes*60_000).toISOString();
@@ -83,9 +86,9 @@ test('#3030 Deck plan tags stay apart beside unrelated plans and never split a b
   for (const [plans, expected] of [
     [['GLM Coding Pro', 'GLM Coding Max', null], ['Pro', 'Max', '']],
     [['Google AI Pro', 'Google AI Ultra', 'Free'], ['Pro', 'Ultra', 'Free']],
-    // Two subscriptions on one plan still read its short tag.
-    [['Google AI Pro', 'Google AI Pro'], ['Pro', 'Pro']],
-    [['GLM Coding Max', 'GLM Coding Max'], ['Max', 'Max']],
+    // Two subscriptions on one plan keep its short tag and show their physical keys.
+    [['Google AI Pro', 'Google AI Pro'], ['Pro 1', 'Pro 2']],
+    [['GLM Coding Max', 'GLM Coding Max'], ['Max 1', 'Max 2']],
     // Two different plans never share a tag.
     [['Google AI Pro', 'Google AI Ultra', 'Pro'], ['Google AI Pro', 'Ultra', 'Pro']],
     [['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max'], ['Coding Pro', 'Coding Max', 'Token Pro', 'Token Max']],
@@ -154,6 +157,37 @@ test('a failed read with a last value keeps the retained Deck lane on every rang
 test('a failed lane keeps the announced reset',()=>{
  const data=failedRead((value,row)=>{value.details.resetEvents=[announced(row)];});
  assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset','announced']);
+ const account=data.projection.rows[0].accounts[0];
+ data.details.resetEvents[0].arrivals=[{subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:at(-10)}];
+ assert.deepEqual(classes(deck(data)[0]),['retained','retained-reset','retained-reset']);
+});
+
+test('#3493 an arrival removes only the matching announcement from the strip and navigation',()=>{
+ const data=reading(-5,(value,row,first)=>{
+  const second={...structuredClone(first),subscriptionRef:'00000000000000cc'};
+  row.accounts.push(second);
+  value.subscriptions.push({subscriptionRef:second.subscriptionRef,accounts:[{tool:row.id,account:second}]});
+  value.details.resetEvents=[{...announced(row),arrivals:[{subscriptionRef:first.subscriptionRef,state:'arrived',arrivedAt:at(-10)}]}];
+ });
+ const rows=quotaRows(withQuotaDisplay(data),now);
+ const events=()=>quotaEvents({model:{data}},rows,now).ordered.filter(x=>x.kind==='announced');
+ const projected=()=>{
+  const model=deckModel(data,now);
+  const c={model,rows,scope:'all',appearance:{locale:'en'},models:[],range:'7d',tapeOffset:0,
+   local:name=>name.en,text:key=>teCopy.en[key]};
+  return conclusions(c,undefined,rows,now,false);
+ };
+ const marks=()=>projected().match(/data-act="tape-note"/g)?.length??0;
+ assert.deepEqual(events().map(x=>x.row.id),[rows[1].id]);
+ assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[false,true]);
+ assert.equal(marks(),1);
+ const event=data.details.resetEvents[0];
+ event.schedule={precision:'date',from:at(48*60),through:at(48*60)};
+ assert.deepEqual(events().map(x=>[x.row.id,x.dateOnly]),[[rows[1].id,true]]);
+ event.arrivals[0].state='cannot_tell';
+ assert.deepEqual(events().map(x=>x.row.id),rows.map(row=>row.id));
+ assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[true,true]);
+ assert.equal(marks(),2);
 });
 
 test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{

@@ -18,13 +18,14 @@ import (
 
 // widgetRows are the tiles in their order. A subscription has a tile while there is something of it to show (D942, D943):
 // one that waits for consent and a tool that was never read have none.
-func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
+// The second result is the members with individual cells, in the order the strip speaks them.
+func (b *builder) widgetRows(list []member) ([]wire.SurfaceRow, []member) {
 	shown := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.reading })
 	if len(shown) == 0 {
 		if i := slices.IndexFunc(list, func(m member) bool { return m.reading }); i >= 0 {
-			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}
+			return []wire.SurfaceRow{b.widgetRow(list[i], rows.Text{})}, nil
 		}
-		return []wire.SurfaceRow{b.noTile()}
+		return []wire.SurfaceRow{b.noTile()}, nil
 	}
 	ahead := b
 	if at := b.in.Params.At; at != nil && at.After(b.in.Now) {
@@ -42,13 +43,14 @@ func (b *builder) widgetRows(list []member) []wire.SurfaceRow {
 	}
 	words := twinWords(shown, b.in.Params.Aliases)
 	out := []wire.SurfaceRow{}
-	for i, m := range shown[:front(shown, MaxSlots)] {
+	cells := shown[:front(shown, MaxSlots)]
+	for i, m := range cells {
 		out = append(out, drawn[i].widgetRow(m, words[m.id]))
 	}
 	if len(out) < len(shown) {
 		out = append(out, b.widgetRest(shown[len(out):]))
 	}
-	return out
+	return out, cells
 }
 
 // noTile stands where no subscription has a tile: "+ Add", or "—" while every one that could be shown is hidden.
@@ -103,12 +105,18 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
 	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
 	showBalance := m.api() && (m.balance() || failed && balance)
-	row := b.base(m, showBalance && !unreadable)
+	var card *wire.SurfaceCard
+	var speech *wire.SurfaceSpeech
+	if !m.reading {
+		card = b.card(m)
+		speech = b.speech(m, twin, card)
+	}
+	row := b.base(m, showBalance && !unreadable, speech)
 	row.Plan = twin
 	if !m.reading {
-		row.Card = b.card(m)
+		row.Card = card
 		row.Refill = m.account.WidgetRefill
-		row.Speech = b.speech(m, twin, row.Card)
+		row.Speech = speech
 		if twin != (rows.Text{}) {
 			row.Spoken = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), strings.TrimPrefix(row.Spoken.EN, m.name.EN)))
 		}
@@ -141,7 +149,7 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 		caption(text("读不到", "No data"))
 		return row
 	}
-	row.SpokenPlain = b.spokenPlain(m)
+	row.SpokenPlain = b.spokenPlain(m, speech)
 	if twin != (rows.Text{}) {
 		plain := *row.SpokenPlain
 		*row.SpokenPlain = plus(m.name, text("，", ", "), twin, text(strings.TrimPrefix(plain.ZH, m.name.ZH), strings.TrimPrefix(plain.EN, m.name.EN)))
@@ -222,10 +230,10 @@ func (b *builder) widgetRest(list []member) wire.SurfaceRow {
 }
 
 // spokenPlain is the spoken text without the number of the tile, for a widget that hides percentages.
-func (b *builder) spokenPlain(m member) *rows.Text {
+func (b *builder) spokenPlain(m member, speech *wire.SurfaceSpeech) *rows.Text {
 	quiet := *b
 	quiet.plain = true
-	said := quiet.spoken(m, false)
+	said := quiet.spoken(m, false, speech)
 	b.next = quiet.next
 	return &said
 }
@@ -368,7 +376,9 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 	if m.old() {
 		_, s.LastRead = b.readAt(m)
 		if c.Cause != (rows.Text{}) {
-			s.LastRead = joined(" · ", text("读不到", "can't read"), c.LastOK)
+			// The card can shorten an earlier read to its date. VoiceOver also has room for the time.
+			_, lastOK := b.lastOK(m)
+			s.LastRead = joined(" · ", cantRead, lastOK)
 		}
 	}
 	switch {

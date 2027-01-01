@@ -4,9 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -118,15 +118,7 @@ func TestChoiceNeverFallsBackAndRequiresAudit(t *testing.T) {
 		t.Fatal(x)
 	}
 	tool.Preferred = "codexbar"
-	if x := choice(tool, consent.Automatic); x.Selected || x.Status != "codexbar-not-audited" {
-		t.Fatal(x)
-	}
-	tool.CodexBar.Audited = true
-	tool.CodexBar.AccessClass = "standard"
-	if x := choice(tool, consent.Automatic); !x.Selected || !strings.Contains(x.Access, "CodexBar") {
-		t.Fatal(x)
-	}
-	if x := choice(tool, consent.Passive); x.Selected {
+	if x := choice(tool, consent.Automatic); x.Selected || x.Status != "native-not-supported" {
 		t.Fatal(x)
 	}
 	tool.Preferred = "off"
@@ -388,18 +380,15 @@ func TestReadersOffAndPassiveAdmission(t *testing.T) {
 
 func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 	for _, v := range []struct {
-		preferred       string
-		audited, legacy bool
-		mode, want      string
+		preferred  string
+		audited    bool
+		mode, want string
 	}{
-		{"codexbar", false, false, "", "codexbar-not-audited"},
-		{"codexbar", false, true, "", "codexbar-not-audited"},
-		{"codexbar", true, false, "", ""},
-		{"codexbar", true, false, "passive", "reader-consent-or-privacy"},
-		{"native", false, false, "passive", "reader-consent-or-privacy"},
-		{"off", true, false, "", "catalogue-off"},
+		{"codexbar", true, "", "catalogue-off"},
+		{"native", false, "passive", "reader-consent-or-privacy"},
+		{"off", true, "", "catalogue-off"},
 	} {
-		t.Run(v.preferred+v.mode+strconv.FormatBool(v.legacy), func(t *testing.T) {
+		t.Run(v.preferred+v.mode, func(t *testing.T) {
 			consentFixtureHome(t)
 			t.Setenv("MODELPLAN_READERS", v.mode)
 			f := newPublicationFixture(t, func(doc map[string]json.RawMessage) {
@@ -424,21 +413,13 @@ func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 				t.Fatal(err)
 			}
 			backend := v.preferred
-			if backend == "off" {
+			if backend == "off" || backend == "codexbar" {
 				backend = "native"
 			}
 			p := quotaPaths(st)
-			if v.legacy {
-				err = quota.SetConnection(p.ConnectionsFile, quota.QuotaSource{Provider: "cursor", Backend: quota.BackendCodexBar, Enabled: true})
-			} else {
-				err = consent.Change(consent.Path(), func(s *consent.State) error {
-					reader := "native:cursor"
-					if backend == "codexbar" {
-						reader = "codexbar:cursor"
-					}
-					return consent.Set(s, "cursor", true, reader, backend, time.Now())
-				})
-			}
+			err = consent.Change(consent.Path(), func(s *consent.State) error {
+				return consent.Set(s, "cursor", true, "native:cursor", backend, time.Now())
+			})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -451,5 +432,70 @@ func TestPublishedAuditGateAndPassivePolicy(t *testing.T) {
 				t.Fatal("minCli was bypassed", ss, err)
 			}
 		})
+	}
+}
+
+func TestOldProfileAsksForNativeConsent(t *testing.T) {
+	home := consentFixtureHome(t)
+	st, err := store.Locate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	write := func(path, data string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(filepath.Join(home, ".cursor", "present"), "")
+	write(consent.Path(), `{
+  "schemaVersion":2,"storeEpoch":"0123456789abcdef0123456789abcdef","generation":5,"privacy":"automatic",
+  "tools":{
+   "cursor":{"allowed":true,"consentTextVersion":2,"backend":"codexbar","readerId":"codexbar:cursor"},
+   "copilot":{"allowed":true,"consentTextVersion":2,"backend":"codexbar-compat","readerId":"codexbar:copilot"}
+  },
+  "scopes":{"cursor.account_usage.codexbar":{"allowed":true,"consentTextVersion":2,"backend":"codexbar","readerId":"codexbar:cursor"}},
+  "hinted":{"cursor":true,"codex":true,"claude":true}
+ }`)
+	p := quotaPaths(st)
+	write(filepath.Join(filepath.Dir(p.ConnectionsFile), "codexbar.json"), `{"schemaVersion":1,"providers":["copilot"]}`)
+	write(p.ConnectionsFile, `{"schemaVersion":1,"quotaSources":[{"provider":"cursor","enabled":true,"backend":"codexbar-compat"},{"provider":"kiro","enabled":false,"backend":"native"}]}`)
+	write(filepath.Join(p.Cache, "observed", "codexbar.json"), `{"schemaVersion":1,"status":"ok","providers":[{"provider":"cursor","status":"ok","observedAt":"`+time.Now().UTC().Format(time.RFC3339)+`","windows":[{"kind":"weekly","usedPercent":20}]}]}`)
+	selections, err := quota.Selections(p)
+	if err != nil || len(selections) != 1 || selections[0].Provider != "kiro" || selections[0].Backend != quota.BackendOff {
+		t.Fatalf("old profile selections = %+v, %v", selections, err)
+	}
+	if report := quota.ReadPermitted(p, time.Now()); len(report.Accounts) != 0 || strings.Contains(fmt.Sprint(report.Sources), "codexbar") {
+		t.Fatalf("retired reading projected: %+v", report)
+	}
+	cursor := apiTools(readConsentAPI(t).Tools)["cursor"]
+	if cursor.Allowed || cursor.Backend != "native" || cursor.ReaderID != "native:cursor" || cursor.AccessClass != "standard" {
+		t.Fatalf("consent offer = %+v", cursor)
+	}
+	state, err := consent.Load(consent.Path())
+	if err != nil || state.AllowsScope(consent.ScopeCopilotRuntimeUsage, consent.Automatic) || state.AllowsScope(consent.ScopeCursorAccountUsageSavedLogin, consent.Automatic) {
+		t.Fatal("old helper granted native access", err)
+	}
+	if _, present := state.Tools["cursor"]; present {
+		t.Fatal("retired selection survived load")
+	}
+	if _, present := state.Scopes["cursor.account_usage.codexbar"]; present {
+		t.Fatal("retired grant survived load")
+	}
+	var hint bytes.Buffer
+	detectedHint(st, &hint, common{})
+	if !strings.Contains(hint.String(), "cursor; modelplan connect --detected") || consent.Allowed("cursor", consent.Credential) {
+		t.Fatalf("hint = %q, native granted = %t", hint.String(), consent.Allowed("cursor", consent.Credential))
+	}
+	hint.Reset()
+	detectedHint(st, &hint, common{})
+	if hint.Len() != 0 {
+		t.Fatal("repeated prompt", hint.String())
+	}
+	if result := grantConsentAPI(t, apiRequest(t, 1, state.Generation+1, []string{"cursor"}, nil, nil)); !apiTools(result.Tools)["cursor"].Allowed || !consent.Allowed("cursor", consent.Credential) {
+		t.Fatal("explicit native consent failed", result)
 	}
 }

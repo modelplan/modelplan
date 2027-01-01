@@ -551,6 +551,9 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 		if d.Swift == "WireRequest" {
 			fmt.Fprintln(b, "        try WireValidation.identity(method)\n        if method == \"credentials/result\" {\n            guard let params = params else { throw WireDecodeError.invalidAuthorization }\n            _ = try WireDecoder.decode(WireCredentialResult.self, from: JSONEncoder().encode(params))\n        }")
 		}
+	case "WireCockpitLastModel":
+		// Every field may be left out, so without this an object of another shape would decode as a model with none.
+		fmt.Fprintln(b, "        guard model != nil || modelDisplay != nil else { throw WireDecodeError.invalidIdentity }")
 	case "WireInitializeParams", "WireInitializeResult":
 		fmt.Fprintln(b, "        try WireValidation.protocolVersion(protocolVersion)")
 	case "RowsProjection", "WireRowsProjection":
@@ -619,8 +622,12 @@ func emitDisplayMessages(b *bytes.Buffer, keys []string) {
 	catalog := rows.SummaryCatalog()
 	fmt.Fprintln(b, "public extension WireDisplayMessage {\n    var resolvedText: RowsText? {\n        switch key {")
 	for _, key := range keys {
-		text := catalog[rows.SummaryMessageKey(key)]
+		text, ok := catalog[rows.SummaryMessageKey(key)]
 		fmt.Fprintf(b, "        case .%s:\n", ident(enumCase(key)))
+		if !ok {
+			fmt.Fprintln(b, "            return nil // a sentence of WireCatalogue")
+			continue
+		}
 		for _, arg := range []string{"tools", "action"} {
 			if strings.Contains(text.EN, "{"+arg+"}") {
 				fmt.Fprintf(b, "            guard let %s = args.%s else { return nil }\n", arg, arg)

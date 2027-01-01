@@ -45,6 +45,15 @@ async function reason(d, id) {
   await expect(d.page.locator(LOWER)).toContainText(sentence, { ignoreCase: true, timeout: 1000 });
 }
 
+async function excludedSessions(d, reasons) {
+  const { whereData, session } = await import('../page-states-fixture.mjs');
+  const data = whereData(() => reasons.map((_, index) => session(String(index), 9000, { ref: null })), { unbound: true });
+  const bindings = data.history.usage.today.bindings;
+  reasons.forEach((reason, index) => { bindings[index].reason = reason; });
+  await open(d, data, { subscription: 1 });
+  return d.page.locator('[data-role=te-usage-unbound]');
+}
+
 const STATES = {
   'usage-share': [
     check('two models with their bars', async d => {
@@ -119,6 +128,45 @@ const STATES = {
       await open(d, unpriced(), { subscription: 1 });
       await reason(d, 'usage-no-price');
     }, both(CHANGE)),
+  ],
+  'usage-sessions-left-out': [
+    check('one unverified session left out of the account', async d => {
+      const { whereData, session } = await import('../page-states-fixture.mjs');
+      const data = whereData(() => [session('a', 9000, { ref: null })], { unbound: true });
+      await open(d, data, { subscription: 1 });
+      const [text] = words('usage-sessions-left-out', d.locale);
+      const sentence = text.replace('{n}', '1').replace('sessions', 'session');
+      await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
+      expect((await d.glass()).split(sentence)).toHaveLength(2);
+    }, both('#4398')),
+  ],
+  'usage-sessions-left-out-key': [
+    check('one unverified session left out of the API key', async d => {
+      const { PROVIDER_SCENARIOS } = await import('../fidelity/fixtures.mjs');
+      const data = PROVIDER_SCENARIOS['provider-zcode-mixed'].mut();
+      await open(d, data, { subscription: 1 });
+      const [text] = words('usage-sessions-left-out-key', d.locale);
+      const sentence = text.replace('{n}', '1').replace('sessions', 'session');
+      await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
+      expect((await d.glass()).split(sentence)).toHaveLength(2);
+    }, both('#4398')),
+  ],
+  'usage-sessions-app-not-running': [
+    check('records from while the app was not running', async d => {
+      const line = await excludedSessions(d, ['before_cutoff']);
+      await d.rowSays(line, words('usage-sessions-app-not-running', d.locale)[0]);
+    }, both('#4574')),
+  ],
+  'usage-sessions-left-out-mixed': [
+    check('the most frequent reason followed by the other session count', async d => {
+      const line = await excludedSessions(d, ['two_accounts', 'before_cutoff', 'before_cutoff', 'two_accounts', 'before_cutoff']);
+      const first = words('usage-sessions-app-not-running', d.locale)[0];
+      const more = words('usage-sessions-left-out-mixed', d.locale)[0].replace('{n}', '2');
+      await d.rowSays(line, first);
+      await d.rowSays(line, more);
+      const text = await line.innerText();
+      expect(text.indexOf(first)).toBeLessThan(text.indexOf(more));
+    }, both('#4574')),
   ],
 };
 

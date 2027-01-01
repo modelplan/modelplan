@@ -199,7 +199,7 @@ test("#1952: shared Mac jobs report the first failed check and run all later che
   assert.deepEqual(halves.flatMap((name) => plan[name].steps.slice(1).map((s) => s.name)).sort(), before.sort());
   assert.deepEqual(plan[SHARED_MAC_DOCK].steps.slice(1).map((s) => s.name), ["geometry", "transport", "dock-contracts"]);
   for (const name of halves) {
-    assert.equal(plan[name].needs, "plan");
+    assert.deepEqual(plan[name].needs, ["plan", "release-inputs"]);
     assert.deepEqual(plan[name].steps[0].with, { ref: "${{ github.sha }}", "persist-credentials": false });
     for (const selector of [plan["fallback-inventory"], plan["select-fallback"]]) {
       assert.ok(selector.needs.includes(name));
@@ -237,11 +237,81 @@ test("#1952: shared Mac jobs report the first failed check and run all later che
       assert.deepEqual(reconcileTrain([], [{ run: r, jobs: records }]).map((row) => row.step), [member.step]);
     }
   }
-  assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "hosted-u10-candidate"]);
-  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' }}");
+  assert.deepEqual(plan[SHARED_MAC_EVIDENCE].needs, ["plan", "release-inputs", "hosted-u10-candidate"]);
+  assert.equal(plan[SHARED_MAC_EVIDENCE].if, "${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}");
   for (const [key, limit] of [["neutral-build", 25], ["u10-candidate", 35], ["u14-macos-skeleton", 45]]) {
     const step = plan[SHARED_MAC_EVIDENCE].steps.find((s) => s.name === key);
     assert.equal(step["timeout-minutes"], limit);
+  }
+});
+
+test("#4449: a failed release input check stops every train leg", t => {
+  const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
+  assert.ok(doc, error);
+  const gate = doc.jobs["release-inputs"];
+  assert.equal(gate.needs, "plan");
+  assert.equal(gate.if, undefined);
+  assert.equal(gate["continue-on-error"], undefined);
+  assert.equal(gate["runs-on"], "ubuntu-latest");
+  assert.deepEqual(gate.steps[0].with, { ref: "${{ github.sha }}", "persist-credentials": false });
+  assert.equal(gate.steps[1].with["go-version"], "1.24.13");
+  const check = gate.steps.find(s => s.name === "Check release inputs before starting train legs");
+  assert.equal(check.if, undefined);
+  assert.equal(check["continue-on-error"], undefined);
+  assert.match(check.run, /source_cli.py --app --subject . --sha "\$GITHUB_SHA"/);
+  const dir = fs.mkdtempSync(join(tmpdir(), "train-inputs-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const native = join(dir, "desktop/native");
+  fs.mkdirSync(join(native, "update"), { recursive: true });
+  fs.mkdirSync(join(native, "tools"));
+  fs.copyFileSync(new URL("../../desktop/native/tools/package-neutral.sh", import.meta.url),
+    join(native, "tools/package-neutral.sh"));
+  const key = join(native, "update/sparkle-public-key.txt");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  const run = value => {
+    fs.writeFileSync(key, value);
+    git("add", "desktop");
+    git("-c", "user.name=Train fixture", "-c", "user.email=train@example.invalid",
+      "commit", "-qm", "Set the committed key");
+    return spawnSync("bash", ["-c", 'python3() { echo "$1"; return 17; }\n' + check.run], {
+      cwd: dir, env: { PATH: process.env.PATH, GITHUB_SHA: git("rev-parse", "HEAD"), RUNNER_TEMP: dir },
+      encoding: "utf8",
+    });
+  };
+  const malformed = run("not a Sparkle key\n");
+  assert.equal(malformed.status, 1, malformed.stderr);
+  assert.match(malformed.stderr, /Sparkle public key must be a 32-byte base64 EdDSA key/);
+  assert.equal(malformed.stdout, "", "the malformed key must stop the job before the engine build");
+  const result = run("A".repeat(43) + "=\n");
+  assert.equal(result.status, 17, result.stderr);
+  assert.equal(result.stdout.trim(), "desktop/native/tools/distribution/source_cli.py");
+  for (const [name, job] of Object.entries(doc.jobs)) {
+    if (name === "plan" || name === "release-inputs" || name === "start-train-ok") continue;
+    if (name === "fallback") {
+      assert.equal(job.needs, "select-fallback");
+      assert.match(job.if, /needs\.select-fallback\.result == 'success'/);
+      continue;
+    }
+    assert.ok([job.needs].flat().includes("plan"), name);
+    assert.ok([job.needs].flat().includes("release-inputs"), name);
+    if (job.if) {
+      assert.match(job.if, /needs\.plan\.result == 'success'/, name);
+      assert.match(job.if, /needs\.release-inputs\.result == 'success'/, name);
+      const expression = job.if.slice(3, -2).replace(/needs\.([a-z0-9-]+)/g, 'needs["$1"]');
+      const enabled = new Function("needs", "github", "vars", "inputs", "cancelled", "always", "return " + expression);
+      const needs = Object.fromEntries(job.needs.map(id => [id, { result: "success" }]));
+      needs["release-inputs"].result = malformed.status === 0 ? "success" : "failure";
+      // Exercise the fallback guards with a real reason to request a fallback.
+      if (name === "fallback-inventory" || name === "select-fallback") {
+        needs[SHARED_MAC_DOCK].result = "failure";
+      }
+      assert.equal(enabled(needs, { ref_protected: true }, { MAC_POOL_INVENTORY: "on" }, { owner_gui: true }, () => false, () => true), false, name);
+    }
   }
 });
 
@@ -303,34 +373,24 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
         .split("${{ github.run_attempt != 1")[0],
     },
   }));
-  // #3541: an owner test run builds its engine from the checkout. The shared action never serves an owner run, so these
-  // two commands are checked here by their exact text and condition; every other command is compared.
-  const cli = "python3 desktop/native/tools/distribution/";
-  const ownerOnly = new Map([
-    ["Build owner CLI archives from this commit",
-      cli + 'source_cli.py --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/smoke-cli-archives"'],
-    ["Verify the owner helper against this commit",
-      cli + 'check_cli_pin_consistency.py --app "$RUNNER_TEMP/smoke-neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA"'],
-  ]);
   const smoke = yaml(".github/workflows/desktop.yml").jobs["app-smoke"].steps;
   assert.deepEqual(smoke.filter((s) => s.run && s.if?.includes("owner_test")).map((s) => [s.name, s.if]), [
     ["Require full train proof for an owner test build", "${{ inputs.owner_test }}"],
-    ["Build owner CLI archives from this commit", "${{ inputs.owner_test }}"],
-    ["Fetch the current plugin CLI pin for the unverified smoke build", "${{ !inputs.owner_test }}"],
-    ["Verify the owner helper against this commit", "${{ inputs.owner_test }}"],
-    ["Require the bundled helper to be the plugin pin it was packaged from", "${{ !inputs.owner_test }}"],
     ["Zip the packaged native app for on-device checks", "${{ always() && !inputs.owner_test }}"],
   ]);
-  for (const [name, run] of ownerOnly) assert.equal(smoke.find((s) => s.name === name).run, run, name);
   for (const [key, { job, step }] of Object.entries(SHARED_MAC_LEGS)) {
     const [workflow, id] = key.includes(":") ? key.split(":") : ["trusted-mac", key];
     const original = yaml(".github/workflows/" + workflow + ".yml").jobs[id];
     const stepConfig = train.jobs[job].steps.find((s) => s.name === step);
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
+    if (key === "desktop:app-smoke") {
+      for (const source of action.filter(s => s.run?.includes("$SOURCE_SHA"))) {
+        assert.equal(source.env.SOURCE_SHA, "${{ github.sha }}", source.name);
+      }
+    }
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
-    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build"
-      && !(key === "desktop:app-smoke" && ownerOnly.has(s.name)))), key);
+    assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
   }
 });
@@ -509,15 +569,15 @@ const macExceptions = new Map([
   ["Summarize the unapproved candidate identity", "Main-only candidate evidence."],
   ["Check smoke assertions and release identity negative controls", "The app-smoke negative controls are paired with the packaged app."],
   ["Fetch the approved prebuilt credential helper", "Packaging needs the approved binary from the producer."],
-  ["Fetch the current plugin CLI pin for the unverified smoke build", "Smoke packaging uses the published CLI."],
-  ["Fetch CLI archives from the reviewed native consent pin", "Release packaging uses the reviewed consent pin."],
+  ["Build smoke CLI archives from this commit", "Smoke packaging builds the source CLI."],
+  ["Build the app engine from this commit", "Release packaging builds the source CLI."],
   ["Package the actual Apple silicon app with unverified consent identity", "Smoke packaging requires a native Apple silicon app."],
-  ["Require the bundled helper to be the plugin pin it was packaged from", "Check the packaged smoke binary against the plugin pin."],
+  ["Verify the smoke helper against this commit", "Check the packaged smoke binary against its source."],
   ["Assert packaged production wiring (known baseline failures remain red)", "Requires the packaged app and its unverified consent identity."],
   ["Zip the packaged native app for on-device checks", "Train artifact for on-device verification."],
   ["Build the Apple silicon release app (ad-hoc only)", "Release packaging requires the official edition and pinned archives."],
   ["Require the one-app name, identifier and official edition", "Inspect the packaged official release."],
-  ["Require the bundled helper to be the pinned CLI release", "Inspect the release bundle against the consent pin."],
+  ["Require the bundled helper to match this commit", "Inspect the release bundle against the verified build."],
   ["Reject known private SPI in the built release binary", "The release guard inspects the built binary."],
   ["Archive checked Apple silicon neutral app", "Archive the checked release for downstream evidence."],
   ["Assemble and seal candidate, archive, and generate U14 manifest", "Candidate identity and manifest require the assembled app."],
@@ -728,7 +788,7 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
     POLICY.legs.find((l) => l.key === "native").hostedFallback.job);
   for (const [, job] of calls) assert.match(job.uses, /^modelplan\/modelplan\/\.github\/workflows\/trusted-mac\.yml@[0-9a-f]{40}$/);
   assert.equal(new Set(calls.map(([, job]) => job.uses)).size, 1, "one pin");
-  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: plan\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
+  const hostedCalls = [...text.matchAll(/\n  (hosted-[a-z0-9-]+):\n    name: \1\n    needs: \[plan, release-inputs\]\n(?:    if: [^\n]+\n)?    permissions:\n(?:      [a-z-]+: (?:read|write)\n)+    uses: \.\/(\.github\/workflows\/[a-z0-9-]+\.yml)\n/g)];
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
@@ -1042,6 +1102,55 @@ const walkOf = (s) => ({ id: 77, path: ".github/workflows/test-build-walkthrough
 const walkJobs = (walk, over = {}) => ["resolve", "walkthrough (dogfood-zh)", ...WALKTHROUGH_JOBS].map((name) => ({ id: nextId++, name, run_id: walk.id, head_sha: walk.head_sha, status: "completed",
   conclusion: "success", ...(name === "resolve" ? { runner_name: "GitHub Actions 2", labels: ["ubuntu-latest"] } : HOSTED15), ...(over[name] ?? {}) })).filter((j) => !j.absent);
 const walksOf = (...walks) => Object.fromEntries(walks.map((w) => [w.id, walkJobs(w)]));
+test("daily candidate binds every run and the private delivery to the same subject", async () => {
+  const { candidate, proofFor, reusableChecks } = await import("../train/daily-candidate.mjs");
+  const train = run(A);
+  const walk = { ...walkOf(A), run_attempt: 1 };
+  const proof = train.id + "-1.77-1";
+  const version = "1.0.0-beta.8";
+  const owner = { ...walk, id: 79, path: ".github/workflows/macos-release.yml", display_title: "Daily candidate " + A + " " + version + " " + proof };
+  const runsById = { 77: walk, 79: owner };
+  const trainJobs = jobs(train);
+  const measurement = trainJobs.find(j => j.name === POLICY.legs.find(l => l.key === "perf").job);
+  const gh = fakeGitHub({ trainRuns: [train], jobsByRun: { [train.id]: trainJobs, ...walksOf(walk) }, green: A, runsById });
+  const job = (run, name, step) => ({ ...run, ...HOSTED15, name, run_id: run.id, steps: [{ name: step, status: "completed", conclusion: "success" }] });
+  const delivery = job(owner, "sign", "Deliver the signed release candidate to a private draft (owner only)");
+  gh.runJobs = async run => run.id === 79 ? [delivery] : trainJobs;
+  const owners = [{ run: owner, sha: A, proof, version }];
+  const git = lineGit([A, G0]);
+  const ready = () => candidate(gh, owners, { git, checkTree: () => [] });
+  assert.equal(await proofFor(gh, A, "77", git), proof);
+  assert.deepEqual(await ready(), { sha: A, version, proof, delivery: "79-1", notes: {} });
+  assert.equal(await candidate(gh, owners, { git, checkTree: () => ["notes zh"] }), null);
+  for (const [item, change] of [
+    [train, { run_attempt: 2 }], [walk, { display_title: "Test build walkthrough " + B }],
+    [measurement, { conclusion: "failure" }], [measurement, { labels: ["self-hosted", "macos-15"] }],
+    [delivery, { conclusion: "skipped" }], [owner, { conclusion: "failure" }],
+  ]) {
+    const original = { ...item };
+    Object.assign(item, change);
+    assert.equal(await ready(), null, JSON.stringify(change));
+    Object.assign(item, original);
+  }
+  assert.equal(await proofFor(gh, A, "", git), null);
+
+  // B3: the second day rediscovers the walkthrough independently of the failed delivery.
+  const get = gh.get;
+  gh.get = path => path.includes("test-build-walkthrough.yml/runs?") ? { workflow_runs: [walk] }
+    : get(path);
+  owner.conclusion = "failure";
+  assert.equal(await ready(), null);
+  const retry = () => reusableChecks(gh, A, git);
+  assert.deepEqual(await retry(), { walk: 77 });
+  assert.equal(await proofFor(gh, A, "77", git), proof);
+  measurement.conclusion = "failure";
+  assert.deepEqual(await retry(), { walk: 77 });
+  measurement.conclusion = "success";
+  walk.run_attempt = 2;
+  walk.conclusion = "cancelled";
+  assert.deepEqual(await retry(), {});
+});
+
 test("canary: a build needs a passing train at exactly its commit, green at or past it and the D553 walkthrough", async () => {
   const ra = run(A);
   const base = { trainRuns: [ra], jobsByRun: { [ra.id]: jobs(ra), ...walksOf(walkOf(A), { ...walkOf(B), id: 78 }) }, green: A, runsById: { 77: walkOf(A), 78: { ...walkOf(B), id: 78 } } };
@@ -1199,10 +1308,10 @@ test("#2818: a walkthrough rerun after its jobs were read withholds the build", 
 test("the walkthrough run is titled after its subject, which build-check binds to the commit", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8");
   assert.match(text, /\nrun-name: "Test build walkthrough \$\{\{ inputs\.ref \|\| github\.sha \}\}"\n/);
-  assert.match(text, /\n  schedule:\n    - cron: "\d+ \d+ \* \* \*"\n  workflow_dispatch:\n/, "daily schedule plus the manual fallback");
+  assert.match(text, /\non:\n  workflow_dispatch:\n/, "one dispatch entry for daily and manual walks");
   assert.match(text, /SUBJECT_REF: \$\{\{ inputs\.ref \|\| github\.sha \}\}/, "the packaged object is the triggering commit");
   assert.match(text, /timeout-minutes: 45\n/);
-  assert.match(text, /event_name == 'schedule' && github\.ref == 'refs\/heads\/main'/);
+  assert.match(text, /github.repository == 'modelplan\/modelplan' && github.event_name == 'workflow_dispatch'/);
 });
 
 test("canary: a newer run or a rerun at the commit appearing at any read before the write withholds success, green and the build (macrevb/macrevc-1543-1)", async () => {

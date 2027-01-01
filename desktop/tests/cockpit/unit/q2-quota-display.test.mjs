@@ -10,7 +10,12 @@ linkCompiledStudy();
 const {conforms}=await import('../../../cockpit/.tmp/compiled/src/schema.js');
 const {definitions}=await import('../../../cockpit/.tmp/compiled/generated/wire.js');
 const {displayedWindow,quotaCells,quotaDeadline,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const {availableRows,quotaPace,value}=await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const {availableAt} = await import('../../../cockpit/.tmp/compiled/src/display/quota-preview.js');
+const {quotaPace,quotaRowsHTML,value}=await import('../quota-page-fixture.mjs');
+const {firstRunHTML,pendingTools}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/consent.js');
+const {deckModel}=await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
+const {teConsentWords}=await import('../../../cockpit/.tmp/compiled/src/strings/te/consent.js');
+const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 
 const read=path=>JSON.parse(readFileSync(new URL('../../../../'+path,import.meta.url),'utf8'));
@@ -73,6 +78,16 @@ test('Q2: the display verdict gates the running lamp',()=>{
  }
 });
 
+test('Q2: a Claude child keeps the lamp lit after the parent ages out',()=>{
+ const base=table.cases.find(c=>c.name==='normal over normal');
+ const subscriptionRef='lamp-member';
+ const activity={bindingVerified:true,subscriptionRef,phase:'model',recordAt:new Date(now-12*60_000).toISOString(),
+  subagentAt:new Date(now-9*60_000).toISOString(),expiresAt:new Date(now+60_000).toISOString()};
+ const account={...base.account,subscriptionRef,activity:[activity]};
+ const row={...base.row,id:'claude',consent:'allowed'};
+ assert.equal(rowOf({...base,row,account}).workingUntil,now+60_000);
+});
+
 test('Q2: the page wakes at the next verdict',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),next=c.display.find(entry=>entry.from);
  assert.ok(quotaDeadline([rowOf(c)],now)<=Date.parse(next.from));
@@ -107,6 +122,46 @@ test('Q2: a row without an account offers consent review from its verdict',()=>{
 const surface = rows => ({
  appearance: {locale: 'en'}, local: text => text.en, text: key => key,
  since: String, tapeOffset: 0, page: 0, rows,
+});
+
+test('#4486: the consent banner uses the location or consent evidence for each tool', () => {
+ const base = table.cases[0].row;
+ const pending = {...base,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
+ const delivery = withQuotaDisplay({projection:{rows:[pending]},subscriptions:[]});
+ const rows = quotaRows(delivery,now);
+ const tool = {id:pending.id,name:pending.name.en,detected:true};
+ for (const locale of ['en','zh-CN']) {
+  const words = teConsentWords[locale], common = teCopy[locale];
+  const c = {...surface([]),appearance:{locale},local:text=>text[locale],text:key=>common[key],detected:[tool]};
+  const first = () => firstRunHTML(c,true,pendingTools(c));
+  // CR-4503a: one phrase fills the row's text. Neither stands in the small secondary style.
+  const waiting = locale === 'en' ? 'Waiting for consent' : '等你同意';
+  const alone = `<span>${waiting}</span></div>`;
+  const unknown = `<span><span title="${words.unknownSource}">${words.unknownSourceShort}</span></span></div>`;
+  const check = expected => {
+   for (const teTour of [false,true]) {
+    c.appearance = {locale,teTour};
+    assert.ok(first().includes(expected), `${locale} tour=${teTour}: ${first()}`);
+   }
+   c.appearance = {locale};
+  };
+  check(unknown);
+  assert.ok(!first().includes(waiting));
+  c.rows = rows;
+  check(alone);
+  assert.ok(!first().includes(words.unknownSourceShort));
+  const banner = () => quotaRowsHTML(c,undefined,rows,now,true);
+  assert.ok(banner().includes(common.consentHint));
+  assert.ok(!banner().includes(words.unknownSourceShort));
+  // The app's Deck manages its subscriptions, which keeps the consent row out of its list. The engine still reports it.
+  c.model = deckModel(delivery,now);
+  c.rows = c.model.quota(true,'all').rows;
+  assert.equal(c.rows.length,0);
+  check(alone);
+  c.detected = [{...tool,quotaLocations:['runtime']}];
+  assert.ok(first().includes(words.runtimeSource));
+  assert.ok(quotaRowsHTML(c,undefined,rows,now,true).includes(words.runtimeSource));
+ }
 });
 
 test('Q2: a stale window in a fresh account is kept visibly without current-reading attributes or pace', () => {
@@ -162,7 +217,7 @@ test('Q2: mixed window verdicts keep stale quota out of the current reading and 
 test('Q2: the available list follows the engine order, billed per use last',()=>{
  const names=['an empty wallet is used up','a wallet is available and billed per use','an overage window at 0 % is billed per use','runs_out over runs_out','normal over normal'];
  const rows=names.map(name=>rowOf(table.cases.find(x=>x.name===name)));
- const list=availableRows({rows,tapeOffset:0},now).map((row,pos)=>({id:row.row.name.en,pos}));
+ const list=availableAt(rows,now,null).map((row,pos)=>({id:row.row.name.en,pos}));
  assertChartOrder(list,names.slice(1).reverse(),'available subscriptions');
 });
 
