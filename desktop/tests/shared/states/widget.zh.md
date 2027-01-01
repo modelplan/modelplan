@@ -625,7 +625,7 @@
 - 中文字样：官方预告 今天 16:00–周五 16:00 重置
 - 英文字样：Announced reset today 16:00–Fri 16:00
 - 情形：Announced window before it begins
-- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Use the short form once the window begins.
 - 操作：Open the source in the browser and keep the surface open
 - 不能出现：Diamond, countdown, separate status and new-period line
 - 放不下时：Use the short form once the window begins or on overflow: 官方预告 周五 16:00 前重置 / Announced reset by Fri 16:00. Cut the subscription name before the time or links.
@@ -638,7 +638,7 @@
 - 中文字样：官方预告 周五 16:00 已到，等待确认
 - 英文字样：Reset was due Fri 16:00, unconfirmed
 - 情形：Window ended, still unconfirmed, up to 24 hours
-- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
 - 操作：Open the source in the browser and keep the surface open
 - 不能出现：Diamond, countdown, separate status and new-period line
 - 放不下时：Keep the time and links whole. Cut the subscription name first.
@@ -650,7 +650,7 @@
 - 中文字样：周五 03:10 额外重置（已确认）
 - 英文字样：Extra reset Fri 03:10 (confirmed)
 - 情形：Confirmed, not yet on this account
-- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
 - 操作：Open the source in the browser and keep the surface open
 - 不能出现：Diamond, countdown, separate status and new-period line
 - 放不下时：Keep the time and links whole. Cut the subscription name first.
@@ -675,13 +675,13 @@
 - 中文字样：本账号 {time} 起已重置
 - 英文字样：Reset on this account since {time}
 - 情形：Reset reached this account, with or without public confirmation
-- 要看到：After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
 - 操作：Open the source in the browser and keep the surface open
-- 不能出现：Diamond, countdown, separate status and new-period line
+- 不能出现：News dot for this reset, awaiting confirmation, the wait for confirmation on this account, diamond, countdown, separate status and new-period line, standalone status below the arrival
 - 放不下时：Keep the time and links whole. Cut the subscription name first.
 - 出处：#4384 #issuecomment-8245962562
 - 引擎场景：arrived-announced,arrived-confirmed,reset-on-account
-- 代码与设计不同处：The card still draws public status and a separate period line. [differs: native]
+- 代码与设计不同处：The card still draws public status and a separate period line. Links can disappear with the news dot. [differs: native]
 
 ## 57. card-long-names
 

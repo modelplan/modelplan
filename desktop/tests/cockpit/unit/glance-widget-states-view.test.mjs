@@ -2,7 +2,7 @@
 // #3020: the Chinese view of the Glance and widget states is generated from the tables and may not fall behind them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { TABLES, readMovements, readTable, renderView } from '../../shared/states/glance-widget-view.mjs';
 
 for (const table of TABLES) {
@@ -62,11 +62,7 @@ test('movements: each row names a test that exists, or says why it cannot', () =
     // directions to reach the table assertion directly, without an expected failure.
     if (row.repair === '#2636' && ['glance-open', 'glance-close'].includes(row.id)) {
       const opening = row.id === 'glance-open';
-      if (row.id === 'key-press') {
-      assert.ok(source.includes(`function ${name}(`));
-      continue;
-    }
-    assert.ok(source.includes(`func ${name}() throws { try glance("${row.id}", opening: ${opening}) }`), row.id);
+      assert.ok(source.includes(`func ${name}() throws { try glance("${row.id}", opening: ${opening}) }`), row.id);
       const helper = source.slice(source.indexOf('private func glance('), source.indexOf('func testGlanceOpens('));
       assert.match(helper, /XCTAssertEqual\(TEGlanceMotion\.duration\(opening: opening, from: from, reduceMotion: false\), row\.seconds,\s*accuracy: 1e-9, id\)/);
       assert.doesNotMatch(helper, /XCTExpectFailure/);
@@ -94,9 +90,18 @@ test('movements: a changed movement makes its view stale, and an unknown field i
   }
 });
 
-test('#4342: the page key still uses the former press timing', function keyPress() {
+test('#4342: the Usage key repair follows the native travel model', function keyPress() {
   const row = readMovements().find(row => row.id === 'key-press');
-  const params = JSON.parse(readFileSync(new URL('desktop/shared/te/params/params.json', repository)));
+  const animator = readFileSync(new URL('desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEShellAnimator.swift', repository), 'utf8');
+  const travel = new URL('desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/TEKeyTravel.swift', repository);
+  const model = existsSync(travel) ? readFileSync(travel, 'utf8') : '';
+  const usageUsesTravel = model.includes('pilot = "key-page-usage"') &&
+    animator.includes('id == TEKeyTravel.pilot') && animator.includes('TEKeyTravel.downMs');
   assert.equal(row.reduce_motion_ms, 0);
-  assert.notEqual(params.tok26.press.light[0], row.ms, 'the new timing is in use: remove the repair');
+  if (usageUsesTravel) {
+    assert.equal(Number(model.match(/downMs = ([\d.]+)/)[1]), row.ms);
+    assert.equal(row.repair, null, '#4396 landed: remove the Usage key repair mark');
+  } else {
+    assert.equal(row.repair, '#4342', 'the Usage key still needs the native repair');
+  }
 });

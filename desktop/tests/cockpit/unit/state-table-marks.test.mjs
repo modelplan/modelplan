@@ -166,7 +166,7 @@ test('Settings and first run carry the same plugin notes and only the offer adds
     assert.equal(new Set(rows.map(row => row.id)).size, rows.length);
     for (const row of rows) {
       assert.ok(row.source && row.en && row.zh, row.id);
-      if (row.code_differs) assert.match(row.code_differs, /\[differs: native\]$/);
+      if (row.code_differs) assert.match(row.code_differs, /\[differs: (?:engine|native)\]$/);
     }
   }
   for (const name of ['codex', 'claude-code']) {
@@ -206,7 +206,9 @@ test('#4573: all three surfaces keep the same confirmation without a clock', () 
 test('#4291: the saved key cause and recovery agree across surfaces', () => {
   for (const lang of ['en', 'zh']) {
     const split = lang === 'en' ? '; ' : '；';
-    const [cause, step] = readTable('quota').find(row => row.id === 'saved-key-waits')[lang].split(split);
+    const [line, step] = readTable('quota').find(row => row.id === 'saved-key-waits')[lang].split(split);
+    const [cause, lastRead] = line.split(' · ');
+    assert.match(lastRead, /12\/18/);
     const glance = readTable('glance').find(row => row.id === 'saved-key-waits');
     const card = readTable('widget').find(row => row.id === 'card-saved-key-waits');
     assert.equal(glance[lang].split(split)[0], cause);

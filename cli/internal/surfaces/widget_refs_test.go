@@ -569,7 +569,11 @@ func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 			t.Errorf("%s: expected both public statuses, got %v", row.ID, row.Scenes)
 		}
 	}
-	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
+	gaps := map[string]map[string]int{
+		"card-announced-reset": {"an announced reset": 4384},
+		"card-confirmed-reset": {"a confirmed reset": 4384},
+	}
+	for _, problem := range widgetProblems(table, gaps, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
 	}
 }

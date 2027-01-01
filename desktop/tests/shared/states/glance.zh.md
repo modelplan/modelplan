@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# Glance 状态表（55 个状态）
+# Glance 状态表（56 个状态）
 
 ## 1. top-key-full-panel
 
@@ -461,7 +461,7 @@
 - 中文字样：官方预告 周五 16:00 前重置
 - 英文字样：announced reset by Fri 16:00
 - 情形：Official reset announced, unconfirmed; no run-out or return ahead
-- 要看到：Name and short form only. Diamond at the end of the window. The tight line keeps its condition.
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Name and short form only. Diamond at the end of the window. The tight line keeps its condition. The same diamond as on the Deck, with a dark centre, 9 pt path, white 1 pt stroke and dark outer edge.
 - 操作：Subscription P13
 - 不能出现：Calm sentence, links and unconfirmed suffix
 - 放不下时：One 300 px line (x 30-330). Name max 140 px (ellipsis). The grey basis "(at current pace)" drops first; then the window name (code); the time is never cut.
@@ -469,7 +469,19 @@
 - 引擎场景：announced
 - 代码与设计不同处：The engine supplies the former announcement and unconfirmed note. [differs: engine]
 
-## 38. confirmed-reset
+## 38. date-reset-today
+
+- 中文字样：（这个状态不显示字）
+- 英文字样：（这个状态不显示字）
+- 情形：A date-only reset falls today, at the start of the Glance lane
+- 要看到：The whole diamond is visible, clear of the now line and the start of the bar.
+- 操作：Subscription P13
+- 不能出现：A diamond partly covered by the now line or the bar edge
+- 放不下时：Keep all four points visible.
+- 出处：#4288; #4203 #issuecomment-8221256878
+- 代码与设计不同处：no scene yet; the now line and bar edge cover part of the diamond. [differs: native]
+
+## 39. confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -481,7 +493,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：confirmed_reset
 
-## 39. confirmed-reset-no-time
+## 40. confirmed-reset-no-time
 
 - 中文字样：额外重置（已确认）
 - 英文字样：extra reset (confirmed)
@@ -493,7 +505,7 @@
 - 出处：#4573 #issuecomment-8275445782
 - 代码与设计不同处：no scene yet; the engine needs a confirmation time. [differs: engine]
 
-## 40. strip
+## 41. strip
 
 - 中文字样：今
 - 英文字样：now
@@ -505,7 +517,7 @@
 - 出处：design v5
 - 引擎场景：normal
 
-## 41. peak-known-one
+## 42. peak-known-one
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -517,7 +529,7 @@
 - 出处：design v5
 - 引擎场景：peak_one
 
-## 42. peak-known-many
+## 43. peak-known-many
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -529,7 +541,7 @@
 - 出处：design v5
 - 引擎场景：peak
 
-## 43. peak-unavailable
+## 44. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -541,7 +553,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：peak_unavailable
 
-## 44. peak-tentative
+## 45. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -553,7 +565,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：peak_tentative
 
-## 45. long-name
+## 46. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -566,7 +578,7 @@
 - 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
 
-## 46. running
+## 47. running
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -578,7 +590,7 @@
 - 出处：decision (D905)
 - 引擎场景：normal
 
-## 47. hidden-one
+## 48. hidden-one
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -590,7 +602,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：one_hidden
 
-## 48. all-hidden
+## 49. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -602,7 +614,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：all_hidden
 
-## 49. some-hidden-rest-empty
+## 50. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -614,7 +626,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：hidden_and_nothing
 
-## 50. nothing-readable-none-has-information
+## 51. nothing-readable-none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -626,7 +638,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：nothing_to_show
 
-## 51. no-tool
+## 52. no-tool
 
 - 中文字样：接入一个工具；这台 Mac 上没有找到能读的工具
 - 英文字样：Add a tool; No tool that can be read was found on this Mac
@@ -638,7 +650,7 @@
 - 出处：design v5
 - 引擎场景：empty
 
-## 52. readers-off
+## 53. readers-off
 
 - 中文字样：去设置里打开；工具读取已关闭；没有读取任何数据
 - 英文字样：Turn on in Settings; Tool readers are off; Nothing is being read
@@ -650,7 +662,7 @@
 - 出处：design v5
 - 引擎场景：readers_off
 
-## 53. reading
+## 54. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -662,7 +674,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：loading
 
-## 54. consent-first-run
+## 55. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：3 sign-ins found; we ask first
@@ -674,7 +686,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：waiting
 
-## 55. consent-later
+## 56. consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）

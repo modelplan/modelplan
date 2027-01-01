@@ -1004,6 +1004,9 @@ const STATES = {
     check('time before the confirmation', async d => {
       await d.open(nextReset('confirmed'));
       await d.says(words('confirmed-reset', d.locale)[0].replace('03:10', '20:42'));
+      // The new announcement drops the suffix. Keep checking the retired words on confirmations.
+      const suffix = d.locale === 'en' ? '(unconfirmed)' : '（待确认）';
+      await d.never(suffix.match(trailingNote)[0].trim());
     }),
     check('the source beside the confirmation', async d => {
       const what = nextReset('confirmed');

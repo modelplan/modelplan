@@ -119,8 +119,9 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   account restart nor the feed supplies a time.
 - The About, Settings and first-run tables (`about.json`, `settings.json` and `first-run.json`) cover the named states. Their words and actions follow
   the rulings cited in each row. The first-run plugin offer records the choice in #3761. The end of the page still needs its own decision (#3391).
-- #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck, Glance and hover card.
-  The card's account arrival is now `card-arrived-reset`. The tight Glance line keeps its condition. The date-only label of #4288
+- #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck and hover card.
+  In Glance it changes the ordinary announcement. In Alerts it changes the announcement wording.
+  The card's account arrival is now `card-arrived-reset`. The tight Glance line and the timed Glance confirmation keep their wording. The date-only label of #4288
   applies when the announcement supplies a day without a clock time.
 - The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
   `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves

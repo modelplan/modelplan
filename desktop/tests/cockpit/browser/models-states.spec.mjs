@@ -108,7 +108,15 @@ const STATES = {
       for (const threeD of [false, true]) {
         await d.page.evaluate(modelsScoreScene, { data, state: 'earlier-score', locale: d.locale, now: Date.parse(NOW), threeD });
         await expect(d.page.locator('.te-earlier-scores circle')).toHaveAttribute('stroke-dasharray', '2.4 2.31');
-        for (const word of words('models-earlier-score', d.locale)) await d.says(word);
+        const copy = words('models-earlier-score', d.locale);
+        // The English date sentence has a semicolon of its own.
+        const label = copy[0], date = copy.slice(1, -2).join('; ');
+        const [withLevel, withoutLevel] = copy.slice(-2);
+        for (const word of [label, date, withLevel]) await d.says(word);
+        await d.never(withoutLevel);
+        await d.page.evaluate(modelsScoreScene, { data, state: 'earlier-score-successor', locale: d.locale, now: Date.parse(NOW), threeD });
+        for (const word of [label, date, withoutLevel]) await d.says(word);
+        await d.never(withLevel);
       }
     }),
   ],
@@ -122,7 +130,8 @@ const STATES = {
     check('the missing score sentence', async d => {
       await open(d, teEdgeFixture('models-pending', NOW));
       await d.page.locator('[data-role=te-model-key]').first().press('Enter');
-      await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(words('models-no-score', d.locale)[0], { timeout: 1000 });
+      const row = table.find(entry => entry.id === 'models-no-score');
+      await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(d.locale === 'en' ? row.en : row.zh, { timeout: 1000 });
     }, both('#4062')),
   ],
 };

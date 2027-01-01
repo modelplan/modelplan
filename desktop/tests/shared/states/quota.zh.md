@@ -439,11 +439,11 @@
 
 ## 41. saved-key-waits
 
-- 中文字样：保存的密钥需要授权；可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。
-- 英文字样：Saved key needs permission; An older saved key may be here. Allow API key reading to show the quota.
+- 中文字样：保存的密钥需要授权 · 上次成功 12/18；可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。
+- 英文字样：Saved key needs permission · last ok 12/18; An older saved key may be here. Allow API key reading to show the quota.
 - 情形：An older saved key is unresolved and no reading remains valid
 - 要看到：Question mark, cause, last successful read and the next step. No figures. The lower route stays blocked.
-- 操作：Open Settings for consent
+- 操作：订阅管理 / Subscriptions
 - 不能出现：Quota figures and automatic fallback
 - 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
 - 代码与设计不同处：The engine can select a lower route instead of reporting the unresolved saved key.
@@ -681,8 +681,8 @@
 - 中文字样：官方预告 今天 16:00–周五 16:00 重置
 - 英文字样：Announced reset today 16:00–Fri 16:00
 - 情形：Announced window before it begins
-- 要看到：Local time. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
-- 操作：Open the source in the browser and keep the surface open
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order. The same drawing on the strip and line is black and silver alike, with no red. Pressing the diamond goes to the end of the window.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
 - 不能出现：Typed diamond, raw address, unconfirmed suffix
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
@@ -692,8 +692,8 @@
 - 中文字样：官方预告 周五 16:00 前重置
 - 英文字样：Announced reset by Fri 16:00
 - 情形：Window has begun or the full line does not fit
-- 要看到：Local time. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
-- 操作：Open the source in the browser and keep the surface open
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order. The same drawing on the strip and line is black and silver alike, with no red. Pressing the diamond goes to the end of the window.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
 - 不能出现：Typed diamond, raw address, unconfirmed suffix
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
@@ -703,9 +703,9 @@
 - 中文字样：官方预告 周五 16:00 已到，等待确认
 - 英文字样：Reset was due Fri 16:00, unconfirmed
 - 情形：Window ended, still unconfirmed, up to 24 hours
-- 要看到：Local time. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
-- 操作：Open the source in the browser and keep the surface open
-- 不能出现：Typed diamond, raw address, unconfirmed suffix
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Diamond, raw address, (unconfirmed) suffix
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
 
@@ -714,8 +714,8 @@
 - 中文字样：周五 03:10 额外重置（已确认）
 - 英文字样：Extra reset Fri 03:10 (confirmed)
 - 情形：Confirmed, not yet on this account
-- 要看到：Local time. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
-- 操作：Open the source in the browser and keep the surface open
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
 - 不能出现：Diamond and unconfirmed suffix
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The time is shown but the line has no source links.
@@ -736,8 +736,8 @@
 - 中文字样：本账号 周五 03:10 起已重置
 - 英文字样：Reset on this account since Fri 03:10
 - 情形：Reset reached this account, with or without public confirmation
-- 要看到：Local time. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
-- 操作：Open the source in the browser and keep the surface open
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
 - 不能出现：Diamond and unconfirmed suffix
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
@@ -758,7 +758,7 @@
 - 中文字样：今天
 - 英文字样：today
 - 情形：Date-only reset today on the seven-day tape
-- 要看到：Use today instead of the repeated weekday. The marker is at the start, clear of the now line and lane names. No clock time. Glance keeps the whole diamond clear of now and the bar edge.
+- 要看到：Use today instead of the repeated weekday. The marker is at the start, clear of the now line and lane names. No clock time.
 - 操作：Previous / next event
 - 不能出现：Weekday for today
 - 出处：#4288; #4374 #issuecomment-8248578470
