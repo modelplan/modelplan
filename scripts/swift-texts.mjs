@@ -45,6 +45,7 @@ const NATIVE = 'ModelPlanDock/Native/';
 export const SURFACES = {
   widget: [
     APP + 'StaticDockPreviewHost.swift',
+    APP + 'StaticDockPreviewHost+CardArtwork.swift',
     APP + 'StaticDockHostViews.swift',
     APP + 'StaticDockGeometry.swift', APP + 'TEWidgetTileFace.swift', APP + 'WidgetEmptyReason.swift',
     NATIVE + 'DockInstrumentView.swift', NATIVE + 'DockTEStrip.swift', NATIVE + 'TEWidgetFace.swift',

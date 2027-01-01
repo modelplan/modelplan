@@ -482,7 +482,7 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,StaticDockHostViews,StaticDockGeometry,DockPlaceButton}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,StaticDockPreviewHost+CardArtwork,StaticDockHostViews,StaticDockGeometry,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
