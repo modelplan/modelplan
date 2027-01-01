@@ -66,7 +66,7 @@ export function windowRow(line: ReturnType<typeof projectWindow>) {
 function singleHTML(line: Extract<QuotaLine, { kind: 'single' }>) {
   const { windows, reserve, balance, scrolls, label, history } = line.detail;
   const rows = windows.map(window => {
-    const weeks = history.weeks?.windowId === window.reading?.id ? history.weeks : undefined;
+    const { weeks } = window;
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
       <b class="te-home-line-one">${rowName(window)}</b><small class="te-home-line-two" title="${html(window.period)}">${html(window.period)}</small>
       </span><span role="cell">${readingHTML(window.reading)}</span>

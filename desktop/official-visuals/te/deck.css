@@ -1092,6 +1092,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-line-one sup { color:var(--te-muted); vertical-align:baseline }
 .te-deck .te-home-line-one sup { font-size:11px; font-weight:500 }
 .te-deck .te-home-line-two, .te-deck .te-home-usage-value small { color:var(--te-muted) }
+.te-deck .te-home-usage-value small.te-home-fact { color:var(--te-ink) }
 .te-deck .te-home-usage-detail { color:var(--te-ink) }
 .te-deck .te-home-usage-detail i { color:var(--te-accent); font-style:normal }
 .te-deck .te-home-usage-detail button {

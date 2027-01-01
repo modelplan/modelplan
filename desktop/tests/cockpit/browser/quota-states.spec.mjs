@@ -465,6 +465,26 @@ const STATES = {
     }),
   ],
   'preview-used-up': [
+    check('the preview changes the forecast but keeps the live figures', async d => {
+      const what = quotaHistoryScene({ showUsed: true, today: late });
+      const returnsAt = what.data.projection.rows[0].accounts[0].windows[1].resetsAt;
+      const runsOutAt = after(-18 * 60, returnsAt);
+      const forecast = { state: 'runs_out', windowId: 'week', returnsAt, runsOutAt, span: { count: 18, unit: 'hours' } };
+      const later = { state: 'used_up', windowId: 'week', returnsAt };
+      what.data.details.forecasts = [{ source: 'codex', subscriptionRef: what.keys.codex, windowId: 'week',
+        runsOutAt, pace: 'tight', basis: 'recent-rate', observedAt: after(-1, what.now) }];
+      await d.open(withVerdict(what, forecast, { five: unknown }, [{ from: runsOutAt, conclusion: later }]));
+      const week = '.te-window-row:has([data-reading$=":week"])';
+      const figures = `${week} [data-role=reading-number], ${historyRow('today')}, ${historyRow('days')}`;
+      const before = await d.texts(figures);
+      expect(before).toHaveLength(3);
+      expect(before[0]).toBe('48%');
+      await d.says(words('one-early-hours', d.locale)[0], week);
+      await d.page.locator('[data-role=quota-tape]').focus();
+      for (let step = 0; step < 26; step++) await d.page.keyboard.press('Shift+ArrowRight');
+      await d.says(words('all-used-up', d.locale)[0], week);
+      expect(await d.texts(figures)).toEqual(before);
+    }),
     check('the strip stands at the previewed moment', async d => {
       await previewUsedUp(d);
       await standsAt(d, 'preview-used-up');
@@ -933,7 +953,7 @@ const STATES = {
     check('every 30 days', async d => {
       await d.open(opened(sub('codex', { windows: [win('month')] })));
       await d.reads('.te-home-window-label small', words('monthly-only', d.locale)[1]);
-    }, en(CHANGE)),
+    }),
   ],
   'monthly-mixed': [
     check('one heading for both, the monthly cell prefixed', async d => {

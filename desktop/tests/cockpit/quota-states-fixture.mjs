@@ -116,9 +116,9 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
   data.details.resetEvents = resetEvents;
   data.details.peaks = peaks;
   if (resetCards) data.details.subscriptions = Object.entries(resetCards).map(([id, count]) => {
-    const expiresAt = after(1440);
+    const expiresAt = after(1440, now);
     return { subscriptionRef: refOf(id), credits: null, today: [], resetCounts: [], resetCards: { state: 'complete', count, earliestExpiresAt: expiresAt, truncated: false,
-      sources: [{ source: 'codex-account', observedAt: after(-1) }],
+      sources: [{ source: 'codex-account', observedAt: after(-1, now) }],
       items: Array.from({ length: count }, (_, i) => ({ id: (i + 1).toString(16).padStart(64, '0'), expiresAt })) } };
   });
   if (readersOff) {

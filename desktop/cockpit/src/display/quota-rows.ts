@@ -66,7 +66,7 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
   const needle = reset && seconds ? Math.round(percent(until / (seconds * 10)) / 100 * 11) : undefined;
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
-  // #4237: at a chosen moment each remaining time has its verb, and a used-up window says it under any label.
+  // All gives the countdown alone. A single subscription names the reset.
   const verb = row.id === c.scope;
   const sentence = overage && (reset || failedDetail) && !row.display.conclusion ? teOverageReset(c.appearance.locale, reset, narrow, verb) :
     !reset ? '' :
@@ -98,8 +98,9 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
   const single = row.id === c.scope;
-  const basis = unit && single ? (c.showUsed ? words.quotaDeckUsed(c.appearance.locale, { figure: '' }).trim() : words.quotaDeckLeft(c.appearance.locale, { figure: '' }).trim()) :
-    c.showUsed && unit ? labels.usedPercent : '';
+  const figure = number + unit;
+  const fullFigure = unit && single ? (c.showUsed ? words.quotaDeckUsed : words.quotaDeckLeft)(c.appearance.locale, { figure }) : figure;
+  const basis = single ? fullFigure.replace(figure, '').trim() : c.showUsed && unit ? labels.usedPercent : '';
   const prefix = single && c.appearance.locale === 'zh-CN' ? basis : '';
   const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
   const recoveredOverage = !row.stale && window.full && window.remaining === 0 && remaining === 100;
@@ -120,12 +121,12 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
     return { kind: 'line', text: joined(label, description), overage, title, forms: overage ? atRest() : undefined } as const;
   })();
   const id = window.wire.id;
+  const preview = c.tapeOffset && previewConclusion(row, now + c.readingOffset);
   return { id, owner: row.id, number, unit, prefix, basis: prefix ? '' : basis, compactWindow, remaining, reset: window.reset, needle, detail,
     current: !stale && !row.failed ? Math.round(amount) : undefined,
-    secondary: stale || !(emphasized || recoveredOverage), muted: keptWindow, warning: c.tapeOffset ? previewConclusion(row, now + c.readingOffset)?.runsOutAt != null &&
-      previewConclusion(row, now + c.readingOffset)?.windowId === id : !!window.runOut,
+    secondary: stale || !(emphasized || recoveredOverage), muted: keptWindow, warning: c.tapeOffset ? !!preview && preview.state === 'runs_out' && preview.windowId === id : !!window.runOut,
     gap: gap ? { pressed: c.gap?.row === row.id && c.gap.window === id,
-      label: teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit + (basis ? ' ' + basis : '') } : undefined };
+      label: teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + (single ? fullFigure : figure + (basis ? ' ' + basis : '')) } : undefined };
 }
 
 export type Reading = ReturnType<typeof projectValue>;
@@ -171,7 +172,7 @@ export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: 
   const verdict = quotaVerdict(c, row, now, window.wire.id);
   const pace = verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now));
   const [note, basis = ''] = pace.split(/ ?[（(]/);
-  return { name: count ?? (window.wire.durationSeconds === 18000 && planWide(window) && window.wire.role === 'session' && ['5 小时', '5 hours'].includes(label) ? words.quotaFive(c.appearance.locale) : label),
+  return { name: count ?? (window.wire.durationSeconds === 18000 && planWide(window) && window.wire.role === 'session' && !teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label) ? words.quotaFive(c.appearance.locale) : label),
     verdict, muted: !!count && (row.stale || window.stale),
     period: window.wire.durationSeconds === 2592000 ? words.quotaMonthPeriod(c.appearance.locale) :
       teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, verdict ? undefined : label), pace, note, basis: basis.replace(/[）)]$/, ''),
@@ -183,8 +184,11 @@ function singleWindows(c: QuotaDisplayContext, row: QuotaRow, now: number, reser
   const expiry = reserve?.expiries[0];
   const deadline = expiry ? words.reserveExpires.replace('{when}', c.since((expiry - now) / 60_000)) : '';
   const tightest = displayedWindow(row);
-  const windows = detailWindows(row).map(window => projectWindow(c, window, row, now, window === tightest));
   const history = projectQuotaHistory(c, row);
+  const windows = detailWindows(row).map(window => ({
+    ...projectWindow(c, window, row, now, window === tightest),
+    weeks: history.weeks?.windowId === window.wire.id ? history.weeks : undefined,
+  }));
   const wallet = row.display.balance;
   return { windows, history, label: words.windows, scrolls: windows.length + Number(!!reserve) + Number(!!wallet) + Number(!!history.today) + Number(!!history.days) > 4,
     reserve: reserve && { label: words.reserve, count: reserve.count, unit: words.reserveUnit, deadline },
@@ -221,7 +225,7 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
       amount: moneyText(row.account.credits, c.appearance.locale), label: c.text('walletBalance'),
       billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
     const verdict = quotaVerdict(c, row, now);
-    const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, !verdict);
+    const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, !row.display.conclusion && !row.stale && !row.failed);
     return { ...summary, kind: 'overview', lost: lostReading(row),
       cells: slots.map((window, index) => projectValue(c, window, row, now, cellLabel(window, index), window === tightest,
         '', index === 1 || (!!slots[1] && slots[1].remaining !== null))),
