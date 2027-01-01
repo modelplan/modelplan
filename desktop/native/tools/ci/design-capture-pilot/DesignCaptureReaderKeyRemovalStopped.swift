@@ -34,6 +34,8 @@ extension G1SettingsJourneys {
                 try TEGlanceFaceTests.drawRemovalStopped(scene, into: file, dark: dark, locale: locale)
                 try await cards.drawRemovalWidget(scene, name: name, into: capture.output, dark: dark, locale: locale)
             }
+            let both = capture.output.appendingPathComponent("glance-removal-stopped-kept-two-windows-\(suffix).png")
+            try TEGlanceFaceTests.drawRemovalStoppedWithBothWindows(into: both, dark: dark, locale: locale)
             return images
         }
     }

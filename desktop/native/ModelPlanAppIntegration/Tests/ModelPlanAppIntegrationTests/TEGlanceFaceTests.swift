@@ -552,6 +552,53 @@ import XCTest
         try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
     }
 
+    /// The kept removal row of a plan with a 5-hour and a weekly window. The 5-hour cell is the one the engine makes
+    /// for a kept reading of both.
+    private static func removalWithBothWindows() throws -> (WireSurface, Date) {
+        let (kept, now) = try glance("key_removal_kept")
+        let donor = try XCTUnwrap(glance("kept_keychain").0.rows.first { $0.mark == .question })
+        let five = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(donor.short)))
+        let surface = try edited(kept) { rows in
+            let index = try XCTUnwrap(rows.firstIndex { $0["mark"] as? String == "question" })
+            rows[index]["short"] = five
+        }
+        return (surface, now)
+    }
+
+    static func drawRemovalStoppedWithBothWindows(into file: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try removalWithBothWindows()
+        let chinese = locale == "zh-CN"
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "key_removal_kept_two_windows")
+        try checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: "key_removal_kept_two_windows")
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    func testAStoppedRemovalBesideBothWindowsIsSaidWhole() throws {
+        let (surface, now) = try Self.removalWithBothWindows()
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        let cells = [try XCTUnwrap(row.short), try XCTUnwrap(row.long)]
+        for cell in cells { XCTAssertEqual(cell.emphasis, WireSurfaceEmphasis.none) }
+        for chinese in [true, false] {
+            for dark in [false, true] {
+                let place = "\(chinese ? "zh" : "en"), \(dark ? "black" : "silver")"
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "key_removal_kept_two_windows")
+                try Self.checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: place)
+                for cell in cells {
+                    let number = chinese ? cell.value.zh : cell.value.en
+                    let line = try XCTUnwrap(drawn.lines.first { $0.text == number }, place)
+                    XCTAssertFalse(line.cut, number)
+                }
+                // The two keys and the product name stand on the hull.
+                let body = Array(drawn.lines.dropFirst(3))
+                for (index, line) in body.enumerated() {
+                    for other in body[(index + 1)...] {
+                        XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(line) and \(other)")
+                    }
+                }
+            }
+        }
+    }
+
     private static func checkRemovalWords(_ drawn: Picture, surface: WireSurface, chinese: Bool, scene: String) throws {
         let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
         let cause = row.plan.en.isEmpty ? row.value : row.plan

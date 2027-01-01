@@ -489,18 +489,18 @@ import ModelPlanWire
             let baseline = y + 42.25
             let dateWidth = ink.width(date, size: 11)
             let stepWidth = ink.width(step, size: 11)
-            // Use the vacant window column for the date when all three fields
-            // would crowd the cause on the second line.
+            // Move the date to the first line when all three fields would crowd the
+            // cause on the second: into a vacant window column, or with both windows
+            // to the right end, beyond the second number.
             let causeWidth = ink.width(plan, size: 11)
-            let needsRoom = causeWidth + stepWidth + dateWidth + badge + 14 > Self.right - Self.left
-            let dateAbove = needsRoom && (row.short == nil || row.long == nil)
+            let dateAbove = causeWidth + stepWidth + dateWidth + badge + 14 > Self.right - Self.left
             let end = dateAbove ? Self.right : Self.right - dateWidth
             let stepX = end - stepWidth - 8
             ink.badge("?", x: Self.left, baseline: baseline)
             ink.text(plan, x: Self.left + badge, baseline: baseline, width: stepX - Self.left - badge - 6,
                      size: 11, color: TEQuotaInk.muted)
             ink.text(step, x: stepX, baseline: baseline, width: stepWidth + 0.5, size: 11, color: TEQuotaInk.light)
-            let dateX = dateAbove ? (row.short == nil ? Self.short : Self.long) : end
+            let dateX = !dateAbove ? end : row.short == nil ? Self.short : row.long == nil ? Self.long : Self.right - dateWidth
             ink.text(date, x: dateX, baseline: dateAbove ? base : baseline, width: dateWidth + 0.5, size: 11, color: TEQuotaInk.muted)
             drawReading(row, at: y, alone: alone, hideShortTime: true, ink)
             return
