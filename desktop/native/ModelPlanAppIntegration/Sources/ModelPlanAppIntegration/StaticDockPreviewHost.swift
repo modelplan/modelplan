@@ -388,7 +388,7 @@ struct DockHelpInteraction: Equatable {
     /// D41: the owner runs the card's local action; this host holds no consent state.
     public var cardActionRequested: ((String) -> Void)?
     /// #3313: what the last "Read again" of this subscription answered when it started no read.
-    var retryAnswer: ((String) -> SettingsText?)?
+    var retryAnswer: ((String) -> RetryNotice?)?
     /// Composition invalidates its retained provider and deadline before close returns.
     var onWillRetire: (() -> Void)?
     /// Screen-coordinate anchors exist only while the actual Dock panel is visible.

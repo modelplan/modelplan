@@ -1,15 +1,15 @@
 # Design captures
 
-The last steps of the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032) (`mac-compile-pr.yml`) render the
-production windows of a pull request head on hosted macOS and upload the images as the artifact
-`design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
-flags builds apart. Captures are a report: a failed declaration, capture or upload fails neither the `mac / build` job
-nor the run, and no capture changes the `mac-compile` verdict. The job `design captures (report only)` of the run turns
-red instead. Captures have their own time limit, 35 minutes on top of the 90 of compile and tests.
+The [pull request Mac workflow](mac-ci.md#pull-request-mac-job-3032) starts `mac / pictures` on its own hosted
+Mac when the body declares `Design-captures:`. It builds the integration test target with the requested harnesses
+and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 35 minutes.
+It uploads `design-captures-pr-<pr>-<full head sha>` (14 days) as soon as the scenes pass. The reviewer can read
+the artifact while `mac / build` runs its tests.
 
-The job captures a head when its body has a `Design-captures:` line, or when it changes `desktop/native` and has a
-`Visual-change:` line other than `none`, carries the label `pictures`, or has a [missing
-declaration](#missing-declaration). The hold label does not stop a capture.
+A failed declaration, capture or upload turns `design captures (report only)` red. The compile verdict and required
+tests come from `mac / build`. The Linux plan reports a [missing declaration](#missing-declaration) without starting
+a second Mac, including when it reuses a build after a body edit. The hold label does not stop a capture.
+For earlier runs, the readers use the successful build's capture steps only when that attempt has no pictures job.
 
 ## Pictures of a draft
 
@@ -29,8 +29,8 @@ request; a running one finishes. Other labels start and replace nothing. No pers
 
 ## Design review
 
-Nothing in Actions starts the design review (`Design-conformance review`, the comment `modelplan-gates` reads) after a
-capture. It is written outside Actions, so somebody still starts it for each head. To start it from the end of a
+The external reviewer can start the design review (`Design-conformance review`, the comment `modelplan-gates` reads)
+as soon as the complete artifact appears. To start it inside Actions from the end of a
 successful capture, these are missing:
 
 - A review to run: a workflow and script on `main` with the reviewer's instructions. It would start on `workflow_run` of
@@ -90,14 +90,14 @@ Design-captures: <id>[, <id>...]
 Ids are case-insensitive and are registered in
 [`desktop/native/tools/ci/design-captures.d/`](../desktop/native/tools/ci/design-captures.d/).
 Without the line the default scenario (`settings-general`) runs, unless the PR changes a registered surface (next
-section). An unknown id fails the job and the message lists the
+section). An unknown id fails the capture report and the message lists the
 registered ids. An empty line fails too.
 
 | id | runs | verifier |
 | --- | --- | --- |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
-| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
+| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCaptureStates`, for Settings `testHostedDesignCapture2487Settings` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
 | `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
@@ -141,22 +141,23 @@ and builds the TE shell package for the second one.
 Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
 `Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
-declaration step reports the directories and ids before the build. The PR's capture report shows
+Linux plan checks for a missing declaration. The PR's capture report shows
 “no Design-captures line” in the check name and explains how to fix it. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 
 ## When a run fails
 
-The `mac / build` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage (complete, partial with a count, or none)
+The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
+with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage
+(complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
 `design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
 The job stages each passed scene before starting the next one, so the partial upload can recover it after a step timeout.
 Each run starts with empty capture directories for the requested head. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-The job checks the declaration before the build. If a named scene exists on `main` and is missing at the head, the
+The pictures job checks the declaration before building the integration target. If a named scene exists on `main` and is missing at the head, the
 capture plan reports `merge main: scene <name> came after this branch`. The compile and test verdict is independent.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the
@@ -188,3 +189,18 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
+
+A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
+(`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:
+
+- **It only names Deck states** that the shared file already draws: set `filter` to
+  `G1SettingsJourneys/testHostedDesignCaptureStates`, keep `DesignCapture2487.swift` in `harnessFiles` and list the states
+  in `states`, in the order to draw them. Set `locales` only when the languages are not `en-US` and `zh-CN`. No Swift
+  changes.
+- **It has steps of its own**: put its test in its own file in `design-capture-pilot/`, add that file to `harnessFiles`
+  and name the test in `filter`. `edgeCaptures` runs both finishes and each language and writes the manifest.
+  `edgeDeck(...) { page in ... }` opens the Deck and hands it to the file's own presses, waits and pictures, and `given:`
+  sets its rows (`DesignCapture4290.swift`).
+
+A state that only the page draws (focus, a hover hint of the web Deck, a list) is pictured by the page's own WebKit test.
+A native scene is for what the Mac draws.

@@ -81,7 +81,7 @@ func appActivityClock(cache string, elapsed func() time.Time, inventory *loginde
 			case "claude-code", toolid.ZCodeSource:
 				tool = toolid.LedgerTool(tool)
 			}
-			out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt})
+			out = append(out, rows.ActivityInput{ToolID: tool, SubscriptionRef: v.SubscriptionRef, SessionRef: v.SessionRef, BindingVerified: true, Phase: rows.ActivityPhase(v.Phase), RecordAt: v.RecordAt, ExpiresAt: v.ExpiresAt, SubagentAt: v.SubagentAt})
 		}
 		return out
 	}

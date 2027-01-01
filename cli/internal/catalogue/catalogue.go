@@ -26,6 +26,7 @@ var patterns = []struct {
 		"hover.banked": {"Banked resets ", "{value}"},
 		"hover.cannotTell": {"Can't tell yet if it will last"},
 		"hover.cause": {"Last good reading ", "{age}", " · cause: ", "{reason}"},
+		"hover.checkConnection": {"Check the connection"},
 		"hover.consentHint": {"Click to see what would be read"},
 		"hover.consumed": {"used"},
 		"hover.credits": {"Credits ", "{value}"},
@@ -52,6 +53,7 @@ var patterns = []struct {
 		"hover.minute": {"m"},
 		"hover.month": {"Month"},
 		"hover.monthly": {"Monthly"},
+		"hover.noAction": {"No action needed"},
 		"hover.noReading": {"No quota reading"},
 		"hover.notReadYet": {"Not read yet"},
 		"hover.overMonth": {"Updated over 30 days ago"},
@@ -64,6 +66,7 @@ var patterns = []struct {
 		"hover.readMinutes": {"read ", "{value}", " min ago"},
 		"hover.reading": {"Reading…"},
 		"hover.remaining": {"Remaining ", "{value}"},
+		"hover.reopenTool": {"Reopen the tool if it keeps failing"},
 		"hover.reserveExpiry": {"expires in ", "{value}"},
 		"hover.resetAt": {"resets in ", "{duration}", " · ", "{time}"},
 		"hover.resetCount": {"{value}"},
@@ -92,6 +95,7 @@ var patterns = []struct {
 		"hover.week": {"Week"},
 		"hover.weekSpend": {"7 days ", "{value}"},
 		"hover.weekly": {"Weekly"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 		"time.back": {"back in ", "{value}"},
 		"time.dayPeriod": {"{value}", "-day"},
@@ -113,6 +117,7 @@ var patterns = []struct {
 		"hover.banked": {"额外重置 ", "{value}"},
 		"hover.cannotTell": {"暂时无法估算"},
 		"hover.cause": {"上次成功读取：", "{age}", " · 原因：", "{reason}"},
+		"hover.checkConnection": {"请检查网络"},
 		"hover.consentHint": {"点这一格，看要读什么"},
 		"hover.consumed": {"用完"},
 		"hover.credits": {"点数 ", "{value}"},
@@ -139,6 +144,7 @@ var patterns = []struct {
 		"hover.minute": {"分钟"},
 		"hover.month": {"月额"},
 		"hover.monthly": {"月额度"},
+		"hover.noAction": {"不用处理"},
 		"hover.noReading": {"还没有额度读数"},
 		"hover.notReadYet": {"还没读取"},
 		"hover.overMonth": {"超过 30 天前更新"},
@@ -151,6 +157,7 @@ var patterns = []struct {
 		"hover.readMinutes": {"{value}", " 分钟前读到"},
 		"hover.reading": {"正在读取…"},
 		"hover.remaining": {"剩余 ", "{value}"},
+		"hover.reopenTool": {"一直失败就重新打开这个工具"},
 		"hover.reserveExpiry": {"{value}", "后到期"},
 		"hover.resetAt": {"{duration}", "后恢复 · ", "{time}"},
 		"hover.resetCount": {"{value}", " 次"},
@@ -179,6 +186,7 @@ var patterns = []struct {
 		"hover.week": {"周额"},
 		"hover.weekSpend": {"7天 ", "{value}"},
 		"hover.weekly": {"周额度"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 		"time.back": {"{value}", "后恢复"},
 		"time.dayPeriod": {"{value}", "天"},
@@ -253,6 +261,11 @@ func HoverCannotTell() Message {
 // HoverCause is the message "hover.cause".
 func HoverCause(pAge string, pReason string) Message {
 	return Message{Key: "hover.cause", Params: map[string]any{"age": pAge, "reason": pReason}}
+}
+
+// HoverCheckConnection is the message "hover.checkConnection".
+func HoverCheckConnection() Message {
+	return Message{Key: "hover.checkConnection", Params: map[string]any{}}
 }
 
 // HoverConsentHint is the message "hover.consentHint".
@@ -385,6 +398,11 @@ func HoverMonthly() Message {
 	return Message{Key: "hover.monthly", Params: map[string]any{}}
 }
 
+// HoverNoAction is the message "hover.noAction".
+func HoverNoAction() Message {
+	return Message{Key: "hover.noAction", Params: map[string]any{}}
+}
+
 // HoverNoReading is the message "hover.noReading".
 func HoverNoReading() Message {
 	return Message{Key: "hover.noReading", Params: map[string]any{}}
@@ -443,6 +461,11 @@ func HoverReading() Message {
 // HoverRemaining is the message "hover.remaining".
 func HoverRemaining(pValue string) Message {
 	return Message{Key: "hover.remaining", Params: map[string]any{"value": pValue}}
+}
+
+// HoverReopenTool is the message "hover.reopenTool".
+func HoverReopenTool() Message {
+	return Message{Key: "hover.reopenTool", Params: map[string]any{}}
 }
 
 // HoverReserveExpiry is the message "hover.reserveExpiry".
@@ -583,6 +606,11 @@ func HoverWeekSpend(pValue string) Message {
 // HoverWeekly is the message "hover.weekly".
 func HoverWeekly() Message {
 	return Message{Key: "hover.weekly", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

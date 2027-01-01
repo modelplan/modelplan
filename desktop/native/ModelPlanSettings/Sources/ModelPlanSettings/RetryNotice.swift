@@ -11,6 +11,8 @@ public struct RetryNotice: Equatable, Sendable {
     public let until: Date?
     /// The reader is working or will try again on its own. Both answers require a visible, enabled row.
     public let promisesRead: Bool
+    /// A scheduled retry already explains the wait. A read in progress has its own start time.
+    public var isCooldown: Bool { promisesRead && readingSince == nil }
     /// The app holds the press and has not sent it: the tool keeps its row until it does.
     public let isHeld: Bool
     /// The engine's admission time, used to distinguish this attempt from the reading already on the row.

@@ -12,7 +12,8 @@ a number, `{day, date}` for Unix milliseconds and `{elapsed, duration}`
 for whole seconds. One cardinal plural per message takes an integer.
 For example, `{count, plural, one {# item} other {# items}}` requires
 `other` and accepts the CLDR categories. The branches can contain
-other parameters. Spaces inside a branch belong to its text. Braces are
+other parameters. A parameter used only inside the plural must occur in
+every branch. Spaces inside a branch belong to its text. Braces are
 reserved for this syntax.
 
 Each generated file stands with its reader:

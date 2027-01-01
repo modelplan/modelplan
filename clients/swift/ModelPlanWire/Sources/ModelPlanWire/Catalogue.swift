@@ -14,6 +14,7 @@ public enum WireCatalogue {
             "hover.banked": ["Banked resets ", "{value}"],
             "hover.cannotTell": ["Can't tell yet if it will last"],
             "hover.cause": ["Last good reading ", "{age}", " · cause: ", "{reason}"],
+            "hover.checkConnection": ["Check the connection"],
             "hover.consentHint": ["Click to see what would be read"],
             "hover.consumed": ["used"],
             "hover.credits": ["Credits ", "{value}"],
@@ -40,6 +41,7 @@ public enum WireCatalogue {
             "hover.minute": ["m"],
             "hover.month": ["Month"],
             "hover.monthly": ["Monthly"],
+            "hover.noAction": ["No action needed"],
             "hover.noReading": ["No quota reading"],
             "hover.notReadYet": ["Not read yet"],
             "hover.overMonth": ["Updated over 30 days ago"],
@@ -52,6 +54,7 @@ public enum WireCatalogue {
             "hover.readMinutes": ["read ", "{value}", " min ago"],
             "hover.reading": ["Reading…"],
             "hover.remaining": ["Remaining ", "{value}"],
+            "hover.reopenTool": ["Reopen the tool if it keeps failing"],
             "hover.reserveExpiry": ["expires in ", "{value}"],
             "hover.resetAt": ["resets in ", "{duration}", " · ", "{time}"],
             "hover.resetCount": ["{value}"],
@@ -80,6 +83,7 @@ public enum WireCatalogue {
             "hover.week": ["Week"],
             "hover.weekSpend": ["7 days ", "{value}"],
             "hover.weekly": ["Weekly"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
             "time.back": ["back in ", "{value}"],
             "time.dayPeriod": ["{value}", "-day"],
@@ -101,6 +105,7 @@ public enum WireCatalogue {
             "hover.banked": ["额外重置 ", "{value}"],
             "hover.cannotTell": ["暂时无法估算"],
             "hover.cause": ["上次成功读取：", "{age}", " · 原因：", "{reason}"],
+            "hover.checkConnection": ["请检查网络"],
             "hover.consentHint": ["点这一格，看要读什么"],
             "hover.consumed": ["用完"],
             "hover.credits": ["点数 ", "{value}"],
@@ -127,6 +132,7 @@ public enum WireCatalogue {
             "hover.minute": ["分钟"],
             "hover.month": ["月额"],
             "hover.monthly": ["月额度"],
+            "hover.noAction": ["不用处理"],
             "hover.noReading": ["还没有额度读数"],
             "hover.notReadYet": ["还没读取"],
             "hover.overMonth": ["超过 30 天前更新"],
@@ -139,6 +145,7 @@ public enum WireCatalogue {
             "hover.readMinutes": ["{value}", " 分钟前读到"],
             "hover.reading": ["正在读取…"],
             "hover.remaining": ["剩余 ", "{value}"],
+            "hover.reopenTool": ["一直失败就重新打开这个工具"],
             "hover.reserveExpiry": ["{value}", "后到期"],
             "hover.resetAt": ["{duration}", "后恢复 · ", "{time}"],
             "hover.resetCount": ["{value}", " 次"],
@@ -167,6 +174,7 @@ public enum WireCatalogue {
             "hover.week": ["周额"],
             "hover.weekSpend": ["7天 ", "{value}"],
             "hover.weekly": ["周额度"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
             "time.back": ["{value}", "后恢复"],
             "time.dayPeriod": ["{value}", "天"],
@@ -207,6 +215,10 @@ public enum WireCatalogue {
 
     public static func hoverCannotTell(locale: String) -> String {
         sentence("hover.cannotTell", locale: locale)!
+    }
+
+    public static func hoverCheckConnection(locale: String) -> String {
+        sentence("hover.checkConnection", locale: locale)!
     }
 
     public static func hoverConsentHint(locale: String) -> String {
@@ -261,6 +273,10 @@ public enum WireCatalogue {
         sentence("hover.monthly", locale: locale)!
     }
 
+    public static func hoverNoAction(locale: String) -> String {
+        sentence("hover.noAction", locale: locale)!
+    }
+
     public static func hoverNoReading(locale: String) -> String {
         sentence("hover.noReading", locale: locale)!
     }
@@ -287,6 +303,10 @@ public enum WireCatalogue {
 
     public static func hoverReading(locale: String) -> String {
         sentence("hover.reading", locale: locale)!
+    }
+
+    public static func hoverReopenTool(locale: String) -> String {
+        sentence("hover.reopenTool", locale: locale)!
     }
 
     public static func hoverResetUnknown(locale: String) -> String {
@@ -335,6 +355,10 @@ public enum WireCatalogue {
 
     public static func hoverWeekly(locale: String) -> String {
         sentence("hover.weekly", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

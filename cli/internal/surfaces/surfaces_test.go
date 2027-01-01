@@ -380,10 +380,31 @@ func noticeScenes() []noticeScene {
 	return out
 }
 
+// asSent is a snapshot as a client without quotaConclusionV1 is sent it. The goldens a surface is held to carry that
+// form while no surface draws the conclusion.
+func asSent(p rows.Projection) rows.Projection {
+	p.Rows = slices.Clone(p.Rows)
+	for i := range p.Rows {
+		accounts := slices.Clone(p.Rows[i].Accounts)
+		for j := range accounts {
+			accounts[j].QuotaConclusionPreview, accounts[j].QuotaDisplay = nil, slices.Clone(accounts[j].QuotaDisplay)
+			for k := range accounts[j].QuotaDisplay {
+				accounts[j].QuotaDisplay[k].Conclusion = nil
+			}
+		}
+		p.Rows[i].Accounts = accounts
+	}
+	return p
+}
+
 // The golden file is what the native drawing and the web page are held to, in both languages.
 func TestScenesMatchTheGoldenFile(t *testing.T) {
+	drawn := scenes()
+	for i := range drawn {
+		drawn[i].Projection = asSent(drawn[i].Projection)
+	}
 	got, err := json.MarshalIndent(map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"scenes": scenes(), "hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"scenes": drawn, "hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
 		"walletExpiry":         BuildQuery(walletExpiryInput()),
 		"glanceExpiryPictures": expiryPictures()}, "", "  ")
 	if err != nil {
@@ -1255,6 +1276,23 @@ func TestTheBarAndTickShowWhatIsLeftInBothBases(t *testing.T) {
 }
 
 // The running lamp follows the account's own fresh activity and goes out with it.
+func TestClaudeSubagentLampUsesChildWrite(t *testing.T) {
+	claude := codexOK
+	claude.tool = "claude"
+	p := project(claude)
+	activity := &p.Rows[0].Accounts[0].Activity[0]
+	activity.RecordAt = now.Add(-12 * time.Minute)
+	child := now.Add(-9 * time.Minute)
+	activity.SubagentAt = &child
+	activity.ExpiresAt = child.Add(10 * time.Minute)
+	if end := at(p, now).Widget.Rows[0].RunningUntil; end == nil || !end.Equal(activity.ExpiresAt) {
+		t.Fatalf("subagent lamp deadline: %v", end)
+	}
+	if at(p, activity.ExpiresAt).Widget.Rows[0].RunningUntil != nil {
+		t.Fatal("expired subagent lamp stayed on")
+	}
+}
+
 func TestRunningLampEnds(t *testing.T) {
 	p := project(codexOK)
 	s := at(p, now)

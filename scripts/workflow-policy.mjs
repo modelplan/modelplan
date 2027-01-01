@@ -715,14 +715,16 @@ export const MAC_COMPILE_SEED_MATRIX = "slot: [modelplan-compile-slot-1, modelpl
 export const MAC_COMPILE_SEED_STRATEGY = ["    strategy:", "      fail-fast: false", "      matrix:", "        " + MAC_COMPILE_SEED_MATRIX, "        exclude:",
   ...["modelplan-compile-slot-1", "modelplan-compile-slot-2"].map((slot) => `          - slot: \${{ !contains(fromJSON(needs.plan.outputs.seed_slots), '${slot}') && '${slot}' || 'none' }}`)].join("\n");
 export const MAC_COMPILE_SEED_IF = `if: \${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.seed_slots != '' && needs.plan.outputs.seed_slots != '[]' && needs.plan.outputs.plan != '' && ${MAC_COMPILE_MAIN} && ((github.event_name == 'workflow_dispatch' && github.actor_id == '11829005') || ${MAC_COMPILE_NIGHTLY}) }}`;
-// #3032: the one hosted Mac job of a pull request head. mac-compile-pr.yml decides (its plan job's condition is pinned line
+// #3032 and #4098: mac-compile-pr.yml decides (its plan job's condition is pinned line
 // for line: only this repository's branches, a draft only with the label "pictures"), and calls mac-compile-pr-job.yml:
-// a read-only "build" job on a hosted Mac that runs the PR's code, and a "verdict" job, the only one with statuses:
+// a read-only "build" and a "verdict" job inside the build lane, and an independent "pictures" job in the caller. Only verdict has statuses:
 // write, which runs no repository code. No other workflow may call it, and neither file may name a secret.
 export const MAC_PR_PATH = ".github/workflows/mac-compile-pr.yml";
 export const MAC_PR_JOB_PATH = ".github/workflows/mac-compile-pr-job.yml";
 export const MAC_PR_PLAN_IF = "if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event.pull_request.head.repo.full_name == github.repository && ((!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))))) }}";
 export const MAC_PR_MAC_IF = "if: ${{ needs.plan.outputs.mac == 'true' }}";
+const MAC_PR_PICTURES_IF = "if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}";
+const MAC_PR_CONCURRENCY = "concurrency:\n  group: mac-pr-${{ (github.event_name == 'workflow_dispatch' || (!github.event.pull_request.draft && github.event.action != 'labeled') || (contains(github.event.pull_request.labels.*.name, 'pictures') && (github.event.action != 'labeled' || github.event.label.name == 'pictures'))) && format('pr-{0}', github.event.pull_request.number || inputs.pr) || format('none-{0}', github.run_id) }}\n  cancel-in-progress: false";
 const MAC_PR_CALL = "uses: ./.github/workflows/mac-compile-pr-job.yml";
 
 // Runner acceptance smoke (owner D353, 2026-11-20). Only runner-smoke.yml may take a runner by its temporary smoke
@@ -901,9 +903,15 @@ export function macPrProblems(text, path) {
   if (jobs.some((j) => writesOf(j).length && (j.name !== writer || writesOf(j).join() !== "statuses: write")) || /permissions:\s*write-all/.test(live)) problems.push(`${file} may ask only for statuses: write, in the ${writer} job`);
   if (path === MAC_PR_PATH) {
     if (onKeys(text).join(",") !== "pull_request,workflow_dispatch") problems.push("mac-compile-pr.yml may start only from pull_request and workflow_dispatch");
-    if (jobs.map((j) => j.name).join(",") !== "plan,mac,captures,result") problems.push("mac-compile-pr.yml has exactly the jobs plan, mac, captures and result");
+    if (jobs.map((j) => j.name).join(",") !== "plan,mac,pictures,captures,result") problems.push("mac-compile-pr.yml has exactly the jobs plan, mac, pictures, captures and result");
     if (jobLine(job("plan"), /^    if:/) !== MAC_PR_PLAN_IF) problems.push("the plan job's condition must be exactly MAC_PR_PLAN_IF: this repository's branches only, a draft only with the label pictures");
     if (jobLine(job("mac"), /^    if:/) !== MAC_PR_MAC_IF || jobLine(job("mac"), /^    needs:/) !== "needs: plan" || jobLine(job("mac"), /^    uses:/) !== MAC_PR_CALL) problems.push("the mac job calls mac-compile-pr-job.yml only when the plan asks for it");
+    if (jobLine(job("mac"), /^    concurrency:/) !== "concurrency:") problems.push("the mac call takes the build lane before the verdict starts");
+    const pictures = job("pictures");
+    if (jobLine(pictures, /^    needs:/) !== "needs: plan" || jobLine(pictures, /^    runs-on:/) !== "runs-on: macos-15" ||
+        jobLine(pictures, /^    if:/) !== MAC_PR_PICTURES_IF ||
+        jobLine(pictures, /^    continue-on-error:/) !== "continue-on-error: true")
+      problems.push("pictures runs only for captures and reports its result independently");
     const report = job("captures");
     if (jobLine(report, /^    continue-on-error:/) !== "continue-on-error: true" || jobLine(report, /^    permissions:/) !== "permissions: {}" || report.lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the captures job is a report: continue-on-error, no permissions, no repository code");
     for (const name of ["plan", "captures", "result"]) if (jobLine(job(name), /^    runs-on:/) !== "runs-on: ubuntu-latest") problems.push(`the ${name} job runs on ubuntu-latest`);
@@ -911,6 +919,7 @@ export function macPrProblems(text, path) {
     if (onKeys(text).join(",") !== "workflow_call") problems.push("mac-compile-pr-job.yml may start only from workflow_call");
     if (jobs.map((j) => j.name).join(",") !== "build,verdict") problems.push("mac-compile-pr-job.yml has exactly the jobs build and verdict");
     if (jobLine(job("build"), /^    runs-on:/) !== "runs-on: macos-15") problems.push("the build job runs on a hosted macos-15 runner");
+    if (jobs.some(j => jobLine(j, /^    (needs|concurrency):/))) problems.push("build and verdict start together inside the caller's lane");
     if (jobLine(job("verdict"), /^    runs-on:/) !== "runs-on: ubuntu-24.04" || job("verdict").lines.some((l) => /^\s*(?:-\s*)?(?:uses|working-directory):/.test(l))) problems.push("the verdict job, which holds statuses: write, may not check out or run repository code");
   }
   return problems;
@@ -1724,6 +1733,9 @@ const REPO_CHECKS_CONCURRENCY = "concurrency:\n  group: repo-checks-${{ github.e
 export function macConcurrencyProblems(text, path = "") {
   const problems = [];
   const conc = topLevelBlock(text, "concurrency");
+  // #3032: only a waiting run of the same PR can be replaced. A draft without
+  // pictures or an unrelated label gets its own group.
+  if (path === MAC_PR_PATH && conc?.trimEnd() === MAC_PR_CONCURRENCY) return [];
   // #2204: even pending PR runs must be allowed to record the queue-only notices skip. #3368: only the runs of one head queue
   // behind each other, so an older commit never holds a newer one.
   if (path === REPO_CHECKS_PATH) {
@@ -1810,8 +1822,13 @@ export function draftGuardProblems(text, path = "") {
   if (!/\bworkflow_dispatch:/.test(on)) {
     problems.push("workflow_dispatch missing: without the manual trigger a lane cannot request Mac CI for a draft head");
   }
-  for (const job of jobBlocks(text)) {
+  const jobs = jobBlocks(text);
+  for (const job of jobs) {
     if (!jobRunsMacos(job.lines)) continue;
+    // #3044: the plan admits drafts only for pictures or a manual dispatch.
+    if (path === MAC_PR_PATH && job.name === "pictures" && jobLine(job, /^    needs:/) === "needs: plan" &&
+        jobLine(job, /^    if:/) === MAC_PR_PICTURES_IF &&
+        jobLine(jobs.find(j => j.name === "plan") ?? { lines: [] }, /^    if:/) === MAC_PR_PLAN_IF) continue;
     if (!jobDraftGuarded(job.lines)) {
       problems.push(`macOS job ${job.name} runs on draft PRs; add "if: github.event_name != 'pull_request' || !github.event.pull_request.draft" (or collapse the matrix to ubuntu on drafts)`);
     }

@@ -377,6 +377,12 @@ test("#3044: a draft starts the capture only with the label pictures and a head 
 
 test("#3044: the policy accepts the pull request Mac job's conditions only as reviewed", () => {
   const text = macPrText();
+  assert.deepEqual(macConcurrencyProblems(text, MAC_PR_PATH), []);
+  assert.ok(macConcurrencyProblems(text.replace("cancel-in-progress: false", "cancel-in-progress: true"), MAC_PR_PATH).length);
+  assert.ok(macConcurrencyProblems(text, ".github/workflows/other.yml").length);
+  assert.deepEqual(draftGuardProblems(text, MAC_PR_PATH), []);
+  assert.ok(draftGuardProblems(text.replace(MAC_PR_PLAN_IF, "if: true"), MAC_PR_PATH).length);
+  assert.ok(draftGuardProblems(text, ".github/workflows/other.yml").length);
   assert.ok(text.includes("    " + MAC_PR_PLAN_IF + "\n"));
   assert.deepEqual(workflowProblems(text, MAC_PR_PATH), []);
   for (const [why, from, to] of [
@@ -384,12 +390,17 @@ test("#3044: the policy accepts the pull request Mac job's conditions only as re
     ["a fork's head", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace("github.event.pull_request.head.repo.full_name == github.repository && ", "")],
     ["any label starts it", MAC_PR_PLAN_IF, MAC_PR_PLAN_IF.replace(" && (github.event.action != 'labeled' || github.event.label.name == 'pictures')", "")],
     ["the Mac job without the plan", "    if: ${{ needs.plan.outputs.mac == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["the Mac call without a lane", "    concurrency:\n", ""],
     ["another trigger", "on:\n  pull_request:\n", "on:\n  push:\n  pull_request:\n"],
     ["a secret", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n", "          PR: ${{ github.event.pull_request.number || inputs.pr }}\n          T: ${{ secrets.X }}\n"],
     ["a wider write", "      statuses: write\n", "      statuses: write\n      contents: write\n"],
     ["a writing plan job", "      actions: read\n    outputs:\n", "      actions: read\n      statuses: write\n    outputs:\n"],
     ["persisted credentials", "          filter: blob:none\n          persist-credentials: false\n", "          filter: blob:none\n"],
-    ["a captures job that can turn the run red", "    continue-on-error: true\n", ""],
+    ["pictures without a request", "    if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}\n", "    if: ${{ always() }}\n"],
+    ["pictures after tests", "  pictures:\n    name: mac / pictures\n    needs: plan", "  pictures:\n    name: mac / pictures\n    needs: mac"],
+    ["pictures on a self-hosted runner", "    runs-on: macos-15", "    runs-on: self-hosted"],
+    ["a writing pictures job", "      pull-requests: read\n    env:\n", "      pull-requests: read\n      statuses: write\n    env:\n"],
+    ["a captures job that can turn the run red", "    continue-on-error: true\n    runs-on: ubuntu-latest", "    runs-on: ubuntu-latest"],
     ["a captures job with a token", "    permissions: {}\n", "    permissions:\n      contents: read\n"],
     ["a captures job that runs an action", "      - env:\n          MADE:", "      - uses: actions/checkout@v4\n      - env:\n          MADE:"],
   ]) {
@@ -2408,6 +2419,65 @@ product.test("#4229: a corrupt walkthrough archive stops before extraction", { s
   assert.equal(fs.existsSync(path.join(dir, "parts")), false);
 });
 
+product.test("D112 smoke dispatch identifies the PR merge in the helper, plist and artifact", { skip: !HAVE_YAML }, t => {
+  const job = reportYaml("workflows/desktop.yml").jobs["app-smoke"];
+  const checkout = job.steps.find(s => s.uses?.startsWith("actions/checkout@"));
+  const artifact = job.steps.find(s => s.with?.name?.startsWith("native-app-unverified-"));
+  const ref = "${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}";
+  assert.equal(checkout.with.ref, ref);
+  assert.equal(job.env.SOURCE_SHA, ref);
+  assert.equal(artifact.with.name, "native-app-unverified-" + ref);
+
+  const main = "a".repeat(40), merge = "b".repeat(40);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "smoke-merge-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const env = { ...process.env, GITHUB_SHA: main, SOURCE_SHA: merge, RUNNER_TEMP: dir };
+  const run = script => {
+    const result = spawnSync("bash", ["-ec", script], { env, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout;
+  };
+  // Simulate checkout and cross-compilation. The real builder checks HEAD and supplies the version.
+  const build = job.steps.find(s => s.run?.includes("source_cli.py"));
+  run(`export PATH="$RUNNER_TEMP:$PATH"
+cat > "$RUNNER_TEMP/git" <<'EOF'
+#!/bin/sh
+case "$1" in
+  rev-parse) echo "$SOURCE_SHA" ;;
+  status) exit 0 ;;
+  *) exit 1 ;;
+esac
+EOF
+cat > "$RUNNER_TEMP/go" <<'EOF'
+#!/bin/sh
+set -eu
+version=$(printf '%s' "$4" | cut -d= -f2)
+printf '#!/bin/sh\\nprintf "modelplan %s\\\\n"\\n' "$version" > "$6"
+chmod +x "$6"
+EOF
+chmod +x "$RUNNER_TEMP/git" "$RUNNER_TEMP/go"
+${build.run}`);
+  const check = job.steps.find(s => s.run?.includes("check_cli_pin_consistency.py"));
+  const output = run(`python3 - <<'PY'
+import hashlib, os, plistlib, shutil
+from pathlib import Path
+root = Path(os.environ["RUNNER_TEMP"])
+contents = root / "smoke-neutral-build/ModelPlan.app/Contents"
+helper = contents / "Helpers/modelplan"
+helper.parent.mkdir(parents=True)
+shutil.copy2(root / "smoke-cli-archives/modelplan_darwin_arm64/modelplan", helper)
+digest = hashlib.sha256(helper.read_bytes()).hexdigest()
+(contents / "Resources").mkdir()
+(contents / "Resources/modelplan.sha256").write_text(digest)
+(contents / "Info.plist").write_bytes(plistlib.dumps({
+    "ModelPlanPublicSource": os.environ["SOURCE_SHA"], "ModelPlanBundledHelperSHA256": digest
+}))
+PY
+${check.run}`);
+  assert.ok(output.includes("+owner." + merge.slice(0, 12)));
+  assert.equal(artifact.with.name.replace(ref, merge), "native-app-unverified-" + merge);
+});
+
 test("owner builds and walkthroughs verify the engine built from the selected commit (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const pin = "actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff";
   const read = name => {
@@ -2420,20 +2490,25 @@ test("owner builds and walkthroughs verify the engine built from the selected co
     const steps = read(name);
     const source = steps.find(step => step.run?.includes("source_cli.py"));
     const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
-    assert.equal(source.if, "${{ inputs.owner_test }}");
-    assert.equal(release.if, "${{ !inputs.owner_test }}");
-    const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
+    assert.equal(source.if, undefined);
+    assert.equal(release, undefined);
+    const pack = steps.find(step => step.run?.includes('package-neutral.sh "$RUNNER_TEMP/'));
+    assert.ok(pack, name);
     const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
     assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
     assert.equal(check["continue-on-error"], undefined);
     if (name === "macos-release") {
+      const inputs = steps.find(step => step.run?.includes("--check-sparkle-key"));
+      assert.ok(inputs && steps.indexOf(inputs) < steps.indexOf(source));
+      assert.match(inputs.run, /if \[ "\$UPDATER" = true \]; then[\s\S]*package-neutral.sh --check-sparkle-key/);
       assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
       assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
-      assert.match(check.run, /--source-sha "\$SOURCE_COMMIT"[\s\S]*--require-release-identity/);
+      assert.match(check.run, /--require-release-identity[\s\S]*--source-sha "\$SOURCE_COMMIT"/);
     } else {
       assert.equal(check.if, source.if);
-      assert.match(check.run, /--source-sha "\$GITHUB_SHA"/);
-      assert.equal(steps.find(s => s.run?.includes("--pin codex/cli-pin.json") && s.run.includes("--app")).if, release.if);
+      assert.match(source.run, /--sha "\$SOURCE_SHA"/);
+      assert.match(check.run, /--source-sha "\$SOURCE_SHA"/);
+      assert.ok(!steps.some(s => s.run?.includes("--pin codex/cli-pin.json")));
     }
   }
   const steps = read("test-build-walkthrough");
@@ -2493,22 +2568,19 @@ product.test("CLI release records the upgrade check before building", { skip: !H
   assert.notEqual(run(1, cases).status, 0);
 });
 
-// #3541: the release workflow comes from main and its tools from the accepted commit, which may be older. Run the
-// workflow's own scripts in both kinds of checkout; the stand-in python3 refuses a script or flag the checkout lacks.
-test("macos-release packages a commit from before the source CLI build and one with it (#3541)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+// The accepted checkout must support the requested build mode.
+test("macos-release requires source tools for both package modes (#4449)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/macos-release.yml", import.meta.url), "utf8");
   const steps = parseWorkflowYaml(text).doc.jobs.build.steps;
   const at = name => steps.findIndex(step => step.name === name);
-  const fetch = at("Fetch CLI archives from the reviewed native consent pin");
-  const source = at("Build owner CLI archives from the accepted commit");
+  const source = at("Build CLI archives from the accepted commit");
   const pack = at("Build the Apple silicon release app (ad-hoc, signed later)");
-  const verify = at("Verify the bundled helper against the accepted source or release pin");
-  assert.ok(fetch >= 0 && source >= 0 && fetch < pack && source < pack && pack < verify);
-  assert.equal(steps[fetch].if, "${{ !inputs.owner_test }}");
-  assert.equal(steps[source].if, "${{ inputs.owner_test }}");
-  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}" });
+  const verify = at("Verify the bundled helper against the accepted source");
+  assert.ok(source >= 0 && source < pack && pack < verify);
+  assert.equal(steps[source].if, undefined);
+  assert.deepEqual(steps[source].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
   assert.deepEqual(steps[verify].env, { SOURCE_COMMIT: "${{ needs.candidate.outputs.sha }}", OWNER_TEST: "${{ inputs.owner_test }}" });
-  for (const step of [steps[fetch], steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
+  for (const step of [steps[source], steps[verify]]) assert.equal(step["continue-on-error"], undefined);
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "release-cli-"));
   const bin = path.join(root, "bin"), log = path.join(root, "calls"), sha = "a".repeat(40);
   fs.mkdirSync(bin);
@@ -2519,28 +2591,29 @@ test("macos-release packages a commit from before the source CLI build and one w
   const checkout = (name, source) => {
     const dir = path.join(root, name);
     fs.mkdirSync(path.join(dir, tools), { recursive: true });
-    fs.writeFileSync(path.join(dir, tools, "release.py"), "fetch-cli --pin --output\n");
     fs.writeFileSync(path.join(dir, tools, "check_cli_pin_consistency.py"),
-      "--app --pin --release-candidate --require-release-identity" + (source ? " --source-sha" : "") + "\n");
-    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out\n");
+      "--app --require-release-identity" + (source ? " --source-sha" : "") + "\n");
+    if (source) fs.writeFileSync(path.join(dir, tools, "source_cli.py"), "--subject --sha --out --app\n");
     return dir;
   };
   const before = checkout("before", false), after = checkout("after", true);
   const built = `${tools}source_cli.py --subject . --sha ${sha} --out /tmp/r/cli-archives`;
-  const fetched = `${tools}release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output /tmp/r/cli-archives`;
-  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app `;
-  const pinned = app + "--pin desktop/native/consent-cli-pin.json";
+  const app = `${tools}check_cli_pin_consistency.py --app /tmp/r/release-build/ModelPlan.app --source-sha ${sha}`;
   for (const [cwd, owner, expected] of [
-    [before, "true", [fetched, pinned]], [before, "false", [fetched, pinned + " --require-release-identity"]],
-    [after, "true", [built, app + "--source-sha " + sha]], [after, "false", [fetched, pinned + " --require-release-identity"]],
+    [before, "true", []], [before, "false", []],
+    [after, "true", [built, app]], [after, "false", [built + " --app", app + " --require-release-identity"]],
   ]) {
     fs.writeFileSync(log, "");
-    for (const step of [steps[owner === "true" ? source : fetch], steps[verify]]) {
+    for (const step of [steps[source], steps[verify]]) {
       const run = spawnSync("bash", ["-e", "-c", step.run], { cwd, encoding: "utf8",
         env: { PATH: bin + ":" + process.env.PATH, CALLS: log, RUNNER_TEMP: "/tmp/r", OWNER_TEST: owner, SOURCE_COMMIT: sha } });
+      if (cwd === before) {
+        assert.equal(run.status, 2);
+        break;
+      }
       assert.equal(run.status, 0, `${cwd} owner=${owner}: ${run.stderr}`);
     }
-    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n"), expected, `${cwd} owner=${owner}`);
+    assert.deepEqual(fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean), expected, `${cwd} owner=${owner}`);
   }
   fs.rmSync(root, { recursive: true, force: true });
 });
@@ -3424,10 +3497,11 @@ test("main train checks fallback evidence for any non-successful hosted dependen
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
   assert.ok(selector.needs.includes("plan"));
-  const hostedResults = selector.needs.filter((job) => !["plan", "fallback-inventory"].includes(job))
+  assert.ok(selector.needs.includes("release-inputs"));
+  const hostedResults = selector.needs.filter((job) => !["plan", "release-inputs", "fallback-inventory"].includes(job))
     .map((job) => `needs.${job}.result != 'success'`).join(" || ");
   assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && (" + hostedResults + ") }}");
+    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' && (" + hostedResults + ") }}");
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {

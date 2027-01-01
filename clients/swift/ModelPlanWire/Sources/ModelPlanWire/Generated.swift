@@ -226,6 +226,7 @@ public struct RowsAccount: Codable, Sendable {
     public let `windows`: [RowsWindow]
     public let `nextChangeAt`: WireTimestamp?
     public let `quotaDisplay`: [RowsQuotaDisplay]?
+    public let `quotaConclusionPreview`: [RowsQuotaConclusionAt]?
     public let `widgetRefill`: RowsWidgetRefill?
     private enum CodingKeys: String, CodingKey {
         case `kind`
@@ -248,9 +249,10 @@ public struct RowsAccount: Codable, Sendable {
         case `windows`
         case `nextChangeAt`
         case `quotaDisplay`
+        case `quotaConclusionPreview`
         case `widgetRefill`
     }
-    public init(`kind`: RowsAccountKind? = nil, `today`: RowsAccountToday? = nil, `liveSpeed`: RowsLiveSpeed? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `sourceDetail`: RowsSourceDetail? = nil, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow], `nextChangeAt`: WireTimestamp? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil, `widgetRefill`: RowsWidgetRefill? = nil) throws {
+    public init(`kind`: RowsAccountKind? = nil, `today`: RowsAccountToday? = nil, `liveSpeed`: RowsLiveSpeed? = nil, `activity`: [RowsAccountActivity]? = nil, `resetCards`: RowsResetCards? = nil, `refreshNotBefore`: WireTimestamp? = nil, `route`: RowsRoute, `sourceDetail`: RowsSourceDetail? = nil, `subscriptionRef`: String? = nil, `accountLocator`: String? = nil, `plan`: RowsPlan, `beta`: Bool, `credits`: RowsCredits? = nil, `valueState`: RowsValueState, `observedAt`: WireTimestamp? = nil, `freshUntil`: WireTimestamp? = nil, `lastFailure`: RowsFailure? = nil, `windows`: [RowsWindow], `nextChangeAt`: WireTimestamp? = nil, `quotaDisplay`: [RowsQuotaDisplay]? = nil, `quotaConclusionPreview`: [RowsQuotaConclusionAt]? = nil, `widgetRefill`: RowsWidgetRefill? = nil) throws {
         self.`kind` = `kind`
         self.`today` = `today`
         self.`liveSpeed` = `liveSpeed`
@@ -271,6 +273,7 @@ public struct RowsAccount: Codable, Sendable {
         self.`windows` = `windows`
         self.`nextChangeAt` = `nextChangeAt`
         self.`quotaDisplay` = `quotaDisplay`
+        self.`quotaConclusionPreview` = `quotaConclusionPreview`
         self.`widgetRefill` = `widgetRefill`
         try validate()
     }
@@ -303,6 +306,8 @@ public struct RowsAccount: Codable, Sendable {
         self.`nextChangeAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`nextChangeAt`)
         if c.contains(.`quotaDisplay`), try c.decodeNil(forKey: .`quotaDisplay`) { throw WireDecodeError.invalidIdentity }
         self.`quotaDisplay` = try? c.decodeIfPresent([RowsQuotaDisplay].self, forKey: .`quotaDisplay`)
+        if c.contains(.`quotaConclusionPreview`), try c.decodeNil(forKey: .`quotaConclusionPreview`) { throw WireDecodeError.invalidIdentity }
+        self.`quotaConclusionPreview` = try? c.decodeIfPresent([RowsQuotaConclusionAt].self, forKey: .`quotaConclusionPreview`)
         if c.contains(.`widgetRefill`), try c.decodeNil(forKey: .`widgetRefill`) { throw WireDecodeError.invalidIdentity }
         self.`widgetRefill` = try? c.decodeIfPresent(RowsWidgetRefill.self, forKey: .`widgetRefill`)
         try validate()
@@ -330,6 +335,7 @@ public struct RowsAccount: Codable, Sendable {
         try c.encode(`windows`, forKey: .`windows`)
         try c.encodeIfPresent(`nextChangeAt`, forKey: .`nextChangeAt`)
         try c.encodeIfPresent(`quotaDisplay`, forKey: .`quotaDisplay`)
+        try c.encodeIfPresent(`quotaConclusionPreview`, forKey: .`quotaConclusionPreview`)
         try c.encodeIfPresent(`widgetRefill`, forKey: .`widgetRefill`)
     }
     private func validate() throws {
@@ -345,6 +351,7 @@ public struct RowsAccountActivity: Codable, Sendable {
     public let `phase`: RowsActivityPhase
     public let `recordAt`: WireTimestamp
     public let `expiresAt`: WireTimestamp
+    public let `subagentAt`: WireTimestamp?
     private enum CodingKeys: String, CodingKey {
         case `sessionRef`
         case `subscriptionRef`
@@ -352,14 +359,16 @@ public struct RowsAccountActivity: Codable, Sendable {
         case `phase`
         case `recordAt`
         case `expiresAt`
+        case `subagentAt`
     }
-    public init(`sessionRef`: String, `subscriptionRef`: String, `bindingVerified`: Bool, `phase`: RowsActivityPhase, `recordAt`: WireTimestamp, `expiresAt`: WireTimestamp) throws {
+    public init(`sessionRef`: String, `subscriptionRef`: String, `bindingVerified`: Bool, `phase`: RowsActivityPhase, `recordAt`: WireTimestamp, `expiresAt`: WireTimestamp, `subagentAt`: WireTimestamp? = nil) throws {
         self.`sessionRef` = `sessionRef`
         self.`subscriptionRef` = `subscriptionRef`
         self.`bindingVerified` = `bindingVerified`
         self.`phase` = `phase`
         self.`recordAt` = `recordAt`
         self.`expiresAt` = `expiresAt`
+        self.`subagentAt` = `subagentAt`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -370,6 +379,8 @@ public struct RowsAccountActivity: Codable, Sendable {
         self.`phase` = try c.decode(RowsActivityPhase.self, forKey: .`phase`)
         self.`recordAt` = try c.decode(WireTimestamp.self, forKey: .`recordAt`)
         self.`expiresAt` = try c.decode(WireTimestamp.self, forKey: .`expiresAt`)
+        if c.contains(.`subagentAt`), try c.decodeNil(forKey: .`subagentAt`) { throw WireDecodeError.invalidIdentity }
+        self.`subagentAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`subagentAt`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -381,6 +392,7 @@ public struct RowsAccountActivity: Codable, Sendable {
         try c.encode(`phase`, forKey: .`phase`)
         try c.encode(`recordAt`, forKey: .`recordAt`)
         try c.encode(`expiresAt`, forKey: .`expiresAt`)
+        try c.encodeIfPresent(`subagentAt`, forKey: .`subagentAt`)
     }
     private func validate() throws {
         try WireValidation.reference(`sessionRef`)
@@ -1486,6 +1498,118 @@ public struct RowsQuotaCell: Codable, Sendable {
     }
 }
 
+public struct RowsQuotaConclusion: Codable, Sendable {
+    public let `state`: RowsQuotaConclusionState
+    public let `payAsYouGo`: Bool?
+    public let `windowId`: String?
+    public let `returnsAt`: WireTimestamp?
+    public let `runsOutAt`: WireTimestamp?
+    public let `span`: RowsQuotaSpan?
+    private enum CodingKeys: String, CodingKey {
+        case `state`
+        case `payAsYouGo`
+        case `windowId`
+        case `returnsAt`
+        case `runsOutAt`
+        case `span`
+    }
+    public init(`state`: RowsQuotaConclusionState, `payAsYouGo`: Bool? = nil, `windowId`: String? = nil, `returnsAt`: WireTimestamp? = nil, `runsOutAt`: WireTimestamp? = nil, `span`: RowsQuotaSpan? = nil) throws {
+        self.`state` = `state`
+        self.`payAsYouGo` = `payAsYouGo`
+        self.`windowId` = `windowId`
+        self.`returnsAt` = `returnsAt`
+        self.`runsOutAt` = `runsOutAt`
+        self.`span` = `span`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`state` = try c.decode(RowsQuotaConclusionState.self, forKey: .`state`)
+        if c.contains(.`payAsYouGo`), try c.decodeNil(forKey: .`payAsYouGo`) { throw WireDecodeError.invalidIdentity }
+        self.`payAsYouGo` = try? c.decodeIfPresent(Bool.self, forKey: .`payAsYouGo`)
+        if c.contains(.`windowId`), try c.decodeNil(forKey: .`windowId`) { throw WireDecodeError.invalidIdentity }
+        self.`windowId` = try? c.decodeIfPresent(String.self, forKey: .`windowId`)
+        if c.contains(.`returnsAt`), try c.decodeNil(forKey: .`returnsAt`) { throw WireDecodeError.invalidIdentity }
+        self.`returnsAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`returnsAt`)
+        if c.contains(.`runsOutAt`), try c.decodeNil(forKey: .`runsOutAt`) { throw WireDecodeError.invalidIdentity }
+        self.`runsOutAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`runsOutAt`)
+        if c.contains(.`span`), try c.decodeNil(forKey: .`span`) { throw WireDecodeError.invalidIdentity }
+        self.`span` = try? c.decodeIfPresent(RowsQuotaSpan.self, forKey: .`span`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encodeIfPresent(`payAsYouGo`, forKey: .`payAsYouGo`)
+        try c.encodeIfPresent(`windowId`, forKey: .`windowId`)
+        try c.encodeIfPresent(`returnsAt`, forKey: .`returnsAt`)
+        try c.encodeIfPresent(`runsOutAt`, forKey: .`runsOutAt`)
+        try c.encodeIfPresent(`span`, forKey: .`span`)
+    }
+    private func validate() throws {
+    }
+}
+
+public struct RowsQuotaConclusionAt: Codable, Sendable {
+    public let `from`: WireTimestamp
+    public let `conclusion`: RowsQuotaConclusion
+    private enum CodingKeys: String, CodingKey {
+        case `from`
+        case `conclusion`
+    }
+    public init(`from`: WireTimestamp, `conclusion`: RowsQuotaConclusion) throws {
+        self.`from` = `from`
+        self.`conclusion` = `conclusion`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`from` = try c.decode(WireTimestamp.self, forKey: .`from`)
+        self.`conclusion` = try c.decode(RowsQuotaConclusion.self, forKey: .`conclusion`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`from`, forKey: .`from`)
+        try c.encode(`conclusion`, forKey: .`conclusion`)
+    }
+    private func validate() throws {
+    }
+}
+
+public enum RowsQuotaConclusionState: Codable, Sendable, Equatable {
+    case `usedUp`
+    case `modelUsedUp`
+    case `runsOut`
+    case `cannotTell`
+    case `lasts`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "used_up": self = .`usedUp`
+        case "model_used_up": self = .`modelUsedUp`
+        case "runs_out": self = .`runsOut`
+        case "cannot_tell": self = .`cannotTell`
+        case "lasts": self = .`lasts`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`usedUp`: return "used_up"
+        case .`modelUsedUp`: return "model_used_up"
+        case .`runsOut`: return "runs_out"
+        case .`cannotTell`: return "cannot_tell"
+        case .`lasts`: return "lasts"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct RowsQuotaDisplay: Codable, Sendable {
     public let `from`: WireTimestamp?
     public let `state`: RowsQuotaState
@@ -1500,6 +1624,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
     public let `availabilityNotice`: RowsQuotaAvailabilityNotice?
     public let `headline`: RowsQuotaHeadline?
     public let `balance`: RowsQuotaBalance?
+    public let `conclusion`: RowsQuotaConclusion?
     public let `events`: [RowsDisplayEventCandidate]?
     private enum CodingKeys: String, CodingKey {
         case `from`
@@ -1515,9 +1640,10 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         case `availabilityNotice`
         case `headline`
         case `balance`
+        case `conclusion`
         case `events`
     }
-    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil, `balance`: RowsQuotaBalance? = nil, `events`: [RowsDisplayEventCandidate]? = nil) throws {
+    public init(`from`: WireTimestamp? = nil, `state`: RowsQuotaState, `available`: Bool, `payAsYouGo`: Bool, `readingUsable`: Bool, `order`: String, `limitingWindowId`: String? = nil, `tightestWindowId`: String? = nil, `cells`: [RowsQuotaCell], `windows`: [RowsQuotaWindowDisplay], `availabilityNotice`: RowsQuotaAvailabilityNotice? = nil, `headline`: RowsQuotaHeadline? = nil, `balance`: RowsQuotaBalance? = nil, `conclusion`: RowsQuotaConclusion? = nil, `events`: [RowsDisplayEventCandidate]? = nil) throws {
         self.`from` = `from`
         self.`state` = `state`
         self.`available` = `available`
@@ -1531,6 +1657,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`availabilityNotice` = `availabilityNotice`
         self.`headline` = `headline`
         self.`balance` = `balance`
+        self.`conclusion` = `conclusion`
         self.`events` = `events`
         try validate()
     }
@@ -1555,6 +1682,8 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         self.`headline` = try? c.decodeIfPresent(RowsQuotaHeadline.self, forKey: .`headline`)
         if c.contains(.`balance`), try c.decodeNil(forKey: .`balance`) { throw WireDecodeError.invalidIdentity }
         self.`balance` = try? c.decodeIfPresent(RowsQuotaBalance.self, forKey: .`balance`)
+        if c.contains(.`conclusion`), try c.decodeNil(forKey: .`conclusion`) { throw WireDecodeError.invalidIdentity }
+        self.`conclusion` = try? c.decodeIfPresent(RowsQuotaConclusion.self, forKey: .`conclusion`)
         if c.contains(.`events`), try c.decodeNil(forKey: .`events`) { throw WireDecodeError.invalidIdentity }
         self.`events` = try? c.decodeIfPresent([RowsDisplayEventCandidate].self, forKey: .`events`)
         try validate()
@@ -1575,6 +1704,7 @@ public struct RowsQuotaDisplay: Codable, Sendable {
         try c.encodeIfPresent(`availabilityNotice`, forKey: .`availabilityNotice`)
         try c.encodeIfPresent(`headline`, forKey: .`headline`)
         try c.encodeIfPresent(`balance`, forKey: .`balance`)
+        try c.encodeIfPresent(`conclusion`, forKey: .`conclusion`)
         try c.encodeIfPresent(`events`, forKey: .`events`)
     }
     private func validate() throws {
@@ -1614,6 +1744,57 @@ public struct RowsQuotaHeadline: Codable, Sendable {
     }
 }
 
+public struct RowsQuotaSpan: Codable, Sendable {
+    public let `count`: Int
+    public let `unit`: RowsQuotaSpanUnit
+    private enum CodingKeys: String, CodingKey {
+        case `count`
+        case `unit`
+    }
+    public init(`count`: Int, `unit`: RowsQuotaSpanUnit) throws {
+        self.`count` = `count`
+        self.`unit` = `unit`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`count` = try c.decode(Int.self, forKey: .`count`)
+        self.`unit` = try c.decode(RowsQuotaSpanUnit.self, forKey: .`unit`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`count`, forKey: .`count`)
+        try c.encode(`unit`, forKey: .`unit`)
+    }
+    private func validate() throws {
+        guard `count` >= 1 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public enum RowsQuotaSpanUnit: Codable, Sendable, Equatable {
+    case `hours`
+    case `days`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "hours": self = .`hours`
+        case "days": self = .`days`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`hours`: return "hours"
+        case .`days`: return "days"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public enum RowsQuotaState: Codable, Sendable, Equatable {
     case `consent`
     case `failed`
@@ -4078,6 +4259,7 @@ public struct WireCockpitHistory: Codable, Sendable {
     public let `usage`: WireCockpitUsage?
     public let `providerHistory`: [WireCockpitProviderHistory]?
     public let `localCounts`: [WireCockpitLocalCountSource]?
+    public let `quotaDays`: [WireCockpitQuotaDays]?
     private enum CodingKeys: String, CodingKey {
         case `version`
         case `sources`
@@ -4095,8 +4277,9 @@ public struct WireCockpitHistory: Codable, Sendable {
         case `usage`
         case `providerHistory`
         case `localCounts`
+        case `quotaDays`
     }
-    public init(`version`: Int, `sources`: [String], `coverage`: String, `recordingSince`: WireTimestamp? = nil, `subscriptions`: [WireCockpitSubscriptionHistory], `models`: WireCockpitEntityRanking, `tools`: WireCockpitEntityRanking, `dailyFrom`: String? = nil, `daily`: [WireCockpitSourceBucket], `hourly`: [WireCockpitSourceBucket], `projects`: WireCockpitProjectRanking, `cycles`: [WireCockpitCycleGroup], `cost`: WireCockpitCost? = nil, `usage`: WireCockpitUsage? = nil, `providerHistory`: [WireCockpitProviderHistory]? = nil, `localCounts`: [WireCockpitLocalCountSource]? = nil) throws {
+    public init(`version`: Int, `sources`: [String], `coverage`: String, `recordingSince`: WireTimestamp? = nil, `subscriptions`: [WireCockpitSubscriptionHistory], `models`: WireCockpitEntityRanking, `tools`: WireCockpitEntityRanking, `dailyFrom`: String? = nil, `daily`: [WireCockpitSourceBucket], `hourly`: [WireCockpitSourceBucket], `projects`: WireCockpitProjectRanking, `cycles`: [WireCockpitCycleGroup], `cost`: WireCockpitCost? = nil, `usage`: WireCockpitUsage? = nil, `providerHistory`: [WireCockpitProviderHistory]? = nil, `localCounts`: [WireCockpitLocalCountSource]? = nil, `quotaDays`: [WireCockpitQuotaDays]? = nil) throws {
         self.`version` = `version`
         self.`sources` = `sources`
         self.`coverage` = `coverage`
@@ -4113,6 +4296,7 @@ public struct WireCockpitHistory: Codable, Sendable {
         self.`usage` = `usage`
         self.`providerHistory` = `providerHistory`
         self.`localCounts` = `localCounts`
+        self.`quotaDays` = `quotaDays`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -4137,6 +4321,8 @@ public struct WireCockpitHistory: Codable, Sendable {
         self.`providerHistory` = try c.decodeIfPresent([WireCockpitProviderHistory].self, forKey: .`providerHistory`)
         if c.contains(.`localCounts`), try c.decodeNil(forKey: .`localCounts`) { throw WireDecodeError.invalidIdentity }
         self.`localCounts` = try c.decodeIfPresent([WireCockpitLocalCountSource].self, forKey: .`localCounts`)
+        if c.contains(.`quotaDays`), try c.decodeNil(forKey: .`quotaDays`) { throw WireDecodeError.invalidIdentity }
+        self.`quotaDays` = try c.decodeIfPresent([WireCockpitQuotaDays].self, forKey: .`quotaDays`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -4158,6 +4344,7 @@ public struct WireCockpitHistory: Codable, Sendable {
         try c.encodeIfPresent(`usage`, forKey: .`usage`)
         try c.encodeIfPresent(`providerHistory`, forKey: .`providerHistory`)
         try c.encodeIfPresent(`localCounts`, forKey: .`localCounts`)
+        try c.encodeIfPresent(`quotaDays`, forKey: .`quotaDays`)
     }
     private func validate() throws {
         guard `version` >= 1 else { throw WireDecodeError.invalidBound }
@@ -5022,6 +5209,151 @@ public struct WireCockpitQueryParams: Codable, Sendable {
     }
 }
 
+public struct WireCockpitQuotaDay: Codable, Sendable {
+    public let `day`: String
+    public let `today`: Bool?
+    public let `state`: WireCockpitQuotaDayState
+    public let `usedPercent`: Double?
+    public let `since`: WireTimestamp?
+    private enum CodingKeys: String, CodingKey {
+        case `day`
+        case `today`
+        case `state`
+        case `usedPercent`
+        case `since`
+    }
+    public init(`day`: String, `today`: Bool? = nil, `state`: WireCockpitQuotaDayState, `usedPercent`: Double? = nil, `since`: WireTimestamp? = nil) throws {
+        self.`day` = `day`
+        self.`today` = `today`
+        self.`state` = `state`
+        self.`usedPercent` = `usedPercent`
+        self.`since` = `since`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`day` = try c.decode(String.self, forKey: .`day`)
+        if c.contains(.`today`), try c.decodeNil(forKey: .`today`) { throw WireDecodeError.invalidIdentity }
+        self.`today` = try c.decodeIfPresent(Bool.self, forKey: .`today`)
+        self.`state` = try c.decode(WireCockpitQuotaDayState.self, forKey: .`state`)
+        if c.contains(.`usedPercent`), try c.decodeNil(forKey: .`usedPercent`) { throw WireDecodeError.invalidIdentity }
+        self.`usedPercent` = try c.decodeIfPresent(Double.self, forKey: .`usedPercent`)
+        if c.contains(.`since`), try c.decodeNil(forKey: .`since`) { throw WireDecodeError.invalidIdentity }
+        self.`since` = try c.decodeIfPresent(WireTimestamp.self, forKey: .`since`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`day`, forKey: .`day`)
+        try c.encodeIfPresent(`today`, forKey: .`today`)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encodeIfPresent(`usedPercent`, forKey: .`usedPercent`)
+        try c.encodeIfPresent(`since`, forKey: .`since`)
+    }
+    private func validate() throws {
+    }
+}
+
+public enum WireCockpitQuotaDayState: Codable, Sendable, Equatable {
+    case `complete`
+    case `since`
+    case `nothingUsed`
+    case `noReading`
+    case `notEnoughReadings`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "complete": self = .`complete`
+        case "since": self = .`since`
+        case "nothing_used": self = .`nothingUsed`
+        case "no_reading": self = .`noReading`
+        case "not_enough_readings": self = .`notEnoughReadings`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`complete`: return "complete"
+        case .`since`: return "since"
+        case .`nothingUsed`: return "nothing_used"
+        case .`noReading`: return "no_reading"
+        case .`notEnoughReadings`: return "not_enough_readings"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
+public struct WireCockpitQuotaDays: Codable, Sendable {
+    public let `subscriptionRef`: String
+    public let `kind`: WireCockpitQuotaKind
+    public let `windowId`: String
+    public let `usedPercent`: Double
+    public let `days`: [WireCockpitQuotaDay]
+    private enum CodingKeys: String, CodingKey {
+        case `subscriptionRef`
+        case `kind`
+        case `windowId`
+        case `usedPercent`
+        case `days`
+    }
+    public init(`subscriptionRef`: String, `kind`: WireCockpitQuotaKind, `windowId`: String, `usedPercent`: Double, `days`: [WireCockpitQuotaDay]) throws {
+        self.`subscriptionRef` = `subscriptionRef`
+        self.`kind` = `kind`
+        self.`windowId` = `windowId`
+        self.`usedPercent` = `usedPercent`
+        self.`days` = `days`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`subscriptionRef` = try c.decode(String.self, forKey: .`subscriptionRef`)
+        self.`kind` = try c.decode(WireCockpitQuotaKind.self, forKey: .`kind`)
+        self.`windowId` = try c.decode(String.self, forKey: .`windowId`)
+        self.`usedPercent` = try c.decode(Double.self, forKey: .`usedPercent`)
+        self.`days` = try c.decode([WireCockpitQuotaDay].self, forKey: .`days`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`subscriptionRef`, forKey: .`subscriptionRef`)
+        try c.encode(`kind`, forKey: .`kind`)
+        try c.encode(`windowId`, forKey: .`windowId`)
+        try c.encode(`usedPercent`, forKey: .`usedPercent`)
+        try c.encode(`days`, forKey: .`days`)
+    }
+    private func validate() throws {
+        try WireValidation.reference(`subscriptionRef`)
+        guard `usedPercent` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `usedPercent` <= 100 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public enum WireCockpitQuotaKind: Codable, Sendable, Equatable {
+    case `weekly`
+    case `monthly`
+    case unknown(String)
+    public init(rawValue: String) {
+        switch rawValue {
+        case "weekly": self = .`weekly`
+        case "monthly": self = .`monthly`
+        default: self = .unknown(rawValue)
+        }
+    }
+    public var rawValue: String {
+        switch self {
+        case .`weekly`: return "weekly"
+        case .`monthly`: return "monthly"
+        case .unknown(let value): return value
+        }
+    }
+    public var isKnown: Bool { if case .unknown = self { return false }; return true }
+    public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
+    public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
+}
 public struct WireCockpitRangeUsage: Codable, Sendable {
     public let `state`: String
     public let `tokens`: Int64
@@ -9847,6 +10179,7 @@ public struct WireSurfaceCard: Codable, Sendable {
     public let `readingState`: String
     public let `reason`: RowsText
     public let `guidance`: RowsText
+    public let `cooldownGuidance`: RowsText?
     public let `actionLabel`: RowsText
     public let `keptReason`: RowsText
     public let `legendQuota`: RowsText
@@ -9881,6 +10214,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `readingState`
         case `reason`
         case `guidance`
+        case `cooldownGuidance`
         case `actionLabel`
         case `keptReason`
         case `legendQuota`
@@ -9909,13 +10243,14 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `balance`
         case `resetEvent`
     }
-    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `usedMenuLine`: RowsText, `heldUsedMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
+    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `cooldownGuidance`: RowsText? = nil, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `usedMenuLine`: RowsText, `heldUsedMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
         self.`headerAge` = `headerAge`
         self.`hoverReserve` = `hoverReserve`
         self.`heldNote` = `heldNote`
         self.`readingState` = `readingState`
         self.`reason` = `reason`
         self.`guidance` = `guidance`
+        self.`cooldownGuidance` = `cooldownGuidance`
         self.`actionLabel` = `actionLabel`
         self.`keptReason` = `keptReason`
         self.`legendQuota` = `legendQuota`
@@ -9954,6 +10289,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         self.`readingState` = try c.decode(String.self, forKey: .`readingState`)
         self.`reason` = try c.decode(RowsText.self, forKey: .`reason`)
         self.`guidance` = try c.decode(RowsText.self, forKey: .`guidance`)
+        if c.contains(.`cooldownGuidance`), try c.decodeNil(forKey: .`cooldownGuidance`) { throw WireDecodeError.invalidIdentity }
+        self.`cooldownGuidance` = try c.decodeIfPresent(RowsText.self, forKey: .`cooldownGuidance`)
         self.`actionLabel` = try c.decode(RowsText.self, forKey: .`actionLabel`)
         self.`keptReason` = try c.decode(RowsText.self, forKey: .`keptReason`)
         self.`legendQuota` = try c.decode(RowsText.self, forKey: .`legendQuota`)
@@ -9995,6 +10332,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         try c.encode(`readingState`, forKey: .`readingState`)
         try c.encode(`reason`, forKey: .`reason`)
         try c.encode(`guidance`, forKey: .`guidance`)
+        try c.encodeIfPresent(`cooldownGuidance`, forKey: .`cooldownGuidance`)
         try c.encode(`actionLabel`, forKey: .`actionLabel`)
         try c.encode(`keptReason`, forKey: .`keptReason`)
         try c.encode(`legendQuota`, forKey: .`legendQuota`)

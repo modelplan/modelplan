@@ -2,7 +2,9 @@
 package surfaces
 
 import (
+	"encoding/json"
 	"fmt"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -194,37 +196,51 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	// A full set of failure cards accompanies the shared bilingual cause list.
 	// These synthetic rows have one weekly reading, just like CauseWordsTests.
+	// The native cause fixture observes the week at 23:00 UTC on the previous day.
+	b := &builder{in: Input{Now: time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC), Zone: time.UTC, Params: params()}}
 	for _, provider := range providerdesc.All().Providers {
+		seen := map[rows.Code]bool{}
 		for _, code := range rows.ReaderFailures() {
 			outcome, ok := rows.MapSignal(rows.SignalError, code)
-			if !ok || outcome.Code == rows.CodePolicyPending {
+			if !ok || seen[outcome.Code] || outcome.Code == rows.CodePolicyPending {
 				continue
 			}
-			p := placeProjection(provider.ID, placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour})
-			row := p.Rows[0]
-			last := row.Accounts[0].LastFailure
-			if last == nil || last.Text == nil {
-				continue
-			}
-			key := "cause:" + string(last.Code) + ":" + last.Text.EN
-			if cards[key] != nil {
-				continue
-			}
-			// The native cause fixture observes the week at 23:00 UTC on the previous day.
-			b := &builder{in: Input{Now: time.Date(2026, 11, 16, 1, 0, 0, 0, time.UTC), Zone: time.UTC, Params: params()}}
-			m := b.membersForCause(row)
-			cards[key] = b.card(m)
-			m.left, m.window, m.Windows, m.account.Windows = nil, nil, nil, nil
-			m.account.ObservedAt = nil
-			cards["bare:"+key] = b.card(m)
-			if last.Code == rows.CodeKeychainDenied && provider.ID == "claude" {
+			seen[outcome.Code] = true
+			read := placeInput{code: code, consent: rows.ConsentAllowed, before: true, kept: hour}
+			for _, apiKey := range []bool{false, true} {
+				read.apiKey = apiKey
+				row := placeProjection(provider.ID, read).Rows[0]
+				last := row.Accounts[0].LastFailure
+				if last == nil || last.Text == nil || last.NextStep == nil {
+					continue
+				}
+				// A shared cause can name a different tool or key in its next step.
+				key := "cause:" + string(last.Code) + ":" + last.Text.EN
+				stepKey := key + ":" + last.NextStep.EN
+				if cards[stepKey] != nil {
+					continue
+				}
 				m := b.membersForCause(row)
-				m.row.State, m.row.Reason.Text = rows.StateNeedsKeychain, *last.Text
-				m.row.Reason.Code = rows.CodeKeychainDenied
-				m.row.NextStep = &rows.NextStep{Text: *last.NextStep}
-				cards["claudeKeychain"] = b.card(m)
-				m.row.Reason.Code = rows.CodeKeychainUnset
-				cards["keychainAfterTimeout"] = b.card(m)
+				cards[stepKey] = b.card(m)
+				m.left, m.window, m.Windows, m.account.Windows = nil, nil, nil, nil
+				m.account.ObservedAt = nil
+				cards["bare:"+stepKey] = b.card(m)
+				// Generic permission, retry and missing-runtime fixtures use the default route.
+				switch last.Code {
+				case rows.CodeNetwork, rows.CodeTimeout, rows.CodeFileUnreadable, rows.CodeKeychainDenied, rows.CodeRuntimeMissing:
+					if cards[key] == nil {
+						cards[key], cards["bare:"+key] = cards[stepKey], cards["bare:"+stepKey]
+					}
+				}
+				if last.Code == rows.CodeKeychainDenied && provider.ID == "claude" {
+					m := b.membersForCause(row)
+					m.row.State, m.row.Reason.Text = rows.StateNeedsKeychain, *last.Text
+					m.row.Reason.Code = rows.CodeKeychainDenied
+					m.row.NextStep = &rows.NextStep{Text: *last.NextStep}
+					cards["claudeKeychain"] = b.card(m)
+					m.row.Reason.Code = rows.CodeKeychainUnset
+					cards["keychainAfterTimeout"] = b.card(m)
+				}
 			}
 		}
 	}
@@ -234,6 +250,34 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		}
 	}
 	return cards
+}
+
+// The native tests look up a kept reading by cause and step. A shared sentence
+// must still lead to each tool's own instructions, including a refused key.
+func TestHoverCardsMatchEverySharedCauseAndStep(t *testing.T) {
+	data, err := os.ReadFile(causesPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Causes         []causeWord
+		KeyRouteCauses []causeWord
+	}
+	if err := json.Unmarshal(data, &table); err != nil {
+		t.Fatal(err)
+	}
+	cards := hoverCards()
+	for _, word := range append(table.Causes, table.KeyRouteCauses...) {
+		key := "cause:" + string(word.Code) + ":" + word.Text.EN + ":" + word.NextStep.EN
+		card := cards[key]
+		if cards["bare:"+key] == nil {
+			t.Errorf("missing bare card for %s", key)
+		}
+		want := stepBeside(rows.Failure{NextStep: &word.NextStep}, word.Text)
+		if card == nil || card.Cause != word.Text || card.Guidance != want {
+			t.Errorf("%v %s: card %+v, want cause %+v and step %+v", word.Tools, word.Code, card, word.Text, want)
+		}
+	}
 }
 
 // The hover headline uses the same rounded gap as the engine's quota headline.
