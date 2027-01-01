@@ -177,11 +177,11 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const detail = [teUpdateVersion, teUpdateSummary].filter(Boolean).join(' · ');
   const title = alertsUpdateAvailable(locale);
   const spoken = [title, teUpdateVersion, teUpdateSummary, teUpdateRead ? '' : alertsUpdateUnread(locale)]
-    .filter(Boolean).join(locale === 'en' ? ', ' : '，');
+    .filter(Boolean).join(reminderWords.spokenSeparator);
   const button = teCanUpdate ?
     `<button class="te-reminder-action" data-act="update" type="button">${html(alertsViewUpdate(locale))}</button>` : '';
   const update = teUpdateReminder ? `<li data-update-offer data-level="blue" data-unread="${!teUpdateRead}">
-    <i aria-hidden="true"></i><span role="group" aria-label="${html(spoken)}">${html(title)}${detail ? `<small>${html(detail)}</small>` : ''} </span>
+    <i aria-hidden="true"></i><span role="group" aria-label="${html(spoken)}">${html(title)}${detail ? `<small>${html(detail)}</small>` : ''}</span>
     ${button}</li>` : '';
   return `<section data-role="te-reminder-list">${listed.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>

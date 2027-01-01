@@ -13,7 +13,7 @@ export const teReminderWords = {
     announced: "{name} announced reset {time}", announcedAbout: "{name} announced reset ~{time}", about: "~{time}",
     windows: { Weekly: "weekly", Week: "weekly", "5 hours": "5-hour" } as Readonly<Record<string, string>>,
     peakSoon: "enters peak in {time}", peakNow: "is now in peak", peakDuration: "lasts {time}", peakHours: "{n}h",
-    tentative: " (tentative)", separator: " · ",
+    tentative: " (tentative)", separator: " · ", spokenSeparator: ", ",
   },
   "zh-CN": {
     unread: "{n} 条未读", allRead: "全部已读", none: "没有未读提醒",
@@ -28,6 +28,6 @@ export const teReminderWords = {
     announced: "{name} 官方公告 {time} 重置", announcedAbout: "{name} 官方公告约 {time} 重置", about: "约 {time}",
     windows: { "每周": "周", "5 小时": "5时" } as Readonly<Record<string, string>>,
     peakSoon: "{time}后进入高峰", peakNow: "正处于高峰", peakDuration: "持续 {time}", peakHours: "{n} 小时",
-    tentative: "（时间待确认）", separator: "，",
+    tentative: "（时间待确认）", separator: "，", spokenSeparator: "，",
   },
 } as const;
