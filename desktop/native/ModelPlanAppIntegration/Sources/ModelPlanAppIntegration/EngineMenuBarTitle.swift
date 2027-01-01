@@ -19,11 +19,13 @@ enum EngineMenuBarTitle {
     static func menuPercentage(remaining: Double, input: DockInstrumentInput) -> String {
         let shown = percentage(remaining: remaining, used: input.showUsedPercent)
         if let balance = input.balanceReadout, let amount = input.startingBalanceText {
-            let key = input.showUsedPercent ? "wallet.startingBalanceUsed" : "wallet.startingBalance"
-            if let detail = WireCatalogue.sentence(key, locale: input.englishLabels ? "en" : "zh-CN",
-                                                   params: ["balance": balance, "percent": shown, "amount": amount]) {
-                return detail
-            }
+            let locale = input.englishLabels ? "en" : "zh-CN"
+            let detail = input.showUsedPercent
+                ? WireCatalogue.sentence("wallet.startingBalanceUsed", locale: locale,
+                                         params: ["balance": balance, "percent": shown, "amount": amount])
+                : WireCatalogue.sentence("wallet.startingBalance", locale: locale,
+                                         params: ["balance": balance, "percent": shown, "amount": amount])
+            if let detail { return detail }
         }
         let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
         return "\(basis) \(shown)"
