@@ -100,8 +100,9 @@ var glmCauses = causeWords{
 // The steps of the approved widget cards (desktop/tests/shared/states/widget.json), so that the widget, the hover card and
 // every other surface say the same.
 var (
-	signInStep   = Text{EN: "Sign in to {tool} again", ZH: "重新登录 {tool} 后再读"}
-	keychainStep = Text{EN: "Review this tool’s Keychain access in Subscriptions.", ZH: "在订阅管理中查看该工具的钥匙串访问权限"}
+	signInStep = Text{EN: "Sign in to {tool} again", ZH: "重新登录 {tool} 后再读"}
+	// KeychainStep is also the notice of an expired Claude Code file without Keychain permission (#4511).
+	KeychainStep = Text{EN: "Review this tool’s Keychain access in Subscriptions.", ZH: "在订阅管理中查看该工具的钥匙串访问权限"}
 )
 
 // causeSteps are the next steps that say more than the action of the outcomes table does.
@@ -115,12 +116,12 @@ var causeSteps = map[Code]Text{
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
 	CodeSavedKeyWaits:                  deliveredText(catalogue.RowsSavedKeyStep()),
 	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
-	CodeKeychainUnset:                  keychainStep,
-	CodeKeychainUnavailable:            keychainStep,
-	CodeKeychainNotFound:               keychainStep,
-	CodeKeychainCanceled:               keychainStep,
-	CodeKeychainConfirmationNeeded:     keychainStep,
-	CodeKeychainDenied:                 keychainStep,
+	CodeKeychainUnset:                  KeychainStep,
+	CodeKeychainUnavailable:            KeychainStep,
+	CodeKeychainNotFound:               KeychainStep,
+	CodeKeychainCanceled:               KeychainStep,
+	CodeKeychainConfirmationNeeded:     KeychainStep,
+	CodeKeychainDenied:                 KeychainStep,
 	CodeKeychainTemporarilyUnavailable: {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeTimeout:                        {EN: "No action needed; it retries on its own", ZH: "会自动重试，不用处理"},
 	CodeNetwork:                        {EN: "Check the connection; it retries on its own", ZH: "请检查网络，会自动重试"},

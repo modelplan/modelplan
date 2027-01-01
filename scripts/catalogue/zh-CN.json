@@ -1,4 +1,7 @@
 {
+  "glance.announcedReset": " 官方公告 ",
+  "glance.conditionalResetSeparator": "，官方预告 ",
+  "glance.extraReset": " 额外重置",
   "rows.accountQuotaConclusionPreview": "账户额度结论预览",
   "rows.savedKeyStep": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。",
   "rows.savedKeyWaits": "保存的密钥需要授权",
@@ -12,5 +15,6 @@
   "settings.savedKeyPath": "可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。",
   "settings.unusableKey": "已保存的条目无法使用",
   "settings.zaiKeyLocation": "；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）",
+  "subscriptions.savedSignInPermission": "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。",
   "summary.readersOff": "读取已关闭"
 }

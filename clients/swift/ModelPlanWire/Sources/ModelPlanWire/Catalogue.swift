@@ -7,6 +7,9 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "glance.announcedReset": [" announced reset "],
+            "glance.conditionalResetSeparator": [", announced reset by "],
+            "glance.extraReset": [" extra reset "],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "rows.savedKeyStep": ["An older saved key may be here. Allow API key reading to show the quota."],
             "rows.savedKeyWaits": ["Saved key needs permission"],
@@ -20,9 +23,13 @@ public enum WireCatalogue {
             "settings.savedKeyPath": ["An older saved key may be here. No quota is read with it until you allow this path."],
             "settings.unusableKey": ["The saved entry can't be used"],
             "settings.zaiKeyLocation": ["; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"],
+            "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "glance.announcedReset": [" 官方公告 "],
+            "glance.conditionalResetSeparator": ["，官方预告 "],
+            "glance.extraReset": [" 额外重置"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "rows.savedKeyStep": ["可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"],
             "rows.savedKeyWaits": ["保存的密钥需要授权"],
@@ -36,6 +43,7 @@ public enum WireCatalogue {
             "settings.savedKeyPath": ["可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。"],
             "settings.unusableKey": ["已保存的条目无法使用"],
             "settings.zaiKeyLocation": ["；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"],
+            "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -53,6 +61,18 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func glanceAnnouncedReset(locale: String) -> String {
+        sentence("glance.announcedReset", locale: locale)!
+    }
+
+    public static func glanceConditionalResetSeparator(locale: String) -> String {
+        sentence("glance.conditionalResetSeparator", locale: locale)!
+    }
+
+    public static func glanceExtraReset(locale: String) -> String {
+        sentence("glance.extraReset", locale: locale)!
     }
 
     public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
@@ -105,6 +125,10 @@ public enum WireCatalogue {
 
     public static func settingsZaiKeyLocation(locale: String) -> String {
         sentence("settings.zaiKeyLocation", locale: locale)!
+    }
+
+    public static func subscriptionsSavedSignInPermission(locale: String) -> String {
+        sentence("subscriptions.savedSignInPermission", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

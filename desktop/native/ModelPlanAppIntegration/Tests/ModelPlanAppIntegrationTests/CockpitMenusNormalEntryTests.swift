@@ -33,6 +33,12 @@ extension CommunityCockpitEntryTests {
         let queryTicket: CockpitQueryTicket? = nil
         var onReady: (() -> Void)?, onIntent: ((CockpitIntent) -> Void)?, onClosed: (() -> Void)?, onFrozenClose: (() -> Void)?
         private(set) var opens = 0, closeCanBeUndone = false
+        private(set) var reviewed: [String] = []
+        func reviewConsent(_ tool: String) -> Bool {
+            guard !isClosing else { return false }
+            reviewed.append(tool)
+            return true
+        }
         var isClosing: Bool { closeCanBeUndone }
         func open() { opens += 1; closeCanBeUndone = false }
         func requestClose() { closeCanBeUndone = true }
@@ -145,11 +151,21 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.opens, 1)
         surface.requestClose()
         XCTAssertTrue(surface.isClosing, "fixture: the close runs")
+        surface.reviewGlanceConsent("codex")
+        XCTAssertTrue(page.reviewed.isEmpty)
         surface.show()
         page.endClose()    // nothing has been awaited since the entry
         XCTAssertEqual(page.opens, 2, "the entry re-opened the same page in its own turn")
         XCTAssertTrue(surface.isShowing, "the Deck the user asked for stays")
         XCTAssertFalse(surface.isClosing)
+        XCTAssertEqual(page.reviewed, ["codex"], "the reopened Deck receives the disclosure once")
+        surface.requestClose()
+        page.endClose()
+        surface.reviewGlanceConsent("claude")
+        XCTAssertEqual(page.reviewed, ["codex"], "a frozen page cannot take the next disclosure")
+        surface.show()
+        await surface.showTask?.value
+        XCTAssertEqual(page.reviewed, ["codex", "claude"])
         surface.hide(); await coordinator.shutdown(); await composition.stop()
     }
 

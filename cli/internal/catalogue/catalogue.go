@@ -19,6 +19,9 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"glance.announcedReset": {" announced reset "},
+		"glance.conditionalResetSeparator": {", announced reset by "},
+		"glance.extraReset": {" extra reset "},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"rows.savedKeyStep": {"An older saved key may be here. Allow API key reading to show the quota."},
 		"rows.savedKeyWaits": {"Saved key needs permission"},
@@ -32,9 +35,13 @@ var patterns = []struct {
 		"settings.savedKeyPath": {"An older saved key may be here. No quota is read with it until you allow this path."},
 		"settings.unusableKey": {"The saved entry can't be used"},
 		"settings.zaiKeyLocation": {"; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"},
+		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"glance.announcedReset": {" 官方公告 "},
+		"glance.conditionalResetSeparator": {"，官方预告 "},
+		"glance.extraReset": {" 额外重置"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"rows.savedKeyStep": {"可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"},
 		"rows.savedKeyWaits": {"保存的密钥需要授权"},
@@ -48,6 +55,7 @@ var patterns = []struct {
 		"settings.savedKeyPath": {"可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。"},
 		"settings.unusableKey": {"已保存的条目无法使用"},
 		"settings.zaiKeyLocation": {"；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"},
+		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -76,6 +84,21 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// GlanceAnnouncedReset is the message "glance.announcedReset".
+func GlanceAnnouncedReset() Message {
+	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
+}
+
+// GlanceConditionalResetSeparator is the message "glance.conditionalResetSeparator".
+func GlanceConditionalResetSeparator() Message {
+	return Message{Key: "glance.conditionalResetSeparator", Params: map[string]any{}}
+}
+
+// GlanceExtraReset is the message "glance.extraReset".
+func GlanceExtraReset() Message {
+	return Message{Key: "glance.extraReset", Params: map[string]any{}}
 }
 
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
@@ -141,6 +164,11 @@ func SettingsUnusableKey() Message {
 // SettingsZaiKeyLocation is the message "settings.zaiKeyLocation".
 func SettingsZaiKeyLocation() Message {
 	return Message{Key: "settings.zaiKeyLocation", Params: map[string]any{}}
+}
+
+// SubscriptionsSavedSignInPermission is the message "subscriptions.savedSignInPermission".
+func SubscriptionsSavedSignInPermission() Message {
+	return Message{Key: "subscriptions.savedSignInPermission", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

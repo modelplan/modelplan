@@ -39738,6 +39738,7 @@
           },
           "subject": {
             "memberId": "0000000000000001",
+            "resetEventId": "announced-codex",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -100342,6 +100343,7 @@
           },
           "subject": {
             "memberId": "0000000000000001",
+            "resetEventId": "announced-codex",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -101719,6 +101721,7 @@
           },
           "subject": {
             "memberId": "0000000000000001",
+            "resetEventId": "announced",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -103112,6 +103115,7 @@
           },
           "subject": {
             "memberId": "0000000000000002",
+            "resetEventId": "announced",
             "name": {
               "en": "Claude Code",
               "zh": "Claude Code"
