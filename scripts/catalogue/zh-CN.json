@@ -1,3 +1,6 @@
 {
+  "glance.extraReset": " 额外重置",
+  "glance.announcedReset": " 官方公告 ",
+  "glance.conditionalResetSeparator": "，官方预告 ",
   "summary.readersOff": "读取已关闭"
 }

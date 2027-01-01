@@ -38,11 +38,11 @@ import ModelPlanWire
             return retired(event)
         }
         // Older engines send only the finished words. Confirmations use the latest one for the plan.
-        if subject.rest.en.hasPrefix(" extra reset ") {
+        if subject.rest.en.hasPrefix(WireCatalogue.glanceExtraReset(locale: "en")) {
             let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
             return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
         }
-        guard subject.rest.en.contains(" announced reset ") else { return false }
+        guard subject.rest.en.contains(WireCatalogue.glanceAnnouncedReset(locale: "en")) else { return false }
         let settled = Set(events.compactMap(\.confirms))
         let announced = events.filter {
             if case .arrived? = $0.arrivals[subject.memberId] { return false }
@@ -58,7 +58,8 @@ import ModelPlanWire
     private var back: String {
         guard retiredReset, let subject = surface.subject else { return "" }
         let words = local(subject.rest)
-        guard let suffix = words.range(of: chinese ? "，官方预告 " : ", announced reset by ") else { return "" }
+        let separator = WireCatalogue.glanceConditionalResetSeparator(locale: chinese ? "zh-CN" : "en")
+        guard let suffix = words.range(of: separator) else { return "" }
         return String(words[..<suffix.lowerBound])
     }
     private var sentence: String {

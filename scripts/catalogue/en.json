@@ -1,3 +1,6 @@
 {
+  "glance.extraReset": " extra reset ",
+  "glance.announcedReset": " announced reset ",
+  "glance.conditionalResetSeparator": ", announced reset by ",
   "summary.readersOff": "Reading is off"
 }
