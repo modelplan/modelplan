@@ -24,6 +24,7 @@ func consentAPIHome(t *testing.T) string {
 	t.Helper()
 	home := consentFixtureHome(t)
 	t.Setenv("MODELPLAN_NATIVE", "")
+	t.Setenv("MODELPLAN_CODEXBAR", "")
 	if _, err := consent.EnsureStore(consent.Path()); err != nil {
 		t.Fatal(err)
 	}
@@ -358,12 +359,13 @@ func cacheConsentCatalogue(t *testing.T, preferred, access, reader string) {
 
 func TestConsentAPICachedCatalogueClassAndKillGates(t *testing.T) {
 	for _, tc := range []struct{ preferred, access, reader, wantClass, wantError string }{
+		{"codexbar", "browser-session", "codexbar:claude", "not-read", "readers_off"},
+		{"codexbar", "not-read", "codexbar:claude", "not-read", "readers_off"},
+		{"codexbar", "future", "codexbar:claude", "not-read", "readers_off"},
 		{"off", "standard", "native:claude", "not-read", "readers_off"},
-		// The class is the removed helper's; it cannot disable a separate native reader.
+		// The helper's not-read class cannot disable a separate native reader.
 		{"native", "not-read", "native:claude", "standard", ""},
-		// A route an older publication still names for the helper is the tool's own reader.
-		{"codexbar", "browser-session", "codexbar:claude", "standard", ""},
-		{"codexbar", "not-read", "codexbar:claude", "standard", ""},
+		{"codexbar", "standard", "codexbar:claude", "not-read", "readers_off"},
 	} {
 		t.Run(tc.preferred+tc.access, func(t *testing.T) {
 			consentAPIHome(t)
@@ -451,24 +453,28 @@ func TestConsentAPIDenyForgetsAndReplaysWithoutWrites(t *testing.T) {
 func TestConsentAPIFailedForgetKeepsDurableRevocationAndReceipt(t *testing.T) {
 	home := consentAPIHome(t)
 	grantConsentAPI(t, apiRequest(t, 1, 0, []string{"claude"}, nil, nil))
-	observed := filepath.Join(home, "modelplan-cache", "observed")
-	if err := os.MkdirAll(observed, 0700); err != nil {
+	if err := consent.Change(consent.Path(), func(s *consent.State) error {
+		r := s.Tools["claude"]
+		r.BrowserCookieCache = true
+		s.Tools["claude"] = r
+		return nil
+	}); err != nil {
 		t.Fatal(err)
 	}
-	unlock, ok := consent.TryCacheLock(filepath.Join(observed, "native.lock"))
-	if !ok {
-		t.Fatal("could not hold the cache lock")
+	t.Setenv("CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "")
+	helper := filepath.Join(home, "fake-codexbar")
+	if err := os.WriteFile(helper, []byte("#!/bin/sh\ntouch '"+filepath.Join(home, "helper-was-started")+"'\n"), 0700); err != nil {
+		t.Fatal(err)
 	}
-	release := sync.OnceFunc(unlock)
-	defer release()
-	input := apiRequest(t, 2, 1, nil, []string{"claude"}, nil)
+	t.Setenv("MODELPLAN_CODEXBAR", helper)
+	input := apiRequest(t, 2, 2, nil, []string{"claude"}, nil)
 	code, out, stderr := consentRun([]string{"consent", "grant", "--json"}, input)
 	var r consentResult
-	if code == 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Error != "cleanup_pending" || r.Generation != 2 || len(r.PendingForget) != 1 {
+	if code == 0 || stderr != "" || json.Unmarshal([]byte(out), &r) != nil || r.Error != "cleanup_pending" || r.Generation != 3 || len(r.PendingForget) != 1 {
 		t.Fatal(code, out, stderr)
 	}
 	s, err := consent.Load(consent.Path())
-	if err != nil || s.Tools["claude"].Allowed || len(s.Requests[consent.ReceiptKey(s.StoreEpoch, r.RequestID)].PendingForget) != 1 {
+	if err != nil || s.Tools["claude"].Allowed || !s.Tools["claude"].BrowserCookieCache || len(s.Requests[consent.ReceiptKey(s.StoreEpoch, r.RequestID)].PendingForget) != 1 {
 		t.Fatal(s, err)
 	}
 	before := tree(t, home)
@@ -476,8 +482,11 @@ func TestConsentAPIFailedForgetKeepsDurableRevocationAndReceipt(t *testing.T) {
 	if replayCode != code || replay != out || !reflect.DeepEqual(before, tree(t, home)) {
 		t.Fatal("failed cleanup replay changed result or wrote files", replay)
 	}
-	if consent.CurrentFence(consent.Fence{StoreEpoch: s.StoreEpoch, Generation: 1}) {
+	if consent.CurrentFence(consent.Fence{StoreEpoch: s.StoreEpoch, Generation: 2}) {
 		t.Fatal("revocation did not invalidate old generation")
+	}
+	if _, err := os.Stat(filepath.Join(home, "helper-was-started")); !os.IsNotExist(err) {
+		t.Fatal("JSON API started cookie cleanup that might prompt Keychain")
 	}
 }
 

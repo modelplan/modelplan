@@ -38,11 +38,14 @@ class NoticeCoverageTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'licence bytes drift'):
             notices.check(ROOT, entries, self.files, self.go)
 
-    def test_font_copyright_cannot_drift(self):
-        entries = copy.deepcopy(self.entries)
-        next(e for e in entries if e['id'] == 'font:manrope')['copyright'] = ['missing author']
-        with self.assertRaisesRegex(ValueError, 'font attribution drift'):
-            notices.check(ROOT, entries, self.files, self.go)
+    def test_font_copyright_and_source_revision_cannot_drift(self):
+        for id, field, replacement, message in [('font:manrope', 'copyright', ['missing author'], 'font attribution drift'),
+                                               ('codexbar', 'version', '0.0.0', 'CodexBar source revision drift')]:
+            with self.subTest(id=id):
+                entries = copy.deepcopy(self.entries)
+                next(e for e in entries if e['id'] == id)[field] = replacement
+                with self.assertRaisesRegex(ValueError, message):
+                    notices.check(ROOT, entries, self.files, self.go)
 
     def test_swift_pin_formats_require_notices_and_full_revisions(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -88,7 +91,7 @@ class NoticeCoverageTests(unittest.TestCase):
         output = notices.render(ROOT, self.entries)
         cli = output['cli/THIRD-PARTY-NOTICES.md']
         for e in self.entries:
-            if e['kind'] in ('go-module', 'source-port'):
+            if e['kind'] in ('go-module', 'source-port', 'helper'):
                 for item in e['licenseFiles']:
                     self.assertIn((ROOT / notices.BASE / item['path']).read_text().rstrip('\n'), cli)
 

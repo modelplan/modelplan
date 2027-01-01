@@ -1,7 +1,7 @@
 {
   "consentText": {
-    "en": "Allow ModelPlan on this user account—App, plugins and all CLI copies—to read usage for the tools you allow using their existing sign-in, through native readers. Your credential is sent only to the provider hosts shown for that tool; it is never sent to ModelPlan servers or stored by ModelPlan. macOS may ask for Keychain access. You can turn this off in Settings.",
-    "zh": "允许此用户账户下的 ModelPlan App、插件和所有 CLI 副本，使用你允许的工具已有的登录，通过原生读取器读取用量。凭据仅发送至各工具所列的服务商主机，绝不发送至 ModelPlan 服务器，也不由 ModelPlan 保存。macOS 可能请求钥匙串访问权限。可随时在设置中关闭。"
+    "en": "Allow ModelPlan on this user account—App, plugins and all CLI copies—to read usage for the tools you allow using their existing sign-in. Your credential is sent only to the provider hosts shown for that tool; it is never sent to ModelPlan servers or stored by ModelPlan. macOS may ask for Keychain access. You can turn this off in Settings.",
+    "zh": "允许此用户账户下的 ModelPlan App、插件和所有 CLI 副本，使用您允许的工具已有的登录读取用量。凭据仅发送至各工具所列的服务商主机，绝不发送至 ModelPlan 服务器，也不由 ModelPlan 保存。macOS 可能请求钥匙串访问权限。可随时在设置中关闭。"
   },
   "consentTextVersion": 2,
   "generation": 1,

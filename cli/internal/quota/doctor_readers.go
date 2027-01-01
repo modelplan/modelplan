@@ -333,7 +333,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	for _, x := range selections {
 		selected[x.Provider] = x
 	}
-	old := map[string]codexbarEntry{}
+	old := map[string]nativeCacheEntry{}
 	native := loadNative(p.Cache)
 	if native != nil {
 		for _, e := range native.Providers {

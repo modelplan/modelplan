@@ -175,7 +175,6 @@ func TestCopilotRuntimeOptInAndCache(t *testing.T) {
 	if NativeDue(p, now.Add(time.Hour)) {
 		t.Fatal("off switch ignored")
 	}
-	t.Setenv("MODELPLAN_NATIVE", "")
 }
 
 func TestCopilotPartialQuota(t *testing.T) {

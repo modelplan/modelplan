@@ -137,8 +137,7 @@ func ValidScope(id string) bool {
 }
 
 // schemaOneScopes freezes the read paths covered by the shipped tool-level
-// grant. Future scopes must not be added here. A grant for the removed helper reader
-// does not prove access to a native saved-login path.
+// grant. Future scopes must not be added here.
 func schemaOneScopes(tool string, r Record) []string {
 	var ids []string
 	for _, spec := range historysource.All() {
@@ -146,7 +145,7 @@ func schemaOneScopes(tool string, r Record) []string {
 			ids = append(ids, spec.Scope)
 		}
 	}
-	if r.Backend != "native" || (r.ReaderID != "native:"+tool && !(tool == "claude" && r.ReaderID == "native:claude-code")) || r.BrowserSession {
+	if r.Backend != "native" || (r.ReaderID != "native:"+tool && !(tool == "claude" && r.ReaderID == "native:claude-code")) {
 		return ids
 	}
 	remote := map[string]string{"claude": ScopeClaudeAccountUsageSavedLogin, "cursor": ScopeCursorAccountUsageSavedLogin, "gemini": ScopeGeminiAccountUsageSavedLogin, "grok": ScopeGrokAccountUsageSavedLogin, "kimi": ScopeKimiAccountUsageSavedLogin, "codex": ScopeCodexRuntimeUsage, "kiro": ScopeKiroRuntimeUsage, "copilot": ScopeCopilotRuntimeUsage, "antigravity": ScopeAntigravityRuntimeUsage, "zai": ScopeZaiAccountUsageAPIKey, "opencodego": ScopeOpenCodeGoAccountUsageAPIKey, "minimax": ScopeMiniMaxAccountUsageAPIKey, "deepseek": ScopeDeepSeekAccountUsageAPIKey}
@@ -227,7 +226,7 @@ func (s State) AllowsScope(id, mode string) bool {
 	} else {
 		// Until first-run decisions are made, established local/runtime paths keep
 		// their credential-free defaults. A tool denial remains a veto.
-		if s.RequireConsent {
+		if s.RequireConsent || s.NeedsConsent[d.Tool] {
 			return false
 		}
 		if !d.DefaultCheck {
@@ -235,7 +234,7 @@ func (s State) AllowsScope(id, mode string) bool {
 		}
 		// An older tool-level allow predates this scope and did not refuse it. A tool
 		// denial, a stale consent text, a denied source or a chosen non-native backend
-		// still vetoes it, so migration never widens another reader choice.
+		// still vetoes it.
 		if r, decided := s.Tools[d.Tool]; decided && (!r.Allowed || r.ConsentTextVersion != TextVersion || r.DeniedSources[d.Class] || (r.Backend != "" && r.Backend != "native")) {
 			return false
 		}
@@ -291,7 +290,7 @@ func AutoLocalLogScopes(s State, tools map[string]bool) []string {
 	}
 	var out []string
 	for _, d := range Definitions() {
-		if !tools[d.Tool] || d.Class != Local || d.Route != "local_log" || !d.DefaultCheck || d.Keychain {
+		if !tools[d.Tool] || s.NeedsConsent[d.Tool] || d.Class != Local || d.Route != "local_log" || !d.DefaultCheck || d.Keychain {
 			continue
 		}
 		if _, decided := s.Tools[d.Tool]; decided {
@@ -313,7 +312,7 @@ func AutoLocalLogScopes(s State, tools map[string]bool) []string {
 func LaterLocalLogScopes(s State, tools map[string]bool) []string {
 	var out []string
 	for _, d := range Definitions() {
-		if !tools[d.Tool] || d.Class != Local || d.Route != "local_log" || !d.DefaultCheck || d.Keychain {
+		if !tools[d.Tool] || s.NeedsConsent[d.Tool] || d.Class != Local || d.Route != "local_log" || !d.DefaultCheck || d.Keychain {
 			continue
 		}
 		if r, decided := s.Scopes[d.ID]; decided && r.Allowed {

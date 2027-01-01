@@ -44,13 +44,13 @@ func TestNativeRefreshRevocationFencesPublication(t *testing.T) {
 			close(release)
 		}
 	}()
-	installFixtureReader(t, "fixture", &nativeReader{Name: "Synthetic", Regions: []string{"global"}, Collect: func(ctx context.Context, _ *http.Client, _ string, now time.Time) codexbarEntry {
+	installFixtureReader(t, "fixture", &nativeReader{Name: "Synthetic", Regions: []string{"global"}, Collect: func(ctx context.Context, _ *http.Client, _ string, now time.Time) nativeCacheEntry {
 		close(started)
 		select {
 		case <-release:
 		case <-ctx.Done():
 		}
-		return codexbarEntry{Status: "ok", ObservedAt: now}
+		return nativeCacheEntry{Status: "ok", ObservedAt: now}
 	}})
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
 		return consent.Set(s, "fixture", true, "native:fixture", "native", time.Now())

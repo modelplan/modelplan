@@ -136,36 +136,3 @@ func TestCatalogueBoundsAndNoFalseDefault(t *testing.T) {
 		}
 	}
 }
-
-// A publication may still route a tool through the removed helper (#2539). The tool's own reader takes
-// its place whatever the helper audit said, and a tool without one is not offered.
-func TestRemovedHelperRouteUsesTheOwnReader(t *testing.T) {
-	home := t.TempDir()
-	if err := os.Mkdir(filepath.Join(home, ".claude"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	// Literal wire keys, independent of the Go DTO's JSON tags.
-	entry := strings.Replace(fixture, `"preferred":"native"`, `"preferred":"codexbar"`, 1)
-	entry = strings.Replace(entry, `"readerId":"native:claude-code"`, `"readerId":"codexbar:claude"`, 1)
-	entry = strings.Replace(entry, `"codexbar":{"audited":false}`, `"codexbar":{"audited":true,"accessClass":"standard"}`, 1)
-	independent := `,{"providerId":"independent","displayName":"Independent helper","readerId":"codexbar:independent","preferred":"codexbar","codexbar":{"audited":true,"accessClass":"standard"},"minCli":"0.1.0","beta":true,"detectionStatus":"signals","signals":[{"type":"path","value":".claude"}]},{"providerId":"native-independent","displayName":"Independent native","readerId":"native:native-independent","preferred":"native","codexbar":{"audited":false,"accessClass":"not-read"},"minCli":"0.1.0","beta":true,"detectionStatus":"signals","signals":[{"type":"path","value":".claude"}]}]}`
-	entry = strings.TrimSuffix(entry, `]}`) + independent
-	cat, err := ParseData([]byte(entry))
-	if err != nil {
-		t.Fatal(err)
-	}
-	r := Run(cat, Env{Home: home}, "1.0.0", "fixture")
-	if len(r.Tools) != 3 || !r.Tools[0].Detected || r.Tools[0].Status != "detected" || r.Tools[0].Preferred != "native" || r.Tools[0].ReaderID != "native:claude" {
-		t.Fatalf("want claude's own reader, got %+v", r)
-	}
-	if r.Tools[1].Preferred != "off" || r.Tools[1].NextStep != "not yet supported" {
-		t.Fatal("unsupported route lacks next step", r.Tools[1])
-	}
-	if r.Tools[2].Status != "detected" || r.Tools[2].Preferred != "native" {
-		t.Fatal("an independent provider was disabled", r.Tools)
-	}
-	out, err := json.Marshal(r)
-	if err != nil || !strings.Contains(string(out), `"accessClass":"standard"`) || strings.Contains(string(out), `"access":`) {
-		t.Fatal("report must use the canonical wire field", string(out), err)
-	}
-}

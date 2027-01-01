@@ -19,7 +19,7 @@ var deepseekNow = time.Date(2026, 12, 3, 12, 0, 0, 0, time.UTC)
 const deepseekReplyCNY = `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"110.00","granted_balance":"10.00","topped_up_balance":"100.00"}]}`
 const deepseekReplyTwo = `{"is_available":true,"balance_infos":[{"currency":"CNY","total_balance":"0.00","granted_balance":"0.00","topped_up_balance":"0.00"},{"currency":"USD","total_balance":"12.50","granted_balance":"2.50","topped_up_balance":"10.00"}]}`
 
-func parseDS(t *testing.T, raw string) (codexbarEntry, *Credits) {
+func parseDS(t *testing.T, raw string) (nativeCacheEntry, *Credits) {
 	t.Helper()
 	var r deepseekReply
 	if err := json.Unmarshal([]byte(raw), &r); err != nil {
@@ -190,7 +190,7 @@ func TestDeepSeekNativeCacheProjectsABalanceAccountWithoutWindows(t *testing.T) 
 	e, c := parseDS(t, deepseekReplyCNY)
 	e.Provider, e.Source = "deepseek", "api"
 	e.SubscriptionRef = assignSubscription(p.Cache, "api-key:deepseek", "synthetic-key", deepseekNow) // read with this key
-	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: deepseekNow, Providers: []codexbarEntry{e}, Balances: map[string]*Credits{"deepseek": c}})
+	b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: deepseekNow, Providers: []nativeCacheEntry{e}, Balances: map[string]*Credits{"deepseek": c}})
 	if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 		t.Fatal(err)
 	}
@@ -378,7 +378,7 @@ func TestDeepSeekRefusalAfterAdmissionSendsNothing(t *testing.T) {
 	productionConsent(t, "deepseek", true)
 	t.Setenv("DEEPSEEK_API_KEY", "synthetic-key-a")
 	orig := deepseekReader.Balance
-	deepseekReader.Balance = func(ctx context.Context, c *http.Client, region, key string, now time.Time) (codexbarEntry, *Credits) {
+	deepseekReader.Balance = func(ctx context.Context, c *http.Client, region, key string, now time.Time) (nativeCacheEntry, *Credits) {
 		productionConsent(t, "deepseek", false) // the refusal commits after admission, before dispatch
 		return orig(ctx, c, region, key, now)
 	}

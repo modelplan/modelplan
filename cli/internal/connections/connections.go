@@ -57,18 +57,18 @@ type Connection struct {
 
 // Env is where to look; tests replace Exists.
 type Env struct {
-	Paths                                          *quota.Paths
-	GOOS                                           string // tests can exercise the macOS Keychain policy without a real Keychain
-	Gemini                                         *localusage.Report
-	Qwen                                           *localusage.Report
-	Home, CodexHome, CodexBarFile, ConnectionsFile string
-	Exists                                         func(path string) bool
+	Paths                            *quota.Paths
+	GOOS                             string // tests can exercise the macOS Keychain policy without a real Keychain
+	Gemini                           *localusage.Report
+	Qwen                             *localusage.Report
+	Home, CodexHome, ConnectionsFile string
+	Exists                           func(path string) bool
 }
 
 // Local: the machine's own paths.
 func Local(p quota.Paths) Env {
 	home, _ := os.UserHomeDir()
-	return Env{Paths: &p, Home: home, CodexHome: p.CodexHome, CodexBarFile: p.CodexBarFile, ConnectionsFile: p.ConnectionsFile, Exists: func(path string) bool { _, err := os.Stat(path); return err == nil }}
+	return Env{Paths: &p, Home: home, CodexHome: p.CodexHome, ConnectionsFile: p.ConnectionsFile, Exists: func(path string) bool { _, err := os.Stat(path); return err == nil }}
 }
 
 // onPath: a command named name on PATH or in the usual install places, found by its path only.
@@ -199,10 +199,10 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		Quota:         Level{Status: "not-applicable", Reason: "see-zai"}}
 	out = append(out, oc, zc)
 
-	// Other plans' quota through this client's own readers, each provider only when the user
-	// enabled it.
+	// Other plans' quota, each provider only when the user enabled
+	// it. The entry's id names the backend that serves it.
 	sel := map[string]quota.Selection{}
-	paths := quota.Paths{CodexBarFile: e.CodexBarFile, ConnectionsFile: e.ConnectionsFile}
+	paths := quota.Paths{ConnectionsFile: e.ConnectionsFile}
 	if e.Paths != nil {
 		paths = *e.Paths
 	}
@@ -224,6 +224,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		c := Connection{ID: "native:" + p, Kind: "quota", Support: "quota-only", Installed: installed[p], History: Level{Status: "not-applicable", Reason: "quota-only"}}
 		x, on := sel[p]
 		if p == "minimax" {
+			c.ID = "native:minimax"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "minimax", Name: "MiniMax", Backend: quota.BackendOff, Region: "international", KeyEnv: "MINIMAX_CODING_API_KEY", Host: quota.MiniMaxHost("international"), EndpointNotice: quota.MiniMaxEndpointNotice, Read: "env:MINIMAX_CODING_API_KEY", Hosts: []string{quota.MiniMaxHost("international")}}
@@ -231,6 +232,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.QuotaAccess = &access
 		}
 		if p == "deepseek" {
+			c.ID = "native:deepseek"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "deepseek", Name: "DeepSeek", Backend: quota.BackendOff, Region: "global", KeyEnv: "DEEPSEEK_API_KEY", Host: quota.DeepSeekHost(), EndpointNotice: quota.DeepSeekEndpointNotice, Read: "env:DEEPSEEK_API_KEY", Hosts: []string{quota.DeepSeekHost()}}
@@ -238,6 +240,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.QuotaAccess = &access
 		}
 		if p == "kimi" {
+			c.ID = "native:kimi"
 			access := x
 			if !on || x.Backend == quota.BackendOff {
 				access = quota.Selection{Provider: "kimi", Name: "Kimi Code", Backend: quota.BackendOff, Region: "china", KeyEnv: "KIMI_CODE_API_KEY", Host: quota.KimiHost("china"), EndpointNotice: quota.KimiEndpointNotice}
@@ -252,6 +255,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 			c.Authorization = Level{Status: "off", Reason: "connections.json"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
 		case on && x.Backend == quota.BackendNative:
+			c.ID = "native:" + p
 			if p == "copilot" {
 				c.Installed = yesNo(e.onPath("copilot"), "not-found")
 			}
@@ -278,7 +282,7 @@ func DiagnoseWithAdmission(e Env, r quota.Report, admission consent.Admission) [
 		case (p == "kimi" || p == "minimax" || p == "deepseek") && !on:
 			c.Authorization = Level{Status: "off", Reason: "not-enabled"}
 			c.Quota = Level{Status: "off", Binding: "unknown"}
-		default:
+		case !on:
 			c.Authorization = Level{Status: "no", Reason: "not-enabled"}
 			c.Quota = Level{Status: "no", Reason: "not-enabled", Binding: "unknown"}
 		}
@@ -358,7 +362,7 @@ func nativeClaudeConnection(c *Connection, e Env, account *quota.Account, source
 	admitted := Level{Status: "no", Reason: "not_admitted"}
 	c.Admitted = &admitted
 	c.Quota = Level{Status: "no", Reason: "not_read", Binding: "unknown"}
-	valid := record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == quota.BackendNative && !record.BrowserSession && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code")
+	valid := record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == quota.BackendNative && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code")
 	if !valid {
 		if !record.Allowed {
 			c.Authorization.Reason = "consent_denied"

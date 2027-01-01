@@ -40,20 +40,20 @@ func TestDiagnose(t *testing.T) {
 		t.Setenv(k, "")
 	}
 	t.Setenv("PATH", "/bin")
+	t.Setenv("Z_AI_API_KEY", "synthetic")
 	dir := t.TempDir()
-	enabled := filepath.Join(dir, "connections.json")
-	os.WriteFile(enabled, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"kiro","backend":"native","enabled":true},{"provider":"zai","backend":"native","enabled":true}]}`), 0o600)
-	t.Setenv("Z_AI_API_KEY", "synthetic-key")
+	cb := filepath.Join(dir, "connections.json")
+	os.WriteFile(cb, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"kiro","backend":"native","enabled":true},{"provider":"zai","backend":"native","enabled":true}]}`), 0o600)
 	paths := map[string]bool{"/home/u/.codex": true, "/bin/kiro-cli": true, "/home/u/.local/share/opencode": true, "/home/u/.local/share/opencode/opencode.db": true}
 	looked := []string{}
-	e := Env{Home: "/home/u", CodexHome: "/home/u/.codex", ConnectionsFile: enabled, Exists: func(p string) bool { looked = append(looked, p); return paths[p] }}
+	e := Env{Home: "/home/u", CodexHome: "/home/u/.codex", ConnectionsFile: cb, Exists: func(p string) bool { looked = append(looked, p); return paths[p] }}
 	t.Setenv("XDG_DATA_HOME", "")
 	at := time.Date(2026, 10, 21, 9, 0, 0, 0, time.UTC)
 	used := 20.0
 	r := quota.Report{
 		Accounts: []quota.Account{{Source: "codex", ObservedAt: at, Harness: &quota.Harness{Model: "m", ObservedAt: &at}, Windows: []quota.Window{{Kind: "five_hour", UsedPercent: &used}}},
 			{Source: "native:kiro", ObservedAt: at, Windows: []quota.Window{{Kind: "monthly", UsedPercent: &used}}}},
-		Sources: []quota.SourceStatus{{Source: "claude-code", Status: "missing"}, {Source: "codex", Status: "ok"}, {Source: "native:kiro", Status: "ok"}, {Source: "native:zai", Status: "unavailable", ErrorCode: "network"}},
+		Sources: []quota.SourceStatus{{Source: "claude-code", Status: "missing"}, {Source: "codex", Status: "ok"}, {Source: "native:kiro", Status: "ok"}, {Source: "native:zai", Status: "unavailable", ErrorCode: "http_401"}},
 	}
 	got := map[string]Connection{}
 	for _, c := range Diagnose(e, r) {
@@ -75,7 +75,7 @@ func TestDiagnose(t *testing.T) {
 	if kiro.Installed.Status != "yes" || kiro.Support != "quota-only" || kiro.Authorization.Via != "agent-owned-reader" || kiro.Quota.Status != "yes" {
 		t.Errorf("kiro = %+v", kiro)
 	}
-	if zai.Authorization.Status != "yes" || zai.Quota.Status != "no" || zai.Quota.Reason != "network" || cur.Authorization.Reason != "not-enabled" {
+	if zai.Authorization.Status != "yes" || zai.Quota.Status != "no" || zai.Quota.Reason != "http_401" || cur.Authorization.Reason != "not-enabled" {
 		t.Errorf("zai = %+v, cursor = %+v", zai, cur)
 	}
 	for _, p := range looked {
@@ -87,7 +87,7 @@ func TestDiagnose(t *testing.T) {
 	t.Setenv("MODELPLAN_NATIVE", "off")
 	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "off")
 	for _, c := range Diagnose(e, r) {
-		if (c.ID == "codex" || c.ID == "native:kiro" || c.ID == "native:zai") && c.Authorization.Status != "off" {
+		if (c.ID == "codex" || (c.ID == "native:kiro" || c.ID == "native:zai")) && c.Authorization.Status != "off" {
 			t.Errorf("%s with its switch off: %+v", c.ID, c.Authorization)
 		}
 	}

@@ -234,9 +234,7 @@ func ApplyGrant(file string, grant Grant, hooks GrantHooks) (GrantReceipt, error
 		closed := []string{}
 		for id := range admitted {
 			d, _ := Definition(id)
-			// A dropped helper selection (#2539) keeps that runtime and account readers closed too.
-			dropped := s.Tools[d.Tool].Backend == BackendDropped
-			if !s.RequireConsent && !s.Tools[d.Tool].Allowed && (dropped || hooks.HistoryOnly != nil && hooks.HistoryOnly(d.Tool)) {
+			if hooks.HistoryOnly != nil && !s.RequireConsent && !s.Tools[d.Tool].Allowed && hooks.HistoryOnly(d.Tool) {
 				closed = append(closed, AutoLaterClosedScopes(*s, []string{id})...)
 			}
 		}
@@ -473,9 +471,6 @@ func ReceiptKey(epoch, requestID string) string { return epoch + "/" + requestID
 
 func syncScopeTool(s *State, tool string) {
 	record := s.Tools[tool]
-	if record.Backend == BackendDropped {
-		record.Backend = "" // the user decided again: a refusal now reads as one
-	}
 	// The independent Z.ai key can still be admitted by default after the saved
 	// login is denied or forgotten. Preserve the legacy route descriptor in that case.
 	record.Allowed = tool == "zai" && s.AllowsScope(ScopeZaiAccountUsageAPIKey, Automatic)

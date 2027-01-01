@@ -61,7 +61,7 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 				_ = quota.RefreshSavedLogins(ctx, p, now)
 			}
 			err := quota.RefreshNative(ctx, p, now)
-			// Codex work can hold reader admission longer than the normal
+			// Codex and native reader work can hold reader admission longer than the normal
 			// two-second wait. A scheduled worker retains its launch lock and
 			// retries admission only, before any provider attempt was reserved.
 			for scheduled && errors.Is(err, consent.ErrReaderBusy) && ctx.Err() == nil && nativeRefreshDue(st, time.Now()) {
@@ -96,9 +96,7 @@ func connectCmd(cmd string, args []string, stdout, stderr io.Writer, st *store.S
 }
 
 func providerIDs() []string {
-	var ids []string
-	ids = append(ids, "kimi", "minimax", "deepseek")
-	ids = append(ids, quota.PlanProviders()...)
+	ids := []string{"kimi", "minimax", "deepseek", "copilot", "cursor", "kiro", "opencodego", "zai"}
 	sort.Strings(ids)
 	return ids
 }
@@ -127,7 +125,8 @@ func connectionsStatus(stdout, stderr io.Writer, p quota.Paths, c common, quiet 
 	rows := []row{}
 	for _, x := range ss {
 		w := row{Selection: x, KeptByApp: x.Backend == quota.BackendNative && quota.ManualKeyNeedsApp(p, x.Provider)}
-		if s, ok := status["native:"+x.Provider]; ok && x.Backend == quota.BackendNative {
+		src := map[string]string{quota.BackendNative: "native:"}[x.Backend]
+		if s, ok := status[src+x.Provider]; ok && src != "" {
 			w.Reading = &s
 		}
 		rows = append(rows, w)

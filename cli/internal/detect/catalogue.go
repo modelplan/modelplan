@@ -66,7 +66,7 @@ func ParseData(data []byte) (*Catalogue, error) {
 		return nil, errors.New("unsupported detector catalogue")
 	}
 	seen := map[string]bool{}
-	for _, e := range c.Detectors {
+	for index, e := range c.Detectors {
 		if !id.MatchString(e.ProviderID) || seen[e.ProviderID] || len(e.DisplayName) == 0 || len(e.DisplayName) > 96 || strings.ContainsAny(e.DisplayName, "\r\n\t\x1b") || !semver.MatchString(e.MinCLI) || len(e.Signals) > 16 {
 			return nil, errors.New("invalid detector entry")
 		}
@@ -74,6 +74,12 @@ func ParseData(data []byte) (*Catalogue, error) {
 		parts := strings.Split(e.ReaderID, ":")
 		if len(parts) != 2 || (parts[0] != "native" && parts[0] != "codexbar") || !id.MatchString(parts[1]) || (e.Preferred != "native" && e.Preferred != "codexbar" && e.Preferred != "off") {
 			return nil, errors.New("invalid detector routing")
+		}
+		// A published legacy route must never select a helper or grant
+		// access to a different reader. Retain its presence signals only.
+		if parts[0] == "codexbar" || e.Preferred == "codexbar" {
+			c.Detectors[index].ReaderID = "native:" + e.ProviderID
+			c.Detectors[index].Preferred = "off"
 		}
 		if e.DetectionStatus != "signals" && e.DetectionStatus != "no-safe-signal" {
 			return nil, errors.New("invalid detection status")
@@ -88,27 +94,7 @@ func ParseData(data []byte) (*Catalogue, error) {
 			}
 		}
 	}
-	useOwnReaders(&c)
 	return &c, nil
-}
-
-// useOwnReaders replaces a route for the removed CodexBar helper (#2539), which a publication may
-// still carry: the tool's own reader where this client has one, and no reader otherwise. Choosing a
-// route grants nothing; the reader asks for consent as any other.
-func useOwnReaders(c *Catalogue) {
-	own := map[string]bool{}
-	for _, e := range Fallback().Detectors {
-		own[e.ProviderID] = true
-	}
-	for i, e := range c.Detectors {
-		switch {
-		case e.Preferred == "off":
-		case own[e.ProviderID] && (e.Preferred == "codexbar" || strings.HasPrefix(e.ReaderID, "codexbar:")):
-			c.Detectors[i].Preferred, c.Detectors[i].ReaderID = "native", "native:"+e.ProviderID
-		case e.Preferred == "codexbar":
-			c.Detectors[i].Preferred = "off"
-		}
-	}
 }
 
 func decodeSignal(raw json.RawMessage) (Signal, bool, error) {

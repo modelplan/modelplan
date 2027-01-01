@@ -703,7 +703,7 @@
       "id": "codexbar",
       "kind": "source-port",
       "name": "CodexBar",
-      "version": "7447bc77c2497323d9c41e40164ce705533493c8",
+      "version": "8de11ff",
       "licenseSpdxId": "MIT",
       "copyright": [
         "Copyright (c) 2026 Peter Steinberger"
@@ -716,7 +716,7 @@
           "sha256": "14293556b79940745123d0160c71d27ed0e9fe9b8a848093f3ed78f4853caafe"
         }
       ],
-      "source": "https://github.com/steipete/CodexBar/tree/7447bc77c2497323d9c41e40164ce705533493c8",
+      "source": "https://github.com/steipete/CodexBar/tree/8de11ff",
       "usedBy": [
         "Native Go provider adaptations, with original source revisions retained in the ported files",
         "Reader cause and sign-in command parity and Gemini token refresh behaviour (D232), independent implementations citing CodexBar main 7447bc77c2497323d9c41e40164ce705533493c8"

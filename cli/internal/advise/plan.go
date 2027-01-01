@@ -26,7 +26,7 @@ type Plan struct {
 	rules map[string]bool
 }
 
-// vendorReading: the provider that reads a developer's plan, for a
+// vendorReading: the provider that reads a developer's plan natively, for a
 // declared plan without windows of its own.
 var vendorReading = map[string]string{"zhipuai": "zai"}
 

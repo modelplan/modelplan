@@ -20,20 +20,14 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/store"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
-	"slices"
 )
 
-// Which reader serves each optional quota provider. ~/.config/modelplan/connections.json (optional,
-// schema 1) turns a provider's native reader (quota_native.go) on or off. An entry naming a native
-// reader that does not exist reads nothing. MODELPLAN_NATIVE=off stops the native readers.
-
+// connections.json (schema 1) selects the native reader or disables it per provider.
 const (
 	BackendNative = "native"
 	BackendOff    = "off"
 )
 
-// QuotaSource is one entry of connections.json. KeyEnv names the environment variable that holds
-// the API key; the key itself is never written anywhere.
 type QuotaSource struct {
 	Provider string `json:"provider"`
 	Backend  string `json:"backend"`
@@ -54,7 +48,7 @@ type Selection struct {
 	Provider       string `json:"provider"`
 	Name           string `json:"name"`
 	Backend        string `json:"backend"` // native | off
-	Origin         string `json:"origin"`  // connections.json | consent.json | …
+	Origin         string `json:"origin"`  // connections.json | consent.json
 	Region         string `json:"region,omitempty"`
 	KeyEnv         string `json:"keyEnv,omitempty"`
 	// KeySet: the variable is set and not empty in this process's environment.
@@ -62,7 +56,8 @@ type Selection struct {
 	Read         string   `json:"read,omitempty"`
 	Hosts        []string `json:"hosts,omitempty"`
 	SecretPolicy string   `json:"secretPolicy,omitempty"`
-	// Blocked: why the selected backend does not run: native-off, no-native-reader, no-key.
+	// Blocked: why the selected backend does not run: native-off, no-native-reader,
+	// no-key.
 	Blocked string `json:"blocked,omitempty"`
 }
 
@@ -88,34 +83,31 @@ func LoadConnections(file string) ([]QuotaSource, error) {
 		return nil, fmt.Errorf("connections.json: not schema 1")
 	}
 	seen := map[string]bool{}
+	var sources []QuotaSource
 	for _, s := range c.QuotaSources {
-		if err := s.check(); err != nil {
-			return nil, err
-		}
 		if seen[s.Provider] {
 			return nil, fmt.Errorf("connections.json: %s listed twice", s.Provider)
 		}
 		seen[s.Provider] = true
+		// Drop retired selections on read. Check duplicates across both formats
+		// so an ambiguous file cannot enable a native reader.
+		if s.Backend == "codexbar-compat" || s.Backend == "codexbar" {
+			continue
+		}
+		if err := s.check(); err != nil {
+			return nil, err
+		}
+		sources = append(sources, s)
 	}
-	return c.QuotaSources, nil
+	return sources, nil
 }
 
 func (s QuotaSource) check() error {
 	if ProviderName(s.Provider) == "" {
 		return fmt.Errorf("connections.json: unknown provider %q", s.Provider)
 	}
-	// An older entry for the removed helper still parses, so that the rest of the file is read.
-	if s.Backend != BackendNative && s.Backend != retiredHelperBackend {
+	if s.Backend != BackendNative {
 		return fmt.Errorf("connections.json: %s: backend must be native", s.Provider)
-	}
-	if s.Backend == retiredHelperBackend && s.Provider == "kimi" {
-		return fmt.Errorf("connections.json: Kimi uses only the native environment-key reader")
-	}
-	if s.Backend == retiredHelperBackend && s.Provider == "minimax" {
-		return fmt.Errorf("connections.json: MiniMax uses only the native environment-key reader")
-	}
-	if s.Backend == retiredHelperBackend && s.Provider == "deepseek" {
-		return fmt.Errorf("connections.json: DeepSeek uses only the native environment-key reader")
 	}
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
@@ -159,9 +151,6 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 	}
 	by := map[string]Selection{}
 	for _, s := range entries {
-		if s.Backend == retiredHelperBackend {
-			continue // dropped as it is read: the provider counts as not connected
-		}
 		x := Selection{Provider: s.Provider, Backend: s.Backend, Origin: "connections.json", Region: s.Region, KeyEnv: s.KeyEnv}
 		if !s.Enabled {
 			x.Backend, x.Region, x.KeyEnv = BackendOff, "", ""
@@ -176,9 +165,6 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 		}
 	}
 	for id, r := range policy.Tools {
-		if r.Backend == consent.BackendDropped {
-			continue // a dropped helper selection is no decision
-		}
 		if !r.Allowed {
 			if x, ok := by[id]; ok {
 				x.Backend = BackendOff
@@ -308,7 +294,7 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			// D369: ZCode's sign-in is read only under its own saved-login scope.
 			allowed = policy.AllowsScope(consent.ScopeZaiAccountUsageSavedLogin, mode)
 		}
-		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && mode == consent.Automatic && x.Origin == "connections.json" {
+		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && !policy.NeedsConsent[x.Provider] && mode == consent.Automatic && x.Origin == "connections.json" {
 			allowed = true
 		}
 		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
@@ -555,7 +541,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	native := nativeFor(tool)
 	readerFile := readerPath(p.Cache, tool)
 	removeReader := false
-	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != retiredHelperClass {
+	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey {
 		if _, err := os.Stat(readerFile); err == nil {
 			unlock, ok := consent.TryCacheLock(readerFile + ".lock")
 			if !ok {
@@ -634,7 +620,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if scopeClass != retiredHelperClass && tool != "claude" {
+	if tool != "claude" {
 		if err := forgetProductionReaderState(p.Cache, tool, scope); err != nil {
 			return err
 		}
@@ -644,7 +630,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if tool == "claude" && (history || quotaOnly) {
 		files = append(files, "claude-code.json")
 	}
-	if tool == "codex" && scopeClass != retiredHelperClass {
+	if tool == "codex" {
 		files = append(files, "codex-account.json")
 	}
 	if tool == "deepseek" {
@@ -697,7 +683,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			}
 			continue
 		}
-		if scopeClass == retiredHelperClass && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
+		if scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
 			continue
 		}
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, history, legacy); err != nil {
@@ -736,7 +722,7 @@ func forgetZaiAccountNative(cache, scope string) error {
 		}
 	}
 	for i, raw := range entries {
-		var e codexbarEntry
+		var e nativeCacheEntry
 		if json.Unmarshal(raw, &e) != nil {
 			return errors.New("cached readings invalid")
 		}
@@ -780,7 +766,7 @@ func forgetScopedNative(cache, tool, scope string) error {
 	}
 	kept := make([]json.RawMessage, 0, len(entries))
 	for _, raw := range entries {
-		var e codexbarEntry
+		var e nativeCacheEntry
 		if json.Unmarshal(raw, &e) != nil {
 			return errors.New("cached readings invalid")
 		}
@@ -1016,7 +1002,7 @@ func active(p Paths, backend string) []Selection {
 	return out
 }
 
-// Overridden: connections.json decides the provider.
+// Overridden reports an explicit connections.json choice.
 func Overridden(p Paths, provider string) (Selection, bool) {
 	entries, err := LoadConnections(p.ConnectionsFile)
 	if err != nil {
@@ -1067,55 +1053,5 @@ func ProviderName(provider string) string {
 	if n := nativeFor(provider); n != nil && n.Name != "" {
 		return n.Name
 	}
-	return planNames[provider]
-}
-
-// Earlier versions could read some plans through an external helper, which is gone (#2539). A
-// selection of it that connections.json still holds is dropped when selections are built: nothing
-// reads for it, and nothing else is turned on in its place.
-const retiredHelperBackend = "codexbar-compat"
-
-// retiredHelperClass is how an erase names the helper's scopes: it removes what the helper stored
-// and leaves the native reader's own readings. Older profiles still hold such readings
-// (observed/codexbar.json); nothing reads them any more, and Forget still erases them.
-const retiredHelperClass = "codexbar"
-
-// legacyCodexBar: the providers the older helper settings file (codexbar.json) lists. Only its GLM
-// entry is still asked about, so that a user who chose that way for GLM is not moved to another GLM
-// key without asking.
-func legacyCodexBar(file string) []string {
-	if file == "" {
-		return nil
-	}
-	b, status := readBounded(file, 16<<10)
-	var c struct {
-		SchemaVersion int      `json:"schemaVersion"`
-		Providers     []string `json:"providers"`
-	}
-	if status != "" || json.Unmarshal(b, &c) != nil || c.SchemaVersion != 1 {
-		return nil
-	}
-	return c.Providers
-}
-
-// planNames names the plans whose reader carries no display name of its own.
-var planNames = map[string]string{
-	"copilot":    "GitHub Copilot",
-	"cursor":     "Cursor",
-	"zai":        "Z.ai / GLM Coding Plan",
-	"kiro":       "Kiro",
-	"opencodego": "OpenCode Go",
-}
-
-// PlanName is that name, "" for any other provider.
-func PlanName(provider string) string { return planNames[provider] }
-
-// PlanProviders lists those plans' provider IDs.
-func PlanProviders() []string {
-	out := make([]string, 0, len(planNames))
-	for id := range planNames {
-		out = append(out, id)
-	}
-	slices.Sort(out)
-	return out
+	return ""
 }

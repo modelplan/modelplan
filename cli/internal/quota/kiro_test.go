@@ -100,6 +100,26 @@ func TestKiroUsageOverACP(t *testing.T) {
 	}
 }
 
+func TestKiroMissingUsage(t *testing.T) {
+	if e := parseKiro(json.RawMessage(`{"success":false}`), time.Now()); e.ErrorCode != "other" {
+		t.Errorf("unspecified failure: %s", e.ErrorCode)
+	}
+	for _, raw := range []string{
+		`{}`,
+		`{"success":true}`,
+		`{"success":true,"data":null}`,
+		`{"success":true,"data":{}}`,
+		`{"data":{"usageBreakdowns":[]}}`,
+		`{"usageBreakdownList":[]}`,
+		`{"usageBreakdowns":[{"hasLimit":false,"used":1}]}`,
+	} {
+		e := parseKiro(json.RawMessage(raw), time.Now())
+		if e.Status != "error" || e.ErrorCode != "no_limits" || len(e.Windows) != 0 {
+			t.Errorf("%s: %+v", raw, e)
+		}
+	}
+}
+
 func TestParseKiroFailures(t *testing.T) {
 	isolateHome(t)
 	now := time.Now()
@@ -287,7 +307,7 @@ exit 0`, "Kiro CLI exited before replying to the usage request (exit code 0)", "
 
 func TestKiroExitRejectsUntrustedCacheDetails(t *testing.T) {
 	for _, detail := range []string{"closed", "closed:unknown:2", "closed:initialize:256", "closed:getUsage:-1", "closed:getUsage:2:extra"} {
-		e := codexbarEntry{Status: "error", ErrorCode: "closed", Error: detail}
+		e := nativeCacheEntry{Status: "error", ErrorCode: "closed", Error: detail}
 		if e.kiroExit("kiro") != nil {
 			t.Fatalf("accepted %q", detail)
 		}
@@ -550,5 +570,15 @@ func TestKiroBonusExpiryIsNoReset(t *testing.T) {
 	next := decideDisplay(displayReading{windows: []Window{old}, lastGoodAt: now}, displayAttempt{ok: true, windows: account().Windows[1:], observedAt: now.Add(time.Minute)}, now.Add(time.Minute), displayBoundary{})
 	if len(next.windows) != 1 || next.windows[0].ResetsAt != nil || !next.windows[0].OneTime() {
 		t.Fatalf("legacy grant kept beside the new one: %+v", next.windows)
+	}
+}
+
+func writeProgram(t *testing.T, path, body string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, []byte(body), 0o700); err != nil {
+		t.Fatal(err)
 	}
 }

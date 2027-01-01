@@ -2,7 +2,7 @@
 // on this machine: Codex session logs, the Claude Code status-line snapshot that
 // `modelplan statusline` records, admitted passive Claude session projections,
 // the user-maintained local.json and, for providers the user
-// enabled, a native reader's reading (quota_native.go: the vendor's
+// enabled, a native reader's (quota_native.go: the vendor's
 // usage endpoint, with an API key the user keeps in an environment variable, sent only to that
 // vendor). Cursor optionally reuses its editor sign-in read-only for private dashboard
 // requests; credentials are never cached. Which account a
@@ -12,6 +12,11 @@ package quota
 import (
 	"context"
 	"encoding/json"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
+	"github.com/modelplan/modelplan/cli/internal/logindex"
+	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"io"
 	"math"
 	"os"
@@ -22,12 +27,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/localusage"
-	"github.com/modelplan/modelplan/cli/internal/logindex"
-	"github.com/modelplan/modelplan/cli/internal/rows"
-	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // RequestUsage is the provider's request count, independent of token accounting.
@@ -394,7 +393,7 @@ type SourceStatus struct {
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`
-	Status    string `json:"status"` // ok | missing | empty | invalid | unreadable | unsafe_path | too_large | unsupported_schema
+	Status    string `json:"status"` // ok | missing | empty | invalid | unreadable | unsafe_path | too_large | unsupported_schema; stale | estimated | unavailable
 	Reason    string `json:"reason,omitempty"`
 }
 
@@ -440,7 +439,6 @@ type Paths struct {
 	Cache, CodexHome, LocalFile string
 	CodexIndex                  *CodexRolloutIndex        // optional process-local index shared by the engine and its watcher
 	CodexTicket                 logindex.Ticket           // the index's withdrawal count, taken with Admission (zero: taken at the call)
-	CodexBarFile                string                    // ~/.config/modelplan/codexbar.json: the removed helper's settings, read only for GLM (connect.go)
 	ConnectionsFile             string                    // ~/.config/modelplan/connections.json: which backend reads each provider
 	CodexThread                 string                    // the calling Codex thread, when known (CODEX_THREAD_ID)
 	ClaudeSession               string                    // the calling Claude Code session, when known
@@ -1276,69 +1274,6 @@ func marshal(v any) []byte {
 	return append(b, '\n')
 }
 
-// ---- One provider's cached reading, and the helpers every reader shares.
-
-type codexbarEntry struct {
-	expiredQuotaReading bool // typed cache projection only
-
-	// In memory only (ZCode sign-in route): the generation of the account the read opened, and
-	// whether that was another account than the read was admitted for (macrev2-1284-5).
-	zcodeGeneration string
-	zcodeAccount    string // D632: the keyed account stamp the sign-in read resolved; never stored
-	zcodeMismatch   bool
-	// In memory only: how a read ended that a typed collector dropped on a consent change (zaiconfig_state.go).
-	discarded *readingEnd
-
-	Admission *consent.CaptureStamp `json:"admission,omitempty"`
-	// ReadingGeneration: keyed consent reading generation of a native reading (macrevb-1356-3).
-	ReadingGeneration string `json:"readingGeneration,omitempty"`
-	ErrorCode         string `json:"errorCode,omitempty"`
-	CursorState       string `json:"cursorState,omitempty"`
-	Region            string `json:"region,omitempty"`
-	KeyEnv            string `json:"keyEnv,omitempty"`
-	// Per-reading proof for native environment keys when identity is off.
-	EnvironmentKeyCheck *nativeKeyCheck `json:"environmentKeyCheck,omitempty"`
-	Provider            string          `json:"provider"`
-	Source              string          `json:"source,omitempty"` // how the reader got it: api | oauth | local | …
-	Status              string          `json:"status"`           // ok | estimated | error
-	Error               string          `json:"error,omitempty"`
-	Plan                string          `json:"plan,omitempty"`
-	// DetectedKeyRef (D90, owner 2026-11-14): the local reference (identity.go) of the GLM key detected on
-	// this Mac at this reading, "" when none. Compared with the entered key's reference; never a key.
-	DetectedKeyRef string `json:"detectedKeyRef,omitempty"`
-	// ManualKeyGeneration (sampling 11-21 S8): the pasted-key generation (manualKeyGenerations, at least 1 once a key
-	// is saved) this GLM entry was read with; 0 when it was not read with a pasted key. While a key is pasted, only an
-	// entry of the current generation is shown.
-	ManualKeyGeneration uint64 `json:"manualKeyGeneration,omitempty"`
-	// ZCodeLoginGeneration binds this capture to the scope watermark and provider file metadata.
-	ZCodeLoginGeneration string `json:"zcodeLoginGeneration,omitempty"`
-	// NativeNextAttemptAt preserves a legacy request deadline when a key change erases its reading.
-	NativeNextAttemptAt *time.Time `json:"nativeNextAttemptAt,omitempty"`
-	// ReadingErasedAt: when that change erased the reading; nil in an entry of an earlier version.
-	ReadingErasedAt *time.Time `json:"readingErasedAt,omitempty"`
-	ObservedAt      time.Time  `json:"observedAt"`
-	Windows         []Window   `json:"windows,omitempty"`
-	// SubscriptionRef: the account's reference (identity.go), from the account id or the API key; neither is kept.
-	SubscriptionRef string `json:"subscriptionRef,omitempty"`
-	// ReportedModels (D99): model slugs the tool itself lists for the signed-in account; slugs only.
-	ReportedModels []string `json:"reportedModels,omitempty"`
-	// Cards: the account's reserve (extra resets) when the reader reads one (ZCode Coding Plan, zcode_reset.go).
-	Cards   []Card   `json:"cards,omitempty"`
-	PoolKey string   `json:"pool,omitempty"`
-	Balance *Credits `json:"balance,omitempty"`
-	// Withheld: the account is hidden in the app; this entry only names it (hidden_account.go).
-	Withheld bool `json:"withheld,omitempty"`
-
-	identity string
-}
-
-func (e codexbarEntry) binding(basis string) *Binding {
-	if e.SubscriptionRef == "" || IdentityOff() {
-		return nil
-	}
-	return &Binding{Ref: e.SubscriptionRef, Status: "verified", Basis: basis, ObservedAt: e.ObservedAt}
-}
-
 func lockFile(p string, now time.Time, stale time.Duration) (func(), bool) {
 	_ = os.MkdirAll(filepath.Dir(p), 0o700)
 	if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > stale {
@@ -1369,7 +1304,7 @@ func (l *limited) Write(p []byte) (int, error) {
 
 var labelRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._:/+()-]{0,39}$`)
 
-// label keeps a display label a vendor reported (a window title, a plan name) short and plain.
+// label keeps a display label a reader reported (a window title, a plan name) short and plain.
 func label(s string) string {
 	s = strings.TrimSpace(s)
 	if !labelRe.MatchString(s) {

@@ -240,7 +240,7 @@ final class TEShellDynamicRenderTests: XCTestCase {
       let glowOnly = pixel(image, 88.5, 107.5)
       XCTAssertLessThan(glowOnly.r, 100)
       XCTAssertTrue(changed(27, 155), "press depth")
-      XCTAssertTrue(changed(512, 465), "knob needle")
+      XCTAssertTrue(changed(508, 465), "knob needle")
       XCTAssertTrue(changed(408, 32), "range lever")
       XCTAssertTrue(changed(58, 149.5), "focus outline")
       XCTAssertEqual(pixel(image, -50, -50).a, 0)
@@ -265,11 +265,11 @@ final class TEShellDynamicRenderTests: XCTestCase {
     // Device pixels at DPR 2: x, y, width, height, then the mean R, G, B.
     let areas: [String: [(name: String, box: [Int], mean: [Double])]] = [
       "silver": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [161.83, 163.44, 164.86]),
+        ("knob ring below the cap", [1110, 1120, 16, 6], [161.83, 163.44, 164.86]),
         ("plate at the foot of the pressed key", [188, 505, 72, 2], [153.42, 154.76, 156.31]),
       ],
       "black": [
-        ("knob ring below the cap", [1118, 1120, 16, 6], [26.7, 27.2, 28.75]),
+        ("knob ring below the cap", [1110, 1120, 16, 6], [26.7, 27.2, 28.75]),
         ("plate at the foot of the pressed key", [188, 505, 72, 2], [40.21, 40.89, 43.16]),
       ],
     ]

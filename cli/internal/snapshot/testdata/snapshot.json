@@ -326,6 +326,7 @@
           "pace": "on_track"
         }
       ],
+      "via": "native",
       "headroom": "normal"
     }
   ],
@@ -527,7 +528,8 @@
         "reason": "quota-only"
       },
       "authorization": {
-        "status": "yes",
+        "status": "no",
+        "reason": "key-env-unset",
         "via": "env:Z_AI_API_KEY"
       },
       "quota": {
@@ -920,12 +922,12 @@
       "status": "running",
       "rate": {
         "source": "claude-code",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": null,
         "status": "insufficient",
         "n": 0,
-        "min": 5,
+        "min": 1,
         "reason": "too-few-samples",
         "lastAt": null
       }
@@ -1784,6 +1786,6 @@
   ],
   "recording": true,
   "note": "Built on this machine from what the harnesses write locally; never sent anywhere. Public recommendations are in the verified publication, which clients read themselves.",
-  "dataRevision": "sha256:50c5ab8af427a471c92ae7828e243be1",
+  "dataRevision": "sha256:1fa0f1c2bb6ffb328a04c1b78dd1777e",
   "validUntil": "2026-10-18T09:04:50Z"
 }

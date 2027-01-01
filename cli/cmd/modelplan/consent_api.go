@@ -109,7 +109,6 @@ func consentNativeOff() bool {
 	return false
 }
 
-// Access classes describe the selected route. Only this client's own readers can be granted.
 func consentAccess(t detect.Tool) string {
 	if t.Preferred == "native" && strings.HasPrefix(t.ReaderID, "native:") {
 		return "standard"
@@ -161,7 +160,7 @@ func consentTools(s consent.State, report detect.Report) []consentTool {
 			Allowed: r.Allowed && r.ConsentTextVersion == consent.TextVersion, Backend: t.Preferred, ReaderID: t.ReaderID,
 			Keychain: s.KeychainStatus(t.ProviderID, consentMode(s)), Hosts: hosts, HostDetails: consentHostDetails(hosts)}
 		if runtime.GOOS == "darwin" && row.Allowed && row.Keychain == "unset" && consentMode(s) == consent.Automatic &&
-			consent.KeychainSupported(t.ProviderID, t.Preferred, t.ReaderID) && r.KeyEnv == "" && !r.BrowserSession {
+			consent.KeychainSupported(t.ProviderID, t.Preferred, t.ReaderID) && r.KeyEnv == "" {
 			row.Notice, row.NextStep = consent.ClaudeKeychainUnsetNotice, consent.ClaudeKeychainNextStep
 		}
 		rows = append(rows, row)
@@ -329,9 +328,14 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 			receipt := s.Requests[consent.ReceiptKey(s.StoreEpoch, request.RequestID)]
 			pending := []string{}
 			for _, id := range request.Deny {
-				if err := forgetConsentTool(st, id); err != nil {
+				r := s.Tools[id]
+				// Keep legacy cookie cleanup pending until it is resolved.
+				if err := forgetConsentTool(st, id, false); err != nil || r.BrowserCookieCache {
 					pending = append(pending, id)
+					continue
 				}
+				r.BrowserCookieCache = false
+				s.Tools[id] = r
 			}
 			receipt.PendingForget = pending
 			generation := s.Generation

@@ -52,7 +52,7 @@ func choice(t detect.Tool, mode string) consentChoice {
 	switch {
 	case t.Preferred == "off":
 		x.Status = "catalogue-off"
-	case t.Preferred == "native" && strings.HasPrefix(t.ReaderID, "codexbar:"):
+	case !strings.HasPrefix(t.ReaderID, "native:") || t.Preferred != "native":
 		x.Status = "native-not-supported"
 	}
 	if len(x.Hosts) == 0 && x.Status == "available" {
@@ -80,9 +80,6 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	legacy, _ := quota.LoadConnections(quotaPaths(st).ConnectionsFile)
 	for _, tool := range detection(st).Tools {
 		if tool.Detected && !tool.HistoryOnly() {
-			if strings.HasPrefix(tool.ReaderID, "codexbar:") {
-				continue // a catalogue route for the removed helper that no reader of this client covers
-			}
 			x := choice(tool, mode)
 			if x.Backend == "native" {
 				r, exists := s.Tools[x.Tool]
@@ -104,7 +101,6 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 		}
 	}
 	if c.json {
-		// "advanced" held the removed helper's browser sessions; the key stays so the preview keeps its shape.
 		return printJSON(stdout, map[string]any{"schemaVersion": 1, "dryRun": true, "privacy": s.Privacy, "effectivePrivacy": mode, "consentTextVersion": consent.TextVersion, "consentText": consent.Text, "tools": rows, "advanced": []consentChoice{}})
 	}
 	if len(rows) == 0 {
@@ -115,6 +111,7 @@ func connectDetected(stdin io.Reader, stdout, stderr io.Writer, st *store.Store,
 	if c.lang != "en" {
 		fmt.Fprintln(stdout, consent.TextZH)
 	}
+	fmt.Fprintln(stdout, "Standard / 标准")
 	for i, x := range rows {
 		mark := " "
 		if x.Selected {
@@ -249,7 +246,9 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			return exitUsage
 		}
 	}
-	// Select current records under the same lock as revocation. --all also includes grants committed after the initial list.
+	// Select current records and capture cookie obligations under the same lock
+	// as revocation. --all also includes grants committed after the initial list.
+	cookies := map[string]bool{}
 	var disconnectFence consent.Fence
 	err := changeDisconnectConsent(consent.Path(), func(current *consent.State) error {
 		if all {
@@ -267,6 +266,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 		ids = unique
 		revokedAt := time.Now().UTC()
 		for _, id := range ids {
+			cookies[id] = current.Tools[id].BrowserCookieCache
 			if err := consent.Set(current, id, false, "", "", revokedAt); err != nil {
 				return err
 			}
@@ -288,7 +288,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			}
 			return current.CheckDisconnectRevocation(id, disconnectFence)
 		}
-		if err = forgetConsentToolGuarded(st, id, guard); err != nil {
+		if err = forgetConsentToolGuarded(st, id, cookies[id], guard); err != nil {
 			break
 		}
 		if err = consent.FinishDisconnectCleanup(consent.Path(), id, disconnectFence); err != nil {
@@ -312,12 +312,12 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 }
 
 // Revocation is durable before this runs. Forget preserves rate gates, source
-// denials, identities and other tools.
-func forgetConsentTool(st *store.Store, id string) error {
-	return forgetConsentToolGuarded(st, id, nil)
+// denials, identities and other tools; failed cookie cleanup stays obligatory.
+func forgetConsentTool(st *store.Store, id string, cookies bool) error {
+	return forgetConsentToolGuarded(st, id, cookies, nil)
 }
 
-func forgetConsentToolGuarded(st *store.Store, id string, guard consent.EraseGuard) error {
+func forgetConsentToolGuarded(st *store.Store, id string, cookies bool, guard consent.EraseGuard) error {
 	p := quotaPaths(st)
 	// Status needs the disabled connection even if the cache locks stay busy.
 	if quota.ProviderName(id) != "" {
@@ -325,7 +325,13 @@ func forgetConsentToolGuarded(st *store.Store, id string, guard consent.EraseGua
 			return err
 		}
 	}
-	return quota.ForgetToolGuarded(p, id, guard)
+	if err := quota.ForgetToolGuarded(p, id, guard); err != nil {
+		return err
+	}
+	if cookies {
+		return errors.New("legacy browser cookie cleanup requires manual action")
+	}
+	return nil
 }
 
 func disconnectProvider(p quota.Paths, id string, guard consent.EraseGuard) error {

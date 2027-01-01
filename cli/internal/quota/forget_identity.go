@@ -49,7 +49,7 @@ func forgetScopeIdentityLocked(cache, tool, scopeClass, scope string) error {
 	if scopeClass == "" || scopeClass == consent.Credential {
 		files = append(files, readerPath(cache, tool))
 	}
-	if scopeClass != consent.Credential && scopeClass != retiredHelperClass {
+	if scopeClass != consent.Credential {
 		files = append(files, filepath.Join(cache, "observed", tool+"-account.json"), filepath.Join(cache, "observed", tool+"-v1.json"))
 	}
 	for _, file := range files {
@@ -72,7 +72,7 @@ func forgetScopeIdentityLocked(cache, tool, scopeClass, scope string) error {
 			}
 			continue
 		}
-		if scopeClass == consent.Credential || scopeClass == retiredHelperClass && name == "native.json" {
+		if scopeClass == consent.Credential {
 			continue
 		}
 		if b, status := readBounded(filepath.Join(cache, "observed", name), 256<<10); status == "" {
@@ -96,7 +96,7 @@ func forgetScopeIdentityLocked(cache, tool, scopeClass, scope string) error {
 			continue
 		}
 		for _, prefix := range prefixes[tool] {
-			if scopeClass == consent.ExplicitKey || scopeClass == retiredHelperClass {
+			if scopeClass == consent.ExplicitKey {
 				continue
 			}
 			if scopeClass == consent.Credential && tool == "claude" && prefix == "claude-" {

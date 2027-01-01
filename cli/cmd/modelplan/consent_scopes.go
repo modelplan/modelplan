@@ -73,7 +73,17 @@ func cleanupScope(st *store.Store, scope string, forget bool) error {
 // whose store was reset or whose scope was re-granted erases nothing (macrevb-1218-5).
 func cleanupScopeGuarded(st *store.Store, scope string, forget bool, guard consent.EraseGuard) error {
 	if !strings.Contains(scope, ".") {
-		return forgetConsentToolGuarded(st, scope, guard)
+		state, err := consent.Load(consent.Path())
+		if err != nil {
+			return err
+		}
+		if err := forgetConsentToolGuarded(st, scope, false, guard); err != nil {
+			return err
+		}
+		if state.Tools[scope].BrowserCookieCache {
+			return errors.New("cookie cleanup requires explicit action")
+		}
+		return nil
 	}
 	return quota.EraseScopeGuarded(quotaPaths(st), scope, forget, guard)
 }

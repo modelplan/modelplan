@@ -16,7 +16,7 @@ func antigravityBlockSummary(weeklyFraction, fiveHourExtra string) string {
  {"bucketId":"3p-weekly","displayName":"Weekly Limit","remainingFraction":` + weeklyFraction + `,"resetTime":"2030-06-03T04:00:00Z"}]}]}}`
 }
 
-func antigravityKinds(e codexbarEntry) string {
+func antigravityKinds(e nativeCacheEntry) string {
 	var got []string
 	for _, w := range e.Windows {
 		reset := "-"

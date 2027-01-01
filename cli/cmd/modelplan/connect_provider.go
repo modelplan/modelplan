@@ -226,7 +226,10 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 			record.Profiles = nil
 		}
 		current.Tools[id] = record
-		return consent.Set(current, id, true, e.ReaderID, backend, time.Now())
+		if err := consent.Set(current, id, true, e.ReaderID, backend, time.Now()); err != nil {
+			return err
+		}
+		return nil
 	})
 	if err != nil {
 		fmt.Fprintln(stderr, err)

@@ -15,7 +15,7 @@ import (
 
 var zaiNow = time.Date(2026, 10, 22, 2, 0, 0, 0, time.UTC)
 
-func zaiParse(t *testing.T, body string) codexbarEntry {
+func zaiParse(t *testing.T, body string) nativeCacheEntry {
 	t.Helper()
 	var r zaiResponse
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
@@ -120,7 +120,7 @@ func zaiServer(t *testing.T) (*[]string, func()) {
 
 func nativePaths(t *testing.T) Paths {
 	dir := t.TempDir()
-	p := Paths{Cache: filepath.Join(dir, "cache"), CodexBarFile: filepath.Join(dir, "codexbar.json"), ConnectionsFile: filepath.Join(dir, "connections.json")}
+	p := Paths{Cache: filepath.Join(dir, "cache"), ConnectionsFile: filepath.Join(dir, "connections.json")}
 	return p
 }
 
@@ -237,6 +237,9 @@ func TestSelections(t *testing.T) {
 		}
 		return m
 	}
+	if len(sel()) != 0 {
+		t.Fatal("unexpected initial selection")
+	}
 	// An explicit entry decides: native for zai (blocked until its key is set), off for kiro.
 	SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true, Region: "bigmodel-cn"})
 	SetConnection(p.ConnectionsFile, QuotaSource{Provider: "kiro", Backend: BackendNative, Enabled: false})
@@ -251,14 +254,17 @@ func TestSelections(t *testing.T) {
 	if z := sel()["zai"]; !z.KeySet || z.Blocked != "" {
 		t.Fatalf("with the key: %+v", z)
 	}
-	// The off-switch stops the native readers.
+	// The off switch stops all native readers.
 	t.Setenv("MODELPLAN_NATIVE", "off")
 	if z := sel()["zai"]; z.Blocked != "native-off" || len(active(p, BackendNative)) != 0 {
 		t.Fatalf("native off: %+v", z)
 	}
 	t.Setenv("MODELPLAN_NATIVE", "")
+	if len(active(p, BackendNative)) != 1 {
+		t.Fatal("native reader did not resume")
+	}
 	os.WriteFile(p.ConnectionsFile, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"cursor","backend":"native","enabled":true}]}`), 0o600)
-	if c := sel()["cursor"]; c.Blocked != "" || len(active(p, BackendNative)) != 1 {
+	if c := sel()["cursor"]; c.Blocked != "" || len(sel()) != 1 {
 		t.Fatalf("cursor = %+v", c)
 	}
 	// An unusable file stops every provider it might decide.
@@ -279,7 +285,7 @@ func TestSelections(t *testing.T) {
 
 func TestParseOpenCodeGo(t *testing.T) {
 	isolateHome(t)
-	parse := func(body string) codexbarEntry {
+	parse := func(body string) nativeCacheEntry {
 		t.Helper()
 		var r map[string]any
 		if err := json.Unmarshal([]byte(body), &r); err != nil {
@@ -386,4 +392,12 @@ func TestNativeOpenCodeGoWithoutKeySettlesAsNoKey(t *testing.T) {
 		}
 	}
 	t.Fatalf("no opencodego status: %+v", r.Sources)
+}
+
+func TestCleanDropsPathsAddressesAndTokens(t *testing.T) {
+	isolateHome(t)
+	got := clean("open /Users/jane/Library/x and /home/bob/.config failed for jane@corp.io with abcd0123efgh4567ijkl8901mnop2345", "/Users/jane")
+	if strings.Contains(got, "jane") || strings.Contains(got, "bob") || strings.Contains(got, "abcd0123") {
+		t.Fatalf("clean = %q", got)
+	}
 }

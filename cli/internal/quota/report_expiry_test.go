@@ -63,16 +63,16 @@ func TestReportRowsPreserveExpiredQuota(t *testing.T) {
 			}
 			seed := func(w Window) {
 				t.Helper()
-				entry := codexbarEntry{Provider: tool, Status: "ok", ObservedAt: start, Windows: []Window{w},
+				entry := nativeCacheEntry{Provider: tool, Status: "ok", ObservedAt: start, Windows: []Window{w},
 					Admission: captureFor(p, tool)}
 				switch route {
 				case "native":
-					write(nativePath(p.Cache), nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}})
+					write(nativePath(p.Cache), nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{entry}})
 				case "api-balance":
 					entry.Windows = nil
 					entry.SubscriptionRef = assignSubscription(p.Cache, "api-key:deepseek", "synthetic-key", start)
 					balance := &Credits{Balance: &used, Unit: "money", Currency: "USD", ObservedAt: start}
-					write(nativePath(p.Cache), nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{entry}, Balances: map[string]*Credits{tool: balance}})
+					write(nativePath(p.Cache), nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{entry}, Balances: map[string]*Credits{tool: balance}})
 				case "codex-account":
 					write(accountPath(p.Cache), accountSnap{SchemaVersion: 1, Status: "ok", ObservedAt: start, Windows: []Window{w},
 						Admission: admissionFor(p).State().CaptureStamp(consent.ScopeCodexRuntimeUsage)})

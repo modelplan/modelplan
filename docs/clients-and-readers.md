@@ -207,10 +207,11 @@ The CLI normally checks the public pointer after ten minutes plus jitter, or aft
 
 The client component supplies `detectors[]`. Each entry names a provider, reader, preferred route, CodexBar audit and access class, and minimum CLI version (`minCli`). Signals cover bundle IDs, safe relative paths, Keychain item names, command presence and the presence of `DEEPSEEK_API_KEY`. Unknown signal types are ignored. The engine implements the OpenCode Go entry check locally.
 
-The catalogue supplies data only. Changes to native readers require an engine release.
+The catalogue supplies data only. Changes to native readers or the CodexBar pin require an engine release.
 
 ## 6. Keeping things current
 
+- **CodexBar:** the engine embeds [codexbar-pin.json](../cli/internal/quota/codexbar-pin.json) with the version and per-platform archive checksums. The weekly `codexbar-pin` workflow checks for a new release, tests JSON parsing without credentials and proposes a changed pin.
 - **CLI:** plugins update through `cli-pin.json` and the App updates its bundled engine. For a standalone or Skill-installed copy, explicit `modelplan update` reads the optional `cli` pin from the verified publication and checks the release archive's SHA-256.
 - **Compatibility:** below `minCli`, detection reports `update-required` and "update to read <tool>". The App says "Update ModelPlan to read this". There is no general new-version reminder.
 - **Diagnostics:** `modelplan doctor --share` prints a sanitised cache report without starting readers or contacting the network.

@@ -53,16 +53,16 @@ var claudeAccountReader = &nativeReader{
 
 func (claudeAdapter) Read() *nativeReader { return claudeAccountReader }
 
-func (claudeAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (claudeAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var payload map[string]json.RawMessage
 	if err := json.Unmarshal(raw, &payload); err != nil {
-		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+		return nativeCacheEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
 	}
 	windows, ok := parseClaudeUsage(payload, now)
 	if !ok {
-		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+		return nativeCacheEntry{Status: "error", ErrorCode: "schema_changed"}
 	}
-	return codexbarEntry{Status: "ok", Windows: windows, Cards: claudeResetCards(payload["cedar_ember"], now)}
+	return nativeCacheEntry{Status: "ok", Windows: windows, Cards: claudeResetCards(payload["cedar_ember"], now)}
 }
 
 // CodexBar 4fe80b9893462a85ea3a472f76afdcba2d913a27, ClaudeRateLimitResetCredits.swift.

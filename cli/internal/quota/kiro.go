@@ -30,7 +30,7 @@ import (
 // Sources/Pulse/Providers/KiroUsageService.swift, function windows; unlike Pulse it does not fall back to the
 // display name (an untyped pool reads as "Usage").
 
-var kiroReader = &nativeReader{Regions: []string{"local"}, Fetch: fetchKiro}
+var kiroReader = &nativeReader{Name: "Kiro", Regions: []string{"local"}, Fetch: fetchKiro}
 
 type kiroAdapter struct{}
 
@@ -48,7 +48,7 @@ func (kiroAdapter) Routes() []contract.Route {
 
 func (kiroAdapter) DiagnosticRoute() string { return "acp" }
 func (kiroAdapter) Read() *nativeReader     { return kiroReader }
-func (kiroAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (kiroAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	return parseKiro(raw, now)
 }
 
@@ -71,7 +71,7 @@ var kiroBin = func() string {
 
 // The native cache keeps the closed code and a bounded detail in its existing
 // error slot. Decode only the two known steps and a canonical byte, never text.
-func (e codexbarEntry) kiroExit(provider string) *rows.KiroExit {
+func (e nativeCacheEntry) kiroExit(provider string) *rows.KiroExit {
 	if provider != (kiroAdapter{}).Vendor() || e.Status != "error" || e.ErrorCode != "closed" {
 		return nil
 	}
@@ -90,8 +90,8 @@ func (e codexbarEntry) kiroExit(provider string) *rows.KiroExit {
 
 var errKiroHidden = errors.New("Kiro hidden during initialize")
 
-func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	adapter := kiroAdapter{}
 	bin := adapter.Detect(ctx).runtime
 	if bin == "" {
@@ -101,7 +101,7 @@ func fetchKiro(ctx context.Context, _ *http.Client, _, _ string, now time.Time) 
 	}
 	raw, err := askKiro(ctx, bin)
 	if errors.Is(err, errKiroHidden) {
-		return codexbarEntry{Status: "ok", Withheld: true}
+		return nativeCacheEntry{Status: "ok", Withheld: true}
 	}
 	if err != nil {
 		e.Error = err.Error()
@@ -495,8 +495,8 @@ func kiroPoolName(b kiroBreakdown) string {
 	return "Usage"
 }
 
-func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+func parseKiro(raw json.RawMessage, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "no_limits", Status: "error", ObservedAt: now.UTC()}
 	var r kiroResult
 	if json.Unmarshal(raw, &r) != nil {
 		e.ErrorCode = "parse_error"
@@ -507,9 +507,12 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 	if payload == nil && len(r.kiroPayload.breakdowns()) > 0 {
 		payload = &r.kiroPayload
 	}
-	if r.Success != nil && !*r.Success || payload == nil {
+	failed := r.Success != nil && !*r.Success
+	if failed || payload == nil {
 		e.Error = "no usage"
-		e.ErrorCode = "schema_changed"
+		if failed {
+			e.ErrorCode = "other"
+		}
 		if r.Message != "" {
 			e.Error = kiroReason(r.Message)
 			e.ErrorCode = kiroMessageCode(r.Message)

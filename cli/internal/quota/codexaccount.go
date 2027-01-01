@@ -898,8 +898,8 @@ func codexFirstRoute(state consent.State, mode string) string {
 
 // ParseWindows reads the answer of either route, the app-server's account/rateLimits/read result or the
 // wham/usage body, with the parsers of the live read. Every pool, the balance and the reset cards stay.
-func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
-	failed := codexbarEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
+	failed := nativeCacheEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
 	var r rlResponse
 	if json.Unmarshal(raw, &r) != nil {
 		return failed
@@ -910,7 +910,7 @@ func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEnt
 		}
 	}
 	s := snapFrom(&r, now)
-	e := codexbarEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
+	e := nativeCacheEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
 	if s.Credits != nil && s.Credits.Count > 0 {
 		e.Cards = creditCards(s.Credits.Count, s.Credits.Expiries)
 	}
@@ -1400,12 +1400,16 @@ func (l codexIndividualLimit) raw() json.RawMessage {
 
 func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 	var fields struct {
-		Limit          json.RawMessage `json:"limit"`
-		Used           json.RawMessage `json:"used"`
-		Remaining      json.RawMessage `json:"remainingPercent"`
-		RemainingSnake json.RawMessage `json:"remaining_percent"`
-		Reset          json.RawMessage `json:"resetsAt"`
-		ResetSnake     json.RawMessage `json:"resets_at"`
+		Enforcement      json.RawMessage `json:"enforcementMode"`
+		EnforcementSnake json.RawMessage `json:"enforcement_mode"`
+		Unit             json.RawMessage `json:"balanceUnit"`
+		UnitSnake        json.RawMessage `json:"balance_unit"`
+		Limit            json.RawMessage `json:"limit"`
+		Used             json.RawMessage `json:"used"`
+		Remaining        json.RawMessage `json:"remainingPercent"`
+		RemainingSnake   json.RawMessage `json:"remaining_percent"`
+		Reset            json.RawMessage `json:"resetsAt"`
+		ResetSnake       json.RawMessage `json:"resets_at"`
 	}
 	if len(raw) == 0 || json.Unmarshal(raw, &fields) != nil {
 		return Window{}, false
@@ -1421,8 +1425,44 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 		return finite(&n, 0, math.MaxFloat64)
 	}
 	limit := number(fields.Limit)
-	if limit == nil || *limit == 0 {
-		return Window{}, false
+	mode := fields.Enforcement
+	if mode == nil {
+		mode = fields.EnforcementSnake
+	}
+	// CodexBar 34f1dabdb, CodexSpendControlsMonthlyUsage.swift:uncappedCreditsUsed.
+	// Use the amount in the existing individual limit reply and retain the same
+	// window identity so a change in enforcement replaces the previous reading.
+	inactive := false
+	switch strings.ToLower(markerWord(mode)) {
+	case "none", "off", "disabled", "no_limit":
+		inactive = true
+	}
+	if inactive || limit == nil || *limit == 0 {
+		unit := fields.Unit
+		if unit == nil {
+			unit = fields.UnitSnake
+		}
+		if unit != nil && string(unit) != "null" && !strings.EqualFold(markerWord(unit), "credit") {
+			return Window{}, false
+		}
+		amount := finite(number(fields.Used), 0, 1e9)
+		if amount == nil {
+			return Window{}, false
+		}
+		if !inactive {
+			if mode != nil && string(mode) != "null" {
+				return Window{}, false
+			}
+			if limit == nil && fields.Limit != nil && string(fields.Limit) != "null" {
+				return Window{}, false
+			}
+			// A bare 0/0 can be an empty placeholder.
+			if limit != nil && *amount == 0 {
+				return Window{}, false
+			}
+		}
+		return Window{Kind: "monthly", Limit: "credits", UsedUSD: amount, ObservedAt: now.UTC(),
+			ResetMode: "unknown", DurationUnreported: true}, true
 	}
 	left := number(fields.Remaining)
 	if left == nil {

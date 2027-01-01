@@ -546,16 +546,13 @@ func erasesReadingOf(scope, read string) bool {
 	if from.Requires == scope {
 		return true
 	}
-	if consent.RetiredHelperScope(scope) {
-		return false // the removed helper's scope: the native readings stay
-	}
 	erased, known := consent.Definition(scope)
 	if !known {
 		return from.Class != consent.Local // a retired scope: forgetTool drops every account reading
 	}
-	// These two classes also drop the tool's native and old helper caches (forgetTool).
+	// These two classes also drop the tool's native cache (forgetTool).
 	return (erased.Class == consent.Runtime || erased.Class == consent.ExplicitKey) &&
-		(consent.RetiredHelperScope(read) || read == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore)
+		read == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 }
 
 // forgetReminderReads erases the acknowledgements of readings that a cleanup of scope erases, for the

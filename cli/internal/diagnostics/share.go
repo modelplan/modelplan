@@ -8,10 +8,13 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"runtime"
 	"strings"
 
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/netproxy"
 )
 
@@ -26,14 +29,15 @@ type Source struct {
 }
 
 type Report struct {
-	SchemaVersion int      `json:"schemaVersion"`
-	Version       string   `json:"version"`
-	OS            string   `json:"os"`
-	Arch          string   `json:"arch"`
-	ReaderMode    string   `json:"readerMode"`
-	Proxy         string   `json:"proxy"` // netproxy source: where the setting comes from, never its value
-	Publication   Source   `json:"publication"`
-	Sources       []Source `json:"sources"`
+	SchemaVersion int                                     `json:"schemaVersion"`
+	Version       string                                  `json:"version"`
+	OS            string                                  `json:"os"`
+	Arch          string                                  `json:"arch"`
+	ReaderMode    string                                  `json:"readerMode"`
+	Proxy         string                                  `json:"proxy"` // netproxy source: where the setting comes from, never its value
+	Publication   Source                                  `json:"publication"`
+	Sources       []Source                                `json:"sources"`
+	History       map[string]localusage.HistoryDiagnostic `json:"history,omitempty"`
 }
 
 // Collect reports cache state, not live authentication or a fresh provider reading.
@@ -124,6 +128,14 @@ func Collect(cache, version string) Report {
 				r.Sources = append(r.Sources, shareSource("native:"+id, status))
 				seen[status] = true
 			}
+		}
+	}
+	if state, err := consent.ReadOnly(consent.Path()); err == nil {
+		mode := state.Effective(os.Getenv("MODELPLAN_READERS"))
+		history := localusage.CachedHistoryDiagnostics(cache, consent.NewAdmission(state, mode))
+		current, err := consent.ReadOnly(consent.Path())
+		if err == nil && reflect.DeepEqual(state, current) && mode == current.Effective(os.Getenv("MODELPLAN_READERS")) {
+			r.History = history
 		}
 	}
 	return r

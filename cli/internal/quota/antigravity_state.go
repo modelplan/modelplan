@@ -49,15 +49,15 @@ type AntigravityResult struct {
 	Reading       *Account  `json:"reading,omitempty"`
 }
 type antigravityState struct {
-	ErrorCode       string         `json:"errorCode,omitempty"`
-	SchemaVersion   int            `json:"schemaVersion"`
-	AttemptAt       time.Time      `json:"attemptAt"`
-	NextAt          time.Time      `json:"nextAt"`
-	Failures        int            `json:"failures"`
-	Availability    string         `json:"availability"`
-	LoginGeneration string         `json:"loginGeneration,omitempty"`
-	GoodGeneration  string         `json:"goodGeneration,omitempty"`
-	Good            *codexbarEntry `json:"lastGood,omitempty"`
+	ErrorCode       string            `json:"errorCode,omitempty"`
+	SchemaVersion   int               `json:"schemaVersion"`
+	AttemptAt       time.Time         `json:"attemptAt"`
+	NextAt          time.Time         `json:"nextAt"`
+	Failures        int               `json:"failures"`
+	Availability    string            `json:"availability"`
+	LoginGeneration string            `json:"loginGeneration,omitempty"`
+	GoodGeneration  string            `json:"goodGeneration,omitempty"`
+	Good            *nativeCacheEntry `json:"lastGood,omitempty"`
 }
 
 func antigravityStatePath(cache string) string {
@@ -110,6 +110,8 @@ func antigravityNext(state string) string {
 		return "Refresh when needed and allowed"
 	case "not_detected":
 		return "Open Antigravity"
+	case "not_signed_in":
+		return "Run agy login in Terminal"
 	case "denied":
 		return "Retry Antigravity in Settings"
 	case "expired_login":
@@ -200,7 +202,7 @@ func ReadAntigravityCache(ctx context.Context, cache string, now time.Time) Anti
 	}
 	return r
 }
-func antigravityCachedEntry(s antigravityState, now time.Time, generation string) codexbarEntry {
+func antigravityCachedEntry(s antigravityState, now time.Time, generation string) nativeCacheEntry {
 	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, nil) {
 		s.Good = nil
 	}
@@ -212,10 +214,10 @@ func antigravityCachedEntry(s antigravityState, now time.Time, generation string
 		if availability == "ok" {
 			availability = "stale"
 		}
-		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: antigravityNext(availability)}
+		return nativeCacheEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: antigravityNext(availability)}
 	}
 	if s.Good == nil {
-		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: antigravityNext(s.Availability)}
+		return nativeCacheEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: antigravityNext(s.Availability)}
 	}
 	e := *s.Good
 	// The native dispatcher must receive the latest attempt's availability,
@@ -238,17 +240,17 @@ var antigravityAttempts sync.Map
 // antigravityRecheck is how soon a "not running" result is looked at again.
 const antigravityRecheck = 45 * time.Second
 
-func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
+func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now time.Time) nativeCacheEntry {
 	access, blocked := antigravityAdmission(ctx)
 	if access.Admission == nil {
 		state, _ := consent.Current()
 		access.Admission = state.CaptureStamp(consent.ScopeAntigravityRuntimeUsage)
 	}
 	if blocked != "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext(blocked)}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext(blocked)}
 	}
 	if cache == "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity cache unavailable"}
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "antigravity.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
@@ -284,24 +286,25 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 	s.LoginGeneration = access.LoginGeneration
 	undo := restoreUnsentCheckpoint(antigravityStatePath(cache), 128<<10, &antigravityAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveAntigravityState(cache, s) }) {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity attempt gate unavailable"}
 	}
 	antigravityAttempts.Store(cache, now)
 	ctx, sent := trackReadingDispatch(ctx)
 	if _, blocked := antigravityAdmission(ctx); blocked != "" || ctx.Err() != nil {
 		undo()
 		reason := runtimeReadStopReason(ctx, blocked)
-		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
+		return nativeCacheEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
 	}
 	keepGrouped := s.Good != nil && s.GoodGeneration == access.LoginGeneration &&
 		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
 		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
 	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
-	// D563/D628: the standalone agy CLI only when no language server produced figures. Its failure keeps the
-	// language server's reason (Pulse@7e248229 AntigravityCLIUsage.swift:weigh). Admission is checked again here
+	// D563/D628: ask agy only when no language server produced figures. Keep the server's reason
+	// (Pulse@7e248229 AntigravityCLIUsage.swift:weigh) unless agy reports a sign-out (#4453).
+	// Admission is checked again here
 	// (a revoke can commit during the language-server read) and again before each agy launch.
 	if _, blocked := antigravityAdmission(ctx); e.Status != "ok" && ctx.Err() == nil && blocked == "" {
-		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
+		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" || got.ErrorCode == "not_signed_in" {
 			e = got
 		}
 	}
@@ -314,7 +317,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		} else if blocked != "" {
 			code = ""
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
+		return nativeCacheEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(reason)}
 	}
 	if e.Status == "ok" {
 		// The runtime does not verify account continuity across successful replies.
@@ -331,7 +334,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 			s.Good, s.GoodGeneration = nil, ""
 		}
 		s.Availability = "upstream_changed"
-		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
+		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet", "not_signed_in"} {
 			if e.Error == antigravityNext(state) {
 				s.Availability = state
 			}
@@ -352,7 +355,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		if _, blocked := antigravityAdmission(ctx); !sent.Load() && (blocked != "" || ctx.Err() != nil) {
 			undo()
 		}
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Antigravity result cache unavailable"}
 	}
 	return antigravityCachedEntry(s, now, access.LoginGeneration)
 }

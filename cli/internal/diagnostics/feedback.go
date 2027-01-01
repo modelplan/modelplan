@@ -15,22 +15,24 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 // Feedback contains only compiled names, constrained versions and fixed codes.
 // It intentionally contains no raw status, identifier, path or vendor message.
 type Feedback struct {
-	SchemaVersion   int      `json:"schemaVersion"`
-	AppVersion      string   `json:"appVersion"`
-	CLIVersion      string   `json:"cliVersion"`
-	OS              string   `json:"os"`
-	OSVersion       string   `json:"osVersion"`
-	OSVersionSource string   `json:"osVersionSource"`
-	Arch            string   `json:"arch"`
-	ReaderMode      string   `json:"readerMode"`
-	EnabledScopes   []string `json:"enabledScopes"`
-	RecentErrors    []string `json:"recentErrors"`
+	SchemaVersion   int                                     `json:"schemaVersion"`
+	AppVersion      string                                  `json:"appVersion"`
+	CLIVersion      string                                  `json:"cliVersion"`
+	OS              string                                  `json:"os"`
+	OSVersion       string                                  `json:"osVersion"`
+	OSVersionSource string                                  `json:"osVersionSource"`
+	Arch            string                                  `json:"arch"`
+	ReaderMode      string                                  `json:"readerMode"`
+	EnabledScopes   []string                                `json:"enabledScopes"`
+	RecentErrors    []string                                `json:"recentErrors"`
+	History         map[string]localusage.HistoryDiagnostic `json:"history,omitempty"`
 	// BlackBox: the reader black box, only as previewed by the owner (blackbox.Previewed), only when asked.
 	BlackBox json.RawMessage `json:"blackBox,omitempty"`
 }
@@ -75,9 +77,11 @@ func CollectFeedback(cache, cliVersion, appVersion string, now time.Time) Feedba
 		mode := state.Effective(os.Getenv("MODELPLAN_READERS"))
 		scopes := enabledScopes(state, mode)
 		codes := recentErrorCodes(cache, scopes, now)
+		history := localusage.CachedHistoryDiagnostics(cache, consent.NewAdmission(state, mode))
 		current, err := consent.ReadOnly(consent.Path())
 		if err == nil && reflect.DeepEqual(state, current) && mode == current.Effective(os.Getenv("MODELPLAN_READERS")) {
 			result.ReaderMode, result.EnabledScopes, result.RecentErrors = mode, scopes, codes
+			result.History = history
 			return result
 		}
 	}
@@ -137,16 +141,22 @@ func recentErrorCodes(cache string, scopes []string, now time.Time) []string {
 			add(s.Error, s.ObservedAt)
 		}
 	}
-	var snapshot struct {
-		SchemaVersion int `json:"schemaVersion"`
-		Providers     []struct {
-			Provider, Status, Error, ErrorCode string
-			ObservedAt                         time.Time `json:"observedAt"`
-		} `json:"providers"`
-	}
-	if readJSON(cache, filepath.Join("observed", "native.json"), &snapshot) == "cached" && snapshot.SchemaVersion == 1 {
-		for _, p := range snapshot.Providers {
-			if nativeTools[p.Provider] && p.Status != "" && p.Status != "ok" && p.Status != "estimated" {
+	for _, item := range []struct {
+		file  string
+		tools map[string]bool
+	}{{"native.json", nativeTools}} {
+		var s struct {
+			SchemaVersion int `json:"schemaVersion"`
+			Providers     []struct {
+				Provider, Status, Error, ErrorCode string
+				ObservedAt                         time.Time `json:"observedAt"`
+			} `json:"providers"`
+		}
+		if readJSON(cache, filepath.Join("observed", item.file), &s) != "cached" || s.SchemaVersion != 1 {
+			continue
+		}
+		for _, p := range s.Providers {
+			if item.tools[p.Provider] && p.Status != "" && p.Status != "ok" && p.Status != "estimated" {
 				code := p.ErrorCode
 				if code == "" {
 					code = p.Error

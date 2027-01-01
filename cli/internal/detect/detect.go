@@ -13,6 +13,7 @@ import (
 // adapters must be silent and return unknown when checking might prompt.
 type Env struct {
 	Home, Path, OS, ClaudeConfigDir, CodexHome string
+	CopilotHome                                string
 	// ZCodeDataBaseDir: ZCODE_DATA_BASE_DIR, replacing the home directory for ZCode's data folder.
 	ZCodeDataBaseDir      string
 	AntigravityCLIPath    string
@@ -38,7 +39,8 @@ func LocalWithOpenCodeEvidence(store *bool) Env {
 	home, _ := os.UserHomeDir()
 	agy, agySet := os.LookupEnv("ANTIGRAVITY_CLI_PATH")
 	return Env{AntigravityCLIPath: agy, AntigravityCLIPathSet: agySet, Home: home, Path: os.Getenv("PATH"), OS: runtime.GOOS, ClaudeConfigDir: os.Getenv("CLAUDE_CONFIG_DIR"), CodexHome: os.Getenv("CODEX_HOME"), ZCodeDataBaseDir: ZCodeDataBaseDir(home),
-		DataHome: os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeStoreEvidence: store,
+		CopilotHome: os.Getenv("COPILOT_HOME"),
+		DataHome:    os.Getenv("XDG_DATA_HOME"), OpenCodeDB: os.Getenv("OPENCODE_DB"), OpenCodeStoreEvidence: store,
 		OpenCodeKeySet: store == nil && os.Getenv("OPENCODE_API_KEY") != "", DeepSeekKeySet: os.Getenv("DEEPSEEK_API_KEY") != ""}
 }
 
@@ -122,9 +124,6 @@ func Run(c *Catalogue, e Env, version, source string) Report {
 		if entry.DetectionStatus == "no-safe-signal" {
 			t.Status = "no-safe-signal"
 		}
-		if strings.HasPrefix(entry.ReaderID, "codexbar:") {
-			t.NextStep = "not yet supported" // only the removed helper read it
-		}
 		r.Tools = append(r.Tools, t)
 	}
 	return r
@@ -194,6 +193,9 @@ func (e Env) presence(s Signal) string {
 		if s.Value == ".codex" && e.CodexHome != "" {
 			p = e.CodexHome
 		}
+		if s.Value == ".copilot" && CopilotHomeOverride(e.CopilotHome) != "" {
+			return "present"
+		}
 		if s.Value == ".zcode" && e.ZCodeDataBaseDir != "" {
 			p = filepath.Join(e.ZCodeDataBaseDir, ".zcode")
 		}
@@ -224,6 +226,15 @@ func (e Env) presence(s Signal) string {
 		return "unknown"
 	}
 	return "unknown"
+}
+
+// CopilotHomeOverride accepts only an existing absolute directory without symlinks.
+// An empty result leaves the caller's default .copilot path in effect.
+func CopilotHomeOverride(value string) string {
+	if strings.ContainsRune(value, filepath.ListSeparator) || !plainDir(value) {
+		return ""
+	}
+	return filepath.Clean(value)
 }
 
 // LocalRoot admits only an existing literal local tool directory. Callers supply

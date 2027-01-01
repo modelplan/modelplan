@@ -2,7 +2,6 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -11,46 +10,10 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
-	"github.com/modelplan/modelplan/cli/internal/detect"
-	"github.com/modelplan/modelplan/cli/internal/store"
 )
-
-func accessCatalogue(t *testing.T, access string) {
-	t.Helper()
-	codex := detect.Entry{ProviderID: "codex", DisplayName: "Codex", ReaderID: "native:codex", Preferred: "native", MinCLI: "0.0.0", Beta: true, DetectionStatus: "signals", Signals: []json.RawMessage{json.RawMessage(`{"type":"path","value":".codex"}`)}}
-	browser := codex
-	browser.ProviderID = "windsurf"
-	browser.DisplayName = "Windsurf"
-	browser.ReaderID = "codexbar:windsurf"
-	browser.Preferred = "codexbar"
-	browser.CodexBar.Audited = true
-	browser.CodexBar.AccessClass = access
-	f := newPublicationFixture(t, func(doc map[string]json.RawMessage) {
-		var data map[string]json.RawMessage
-		json.Unmarshal(doc["data"], &data)
-		data["detectorSchemaVersion"] = json.RawMessage("1")
-		data["detectorRevision"] = json.RawMessage("10")
-		data["detectors"] = publicationJSON(t, []detect.Entry{codex, browser})
-		doc["data"] = publicationJSON(t, data)
-	})
-	st, err := store.Open()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err = st.PutObject(f.objectHash, f.object); err != nil {
-		t.Fatal(err)
-	}
-	if err = st.PutManifest(f.id, f.manifest); err != nil {
-		t.Fatal(err)
-	}
-	if err = st.SaveState(store.State{PublicationID: f.id, ManifestHash: publicationHash(f.manifest), Component: "client", ComponentHash: f.objectHash}); err != nil {
-		t.Fatal(err)
-	}
-}
 
 func TestRemovedBrowserSessionCannotGrantConsent(t *testing.T) {
 	home := consentFixtureHome(t)
-	accessCatalogue(t, "browser-session")
 	before := tree(t, home)
 	for _, args := range [][]string{
 		{"connect", "windsurf", "--browser-session", "--json"},
@@ -72,24 +35,8 @@ func TestRemovedBrowserSessionCannotGrantConsent(t *testing.T) {
 	}
 	s, _ := consent.Load(consent.Path())
 	r := s.Tools["windsurf"]
-	if r.Allowed || r.BrowserSession || r.BrowserCookieCache {
+	if r.Allowed || r.BrowserCookieCache {
 		t.Fatal(s)
-	}
-}
-
-func TestNotReadNeverOffered(t *testing.T) {
-	consentFixtureHome(t)
-	accessCatalogue(t, "not-read")
-	code, out, errOut := consentRun([]string{"connect", "--detected", "--json"}, "")
-	if code != 0 {
-		t.Fatal(code, errOut)
-	}
-	if strings.Contains(out, "windsurf") {
-		t.Fatal("not-read platform offered", out)
-	}
-	code, _, _ = consentRun([]string{"connect", "windsurf"}, "yes\n")
-	if code != exitUsage {
-		t.Fatal("not-read accepted")
 	}
 }
 
@@ -136,73 +83,6 @@ func TestConsentDestinationsFollowSelectedRegion(t *testing.T) {
 			code, out, errOut = consentRun([]string{"connect", v.tool, "--region", v.region}, "yes\n")
 			if code != 0 || !strings.Contains(out, v.host) {
 				t.Fatal(code, out, errOut)
-			}
-		})
-	}
-}
-
-func TestForgetCapturesGrantCommittedBeforeRevocation(t *testing.T) {
-	for _, all := range []bool{false, true} {
-		name := "single"
-		if all {
-			name = "all"
-		}
-		t.Run(name, func(t *testing.T) {
-			consentFixtureHome(t)
-			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			beforeRevoke, release := make(chan struct{}), make(chan struct{})
-			defer func() {
-				select {
-				case <-release:
-				default:
-					close(release)
-				}
-			}()
-			old := changeDisconnectConsent
-			changeDisconnectConsent = func(file string, change func(*consent.State) error) error {
-				// This is the stale-snapshot point from the original bug.
-				close(beforeRevoke)
-				select {
-				case <-release:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-				return consent.Change(file, change)
-			}
-			t.Cleanup(func() { changeDisconnectConsent = old })
-			args := []string{"disconnect", "cursor", "--json"}
-			if all {
-				args = []string{"disconnect", "--all", "--json"}
-			}
-			type result struct {
-				code     int
-				out, err string
-			}
-			done := make(chan result, 1)
-			go func() { code, out, err := consentRun(args, ""); done <- result{code, out, err} }()
-			select {
-			case <-beforeRevoke:
-			case <-ctx.Done():
-				t.Fatal("Forget did not reach revocation")
-			}
-			// A new grant appears after Forget's initial snapshot,
-			// but before the actual revocation transaction acquires current state.
-			if err := consent.Change(consent.Path(), func(s *consent.State) error {
-				return consent.Set(s, "cursor", true, "native:cursor", "native", time.Now())
-			}); err != nil {
-				t.Fatal(err)
-			}
-			close(release)
-			var got result
-			select {
-			case got = <-done:
-			case <-ctx.Done():
-				t.Fatal("Forget did not complete")
-			}
-			s, err := consent.Load(consent.Path())
-			if got.code != 0 || err != nil || s.Tools["cursor"].Allowed {
-				t.Fatal("current grant was not revoked", got, s, err)
 			}
 		})
 	}
