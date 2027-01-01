@@ -13,7 +13,7 @@ import { candidateShas, covers, HOLD_MS, LABEL, MAX_JUDGED, REPORT_LABEL, runOwn
 import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { plan as redPlan, runRed } from "../train/red.mjs";
-import { SHARED_MAC_LEGS, sharedMacJobs } from "../train/shared-mac.mjs";
+import { sharedMacJobs, sharedMacMembers } from "../train/shared-mac.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
 import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLegs, owedText, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
@@ -724,7 +724,7 @@ test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or
   const CHECKS = "hosted-mac-checks-v2";
   // u11-native missed and its replacement passed. Every named check of the shared Mac passed, then the job failed in cleanup.
   const world = (over = {}) => {
-    const { r, jobs } = sameAttempt(), members = Object.values(SHARED_MAC_LEGS).filter((l) => l.job === CHECKS);
+    const { r, jobs } = sameAttempt(), members = sharedMacMembers(CHECKS).map(([, leg]) => leg);
     const shared = { ...HOSTED, id: id++, run_id: r.id, name: CHECKS, head_sha: A, run_attempt: 1, status: "completed", conclusion: "failure",
       steps: [...members.map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), { name: "Complete job", status: "completed", conclusion: "failure" }], ...over };
     const items = [...jobs.filter((j) => !members.some((l) => l.original === j.name)), shared];
@@ -752,7 +752,7 @@ test("#2555: a red without a rerunnable leg gets one rerun of the failed job, or
 });
 
 test("#2555: the evidence group missed and its retry passed while the checks group failed in cleanup: one incident", async () => {
-  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v3", members = (job) => Object.values(SHARED_MAC_LEGS).filter((l) => l.job === job);
+  const CHECKS = "hosted-mac-checks-v2", EVIDENCE = "hosted-mac-evidence-v3", members = (job) => sharedMacMembers(job).map(([, leg]) => leg);
   const r = trainRun(A, { conclusion: "failure", run_attempt: 2 });
   const group = (name, over) => ({ ...HOSTED, id: id++, run_id: r.id, name, head_sha: A, run_attempt: 1, status: "completed", conclusion: "success", steps: members(name).map(({ step }) => ({ name: step, status: "completed", conclusion: "success" })), ...over });
   const checks = group(CHECKS); checks.conclusion = "failure"; checks.steps.push({ name: "Complete job", status: "completed", conclusion: "failure" });

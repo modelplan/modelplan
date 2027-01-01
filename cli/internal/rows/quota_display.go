@@ -57,11 +57,11 @@ func (a Account) TrustedRunOutUntil(windowID string, now time.Time) *time.Time {
 	return nil
 }
 
-// attachQuotaDisplays gives every account its timeline, and a row without an account its own.
+// attachQuotaDisplays gives every account its timeline and keeps a tool verdict for consent even when no account is listed.
 func attachQuotaDisplays(all []Row, now time.Time) {
 	for i := range all {
 		row := &all[i]
-		if len(row.Accounts) == 0 {
+		if len(row.Accounts) == 0 || waitsForConsent(*row) {
 			row.QuotaDisplay = quotaTimeline(*row, Account{ValueState: ValueStateNone}, now)
 		}
 		for j := range row.Accounts {
@@ -233,7 +233,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 
 	windows := make([]judged, 0, len(a.Windows))
 	for _, w := range a.Windows {
-		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w)}
+		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w) && !(w.Role == RoleMonthly && w.LimitKey == "mcp")}
 		j.shown = !consent && admitted && w.RemainingPercent != nil && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
 		if j.shown {
 			if *w.RemainingPercent <= 0 {
@@ -271,12 +271,15 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	horizon := math.Inf(1)
 	for i := range windows {
 		w := &windows[i]
-		if !w.planWide {
+		if !w.planWide && !(w.Role == RoleMonthly && w.LimitKey == "mcp") {
 			continue
 		}
 		if !w.shown {
 			expiredPlan = expiredPlan || w.DisplayUntil != nil && !at.Before(*w.DisplayUntil) &&
 				w.RemainingPercent != nil
+			continue
+		}
+		if !w.planWide {
 			continue
 		}
 		plan++
@@ -334,6 +337,9 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		out.Cells = make([]QuotaCell, 2) // nothing left to draw, as when a new snapshot drops the windows
 		out.TightestWindowID = ""
 	}
+	countOnly := !api && plan == 0 && slices.ContainsFunc(windows, func(w judged) bool {
+		return w.shown && w.Role == RoleMonthly && w.LimitKey == "mcp"
+	})
 	out.ReadingUsable = !consent && !failed && out.State != QuotaStateNone && (fresh ||
 		a.ObservedAt != nil && !at.Before(*a.ObservedAt) && at.Sub(*a.ObservedAt) <= RetainedAvailability)
 	out.Available = out.ReadingUsable && plan > 0 && room
@@ -341,8 +347,11 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		expiredPlan = a.expiredQuotaReading || a.Credits != nil && a.Credits.DisplayUntil != nil && !at.Before(*a.Credits.DisplayUntil)
 	}
 	expired := plan == 0 && expiredPlan ||
-		plan > 0 && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
+		(plan > 0 || countOnly) && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
+	if countOnly {
+		out.ReadingUsable = false
+	}
 	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)
 	return out
@@ -388,11 +397,41 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			}
 			return 1
 		}
+		if a.usable() && limits(a, b) {
+			return -1
+		}
 		return tighter(a, b)
 	}
 	short := func(w judged) bool {
 		return w.Role == RoleSession || w.Role == RoleDaily ||
 			w.Role == RoleOther && w.DurationSeconds != nil && *w.DurationSeconds <= 86_400
+	}
+	// The plan's own reading of a column: the five hours or the week, then the month, then the one that stops the user first.
+	// Without a value there is nothing to name, and the column keeps the narrower scope.
+	own := func(cell int) string {
+		var monthly, first *judged
+		for i := range windows {
+			w := &windows[i]
+			if !w.planWide || !w.shown {
+				continue
+			}
+			if cell == 0 && w.Role == RoleSession || cell == 1 && w.Role == RoleWeekly {
+				return w.ID
+			}
+			if cell == 1 && w.Role == RoleMonthly && monthly == nil {
+				monthly = w
+			}
+			if short(*w) == (cell == 0) && (first == nil || compare(*w, *first) < 0) {
+				first = w
+			}
+		}
+		if monthly != nil {
+			return monthly.ID
+		}
+		if first != nil {
+			return first.ID
+		}
+		return ""
 	}
 	var tightest *judged
 	for cell := range out.Cells {
@@ -405,7 +444,7 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			if w.planWide && (primary == nil || compare(*w, *primary) < 0) {
 				primary = w
 			}
-			if !w.planWide && !separatePool(w.Window) && !w.OneTime && w.usable() && *w.RemainingPercent > 0 &&
+			if !w.planWide && !(w.Role == RoleMonthly && w.LimitKey == "mcp") && !separatePool(w.Window) && !w.OneTime && w.usable() && *w.RemainingPercent > 0 &&
 				(scoped == nil || compare(*w, *scoped) < 0) {
 				scoped = w
 			}
@@ -418,6 +457,9 @@ func fillQuotaCells(out *QuotaDisplay, windows []judged) {
 			chosen = scoped
 		}
 		out.Cells[cell] = QuotaCell{WindowID: chosen.ID, Scoped: !chosen.planWide}
+		if chosen != primary {
+			out.Cells[cell].PlanWindowID = own(cell)
+		}
 		if chosen.usable() && (tightest == nil || tighter(*chosen, *tightest) < 0) {
 			tightest = chosen
 		}

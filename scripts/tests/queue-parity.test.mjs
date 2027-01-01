@@ -32,7 +32,8 @@ export const ALLOW = Object.freeze({
   "train.yml:native-headless": TRAIN_WHY,
   "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
-  "train.yml:hosted-mac-checks-v2": TRAIN_WHY,
+  "train.yml:hosted-mac-cockpit": TRAIN_WHY,
+  "train.yml:hosted-mac-dock": TRAIN_WHY,
   "train.yml:hosted-mac-evidence-v3": TRAIN_WHY,
   "train.yml:hosted-ci": TRAIN_WHY,
   "train.yml:hosted-desktop": TRAIN_WHY,
@@ -429,7 +430,7 @@ function legRuns(leg, event, { train = "on", ref = `modelplan/modelplan/${leg.wo
   return evalIf(expr, event) !== false;
 }
 const table = HOSTED_MAC_LEGS.filter((l) => !l.keepsPush);
-test("#2540, #3250, #3757: every main train requests five hosted Macs with no headless owner slot, and a sixth for the measurement with owner_gui", () => {
+test("#4429: every main train requests six hosted Macs with no headless owner slot, and a seventh for the measurement with owner_gui", () => {
   const train = jobs(readFileSync(join(dir, "train.yml"), "utf8"));
   const count = (inventory, ownerGui = false) => {
   const starts = [];
@@ -456,11 +457,11 @@ test("#2540, #3250, #3757: every main train requests five hosted Macs with no he
   visit(train);
   return starts.sort();
   };
-  const five = ["hosted-mac-checks-v2", "hosted-mac-evidence-v3",
+  const six = ["hosted-mac-cockpit", "hosted-mac-dock", "hosted-mac-evidence-v3",
     "hosted-u11-native / native", "native", "native-headless"].sort();
   for (const inventory of ["", "off", "on"]) {
-    assert.deepEqual(count(inventory), five, "a normal train never asks for the owner GUI Mac: " + inventory);
-    assert.deepEqual(count(inventory, true), [...five, "perf"].sort(), "owner_gui: the measurement takes a hosted Mac too: " + inventory);
+    assert.deepEqual(count(inventory), six, "a normal train never asks for the owner GUI Mac: " + inventory);
+    assert.deepEqual(count(inventory, true), [...six, "perf"].sort(), "owner_gui: the measurement takes a hosted Mac too: " + inventory);
   }
 });
 

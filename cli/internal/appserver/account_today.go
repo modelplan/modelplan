@@ -40,6 +40,65 @@ func nextAccountTodayDeadline(accounts []quota.Account, view speed.PerfView, now
 	return next
 }
 
+// earliest is the sooner of two deadlines; a zero one is none.
+func earliest(a, b time.Time) time.Time {
+	if a.IsZero() || !b.IsZero() && b.Before(a) {
+		return b
+	}
+	return a
+}
+
+// currentAccount is the one current account of a tool under a subscription; nil when there is none or several.
+func currentAccount(projection *rows.Projection, tool, ref string) *rows.Account {
+	var target *rows.Account
+	matches := 0
+	for i := range projection.Rows {
+		row := &projection.Rows[i]
+		if row.ID != tool {
+			continue
+		}
+		for j := range row.Accounts {
+			a := &row.Accounts[j]
+			if a.ValueState == rows.ValueStateCurrent && a.SubscriptionRef != nil && *a.SubscriptionRef == ref {
+				matches++
+				target = a
+			}
+		}
+	}
+	if matches != 1 {
+		return nil
+	}
+	return target
+}
+
+// attachLiveSpeeds gives a current account its live output speed (#4254). An account no live record names gets
+// nothing: that is no measurement, not an idle one.
+func attachLiveSpeeds(projection *rows.Projection, perf speed.PerfView) {
+	for _, account := range perf.AccountSpeeds() {
+		target := currentAccount(projection, account.Tool, account.SubscriptionRef)
+		if target == nil {
+			continue
+		}
+		var at *time.Time
+		if account.Value != nil {
+			t := account.At
+			at = &t
+		}
+		target.LiveSpeed = rows.NewLiveSpeed(account.Running, account.Value, nil, at)
+	}
+}
+
+// nextLiveSpeedDeadline is the earliest time a live speed can change without a cache write.
+func nextLiveSpeedDeadline(view speed.PerfView, now time.Time) time.Time {
+	var next time.Time
+	for _, at := range view.LiveBoundaries() {
+		if at.After(now) {
+			next = earliest(next, at)
+		}
+	}
+	return next
+}
+
 // attachAccountToday accepts only the complete current report and a perf view
 // already filtered through the same consent admission. The source-wide binding
 // is not proof of historical account ownership and is labeled accordingly.
@@ -47,27 +106,7 @@ func attachAccountToday(projection *rows.Projection, accounts []quota.Account, p
 	if !perf.OK || !perf.Recording {
 		return
 	}
-	targetFor := func(tool, ref string) *rows.Account {
-		var target *rows.Account
-		matches := 0
-		for i := range projection.Rows {
-			row := &projection.Rows[i]
-			if row.ID != tool {
-				continue
-			}
-			for j := range row.Accounts {
-				a := &row.Accounts[j]
-				if a.ValueState == rows.ValueStateCurrent && a.SubscriptionRef != nil && *a.SubscriptionRef == ref {
-					matches++
-					target = a
-				}
-			}
-		}
-		if matches != 1 {
-			return nil
-		}
-		return target
-	}
+	targetFor := func(tool, ref string) *rows.Account { return currentAccount(projection, tool, ref) }
 	for _, total := range CockpitTodayTotals(accounts, perf) {
 		tool := toolid.LedgerTool(total.Source)
 		if tool == "" {

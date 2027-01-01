@@ -16,7 +16,7 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { onlyPublisherJobFailed, PUBLISHER_JOB, retryTrainAcquisition } from "../merge-gates/hosted-retry.mjs";
 import { classifyOutcome, formatReport, readOutcomes, summarizeWeek, weeklyReport } from "../train/outcomes.mjs";
 import { evidence, RED_POLICY } from "../train/red.mjs";
-import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
+import { SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_CURRENT, SHARED_MAC_EVIDENCE, SHARED_MAC_LEGS, sharedMacMembers, stem } from "../train/shared-mac.mjs";
 import { reconcileTrain } from "../merge-gates/post-merge.mjs";
 import { checkCandidate, milestoneProblems, JOURNEY_ACTION, JOURNEY_LEG, REGISTRY, checksSurfaces } from "../train/candidate-routes.mjs";
 import { optionalReason, provenLine, surfaceProof, SURFACES } from "../train/journey-surfaces.mjs";
@@ -45,7 +45,7 @@ function jobs(r, over = {}) {
 function sharedJobs(r, { omit, fail } = {}) {
   const members = Object.values(SHARED_MAC_LEGS);
   const standalone = jobs(r).filter((j) => !members.some((l) => l.original === j.name));
-  for (const name of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) {
+  for (const name of SHARED_MAC_CURRENT) {
     const steps = members.filter((l) => l.job === name && l.step !== SHARED_MAC_LEGS[omit]?.step).map(({ step }) => ({
       name: step, status: "completed", conclusion: step === SHARED_MAC_LEGS[fail]?.step ? "failure" : "success",
     }));
@@ -157,22 +157,60 @@ test("#1952: the train requires every check in the pre-consolidation inventory",
   }
 });
 
-test("#1952: both shared Mac jobs report the first failed check and run all later checks", () => {
+test("#4429: both halves are required by full and red verdicts, even with standalone records", () => {
+  const r = run(A);
+  const records = sharedJobs(r);
+  for (const name of [SHARED_MAC_CHECKS, SHARED_MAC_DOCK]) {
+    const half = records.find((j) => j.name === name);
+    const rest = records.filter((j) => j !== half);
+    const originals = new Set(sharedMacMembers(name).map(([, leg]) => leg.original));
+    const standalone = jobs(r).filter((j) => originals.has(j.name));
+    const skipped = { ...half, conclusion: "skipped" };
+    const failed = { ...half, conclusion: "failure", steps: half.steps.map((s) => ({ ...s, conclusion: "failure" })) };
+    const previous = reconcileTrain([], [{ run: r, jobs: [failed] }]);
+    assert.equal(previous.length, half.steps.length);
+    for (const items of [rest, [...rest, skipped]]) {
+      assert.deepEqual(reconcileTrain(previous, [{ run: r, jobs: items }]).map((row) => row.job).sort(),
+        previous.map((row) => row.job).sort());
+    }
+    for (const policy of [POLICY, RED_POLICY]) {
+      for (const extra of [[], standalone, [skipped], [{ ...half, steps: [] }]]) {
+        const verdict = trainVerdict({ run: r, jobs: [...rest, ...extra], sha: A, policy });
+        assert.equal(verdict.state, "fail", name);
+        assert.deepEqual(verdict.failed.map((f) => f.key).sort(), sharedMacMembers(name).map(([key]) => key).sort());
+      }
+    }
+  }
+});
+
+test("#1952: shared Mac jobs report the first failed check and run all later checks", () => {
   const workflow = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const parsed = parseWorkflowYaml(workflow);
   assert.ok(parsed.doc, parsed.error ?? "PyYAML is needed to verify shared train jobs");
   const plan = parsed.doc.jobs;
-  const groups = [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE];
+  const groups = SHARED_MAC_CURRENT;
   const standalone = HOSTED_MAC_LEGS.filter((l) => !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]);
   assert.deepEqual(Object.entries(plan).filter(([, j]) => j["runs-on"]?.startsWith("macos-")).map(([id]) => id), groups);
   for (const { workflow } of standalone) assert.equal(plan["hosted-" + stem(workflow)].uses, "./" + workflow);
-  assert.equal(groups.length + standalone.length, 3);
+  assert.equal(groups.length + standalone.length, 4);
+  const halves = [SHARED_MAC_CHECKS, SHARED_MAC_DOCK];
+  const before = sharedMacMembers("hosted-mac-checks-v2").map(([, leg]) => leg.step);
+  assert.equal(before.length, 12);
+  assert.deepEqual(halves.flatMap((name) => plan[name].steps.slice(1).map((s) => s.name)).sort(), before.sort());
+  assert.deepEqual(plan[SHARED_MAC_DOCK].steps.slice(1).map((s) => s.name), ["geometry", "transport", "dock-contracts"]);
+  for (const name of halves) {
+    assert.equal(plan[name].needs, "plan");
+    assert.deepEqual(plan[name].steps[0].with, { ref: "${{ github.sha }}", "persist-credentials": false });
+    for (const selector of [plan["fallback-inventory"], plan["select-fallback"]]) {
+      assert.ok(selector.needs.includes(name));
+      assert.ok(selector.if.includes("needs." + name + ".result != 'success'"));
+    }
+  }
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
     assert.equal(plan[job].steps[0].name, "Check out train actions at this commit");
     const checks = plan[job].steps.slice(1);
-    assert.deepEqual(checks.slice(0, job === SHARED_MAC_CHECKS ? 2 : 1).map((s) => s.name),
-      job === SHARED_MAC_CHECKS ? ["cockpit-spi-tests", "geometry"] : ["app-smoke"]);
+    assert.equal(checks[0].name, job === SHARED_MAC_CHECKS ? "cockpit-spi-tests" : job === SHARED_MAC_DOCK ? "geometry" : "app-smoke");
     const members = Object.entries(SHARED_MAC_LEGS).filter(([, l]) => l.job === job);
     assert.deepEqual(checks.map((s) => s.name), members.map(([, l]) => l.step));
     const gate = "${{ !cancelled() && steps.checkout.conclusion == 'success'";
@@ -211,7 +249,7 @@ test("#2955: after train 51501671534 recorded the readings for #2540, the Mac jo
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const macs = Object.entries(doc.jobs).filter(([, j]) => String(j["runs-on"]).startsWith("macos-"));
-  for (const id of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) assert.ok(macs.some(([name]) => name === id), id);
+  for (const id of SHARED_MAC_CURRENT) assert.ok(macs.some(([name]) => name === id), id);
   for (const [id, job] of macs) {
     for (const step of job.steps) {
       assert.doesNotMatch(step.name ?? "", /free disk/i, id);
@@ -520,7 +558,7 @@ function macCoverage(inputs, exceptions = macExceptions) {
   const nodeTests = new Set([...commands].filter((line) => line.startsWith("node --test "))
     .flatMap((line) => line.split(" ").slice(2)));
   const steps = trainMacSteps(inputs);
-  const shared = steps.filter(({ leg }) => [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].includes(leg));
+  const shared = steps.filter(({ leg }) => SHARED_MAC_CURRENT.includes(leg));
   const used = new Set();
   const problems = [];
   const prBuild = checks.find((s) => s.run.includes("scripts/mac-compile/run.sh") && s.env?.PHASE === "build");
@@ -623,6 +661,7 @@ test("#1952: a shared acquisition miss keeps the hosted retry and reads physical
   const r = run(A, { run_attempt: 2, conclusion: "failure" });
   const records = sharedJobs(r);
   const shared = records.find((j) => j.name === SHARED_MAC_CHECKS);
+  const dock = records.find((j) => j.name === SHARED_MAC_DOCK);
   Object.assign(shared, { runner_name: "", runner_group_name: "", conclusion: "cancelled", steps: [] });
   const earlier = { ...shared, id: nextId++, run_attempt: 1 };
   const notes = new Set([shared.id, earlier.id]);
@@ -640,13 +679,16 @@ test("#1952: a shared acquisition miss keeps the hosted retry and reads physical
   const third = { ...r, run_attempt: 3 };
   const thirdJobs = records.map((j) => ({ ...j, run_attempt: 3 }));
   assert.deepEqual(fallbackPlan({ run: third, jobs: thirdJobs, history: [earlier], notes }).sort(), [
-    "claude-code-macos", "dock-contracts", "fake-contract", "geometry", "notices-macos", "pointer-helper", "swift-decoder", "u14-engine-drive",
+    "claude-code-macos", "fake-contract", "notices-macos", "pointer-helper", "swift-decoder", "u14-engine-drive",
   ]);
+  const missedDock = { ...dock, run_attempt: 3, runner_name: "", runner_group_name: "", conclusion: "cancelled", steps: [] };
+  assert.deepEqual(fallbackPlan({ run: third, jobs: [missedDock], history: [], notes: new Set([dock.id]) }).sort(),
+    ["dock-contracts", "geometry"]);
 });
 
 test("#1952: a shared Mac job requires exact hosted step evidence and can carry a successful retry", () => {
   const r = run(A, { run_attempt: 2 });
-  for (const group of [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE]) {
+  for (const group of SHARED_MAC_CURRENT) {
     const items = sharedJobs(r);
     const mac = items.find((j) => j.name === group);
     const current = items.filter((j) => j !== mac);
@@ -1758,7 +1800,7 @@ test("weekly main-red counts reject incomplete listings", async () => {
   const current = run(A, { created_at: "2027-01-03T12:00:00Z", run_attempt: 2 });
   const failed = run(B, { created_at: "2027-01-04T12:00:00Z", conclusion: "failure" });
   const records = sharedJobs(failed, { fail: "transport" });
-  const shared = records.find((job) => job.name === SHARED_MAC_CHECKS);
+  const shared = records.find((job) => job.name === SHARED_MAC_DOCK);
   const pages = new Map([
     ["/actions/workflows/train.yml/runs?branch=main&created=2026-12-29..2027-01-05", [current, failed]],
     [`/actions/runs/${failed.id}/attempts/1/jobs`, records],
@@ -1799,7 +1841,7 @@ test("issue 2207: issue-shaped outcomes keep capacity, test evidence and cancell
 test("#2282: a cancelled shared job keeps the test failure it already witnessed", async () => {
   const r = run(A, { conclusion: "cancelled", created_at: "2026-12-18T12:00:00Z" });
   const records = sharedJobs(r, { fail: "transport" });
-  const shared = records.find((j) => j.name === SHARED_MAC_CHECKS);
+  const shared = records.find((j) => j.name === SHARED_MAC_DOCK);
   // The job is cancelled after its failed check: the checks that follow never ran.
   shared.conclusion = "cancelled";
   const failedAt = shared.steps.findIndex((s) => s.conclusion === "failure");

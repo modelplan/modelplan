@@ -279,21 +279,32 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `perf` on hosted `macos-15`, only for a train dispatched with `owner_gui` (see below), and
 `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
-**five hosted Macs**, and one with `owner_gui` a sixth. It schedules U11 and the hosted GUI leg in sequence.
+**six hosted Macs**, and one with `owner_gui` a seventh. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
-| `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
+| `hosted-mac-cockpit` on `macos-15` | Cockpit SPI tests, sequences, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Claude Code and notices |
+| `hosted-mac-dock` on `macos-15` | Official Dock geometry, transport and Dock host-port contracts |
 | `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
 | Separate hosted jobs | U11 native, hosted GUI (ordinary trains) and native-headless (when the owner pool is unavailable) |
 
-The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
-A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
+The three shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
+A failed check leaves its job red and later checks run. Each job resets its checkout between checks.
 Swift decoder and Claude Code use explicit 15-minute limits in the shared job. The other checks keep their original
 limits. Rerun uploads with formerly SHA-only names add the attempt to preserve earlier evidence. The U10 step
 still requires the portable contracts from its called workflow. U14 runs whether U10 passes or fails.
 
-Before the change, each of the last three successful trains requested 17 hosted Macs. Summing their standalone
+For #4429, the cockpit and Dock jobs both start after the plan. The old job took 38 minutes in run 52922798930.
+The reported step times add up to about 21.3 and 16.7 minutes for the two jobs before startup and cache costs.
+The Swift builds already used distinct scratch paths. Transport builds its own binaries and repeats its tests
+within the same action. The extra hosted request can wait for a slot when all five are occupied.
+
+Land only after 1.0.0-beta.7 is published. Compare three green trains before the split with three after it,
+matching the dispatch mode and runner routing. Record each run ID, elapsed time from run start to finish
+and the sum of start-to-finish minutes of every Mac job, including retries. Compare median elapsed times
+and revert the split if the gain is less than eight minutes.
+
+Before #1952, each of the last three successful trains requested 17 hosted Macs. Summing their standalone
 wall times gives 19:26–22:06 for the short checks and 12:22–19:29 for the two evidence checks. U11 native
 ran for 20:02–21:41. Removing repeated job startup, checkout and completion from the baseline gives
 17:21–19:47 for the short checks and 11:49–18:49 for the evidence checks. Those workload estimates were below U11

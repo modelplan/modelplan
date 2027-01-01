@@ -34,10 +34,11 @@ func namedPlanWindow(w Window) bool {
 }
 
 // quotaHeadline speaks of the shown window with the least share left; of equal ones the first in the order of the rows.
-// An overage, a one-time grant and ZCode's MCP count stop nobody, so they speak only when nothing else is shown.
+// An overage and a one-time grant stop nobody, so they speak only when nothing else is shown. ZCode's MCP count never
+// speaks (#3278): it is a detail that says nothing about the plan, so the ordinary availability notice stands.
 func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline {
 	after := func(w *judged) int {
-		if w.Full || w.OneTime || w.Role == RoleMonthly && w.LimitKey == "mcp" {
+		if w.Full || w.OneTime {
 			return 1
 		}
 		return 0
@@ -45,7 +46,7 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 	var least *judged
 	for i := range windows {
 		w := &windows[i]
-		if !w.shown {
+		if !w.shown || w.Role == RoleMonthly && w.LimitKey == "mcp" {
 			continue
 		}
 		if namedPlanWindow(w.Window) {

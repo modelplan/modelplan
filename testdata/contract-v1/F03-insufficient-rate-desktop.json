@@ -200,12 +200,12 @@
       "status": "running",
       "rate": {
         "source": "codex",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": null,
         "status": "insufficient",
         "n": 4,
-        "min": 5,
+        "min": 1,
         "reason": "too-few-samples",
         "lastAt": "2026-10-20T21:04:59Z"
       }
@@ -628,6 +628,6 @@
   ],
   "recording": true,
   "note": "Built on this machine from what the harnesses write locally; never sent anywhere. Public recommendations are in the verified publication, which clients read themselves.",
-  "dataRevision": "sha256:a02930e8819c1b84e41e2296aeccf01c",
+  "dataRevision": "sha256:f819dd7bba35fee6cd57efd95a4b23de",
   "validUntil": "2026-10-20T21:05:56Z"
 }

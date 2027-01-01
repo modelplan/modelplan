@@ -9,6 +9,25 @@ import (
 	"testing"
 )
 
+func TestCopilotHomeDetection(t *testing.T) {
+	home, moved := t.TempDir(), t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("COPILOT_HOME", moved)
+	signal := Signal{Type: "path", Value: ".copilot"}
+	if got := Local().presence(signal); got != "present" {
+		t.Fatalf("external Copilot home: %s", got)
+	}
+	if err := os.Mkdir(filepath.Join(home, ".copilot"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"", "relative", filepath.Join(moved, "missing")} {
+		t.Setenv("COPILOT_HOME", value)
+		if got := Local().presence(signal); got != "present" {
+			t.Fatalf("default Copilot home with %q: %s", value, got)
+		}
+	}
+}
+
 // One synthetic home per case: the files a tool creates, and which tools that must make
 // detected. A folder that another tool also creates must not detect the wrong tool
 // (G3-104: Antigravity's ~/.gemini; Kiro IDE's ~/.kiro). Detection stats paths only.

@@ -271,8 +271,11 @@ func Cases() ([]Case, error) {
 		in.Report.Accounts[0].Harness.Model = "native-one"
 		in.Report.Accounts[0].Harness.ServiceTier = "fast"
 	})
-	add("F03-insufficient-rate", "four observed requests do not produce a session generation rate", "data", 1, 1, func(in *snapshot.Input, d *digest.Digest) {
+	add("F03-insufficient-rate", "four observed requests under 100 output tokens do not produce a session generation rate", "data", 1, 1, func(in *snapshot.Input, d *digest.Digest) {
 		in.Perf.Ledger.Live[0].Samples = in.Perf.Ledger.Live[0].Samples[:4]
+		for i := range in.Perf.Ledger.Live[0].Samples {
+			in.Perf.Ledger.Live[0].Samples[i].Out = 24
+		}
 	})
 	add("F08-fable", "reported extra model quota remains a labelled window, not an inferred entitlement", "data", 1, 0, func(in *snapshot.Input, d *digest.Digest) {
 		w := in.Report.Accounts[0].Windows[1]
