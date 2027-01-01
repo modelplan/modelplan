@@ -59,6 +59,11 @@ export interface ModelsPage extends TEPage {
   clear(): void;
 }
 
+/** The lower heading can disappear while the history rows stay visible. */
+export function lowerCovered(c: TE, v: PageContext) {
+  return c.alerts || !!c.more || !!c.keyComparison || !!v.preview || !!c.lockHint;
+}
+
 /** "<page> · <scope>": the open page's name and the selected subscription (or All). */
 export const pageHeading = (c: TE, v: PageContext, scope?: string) =>
   pageTitle(v.appearance.locale, c.screenPage, v.selected, scope);
