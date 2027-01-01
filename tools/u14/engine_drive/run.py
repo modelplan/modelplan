@@ -92,6 +92,12 @@ def worker(config_path):
         result = dict(outcome='fail', reason='scenario-assertion', failureClass=type(exc).__name__)
         if type(exc).__name__ in ('EngineFailure', 'EngineTimeout') and re.fullmatch(r'[a-z0-9-]{1,100}', str(exc)):
             result['checkCode'] = str(exc)
+            if config['scenario'] == 'U3-backpressure-receipt':
+                # Only numeric and boolean observations, never raw RPC or exception text.
+                for field in ('expected', 'received'):
+                    value = getattr(exc, field)
+                    if type(value) in (int, bool) or value is None and exc.expected is not None:
+                        result[field] = value
     finally:
         atomic(Path(config['result']), result)
         trap.shutdown()
@@ -216,6 +222,9 @@ def run_scenarios(args, output, scratch, manifest, binary, old, deadline):
             line = dict(scenario=scenario, outcome=entry['outcome'], reason=entry['reason'])
             if entry.get('checkCode'):
                 line['checkCode'] = entry['checkCode']
+                for field in ('expected', 'received'):
+                    if field in result:
+                        line[field] = result[field]
             print(json.dumps(line), file=sys.stderr, flush=True)
             try:
                 atomic(output / 'manifest.json', manifest)
