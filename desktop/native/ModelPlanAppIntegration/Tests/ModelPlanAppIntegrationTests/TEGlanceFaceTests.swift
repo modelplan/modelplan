@@ -76,6 +76,33 @@ import XCTest
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }
 
+    func testGlanceChecksOnlyTheAnnouncementNamedByTheEngine() throws {
+        let (surface, now) = try Self.glance("announced")
+        let subject = try XCTUnwrap(surface.subject)
+        let id = try XCTUnwrap(subject.resetEventId)
+        let clock = DockNewsClockStore()
+        func event(_ id: String) -> EngineResetEvent {
+            EngineResetEvent(id: id, rowID: "tool", provider: "tool", status: "announced",
+                             publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                             planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(7200),
+                             scheduledThrough: now.addingTimeInterval(7200))
+        }
+        let events = [event("other"), event(id)]
+        let later = now.addingTimeInterval(1800)
+        clock.look([DockNewsClock.key(eventID: "other", status: "announced")], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: events, clock: clock, now: later))
+        let selected = DockNewsClockStore()
+        selected.look([DockNewsClock.key(eventID: id, status: "announced")], at: now)
+        for chinese in [false, true] {
+            var face = TEGlanceFace(surface: surface, now: later, chinese: chinese, dark: false,
+                                    zaiMarkEnabled: false, panelWord: Self.panelWord(chinese))
+            face.retiredReset = TEGlanceFace.isRetiredReset(subject, events: events, clock: selected, now: later)
+            XCTAssertTrue(face.retiredReset)
+            XCTAssertFalse(face.summary.contains(chinese ? surface.sentence.zh : surface.sentence.en))
+            XCTAssertFalse(face.elements.contains { $0.target == .conclusion })
+        }
+    }
+
     func testRetiredResetStaysOutOfGlanceOnTheNextAnswer() throws {
         let clock = DockNewsClockStore()
         let (surface, now) = try Self.glance("confirmed_reset")

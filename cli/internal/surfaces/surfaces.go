@@ -785,13 +785,13 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		first = back
 	}
 	var priority *member
-	var deadline time.Time
+	var deadline announcement
 	for i := range list {
 		m := &list[i]
 		if first != nil && first != m {
 			continue
 		}
-		if t := b.tightDeadline(m); !t.IsZero() && (deadline.IsZero() || t.Before(deadline)) {
+		if t := b.tightDeadline(m); !t.through.IsZero() && (deadline.through.IsZero() || t.through.Before(deadline.through)) {
 			priority, deadline = m, t
 		}
 	}
@@ -806,12 +806,14 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBack.returnsAt).ZH, b.span(farBack.returnsAt).EN))
 	}
 	switch {
-	case !deadline.IsZero():
-		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline, false))
+	case !deadline.through.IsZero():
+		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline.through, false))
 		if priority == back {
-			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline, false)))
+			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline.through, false)))
 		}
-		return about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
+		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
+		subject.ResetEventID = &deadline.id
+		return sentence, note, subject
 	case runOut != nil:
 		sentence, note, subject = about(runOut, wire.SurfaceMarkWarning, wordf(" %s约 %s 用完", " %s runs out ~%s", forecastQuota(long(runOut, runOut.forecast)), b.glanceTime(*runOut.runsOutAt, true)), rows.Text{})
 		return plus(paceLead, sentence), note, subject
@@ -820,7 +822,9 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case expired != (rows.Text{}):
 		return expired, updates, nil
 	case told != nil:
-		return about(told, wire.SurfaceMarkNone, wordf(" 官方公告 %s 重置", " announced reset %s", b.announcedTime(news)), text("（待确认）", "(unconfirmed)"))
+		sentence, note, subject = about(told, wire.SurfaceMarkNone, wordf(" 官方公告 %s 重置", " announced reset %s", b.announcedTime(news)), text("（待确认）", "(unconfirmed)"))
+		subject.ResetEventID = &news.id
+		return sentence, note, subject
 	case reset != nil:
 		return about(reset, wire.SurfaceMarkNone, plus(same(" "), confirmed), rows.Text{})
 	case spent && !room && len(metered) > 0:

@@ -26,14 +26,18 @@ import ModelPlanWire
     var alerts: TEGlanceAlerts?
     var retiredReset = false
 
-    /// surfacesV1 names the subscription and supplies finished words, without a reset ID.
-    /// Match the engine's confirmed conclusion to the latest confirmation for that plan.
+    /// The engine selects the announcement. The clock supplies its current phase and retirement.
     static func isRetiredReset(_ subject: WireSurfaceSubject, events: [EngineResetEvent], clock: DockNewsClockStore, now: Date) -> Bool {
         func retired(_ event: EngineResetEvent) -> Bool {
             let identity = event.newsIdentity(at: now)
             let key = DockNewsClock.key(eventID: identity.id, status: event.status)
             return !clock.isLive(key, anchor: identity.anchor, at: now)
         }
+        if let id = subject.resetEventId {
+            guard let event = events.first(where: { $0.id == id && $0.status == "announced" }) else { return true }
+            return retired(event)
+        }
+        // Older engines send only the finished words. Confirmations use the latest one for the plan.
         if subject.rest.en.hasPrefix(" extra reset ") {
             let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
             return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
@@ -44,7 +48,7 @@ import ModelPlanWire
             if case .arrived? = $0.arrivals[subject.memberId] { return false }
             return $0.status == "announced" && $0.scheduledFrom != nil && !settled.contains($0.id)
         }
-        return !announced.isEmpty && announced.allSatisfy(retired)
+        return announced.contains(where: retired)
     }
 
     private var subject: WireSurfaceSubject? {
