@@ -10,6 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
+import { generatedRevert } from "../approved-target.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, SERVE_LIMITS, SERVE_MIN_REMAINING, SERVE_START_MS, serveBudget, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
@@ -26,7 +27,7 @@ import { TRAIN, queueMacMode, readQueueJobs, queueFamilyRun, queueFamilyRuns, qu
 import { verifiedMacCover } from "./rules.mjs";
 import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, headOrPr, judge, lostPending, pendingPulls, picksNotice, progressNotice, readPulls, setTries, triesOf, waitingRuns, waitingSubjects } from "./waiting.mjs";
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
-import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit, visualRequiredFromDiff } from "./visual.mjs";
+import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { readMirror } from "./open-data.mjs";
@@ -596,7 +597,8 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     log({ pr: number, head, mirror: sync.mirror });
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
-  let result = evaluatePr({ designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  const generated = env.RELEASE_NOTES_MODE === "on" && await generatedRevert(pr, (n) => gh.get(`/issues/${n}`));
+  let result = evaluatePr({ generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -609,7 +611,8 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
   // must never change the published verdict or the withdrawal of a pass.
   if (result.design?.length) {
     try {
-      const report = await designPictureReport({ gh, cwd, pr, files, items: feed(comments, []), macBuild, macBase });
+      const report = await designPictureReport({ gh, cwd, pr, files, items: feed(comments, []), macBuild, macBase,
+        onUnreadable: invalidateEvidence });
       if (report) log({ designPictures: { pr: number, head, at: new Date(now).toISOString(), ...report } });
     } catch {
       invalidateEvidence?.();
@@ -751,18 +754,11 @@ async function laterQueueCommits(sha) {
   return out;
 }
 
-// D489: one queue commit's visual report and whether it needs one: its diff against its own merge_group.base_sha (from
-// the queue branch name) changes a watched path (macrevb-1320-3). Unknown base or an unreadable diff counts as changed,
-// so the commit then needs a bound report.
+// D489: one queue commit's visual report, if its run recorded one.
 async function readQueueVisual(sha, queueRuns) {
   const visual = await readVisual(queueRuns, queueRunScope(repo));
-  let visualRequired = true;
-  const qBase = queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]);
-  if (qBase && G.ensure(cwd, qBase)) {
-    visualRequired = visualRequiredFromDiff((args) => G.git(cwd, args, { allowFail: true }), qBase, sha);
-  }
-  log({ queueCommit: sha, queueBase: qBase, visualRequired });
-  return { visual, visualRequired };
+  log({ queueCommit: sha, queueBase: queueBase(visual.run ?? queueRuns.filter(queueRunScope(repo))[0]) });
+  return { visual };
 }
 
 // #2312: an earlier entry's cockpit jobs can be part of its ci.yml run (queue-mac.mjs memberVisualRuns).
@@ -1547,7 +1543,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode, env.RELEASE_NOTES_MODE]) : null;
   const candidates = [];
   const withdrawals = !number && !prHead && pulls.some((pr) => !ready(pr)) ? await withdrawalState(snapshot) : undefined;
   let invalidated = false;

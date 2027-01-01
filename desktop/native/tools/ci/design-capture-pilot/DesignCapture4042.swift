@@ -241,7 +241,7 @@ import ModelPlanShell
         try save(frame, prefix: "subscriptions-add-empty", language: language, dark: dark, out: out)
     }
 
-    @MainActor private func save(_ frame: TEWindowFrame, prefix: String, language: SettingsLanguage,
+    @MainActor func save(_ frame: TEWindowFrame, prefix: String, language: SettingsLanguage,
                                  dark: Bool, out: String) throws {
         let window = try XCTUnwrap(frame.window)
         window.displayIfNeeded()

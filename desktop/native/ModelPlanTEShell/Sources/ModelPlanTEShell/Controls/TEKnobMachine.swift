@@ -318,11 +318,22 @@ public final class TEKnobMachine {
     return finish()
   }
 
+  /// An overlay has closed on the same subject. Re-enable input in place when the
+  /// page still shows the locked comparison, keeping the needle on its detent.
+  public func unlockPreview(ifShowing preview: TEEffortLevel?) {
+    guard !enabled, previewActive, shown != real, shown == preview else { return }
+    enabled = true
+  }
+
   /// An accepted page frame supersedes local previews, except during a live gesture.
   /// The page deliberately omits B while comparing A.
-  public func reconcile(preview: TEEffortLevel?) {
+  /// An overlay can lock input while the page still shows a comparison. Only another tier
+  /// survives that lock. A disabled knob with no available subject still rests on real.
+  public func reconcile(preview: TEEffortLevel?, showWhileLocked: Bool = false) {
     guard isIdle else { return }
-    let accepted = preview.flatMap { enabled && offered.contains($0) ? $0 : nil }
+    let accepted: TEEffortLevel? = preview.flatMap { level in
+      offered.contains(level) && (enabled || (showWhileLocked && level != real)) ? level : nil
+    }
     let target = accepted ?? real
     // A page key can return to the real tier without a local release. Arm the clock
     // once, preserving any earlier release deadline across matching frames.
@@ -334,7 +345,12 @@ public final class TEKnobMachine {
     }
     guard target != shown else { return }
     shown = target
-    settleNeedle(to: k.angle(of: target))
+    if enabled {
+      settleNeedle(to: k.angle(of: target))
+    } else {
+      // A locked control has no live motion. A rebuild must not animate from the real tier.
+      needle = .fixed(scaleAngle(k.angle(of: target)))
+    }
   }
 
   // MARK: pointer

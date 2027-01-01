@@ -14,7 +14,7 @@ import tempfile
 
 PIN = "desktop/native/consent-cli-pin.json"
 GO_VERSION = "go1.24.13"
-COMPATIBILITY = "0.5.101"
+COMPATIBILITY = "0.5.102"
 MINIMUM = "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift"
 ARCHES = {"arm64": "arm64", "amd64": "x86_64"}
 

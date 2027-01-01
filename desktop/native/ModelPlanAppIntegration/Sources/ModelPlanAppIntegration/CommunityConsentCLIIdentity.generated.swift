@@ -3,10 +3,10 @@
 #if !MODELPLAN_APP_ENGINE
 public extension CommunityConsentBundleIdentity {
     static let sourceCommit: String? = nil
-    static let version = "0.5.101"
+    static let version = "0.5.102"
     static let sourceSHA256ByArchitecture = [
-        "arm64": "dda30b8884cfbed97cb92f536ffbca3bd73acf07382565cfaf6fa99f1ffa7554",
-        "x86_64": "d34269bbab8195829aa73b2e9c6d1bb418a850308551691d8016f3d08f1714d8",
+        "arm64": "af7740b36e8cf176454f43ad2db6799dce8906f5c54c6c51ac6f8a75adfe549d",
+        "x86_64": "5eb1d9c8ac9f111f397e62aaa470038e5a89c34723e613763ee57e6d2f450003",
     ]
 }
 #endif

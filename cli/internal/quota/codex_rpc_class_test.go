@@ -57,15 +57,14 @@ func TestCodexRPCErrorNamesItsClass(t *testing.T) {
 	}
 }
 
-// F2: a failure that clears on its own (backend outage, a lost pipe, a timeout) is retried after
-// 5, 10, 20, then 30 minutes; a login failure keeps the half-hour wait.
+// F2: backend outages back off. RPC errors retry every five minutes (#4489).
 func TestCodexTransientFailuresBackOffFromFiveMinutes(t *testing.T) {
 	for _, c := range []struct {
 		name, message string
 		waits         []time.Duration
 	}{
 		{"outage", "failed to fetch codex rate limits: request failed: 500", []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 30 * time.Minute, 30 * time.Minute}},
-		{"unclassified", "something went wrong", []time.Duration{5 * time.Minute, 10 * time.Minute, 20 * time.Minute, 30 * time.Minute}},
+		{"unclassified", "something went wrong", []time.Duration{AccountEvery, AccountEvery, AccountEvery, AccountEvery}},
 		{"login", "codex account authentication required to read rate limits", []time.Duration{30 * time.Minute, 30 * time.Minute}},
 		{"outdated cli", g3158DecodeErrorMessage(`{"plan_type":"prolite","rate_limit":{"allowed":true}}`), []time.Duration{30 * time.Minute, 30 * time.Minute}},
 	} {

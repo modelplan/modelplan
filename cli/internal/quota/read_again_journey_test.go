@@ -171,11 +171,11 @@ func TestReadAgainClaude(t *testing.T) {
 func TestPublicAnswerAfterThreeCodexTimeouts(t *testing.T) {
 	r := startReadAgainRig(t, quota.CodexTimeoutTool, "")
 	r.tool.Answer("timeout")
-	for _, minute := range []time.Duration{5, 11, 22} {
+	for _, minute := range []time.Duration{5, 11, 17} {
 		r.at(minute)
 		r.wantRead("the next timeout")
 	}
-	if wait := quota.CodexFailureWait(r.tool.Cache); wait != 20*time.Minute {
+	if wait := quota.CodexFailureWait(r.tool.Cache); wait != quota.AccountEvery {
 		t.Fatalf("after three timeouts the wait is %v", wait)
 	}
 	r.tool.Answer("")
@@ -188,7 +188,7 @@ func TestPublicAnswerAfterThreeCodexTimeouts(t *testing.T) {
 		_, _ = w.Write([]byte(`{"schemaVersion":1,"publicationId":"0123456789abcdef01234567","manifestHash":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}`))
 	}))
 	defer server.Close()
-	r.at(24)
+	r.at(19)
 	client, err := publication.New(server.URL, &store.Store{Dir: t.TempDir()}, "test")
 	if err != nil {
 		t.Fatal(err)
@@ -196,10 +196,10 @@ func TestPublicAnswerAfterThreeCodexTimeouts(t *testing.T) {
 	if _, err := client.Sync(r.s.ObserveNetwork(context.Background()), false); err == nil {
 		t.Fatal("expected the manifest request to fail")
 	}
-	r.after(27*time.Minute - time.Second)
+	r.after(22*time.Minute - time.Second)
 	r.wantNone("inside the floor")
-	r.at(27)
-	r.wantRead("the public answer ended the wait at the floor")
+	r.at(22)
+	r.wantRead("the next account read after the public answer")
 }
 
 func TestReadAgainCodex(t *testing.T) {

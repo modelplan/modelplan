@@ -19,8 +19,8 @@ export function unavailableMember(account:WireAccount):boolean{
 // Members the saved order names come first, in that order; the rest keep the emitted order after them — the same
 // rule as the native DockSubscriptionPreferences.orderedIDs. A refresh never re-sorts: every paint reads this order.
 let savedOrder:readonly string[]=[];
-// The host's hidden entries: member keys hidden in Settings or with the Subscriptions window's Hide, and the tool id of
-// an entry that window can only name by its tool (no account, or accounts sharing one unverified route).
+// The host's hidden entries: member keys switched off or hidden in Settings, and the tool id of an entry that Settings
+// can only name by its tool (no account, or accounts sharing one unverified route).
 let hiddenMembers:ReadonlySet<string>=new Set();
 export function memberOrder():readonly string[]{return savedOrder;}
 /** Replaces the saved order; returns whether it changed. */
