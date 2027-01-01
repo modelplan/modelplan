@@ -28,19 +28,32 @@ for (const locale of LOCALES) for (const theme of ['day', 'night']) {
     await expect(rows.nth(4).locator('.te-where-model .te-lead-mark')).toHaveCount(1);
     await expect(rows.nth(4).locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
     const details = page.locator('.te-where-details');
+    const today = async (scope, expected) => {
+      const line = details.locator('dd span:has(strong)');
+      await expect(line).toHaveText(expected);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      if (locale === 'zh-CN') {
+        const name = `where-details-${scope}-today-${theme}-zh-CN.png`;
+        const body = await page.locator('[data-role=te-deck]').screenshot({ animations: 'disabled' });
+        await test.info().attach(name, { body, contentType: 'image/png' });
+      }
+    };
     await rows.first().locator('[data-session-title]').click();
     const figure = details.locator('dd strong');
     await expect(figure).toHaveText('18%');
     await expect(figure).toHaveCSS('font-weight', '700');
+    await today('all', locale === 'en' ? '18% of all tokens today' : '占全部订阅今天 token 的 18%');
     await rows.nth(3).locator('[data-session-title]').click();
     await expect(details.locator('dd [title]').filter({ hasText: '$4.20' })).toHaveAttribute('title',
-      locale === 'en' ? /other models in this session have no published price/ : /其他模型没有公开价格/);
+      locale === 'en' ? /other models in this session have no published price/ : /其余模型没有公开价格/);
     await rows.nth(2).locator('[data-session-title]').click();
     await expect(details).toHaveAttribute('data-wrapped', '');
     await page.locator('[data-role=te-subscription]').first().click();
     await expect(page.locator('.te-where-unconfirmed')).toBeVisible();
     await rows.first().locator('[data-session-title]').click();
     await expect(figure).toHaveText('19%');
+    await today('subscription', locale === 'en' ? '19% of tokens used here today' : '占本订阅今天 token 的 19%');
   });
 
   test(`Retained Where capture with the date and account note in ${locale} on ${theme}`, async ({ page }) => {

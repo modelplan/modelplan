@@ -37,6 +37,26 @@ const details = async (d, total) => d.session(total).locator('[role=rowheader] b
 
 const check = (name, run) => ({ name, run });
 
+function todayShare(id, subscription) {
+  return check('details, hover and speech give the day and scope', async d => {
+    const data = whereData(ref => [
+      session('a', 3_600_000, { ref }), session('b', 4_400_000, { ref }), session('c', 12_000_000, { ref }),
+    ]);
+    const [first, , other] = data.history.usage.today.sessions;
+    other.subscriptionRef = data.subscriptions[1].subscriptionRef;
+    first.tokenShares.push({ base: 'subscription', state: 'known', percent: 45 });
+    await open(d, data, { range: 'today', subscription });
+    await details(d, '3.6');
+    const line = d.page.locator('.te-where-details dd span:has(strong)');
+    await expect(line).toHaveText(words(id, d.locale)[0]);
+    const hint = ROW.get(id)[d.locale === 'en' ? 'tooltip_en' : 'tooltip_zh'];
+    for (const target of [line, d.session('3.6').locator('.te-where-reading > span[title]')]) {
+      await expect(target).toHaveAttribute('title', hint);
+      await expect(target).toHaveAttribute('aria-label', hint);
+    }
+  });
+}
+
 const STATES = {
   'where-share': [
     check('the session and its token total, without a bar or a quota figure', async d => {
@@ -57,6 +77,20 @@ const STATES = {
     check('the token total under the share', async d => {
       await open(d, share());
       await d.rowSays(d.session('3.6'), words('where-share', d.locale)[2]);
+    }),
+  ],
+  'where-share-today-all': [todayShare('where-share-today-all')],
+  'where-share-today-one': [todayShare('where-share-today-one', 1)],
+  'where-partial-price': [
+    check('the price hover and speech explain the missing prices', async d => {
+      const data = share();
+      Object.assign(data.history.usage.today.sessions[0], { costState: 'partial', costUsd: 4.2 });
+      await open(d, data);
+      await details(d, '3.6');
+      const price = d.page.locator('.te-where-details dd span[title]').filter({ hasText: '$4.20' });
+      const hint = words('where-partial-price', d.locale)[0];
+      await expect(price).toHaveAttribute('title', hint);
+      await expect(price).toHaveAttribute('aria-label', hint);
     }),
   ],
   'where-share-under-one': [
@@ -125,6 +159,17 @@ const STATES = {
     check('an unknown project', async d => {
       await open(d, noProject());
       await d.rowSays(d.session('2.4'), words('where-title-no-project', d.locale)[0]);
+    }),
+  ],
+  'where-spoken-title': [
+    check('both fallback titles name the first record', async d => {
+      const data = titles();
+      const [first, second] = data.history.usage.today.sessions;
+      Object.assign(first, { firstObservedAt: second.firstObservedAt, projectLabel: null, projectState: 'hidden' });
+      await open(d, data);
+      const [project, unnamed] = words('where-spoken-title', d.locale);
+      await expect(d.session('2.4')).toHaveAttribute('aria-label', project);
+      await expect(d.session('3.6')).toHaveAttribute('aria-label', unnamed);
     }),
   ],
   'where-project-hidden': [

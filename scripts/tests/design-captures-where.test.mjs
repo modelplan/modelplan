@@ -33,6 +33,9 @@ test("Where details cover the ten views in both finishes and languages", () => {
   const outputs = views.flatMap(view => ["silver", "black"].flatMap(finish =>
     ["en-US", "zh-CN"].map(locale => `${view}-${finish}-${locale}.png`)));
   assert.deepEqual(scene.outputs, ["manifest.json", ...outputs]);
+  const today = harness.split("func captureWhereDetails()")[1].split('try await press("key-all")')[0];
+  assert.match(today, /choose\(0, "where-details-running"/);
+  assert.match(today, /press\("key-sub-1"\)[\s\S]*choose\(0, "where-details-subscription-today"/);
 });
 
 test("Where captures wait for the account and overflow notices by their own roles", () => {

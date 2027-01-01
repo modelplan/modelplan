@@ -1,4 +1,4 @@
 {
   "en": "Estimated cost of the models with a published price: {price}. The other models in this session have no published price.",
-  "zh-CN": "有公开价格的模型估算费用为 {price}。这次会话中的其他模型没有公开价格。"
+  "zh-CN": "已计价部分约 {price}，其余模型没有公开价格"
 }
