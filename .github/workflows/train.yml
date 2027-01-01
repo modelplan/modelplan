@@ -77,6 +77,7 @@ jobs:
       - name: Check release inputs before starting train legs
         run: |
           set -euo pipefail
+          bash desktop/native/tools/package-neutral.sh --check-sparkle-key
           python3 desktop/native/tools/distribution/source_cli.py --app --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/cli-archives"
           python3 scripts/third-party-notices.py
           python3 desktop/native/tools/generate-consent-cli-identity.py --check

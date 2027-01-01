@@ -230,6 +230,7 @@ jobs:
           fi
           if [ "$UPDATER" = true ]; then
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
+            bash desktop/native/tools/package-neutral.sh --check-sparkle-key
             # Release notes are for the feed; an owner test package never enters one (D625, D665).
             if [ "$OWNER_TEST" != true ]; then
               for lang in en zh; do

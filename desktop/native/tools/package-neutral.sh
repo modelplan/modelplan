@@ -4,6 +4,18 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "$0")/../../.." && pwd)
 native_root="$repo_root/desktop/native"
 app_package="$native_root/ModelPlanAppIntegration"
+# Train admission and updater packaging must accept the same committed key.
+read_sparkle_key() {
+    update_key_file="$native_root/update/sparkle-public-key.txt"
+    if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
+    update_key=$(tr -d '[:space:]' < "$update_key_file")
+    if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
+}
+
+if [ "${1:-}" = --check-sparkle-key ]; then
+    read_sparkle_key
+    exit 0
+fi
 archive_dir=${1:?Pass directory with source CLI archives and checksums.txt}
 output_dir=${2:?Pass a new local output directory}
 identity_mode=release
@@ -39,13 +51,10 @@ case "$updater" in
     1)
         update_feed=${MODELPLAN_UPDATE_FEED_URL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_FEED_URL}
         if [[ ! "$update_feed" =~ ^https://[A-Za-z0-9.-]+(/[A-Za-z0-9._/-]*)?$ ]]; then echo 'Update feed must be a plain HTTPS URL' >&2; exit 1; fi
-        update_key_file="$native_root/update/sparkle-public-key.txt"
-        if [ ! -f "$update_key_file" ] || [ -L "$update_key_file" ]; then echo 'Missing committed Sparkle public key' >&2; exit 1; fi
-        update_key=$(tr -d '[:space:]' < "$update_key_file")
+        read_sparkle_key
         # #1393 P1-1: the channel a copy reads until its user picks one; a beta build keeps beta testers on the beta feed.
         update_channel=${MODELPLAN_UPDATE_CHANNEL:?MODELPLAN_SPARKLE=1 needs MODELPLAN_UPDATE_CHANNEL (beta or stable)}
         case "$update_channel" in beta|stable) ;; *) echo 'MODELPLAN_UPDATE_CHANNEL must be beta or stable' >&2; exit 1 ;; esac
-        if [[ ! "$update_key" =~ ^[A-Za-z0-9+/]{43}=$ ]]; then echo 'Sparkle public key must be a 32-byte base64 EdDSA key' >&2; exit 1; fi
         # Offer, never install silently; no system profile. Scheduled checks need no Sparkle prompt: the
         # General > "Check for updates automatically" toggle is the user's choice (Pulse/CodexBar pattern).
         update_plist="<key>SUFeedURL</key><string>$update_feed</string>
