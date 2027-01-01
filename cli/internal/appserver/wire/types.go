@@ -145,8 +145,9 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	localUsage := len(sourceEnabled) > 11 && sourceEnabled[11] // localUsageV1 follows windowExpiryV1
 	lastCause := len(sourceEnabled) > 12 && sourceEnabled[12]  // lastCauseV1 follows localUsageV1
 	causes := len(sourceEnabled) > 14 && sourceEnabled[14]     // causeFactsV1 follows resetArrivalsV1
-	conclusion := len(sourceEnabled) > 15 && sourceEnabled[15] // quotaConclusionV1 follows causeFactsV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, conclusion)
+	speeds := len(sourceEnabled) > 15 && sourceEnabled[15]     // liveSpeedV1 follows causeFactsV1
+	conclusion := len(sourceEnabled) > 16 && sourceEnabled[16] // quotaConclusionV1 follows liveSpeedV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds, conclusion)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -200,7 +201,7 @@ func ProjectResetEvents(events []rows.ResetEvent, links, arrivals bool) []rows.R
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -211,11 +212,11 @@ func Project(value rows.Projection) RowsProjection {
 // loses its expiry and reads as a window with no known reset, never as one that resets on that date.
 // Without localUsageV1 a row loses its local usage state. Without lastCauseV1 a paused row loses the
 // code of its last cause; its sentence still names it. Without causeFactsV1 (#3313) a reason loses its class and a
-// failure keeps its code and time only. Without quotaConclusionV1 (#4253) the accounts and their display entries
-// lose the conclusion.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, conclusion bool) RowsProjection {
+// failure keeps its code and time only. Without liveSpeedV1 (#4254) an account loses its live speed.
+// Without quotaConclusionV1 (#4253) accounts and their display entries lose the conclusion.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds, conclusion bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes && conclusion {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes && speeds && conclusion {
 		return result
 	}
 	if !causes {
@@ -247,6 +248,9 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 			account := &result.Rows[i].Accounts[j]
 			if !today {
 				account.Today = nil
+			}
+			if !speeds {
+				account.LiveSpeed = nil
 			}
 			if last := account.LastFailure; !causes && last != nil {
 				account.LastFailure = &rows.Failure{Code: last.Code, At: last.At}

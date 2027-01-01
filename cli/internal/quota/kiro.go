@@ -496,7 +496,7 @@ func kiroPoolName(b kiroBreakdown) string {
 }
 
 func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+	e := codexbarEntry{ErrorCode: "no_limits", Status: "error", ObservedAt: now.UTC()}
 	var r kiroResult
 	if json.Unmarshal(raw, &r) != nil {
 		e.ErrorCode = "parse_error"
@@ -507,9 +507,12 @@ func parseKiro(raw json.RawMessage, now time.Time) codexbarEntry {
 	if payload == nil && len(r.kiroPayload.breakdowns()) > 0 {
 		payload = &r.kiroPayload
 	}
-	if r.Success != nil && !*r.Success || payload == nil {
+	failed := r.Success != nil && !*r.Success
+	if failed || payload == nil {
 		e.Error = "no usage"
-		e.ErrorCode = "schema_changed"
+		if failed {
+			e.ErrorCode = "other"
+		}
 		if r.Message != "" {
 			e.Error = kiroReason(r.Message)
 			e.ErrorCode = kiroMessageCode(r.Message)

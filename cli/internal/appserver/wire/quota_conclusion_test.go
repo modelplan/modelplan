@@ -23,7 +23,7 @@ func TestQuotaConclusionOnlyForNegotiatedClients(t *testing.T) {
 		want                int
 	}{{true, true, 2}, {true, false, 0}, {false, true, 0}} {
 		b, err := json.Marshal(wire.ProjectWithEvents(projection, nil, false, true, true, false, true, false, false, true, true,
-			c.display, true, true, true, true, false, true, c.conclusion))
+			c.display, true, true, true, true, false, true, false, c.conclusion))
 		if err != nil {
 			t.Fatal(err)
 		}

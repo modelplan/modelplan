@@ -95,10 +95,21 @@ type CockpitProviderHistory struct {
 
 // CockpitCycleGroup is one window kind of one subscription.
 type CockpitCycleGroup struct {
-	SubscriptionRef string         `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
-	Kind            string         `json:"kind"`
-	Attribution     string         `json:"attribution"`
-	Cycles          []CockpitCycle `json:"cycles" schema:"maxItems=10"`
+	SubscriptionRef string                 `json:"subscriptionRef" schema:"pattern=^[a-f0-9]{16}$,maxLength=16"`
+	Kind            string                 `json:"kind"`
+	Attribution     string                 `json:"attribution"`
+	Cycles          []CockpitCycle         `json:"cycles" schema:"maxItems=10"`
+	PastQuotaWeeks  *CockpitPastQuotaWeeks `json:"pastQuotaWeeks,omitempty" null:"forbidden"`
+}
+
+// CockpitPastQuotaWeeks is the engine's verdict for a weekly percentage quota.
+// AverageLeft is a whole percentage over the weeks that lasted.
+type CockpitPastQuotaWeeks struct {
+	State       string `json:"state" schema:"pattern=^(some_ran_out|none_ran_out|all_ran_out|insufficient|unavailable)$"`
+	Counted     int    `json:"counted" schema:"minimum=0,maximum=10"`
+	RanOut      int    `json:"ranOut" schema:"minimum=0,maximum=10"`
+	Lasted      int    `json:"lasted" schema:"minimum=0,maximum=10"`
+	AverageLeft *int   `json:"averageLeft,omitempty" null:"forbidden" schema:"minimum=1,maximum=100"`
 }
 
 // CockpitCycle is a closed cycle. HadDrop means the meter fell inside it: a banked reset or a

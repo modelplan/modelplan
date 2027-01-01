@@ -361,6 +361,9 @@ func cockpitCycles(groups []history.PaceGroup, bindings map[string]string, allow
 		}
 		picked := chosen[key]
 		entry := wire.CockpitCycleGroup{SubscriptionRef: key[0], Kind: key[1], Attribution: picked.group.Attribution, Cycles: []wire.CockpitCycle{}}
+		if picked.group.Kind == "weekly" && isMain(picked.group.Limit) {
+			entry.PastQuotaWeeks = cockpitPastQuotaWeeks(picked.group, verified[key[0]])
+		}
 		for i := len(picked.closed) - 1; i >= 0; i-- {
 			c := picked.closed[i]
 			cycle := wire.CockpitCycle{StartedAt: c.FirstObservedAt, ResetsAt: c.ResetsAt, Points: c.Points, HadDrop: c.HadDrop, Spent: []wire.CockpitCycleShare{}}
@@ -384,6 +387,30 @@ func cockpitCycles(groups []history.PaceGroup, bindings map[string]string, allow
 		out = append(out, entry)
 	}
 	return out
+}
+
+// An older plan can still have the newest closed cycle just after a switch.
+// Only a matching subscription window with a percentage can carry its verdict.
+func cockpitPastQuotaWeeks(group history.PaceGroup, accounts []wire.CockpitAccount) *wire.CockpitPastQuotaWeeks {
+	for _, member := range accounts {
+		a := member.Account
+		if member.Tool != toolid.LedgerTool(group.Source) || a.Kind == rows.AccountKindAPI ||
+			a.Plan.Name == nil || a.Plan.Name.EN != rows.PlanLabel(member.Tool, group.Plan) {
+			continue
+		}
+		for _, w := range a.Windows {
+			if w.Role != rows.RoleWeekly || w.LimitKey != "main" || !rows.PlanWide(w) || w.RemainingPercent == nil {
+				continue
+			}
+			if w.DurationSeconds != nil && group.WindowMinutes != 0 && *w.DurationSeconds != int64(group.WindowMinutes)*60 {
+				continue
+			}
+			weeks := group.PastQuotaWeeks(cockpitCycleLimit)
+			return &wire.CockpitPastQuotaWeeks{State: weeks.State, Counted: weeks.Counted, RanOut: weeks.RanOut,
+				Lasted: weeks.Lasted, AverageLeft: weeks.AverageLeft}
+		}
+	}
+	return nil
 }
 
 func emptyCockpitProjects() wire.CockpitProjectRanking {
