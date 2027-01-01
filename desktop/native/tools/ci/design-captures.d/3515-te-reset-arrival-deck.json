@@ -31,7 +31,15 @@
     "quota-both-waiting-silver-en-US.png",
     "quota-both-waiting-silver-zh-CN.png",
     "quota-both-waiting-black-en-US.png",
-    "quota-both-waiting-black-zh-CN.png"
+    "quota-both-waiting-black-zh-CN.png",
+    "quota-confirmed-reset-silver-en-US.png",
+    "quota-confirmed-reset-silver-zh-CN.png",
+    "quota-confirmed-reset-black-en-US.png",
+    "quota-confirmed-reset-black-zh-CN.png",
+    "quota-confirmed-reset-untimed-silver-en-US.png",
+    "quota-confirmed-reset-untimed-silver-zh-CN.png",
+    "quota-confirmed-reset-untimed-black-en-US.png",
+    "quota-confirmed-reset-untimed-black-zh-CN.png"
   ],
   "verifier": null
 }

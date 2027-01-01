@@ -187,7 +187,7 @@ func (p *Profile) write(root, home string, bases map[string]string, now time.Tim
 		// Only the profile's own tools are found, never one installed on the host.
 		"PATH":           filepath.Join(root, "bin") + ":/usr/bin:/bin",
 		"MODELPLAN_BASE": "http://127.0.0.1:1", "MODELPLAN_AIHOT_BASE": "http://127.0.0.1:1",
-		"MODELPLAN_CODEX": filepath.Join(root, "no-codex"), "MODELPLAN_CODEX_ACCOUNT": "off", "MODELPLAN_CODEXBAR": "off",
+		"MODELPLAN_CODEX": filepath.Join(root, "no-codex"), "MODELPLAN_CODEX_ACCOUNT": "off",
 	}
 	for name, value := range p.Env {
 		v, err := x.text(value)

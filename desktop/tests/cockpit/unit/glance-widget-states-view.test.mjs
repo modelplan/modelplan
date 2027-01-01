@@ -2,7 +2,7 @@
 // #3020: the Chinese view of the Glance and widget states is generated from the tables and may not fall behind them.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { existsSync, readFileSync } from 'node:fs';
 import { TABLES, readMovements, readTable, renderView } from '../../shared/states/glance-widget-view.mjs';
 
 for (const table of TABLES) {
@@ -33,7 +33,7 @@ for (const table of TABLES) {
 // ---- movements ----
 const repository = new URL('../../../../', import.meta.url);
 const APPROVED = { 'glance-open': 200, 'glance-close': 140, 'card-open': 160, 'card-change-cell': 140, 'card-close': 110,
-  row: 160, expand: 240, shrink: 220 };
+  'key-press': 58, row: 160, expand: 240, shrink: 220 };
 
 test('movements: the approved values are in the table', () => {
   const byId = new Map(readMovements().map(row => [row.id, row.ms]));
@@ -52,6 +52,10 @@ test('movements: each row names a test that exists, or says why it cannot', () =
     }
     const [path, name] = row.test.split(' :: ');
     const source = readFileSync(new URL(path, repository), 'utf8');
+    if (row.id === 'key-press') {
+      assert.ok(source.includes(`function ${name}(`));
+      continue;
+    }
     assert.ok(source.includes(`func ${name}(`), `${row.id}: ${row.test}`);
     if (row.repair) assert.match(row.repair, /#\d+/, `${row.id}: an expected failure names an issue`);
     // #2636 repairs the Swift tests before the separate state-table update. Require both
@@ -83,5 +87,22 @@ test('movements: a changed movement makes its view stale, and an unknown field i
     const movements = readMovements().map(row => ({ ...row, ms: row.ms === null ? null : row.ms + 1 }));
     assert.notEqual(readFileSync(table.viewURL, 'utf8'), renderView(table, readTable(table), movements));
     assert.throws(() => renderView(table, readTable(table), [{ ...readMovements()[0], surface: table.surfaces[0], added: 'x' }]), /added/);
+  }
+});
+
+test('#4342: the Usage key repair follows the native travel model', function keyPress() {
+  const row = readMovements().find(row => row.id === 'key-press');
+  const animator = readFileSync(new URL('desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/TEShellAnimator.swift', repository), 'utf8');
+  const travel = new URL('desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/TEKeyTravel.swift', repository);
+  const model = existsSync(travel) ? readFileSync(travel, 'utf8') : '';
+  const usageUsesTravel = model.includes('pilot = "key-page-usage"') &&
+    animator.includes('id == TEKeyTravel.pilot') && animator.includes('TEKeyTravel.downMs');
+  assert.equal(row.reduce_motion_ms, 0);
+  if (usageUsesTravel) {
+    assert.equal(Number(model.match(/downMs = ([\d.]+)/)[1]), row.ms);
+    // The repair mark can be cleared in a later table-only change.
+    assert.ok(row.repair === '#4342' || row.repair === null);
+  } else {
+    assert.equal(row.repair, '#4342', 'the Usage key still needs the native repair');
   }
 });

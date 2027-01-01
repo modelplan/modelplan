@@ -37,6 +37,28 @@ type PaceDay struct {
 	LastFeed string   `json:"lastFeed"`
 }
 
+// Older days kept only the last reset. A retained cycle must cover both readings
+// without another boundary being observed between them.
+func (d PaceDay) withinOneCycle(cycles []PaceCycle) bool {
+	covered := false
+	for _, c := range cycles {
+		if c.Source != d.Source || c.SubscriptionRef != d.SubscriptionRef || c.Plan != d.Plan ||
+			c.Limit != d.Limit || c.Kind != d.Kind || c.WindowMinutes != d.WindowMinutes {
+			continue
+		}
+		if c.LastObservedAt.Before(d.FirstObservedAt) || c.FirstObservedAt.After(d.LastObservedAt) {
+			continue
+		}
+		if !sameBoundary(c.ResetsAt, d.ResetsAt) {
+			return false
+		}
+		if !c.FirstObservedAt.After(d.FirstObservedAt) && !c.LastObservedAt.Before(d.LastObservedAt) {
+			covered = true
+		}
+	}
+	return covered
+}
+
 func (l *PaceLedger) addDay(a *quota.Account, w quota.Window, ref string) {
 	if ref == "" {
 		return

@@ -47,12 +47,19 @@ func tableScenes() []scene {
 		return append(out, last)
 	}
 	ref := func(n int) string { return []string{"0000000000000001", "0000000000000002"}[n] }
+	unknown := six(plan("grok", noReturn(month(0, day))))
+	unknown[0] = plan("codex", noReturn(five(0, hour)), week(40, 4*day))
 	reset := func(id, status string, when time.Time) rows.ResetEvent {
 		return rows.ResetEvent{Version: 1, ID: id, RowID: "codex", Status: status, PublishedAt: now.Add(-time.Hour), ExpiresAt: when.Add(day),
 			Schedule: &rows.ResetSchedule{Precision: "deadline", From: when, Through: when}, Source: rows.ResetSource{Kind: "publication"}}
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	untimed := done
+	untimed.ConfirmedAt, untimed.ConfirmedAtBasis = nil, ""
+	earlier := done
+	earlier.PublishedAt, earlier.ConfirmedAt, earlier.ConfirmedAtBasis = now.Add(-14*hour), in(-13*hour), "published"
+	earlier.ExpiresAt = earlier.ConfirmedAt.Add(day)
 	keptWeek := lasting("antigravity")
 	keptWeek.windows[1].ObservedAt = in(-read0920)
 	keptOfThree := lasting("claude")
@@ -136,6 +143,8 @@ func tableScenes() []scene {
 		{Name: "card_run_out", input: []sub{cardRunOut},
 			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
+		{Name: "confirmed_reset_untimed", input: two, ResetEvents: []rows.ResetEvent{untimed}},
+		{Name: "confirmed_reset_earlier_day", input: two, ResetEvents: []rows.ResetEvent{earlier}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},
@@ -148,5 +157,12 @@ func tableScenes() []scene {
 		{Name: "peak_one", input: two[:1], peaks: weekdayPeaks("codex", "confirmed")},
 		{Name: "peak_tentative", input: []sub{lasting("zai")}, peaks: weekdayPeaks("zai", "tentative")},
 		{Name: "peak_unavailable", input: []sub{lasting("zai")}},
+		{Name: "glance_used_one", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut}},
+		{Name: "dense_used_up_month", input: six(plan("grok", month(0, 12*day+3*hour)))},
+		{Name: "dense_used_up_unknown", input: unknown},
+		// The same two used-up windows in three rows, where each cell names its window and marks the unknown return.
+		{Name: "used_up_unknown_named", input: []sub{{tool: "gemini", windows: []rows.WindowInput{noReturn(window("daily", day, 0, hour)), week(40, 4*day)}},
+			plan("grok", noReturn(month(0, day))), lasting("claude")}},
+		{Name: "card_counted_used_up", Basis: wire.SurfaceBasisUsed, input: []sub{plan("codex", five(0, 2*hour), week(0, 26*hour))}},
 	}
 }

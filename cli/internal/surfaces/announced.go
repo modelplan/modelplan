@@ -5,12 +5,14 @@ import (
 	"slices"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // announcement is one official reset ahead that is not yet confirmed. A date has no time of day.
 type announcement struct {
+	id       string
 	at       time.Time
 	dateOnly bool
 	through  time.Time
@@ -35,7 +37,7 @@ func (b *builder) scheduled(m member, deadlines bool) []announcement {
 			continue
 		}
 		b.wake(e.ExpiresAt)
-		next := announcement{at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
+		next := announcement{id: e.ID, at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
 		if next.dateOnly {
 			next.at = b.announcedDay(*e.Schedule, next.at)
 			if next.at.IsZero() {
@@ -103,9 +105,9 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 
 // A lane marks the middle of a range. The conclusion uses its deadline,
 // including when the midpoint is already past.
-func (b *builder) tightDeadline(m *member) time.Time {
+func (b *builder) tightDeadline(m *member) announcement {
 	if !m.current() {
-		return time.Time{}
+		return announcement{}
 	}
 	w := m.window
 	if m.blocker != nil {
@@ -115,20 +117,20 @@ func (b *builder) tightDeadline(m *member) time.Time {
 	}
 	if w == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 5*3600 ||
 		(m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight")) {
-		return time.Time{}
+		return announcement{}
 	}
-	var earliest time.Time
+	var earliest announcement
 	for _, a := range b.scheduled(*m, true) {
 		if a.through.IsZero() {
 			continue
 		}
 		b.wake(a.through.Add(-deadline.Lead))
 		if deadline.Upcoming(b.in.Now, a.through, w.ResetsAt, a.arrival.State) &&
-			(earliest.IsZero() || a.through.Before(earliest)) {
-			earliest = a.through
+			(earliest.through.IsZero() || a.through.Before(earliest.through)) {
+			earliest = a
 		}
 	}
-	b.wake(earliest)
+	b.wake(earliest.through)
 	return earliest
 }
 
@@ -147,21 +149,37 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 // confirmedReset selects the newest confirmed extra reset for a visible plan.
 func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	var latest time.Time
+	var resetAt *time.Time
 	var subject *member
 	for _, e := range b.in.ResetEvents {
-		if e.Status != "confirmed" || e.Kind == "reset_credit" || e.ConfirmedAt == nil || e.ConfirmedAt.After(b.in.Now) || !e.ExpiresAt.After(b.in.Now) || !e.ConfirmedAt.After(latest) {
+		if e.Status != "confirmed" || e.Kind == "reset_credit" || !e.ExpiresAt.After(b.in.Now) {
+			continue
+		}
+		phase := e.PublishedAt
+		if e.ConfirmedAt != nil {
+			phase = *e.ConfirmedAt
+		}
+		if phase.After(b.in.Now) || subject != nil && !phase.After(latest) {
 			continue
 		}
 		if i := slices.IndexFunc(list, func(m member) bool {
 			return m.hasQuota() && m.row.ID == e.RowID && (len(e.PlanIDs) == 0 || slices.Contains(e.PlanIDs, m.account.Plan.ID))
 		}); i >= 0 {
 			subject = &list[i]
-			latest = *e.ConfirmedAt
+			latest = phase
+			resetAt = e.ResetTime(subject.account.SubscriptionRef)
 			b.wake(e.ExpiresAt)
 		}
 	}
 	if subject == nil {
 		return nil, rows.Text{}
 	}
-	return subject, wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
+	en, zh := catalogue.Message{Key: "reset.confirmed"}, catalogue.Message{Key: "reset.confirmed"}
+	if resetAt != nil && !resetAt.After(b.in.Now) {
+		clock := b.glanceTime(*resetAt, false)
+		en, zh = catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.EN}}, catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.ZH}}
+	}
+	english, _ := en.Text("en")
+	chinese, _ := zh.Text("zh-CN")
+	return subject, text(chinese, english)
 }

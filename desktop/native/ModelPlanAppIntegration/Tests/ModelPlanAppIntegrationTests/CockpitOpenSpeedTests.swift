@@ -128,6 +128,7 @@ extension CommunityCockpitEntryTests {
         var made: [CockpitWindowController] = []
         var rendered: [ObjectIdentifier: [Render]] = [:]
         var layouts: [ObjectIdentifier: [String]] = [:]
+        var layoutReads: [Task<Void, Never>] = []
         var trace: [(step: String, at: ContinuousClock.Instant)] = []
         var log: [String] = []
         var timing: [(line: String, at: ContinuousClock.Instant)] = []
@@ -174,13 +175,13 @@ extension CommunityCockpitEntryTests {
                 guard let page, let probe else { return }
                 probe.rendered[id, default: []].append((at: ContinuousClock.now, frame: page.window?.frame ?? .zero, rootHeight: page.verificationRootHeight))
                 // Read in order with the page's own messages, so each read sees the render it follows.
-                Task { @MainActor in
+                probe.layoutReads.append(Task { @MainActor in
                     let layout = try? await page.verificationWebView?.evaluateJavaScript("""
                         [...document.querySelectorAll('#cockpit > *')].map(e=>{const r=e.getBoundingClientRect();
                         return [r.x,r.y,r.width,r.height].map(Math.round).join(',')}).join(';')
                         """) as? String
                     probe.layouts[id, default: []].append(layout ?? "unreadable")
-                }
+                })
             }
         }
         defer {
@@ -197,6 +198,10 @@ extension CommunityCockpitEntryTests {
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-g3-42",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true)
+        tearDownOnMain {
+            for read in probe.layoutReads { await read.value }
+            probe.layoutReads.removeAll()
+        }
         let launch = ContinuousClock.now
         await entry.prepare()
         await entry.composition.start()
@@ -378,10 +383,10 @@ extension CommunityCockpitEntryTests {
                 print("G3-42-IDLE webKitFootprintKiB=\(kib(Self.webKitFootprints())) pagesBuilt=\(probe.made.count)")
             }
         } catch {
-            await entry.composition.stop()
+            await entry.prepareForTermination()
             throw error
         }
-        await entry.composition.stop()
+        await entry.prepareForTermination()
         if !hostedClickToDataMs.isEmpty {
             let median = HostedRunnerTiming.median(hostedClickToDataMs)
             print("G3-42-HOSTED median clickToDataMs=\(median) samples=\(hostedClickToDataMs) boundMs=\(Self.hostedClickToDataBoundMs)")

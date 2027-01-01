@@ -598,6 +598,22 @@
       "type": "RowsQuotaConclusion",
       "optional": [
         {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelCount",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "payAsYouGo",
           "omission": true,
           "null": false,
@@ -753,6 +769,14 @@
       "file": "RowsQuotaWindowDisplay.json",
       "type": "RowsQuotaWindowDisplay",
       "optional": [
+        {
+          "field": "conclusion",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "runsOutAt",
           "omission": true,
@@ -4885,7 +4909,16 @@
     {
       "file": "WireSurfaceSubject.json",
       "type": "WireSurfaceSubject",
-      "optional": [],
+      "optional": [
+        {
+          "field": "resetEventId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "memberId",
         "name",

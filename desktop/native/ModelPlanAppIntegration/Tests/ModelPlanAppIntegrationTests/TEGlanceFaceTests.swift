@@ -76,6 +76,92 @@ import XCTest
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }
 
+    func testGlanceChecksOnlyTheAnnouncementNamedByTheEngine() throws {
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("glance.extraReset", locale: "en")), " extra reset ")
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("glance.extraReset", locale: "zh-CN")), " 额外重置")
+        let (surface, now) = try Self.glance("announced")
+        let subject = try XCTUnwrap(surface.subject)
+        let id = try XCTUnwrap(subject.resetEventId)
+        let clock = DockNewsClockStore()
+        func event(_ id: String) -> EngineResetEvent {
+            EngineResetEvent(id: id, rowID: "tool", provider: "tool", status: "announced",
+                             publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                             planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(7200),
+                             scheduledThrough: now.addingTimeInterval(7200))
+        }
+        let events = [event("other"), event(id)]
+        let later = now.addingTimeInterval(1800)
+        clock.look([DockNewsClock.key(eventID: "other", status: "announced")], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: events, clock: clock, now: later))
+        let selected = DockNewsClockStore()
+        selected.look([DockNewsClock.key(eventID: id, status: "announced")], at: now)
+        for chinese in [false, true] {
+            var face = TEGlanceFace(surface: surface, now: later, chinese: chinese, dark: false,
+                                    zaiMarkEnabled: false, panelWord: Self.panelWord(chinese))
+            face.retiredReset = TEGlanceFace.isRetiredReset(subject, events: events, clock: selected, now: later)
+            XCTAssertTrue(face.retiredReset)
+            XCTAssertFalse(face.summary.contains(chinese ? surface.sentence.zh : surface.sentence.en))
+            XCTAssertFalse(face.elements.contains { $0.target == .conclusion })
+        }
+    }
+
+    func testLegacyAnnouncementStaysVisibleUntilAllMatchesRetire() throws {
+        let (surface, now) = try Self.glance("announced")
+        let subject = try XCTUnwrap(surface.subject)
+        let legacy = try WireSurfaceSubject(memberId: subject.memberId, name: subject.name, rest: subject.rest,
+                                            mark: subject.mark, spoken: subject.spoken)
+        XCTAssertNil(legacy.resetEventId)
+        let events = ["first", "second"].map { id in
+            EngineResetEvent(id: id, rowID: "tool", provider: "tool", status: "announced",
+                             publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                             planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(7200),
+                             scheduledThrough: now.addingTimeInterval(7200))
+        }
+        let clock = DockNewsClockStore()
+        let later = now.addingTimeInterval(1800)
+        clock.look([DockNewsClock.key(eventID: events[0].id, status: "announced")], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: events, clock: clock, now: later))
+        clock.look([DockNewsClock.key(eventID: events[1].id, status: "announced")], at: now)
+        XCTAssertTrue(TEGlanceFace.isRetiredReset(legacy, events: events, clock: clock, now: later))
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: [], clock: clock, now: later))
+    }
+
+    func testUntimedConfirmationRetiresAfterTheNewsGracePeriod() throws {
+        let (surface, now) = try Self.glance("confirmed_reset_untimed")
+        let subject = try XCTUnwrap(surface.subject)
+        let event = EngineResetEvent(id: "reset", rowID: "codex", provider: "codex", status: "confirmed",
+                                     publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                     planIDs: nil, confirms: "announcement")
+        XCTAssertNil(event.confirmedAt)
+        let clock = DockNewsClockStore()
+        clock.look([DockNewsClock.key(eventID: event.id, status: event.status)], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1799)))
+        XCTAssertTrue(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1800)))
+    }
+
+    func testRetiredResetStaysOutOfGlanceOnTheNextAnswer() throws {
+        let clock = DockNewsClockStore()
+        let (surface, now) = try Self.glance("confirmed_reset")
+        let event = EngineResetEvent(id: "reset", rowID: "tool", provider: "tool", status: "confirmed",
+                                     publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                     planIDs: nil, confirms: "announcement", confirmedAt: now)
+        let subject = try XCTUnwrap(surface.subject)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now))
+        clock.look([DockNewsClock.key(eventID: event.id, status: event.status)], at: now)
+        let later = now.addingTimeInterval(1800)
+        for chinese in [false, true] {
+            var face = TEGlanceFace(surface: surface, now: later, chinese: chinese, dark: false,
+                                    zaiMarkEnabled: false, panelWord: Self.panelWord(chinese))
+            let notice = chinese ? surface.sentence.zh : surface.sentence.en
+            XCTAssertTrue(face.summary.contains(notice))
+            face.retiredReset = TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: later)
+            XCTAssertFalse(face.summary.contains(notice))
+            XCTAssertNil(face.conclusionTip)
+            XCTAssertFalse(face.elements.contains { $0.target == .conclusion })
+            XCTAssertTrue(face.elements.contains { $0.target == .panelKey })
+        }
+    }
+
     /// The six calm subscriptions have three lanes. Remove the last unlaned row for the five-row capture.
     private static func fiveSubscriptions() throws -> WireSurface {
         let six = try shows("rows-5-8").0
@@ -291,6 +377,10 @@ import XCTest
             ("kept-keychain-overage", try glance("kept_keychain_overage").0),
             ("kept-keychain-day-window", try glance("kept_keychain_day_window").0),
             ("dense-kept-week", try glance("dense_kept_week").0),
+            ("dense-kept-twin", try denseKeptTwin()),
+            ("dense-used-up-month", try glance("dense_used_up_month").0),
+            ("dense-used-up-unknown", try glance("dense_used_up_unknown").0),
+            ("used-up-unknown-named", try glance("used_up_unknown_named").0),
             ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
@@ -338,7 +428,7 @@ import XCTest
         var pictures: [(String, WireSurface, CGPoint, (inout TEGlanceFace) -> Void)] = []
         let home = try deckPlace()
         for (state, surface) in states { pictures.append((state, surface, home, { _ in })) }
-        for size in ["four", "eight"] {
+        for size in ["one", "four", "eight"] {
             let surface = try glance("glance_used_" + size).0
             pictures.append(("counted-used-" + size, surface, home, { $0.countsUsed = true }))
         }
@@ -369,7 +459,7 @@ import XCTest
                 }
             }
         }
-        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week"].contains(state) {
+        for (state, surface) in states where ["all-kept", "peak-one", "empty", "dense-kept-week", "dense-used-up-unknown"].contains(state) {
             for dark in [false, true] {
                 for chinese in [false, true] {
                     try tooltipPicture(surface, now: now, chinese: chinese, dark: dark, state: state, into: folder)
@@ -399,8 +489,13 @@ import XCTest
                           respectFlipped: true, hints: nil)
         let frame: CGRect
         let tip: String?
+        var hovered: WireSurfaceRow?
         if state == "dense-kept-week" {
-            let row = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+            hovered = try XCTUnwrap(surface.rows.first { $0.planIsAge == true && $0.emphasis == .value })
+        } else if state == "dense-used-up-unknown" {
+            hovered = try XCTUnwrap(surface.rows.first { $0.rowId == "grok" })
+        }
+        if let row = hovered {
             let element = try XCTUnwrap(face.elements.first { $0.target == .row(row.memberId) })
             frame = element.frame
             tip = try XCTUnwrap(element.tooltip)
@@ -697,7 +792,18 @@ import XCTest
                                 $0.frame.minX >= x && $0.frame.minX < x + 80 && $0.frame.midY >= top && $0.frame.midY < top + pitch
                             }
                             let value = chinese ? cell.value.zh : cell.value.en
-                            XCTAssertEqual(lines.prefix(2).map(\.text), [value, "%"])
+                            let unit = chinese ? cell.unit.zh : cell.unit.en
+                            let expected = unit.isEmpty ? [value] : [value, unit]
+                            XCTAssertEqual(lines.prefix(expected.count).map(\.text), expected)
+                            if unit.isEmpty {
+                                XCTAssertEqual(value, chinese ? "用完" : "Used")
+                                XCTAssertFalse(lines.contains { $0.text == "%" })
+                                if count == 8 {
+                                    XCTAssertEqual(cell.detail.en, "back in 2d")
+                                    XCTAssertEqual(cell.detailShort.en, "2d")
+                                    XCTAssertTrue(lines.contains { $0.text == (chinese ? "2天后恢复" : "2d") })
+                                }
+                            }
                             XCTAssertEqual(lines.first?.white, cell.emphasis == .value)
                             XCTAssertEqual(lines.contains { $0.text == "!" }, cell.mark == .warning)
                             XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 }, row.name.en)
@@ -772,8 +878,7 @@ import XCTest
         let (surface, now) = try Self.shows("failed-reading-user-must-act")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "unreadable")
         for row in surface.rows {
-            let expected = row.mark == .question ? row.plan.en : "last yesterday 23:30"
-            let plan = try XCTUnwrap(drawn.lines.first { $0.text == expected }, "when it was last read, or why it cannot be")
+            let plan = try XCTUnwrap(drawn.lines.first { $0.text == row.plan.en }, "when it was last read, or why it cannot be")
             XCTAssertFalse(plan.cut)
             for cell in [row.short, row.long].compactMap({ $0 }) {
                 let numbers = drawn.lines.filter { $0.text == cell.value.en }
@@ -784,12 +889,28 @@ import XCTest
         XCTAssertEqual(surface.rows.map { $0.mark == .question }, [false, true])
         XCTAssertEqual(texts(drawn).filter { $0 == "?" }.count, 1)
         XCTAssertEqual(surface.rows.filter { $0.mark == .question }.map { $0.plan.en }, ["Sign-in expired"])
-        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last yesterday 23:30"])
+        XCTAssertEqual(surface.rows.filter { $0.mark == .none }.map { $0.plan.en }, ["Can't read · last 12/14"])
         let chinese = try Self.picture(surface, now: now, chinese: true, file: "unreadable")
-        let stamp = try XCTUnwrap(chinese.lines.first { $0.text == "上次 昨天 23:30" })
+        let stamp = try XCTUnwrap(chinese.lines.first { $0.text == "读不到 · 上次 12/14" })
         XCTAssertFalse(stamp.cut)
         let lane = channels(drawn, 110, 292.5)
         XCTAssertTrue(zip(lane, [106, 106, 102]).allSatisfy { abs($0 - $1) <= 2 }, "a kept lane is grey, not \(lane)")
+    }
+
+    func testFailedReadShortensTheCauseBeforeTheClock() throws {
+        let (scene, now) = try Self.shows("failed-reading-earlier-day")
+        let index = try XCTUnwrap(scene.rows.firstIndex { $0.mark == .none })
+        let surface = try Self.edited(scene) { rows in
+            rows[index]["plan"] = Self.text("Can't read · last yesterday 23:30", "读不到 · 上次 昨天 23:30")
+        }
+        for chinese in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "failed-clock")
+            let stamp = chinese ? "上次 昨天 23:30" : "last yesterday 23:30"
+            let time = try XCTUnwrap(drawn.lines.first { $0.text == stamp })
+            XCTAssertFalse(time.cut)
+            XCTAssertLessThanOrEqual(time.frame.maxX, 148.1)
+            XCTAssertFalse(drawn.lines.contains { $0.text == (chinese ? "读不到" : "Can't read") })
+        }
     }
 
     /// With two rows and with eight. The engine asks on the second of the two; no row of the eight asks, so one is made to.
@@ -1005,6 +1126,102 @@ import XCTest
                 let line = drawn.lines.first { $0.text == brief[language] as? String }
                 XCTAssertEqual(line != nil, expected, language)
                 XCTAssertNotEqual(line?.cut, true, language)
+            }
+        }
+    }
+
+    private static func denseKeptTwin() throws -> WireSurface {
+        let scene = try glance("eight").0
+        return try edited(scene) { rows in
+            rows[1]["rowId"] = rows[0]["rowId"]
+            rows[1]["vendorKey"] = rows[0]["vendorKey"]
+            rows[1]["name"] = Self.text("A very long subscription name · 2", "很长的订阅名称需要缩短 · 2")
+            rows[1]["plan"] = Self.text("old 09:20", "旧 09:20")
+            rows[1]["planIsAge"] = true
+            rows[1]["emphasis"] = "value"
+            var week = try XCTUnwrap(rows[1]["long"] as? [String: Any])
+            week["emphasis"] = "none"
+            rows[1]["long"] = week
+        }
+    }
+
+    func testEightRowsKeepTheNumberAndAgeBeforeTheArrowBesideATwin() throws {
+        let surface = try Self.denseKeptTwin()
+        let now = try Self.fixture().now
+        for chinese in [true, false] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "eight-kept-twin")
+            let lines = drawn.lines.filter { $0.frame.midY > 64 && $0.frame.midY < 88 && $0.frame.minX < 148 }
+            let name = try XCTUnwrap(lines.first)
+            XCTAssertTrue(name.cut)
+            XCTAssertGreaterThan(name.frame.width, TEQuotaInk().width("…", size: 14, bold: true))
+            let number = try XCTUnwrap(lines.first { $0.text == "· 2" })
+            let age = try XCTUnwrap(lines.first { $0.text == (chinese ? "旧 09:20" : "old 09:20") })
+            XCTAssertFalse(number.cut || age.cut)
+            XCTAssertLessThan(name.frame.maxX, number.frame.minX)
+            XCTAssertLessThan(number.frame.maxX, age.frame.minX)
+            XCTAssertLessThanOrEqual(age.frame.maxX, 148.1)
+            let tip = stride(from: age.frame.maxX + 6, through: min(148, age.frame.maxX + 8), by: 0.5).map { x in
+                red(drawn, x, 76.5 - 4.8)
+            }
+            XCTAssertLessThanOrEqual(tip.max() ?? 0, 90)
+            let short = try Self.edited(surface) { rows in
+                rows[1]["name"] = Self.text("A · 2", "甲 · 2")
+            }
+            let whole = try Self.picture(short, now: now, chinese: chinese, file: "eight-whole-twin")
+            let fullAge = try XCTUnwrap(whole.lines.first { $0.text == age.text && $0.frame.midY > 64 && $0.frame.midY < 88 })
+            let arrow = stride(from: fullAge.frame.maxX + 6, through: fullAge.frame.maxX + 8, by: 0.5).map { x in
+                red(whole, x, 76.5 - 4.8)
+            }
+            XCTAssertGreaterThan(arrow.max() ?? 0, 90)
+        }
+    }
+
+    func testNamedUnknownReturnsFitInThreeRows() throws {
+        let (surface, now) = try Self.glance("used_up_unknown_named")
+        XCTAssertEqual(surface.rows.count, 3)
+        for chinese in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "used-up-unknown-named")
+            for (tool, x, detail) in [
+                ("gemini", CGFloat(150), chinese ? "24时 · 未知" : "24h · unknown"),
+                ("grok", CGFloat(246), chinese ? "月 · 未知" : "mo · unknown"),
+            ] {
+                let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == tool })
+                let top = 40 + CGFloat(index) * 48
+                let lines = drawn.lines.filter {
+                    $0.frame.midY >= top && $0.frame.midY < top + 48 && $0.frame.minX >= x && $0.frame.minX < x + 80
+                }
+                XCTAssertEqual(lines.map(\.text), [chinese ? "用完" : "Used", detail])
+                XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 })
+            }
+        }
+    }
+
+    func testDenseUsedUpCellsKeepTheWindowAndReturnTime() throws {
+        for (scene, tool, x, en, zh) in [
+            ("dense_used_up_month", "grok", CGFloat(246), "mo 13d", "月 13天"),
+            ("dense_used_up_unknown", "codex", CGFloat(150), "unknown", "未知"),
+            ("dense_used_up_unknown", "grok", CGFloat(246), "mo —", "月 · 未知"),
+        ] {
+            let (surface, now) = try Self.glance(scene)
+            XCTAssertEqual(surface.rows.count, 6)
+            let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == tool })
+            let top = 40 + CGFloat(index) * 32
+            for chinese in [false, true] {
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, file: scene)
+                let lines = drawn.lines.filter {
+                    $0.frame.midY >= top && $0.frame.midY < top + 32 && $0.frame.minX >= x && $0.frame.minX < x + 80
+                }
+                XCTAssertEqual(lines.map(\.text), chinese ? ["用完", zh] : ["Used", en])
+                XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 })
+                if scene == "dense_used_up_unknown" && tool == "grok" {
+                    let face = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: true,
+                                            zaiMarkEnabled: true, panelWord: Self.panelWord(chinese))
+                    let element = face.elements[index]
+                    XCTAssertEqual(element.tooltip, chinese ? "Grok Build，月额度用完，时间未知 · 上次成功 10:29"
+                                                            : "Grok Build, monthly quota used up, time unknown · last ok 10:29")
+                    XCTAssertEqual(element.spoken, chinese ? "Grok Build，月额度用完，时间未知，按回车打开完整面板并选中"
+                                                           : "Grok Build, monthly quota used up, time unknown, Return opens the Deck on it")
+                }
             }
         }
     }
@@ -1301,6 +1518,30 @@ import XCTest
                 XCTAssertEqual(time.white, white)
             }
         }
+    }
+
+    func testDateOnlyResetAtTheStartOfTheGlanceLane() throws {
+        let (surface, _) = try Self.shows("announced-reset")
+        let lanes = try XCTUnwrap(surface.lanes)
+        let index = try XCTUnwrap(lanes.firstIndex { $0.lane.announced?.isEmpty == false })
+        let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes[index].lane.announced?.first))
+        // A date-only reset for today is at now. Compare the full outline to the same
+        // diamond farther down the lane, clear of the now line.
+        let drawn = try Self.picture(surface, now: at, chinese: false, file: "date-reset-today")
+        let y = 292.5 + CGFloat(index) * 16
+        let rows = try JSONSerialization.jsonObject(with: Self.read("desktop/tests/shared/states/glance.json"))
+        let table = try XCTUnwrap(rows as? [[String: Any]])
+        let row = try XCTUnwrap(table.first { $0["id"] as? String == "date-reset-today" })
+        let marked = (row["code_differs"] as? String)?.hasSuffix("[differs: native]") == true
+        // The now line is at 104. Find the hollow centre and four light points to its right.
+        let complete = (110...118).contains { x in
+            let centre = CGFloat(x)
+            return red(drawn, centre, y) < 60 &&
+                [(-3.5, 0.0), (3.5, 0.0), (0.0, -3.5), (0.0, 3.5)].allSatisfy { dx, dy in
+                    red(drawn, centre + CGFloat(dx), y + CGFloat(dy)) > 180
+                }
+        }
+        XCTAssertEqual(complete, !marked, "date-reset-today: the whole diamond must clear the now line")
     }
 
     func testAnAnnouncedResetIsAHollowDiamondOnItsLane() throws {

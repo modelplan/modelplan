@@ -12,6 +12,31 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestCountedUsedUpCardShowsBothReturns(t *testing.T) {
+	scene := sceneNamed(t, "card_counted_used_up")
+	tiles := scene.Surfaces.Widget.Rows
+	if scene.Basis != wire.SurfaceBasisUsed || len(tiles) != 1 || tiles[0].Card == nil {
+		t.Fatalf("expected one card counting used: %+v", tiles)
+	}
+	windows := tiles[0].Card.Windows
+	if len(windows) != 2 {
+		t.Fatalf("expected both windows: %+v", windows)
+	}
+	for i, want := range []struct {
+		name, detail rows.Text
+		emphasis     wire.SurfaceEmphasis
+	}{
+		{text("周", "Week"), text("1天2时后恢复", "back in 1d 2h"), wire.SurfaceEmphasisDetail},
+		{text("5时", "5h"), text("2时后恢复", "back in 2h"), wire.SurfaceEmphasisNone},
+	} {
+		w := windows[i]
+		if w.Name != want.name || w.Value != text("用完", "Used") || w.Unit != (rows.Text{}) ||
+			w.Detail != want.detail || w.Emphasis != want.emphasis || w.Bar.Lit != 0 {
+			t.Errorf("window %d: %+v, want %+v", i, w, want)
+		}
+	}
+}
+
 // tileText is every fact of a tile that a client draws: state, twin word | word/counted word | value unit/word under it |
 // reset | mark | lit cells.
 func tileText(row wire.SurfaceRow, get func(rows.Text) string) string {
@@ -150,7 +175,7 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 		{sub: codexOK, number: "64", zh: "Codex，周额度，4天3时后重置，运行中", en: "Codex, weekly quota, resets in 4d 3h, running"},
 		{sub: codexOut, number: "1d 2h", zh: "Codex，周额度用完", en: "Codex, weekly quota used up"},
 		{sub: wallet, number: "18.46", zh: "DeepSeek API，按量付费", en: "DeepSeek API, pay as you go"},
-		{sub: kept, number: "64", zh: "Codex，周额度，4天3时后重置。读不到，上次成功 09:20", en: "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20"},
+		{sub: kept, number: "64", zh: "Codex，周额度，4天3时后重置。读不到 · 上次成功 09:20", en: "Codex, weekly quota, resets in 4d 3h. can't read · last ok 09:20"},
 	} {
 		row := at(project(c.sub), now).Widget.Rows[0]
 		if row.SpokenPlain == nil || *row.SpokenPlain != text(c.zh, c.en) || !strings.Contains(row.Spoken.EN, c.number) {

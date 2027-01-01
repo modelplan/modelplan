@@ -91,8 +91,8 @@ type readerEntry struct {
 	LastFailure       *readerFailure        `json:"lastFailure,omitempty"`
 	LoginChanged      bool                  `json:"loginChanged,omitempty"`
 	GenerationChanged bool                  `json:"generationChanged,omitempty"`
-	// CredentialReadState is set only on the missing-file Keychain path, never
-	// from the saved Keychain permission alone. busy is an in-flight read.
+	// CredentialReadState is set when a missing or expired file needs the Keychain.
+	// A saved permission alone is insufficient. busy is an in-flight read.
 	CredentialReadState string         `json:"credentialReadState,omitempty"`
 	ErrorCode           string         `json:"errorCode,omitempty"`
 	ProfileKey          string         `json:"profileKey"`
@@ -290,7 +290,7 @@ func (s *readerState) pauseEnded(p Paths, provider string, g ReaderGrant) bool {
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
 // to the tool again or turns its reading back on would wait that long. Either change allows
 // the next read at the provider's five-minute floor. A rate limit, a Keychain outcome or a busy
-// reader keeps its back-off, and the floor still holds.
+// reader keeps its back-off. An expired Claude file can be replaced without using the Keychain.
 func (s *readerState) retryEarly(p Paths, provider string, g ReaderGrant, now time.Time) bool {
 	next, ok := s.earlyAt(p, provider, g)
 	return ok && !now.Before(next)
@@ -420,10 +420,24 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 	if s.AttemptedAt.IsZero() {
 		return false
 	}
+	expiredFile := false
 	for _, e := range s.Entries {
-		if e.LastFailure != nil && (e.LastFailure.Code == "http_429" || e.LastFailure.Code == "reader_busy" || strings.HasPrefix(e.LastFailure.Code, "keychain_")) {
+		if e.LastFailure == nil {
+			continue
+		}
+		code := e.LastFailure.Code
+		if code == "http_429" || code == "reader_busy" {
 			return false
 		}
+		if strings.HasPrefix(code, "keychain_") {
+			if provider != toolid.Claude || !claudeFileExpiredFailure(e) || (code != "keychain_unset" && code != "keychain_denied") {
+				return false
+			}
+			expiredFile = true
+		}
+	}
+	if expiredFile {
+		return s.Failures > 0 && s.signInFilesChanged(p, provider, g, claudeFileExpiredFailure)
 	}
 	return s.Failures > 0 && s.signInChanged(p, provider, g, signInFailure) || s.signedInAfter(p, provider, g)
 }
@@ -439,6 +453,10 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	if s.GrantKey != "" && g.Generation != "" && s.GrantKey != readerHash(p.Cache, provider+":grant", g.Generation) {
 		return true
 	}
+	return s.signInFilesChanged(p, provider, g, func(e readerEntry) bool { return counts(e.LastFailure.Code) })
+}
+
+func (s *readerState) signInFilesChanged(p Paths, provider string, g ReaderGrant, counts func(readerEntry) bool) bool {
 	profiles := g.Profiles
 	if len(profiles) == 0 {
 		if n := nativeFor(provider); n != nil && n.Profiles != nil {
@@ -451,7 +469,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	for _, profile := range profiles {
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
-			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e) && loginStamp(provider, profile) != e.LoginStamp {
 				return true
 			}
 		}
@@ -553,7 +571,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader canceled")
 	}
 	g, allowed := readerAllowed(p, provider)
-	admitted := captureFor(p, provider, false)
+	admitted := captureFor(p, provider)
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
@@ -764,7 +782,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
-		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
+		!generationChanged && captureAllowed(p, provider, previous.Admission) {
 		old := displayReading{plan: previous.Account.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
@@ -1082,7 +1100,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 					}
 				}
 				in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: e.Status, ErrorCode: e.ErrorCode})
-				if a := e.Account; a != nil && !f.LoginChanged && !f.GenerationChanged && captureAllowed(p, provider, e.Admission, false) {
+				if a := e.Account; a != nil && !f.LoginChanged && !f.GenerationChanged && captureAllowed(p, provider, e.Admission) {
 					f.ObservedAt = readerTime(a.ObservedAt)
 					if !a.ObservedAt.IsZero() && !a.ObservedAt.After(in.Now) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
@@ -1414,7 +1432,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 	entries := visibleReaderEntries(p, provider, s)
 	newest := map[string]time.Time{}
 	for _, e := range entries {
-		if e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {
+		if e.Account == nil || !captureAllowed(p, provider, e.Admission) {
 			continue
 		}
 		key := e.ProfileKey
@@ -1446,7 +1464,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if st.ErrorCode != "" {
 			st.Reason = st.ErrorCode
 		}
-		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
+		if e.Account != nil && captureAllowed(p, provider, e.Admission) {
 			a := *e.Account
 			a.Beta = true
 			a.readScope = e.Admission.ScopeID()
