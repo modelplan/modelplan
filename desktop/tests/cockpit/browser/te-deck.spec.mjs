@@ -2665,7 +2665,7 @@ test.describe('P2-58 Deck forecasts', () => {
     await expect(value.getByText('恢复时间未知', { exact: true })).toBeVisible();
     if (captureDir) await captureDeck(page, `${captureDir}/q05-silver-zh@2x.png`);
     await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
-    const single = page.getByRole('row').filter({ hasText: '5 小时' }).first();
+    const single = page.getByRole('row').filter({ hasText: '5时' }).first();
     await expect(single.getByText('恢复时间未知', { exact: true })).toBeVisible();
     await expect(single).not.toContainText(/0分后|恢复(?!时间)|用完/);
   });
