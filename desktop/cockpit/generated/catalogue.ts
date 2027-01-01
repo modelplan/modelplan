@@ -29,6 +29,9 @@ const patterns = {
     "glance.waitingForConsent": [
       "waiting for consent · open Full panel to see what is read"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -60,6 +63,9 @@ const patterns = {
     "glance.waitingForConsent": [
       "等你同意 · 在完整面板里看要读什么"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -86,6 +92,10 @@ export function glanceOneLasts(locale: string, params: { all: string; some: stri
 
 export function glanceWaitingForConsent(locale: string): string {
   return format(patterns, locale, "glance.waitingForConsent", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

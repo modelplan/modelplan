@@ -1,4 +1,5 @@
 {
+  "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
   "summary.readersOff": "Reading is off",
   "glance.oneLasts": "{some} of the other {all} lasts to its reset",
   "glance.failedReadingDate": "Can't read · last {date}",

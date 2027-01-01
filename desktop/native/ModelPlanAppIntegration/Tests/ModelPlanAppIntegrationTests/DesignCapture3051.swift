@@ -329,7 +329,7 @@ struct WidgetTableRow: Decodable {
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
-            "card-reset-within-a-day", "card-model-used-up", "card-speed",
+            "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")

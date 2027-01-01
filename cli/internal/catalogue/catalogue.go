@@ -23,6 +23,7 @@ var patterns = []struct {
 		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
 		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
 		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
@@ -30,6 +31,7 @@ var patterns = []struct {
 		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
 		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
 		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -78,6 +80,11 @@ func GlanceOneLasts(pAll string, pSome string) Message {
 // GlanceWaitingForConsent is the message "glance.waitingForConsent".
 func GlanceWaitingForConsent() Message {
 	return Message{Key: "glance.waitingForConsent", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

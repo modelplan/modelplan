@@ -9,7 +9,7 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 globalThis.document = { documentElement: {}, timeline: { currentTime: 0 }, createElement: () => ({ getContext: () => null }) };
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
-const { conclusions } = await import(compiled + 'skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
 const { modelKeys } = await import(compiled + 'skins/te/quota.js');
 const { teCopy } = await import(compiled + 'strings/te/common.js');
 const { teModelWords } = await import(compiled + 'strings/te/models.js');
