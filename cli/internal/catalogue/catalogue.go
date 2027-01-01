@@ -19,6 +19,7 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 		"usage.noDailyTool": {"This tool doesn't report daily usage"},
 		"usage.noDailyTools": {"These tools don't report daily usage"},
@@ -96,6 +97,7 @@ var patterns = []struct {
 		"where.zeroConfirmed": {"0 confirmed sessions"},
 	}},
 	{"zh-CN", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 		"usage.noDailyTool": {"这个工具不提供每天的用量"},
 		"usage.noDailyTools": {"这些工具不提供每天的用量"},
@@ -198,6 +200,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

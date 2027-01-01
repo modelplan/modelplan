@@ -19,6 +19,8 @@ const NOT_DECLARED = new Map([
   ["refreshDecisionsV1", "opt-in refresh decisions payload; no app surface consumes it yet"],
   ["forecastProducerV1", "server-side fact read by the app through supportsCapability; not a client opt-in"],
   ["resetEventFallbackV1", "staged engine-only producer (D559, modelplan #1484): the app renders no aihot-fallback event until its UI follow-up declares it; undeclared clients never receive one"],
+  ["quotaConclusionV1", "staged engine-only producer (#4253): no app surface draws the one conclusion per subscription yet; the page change that draws it declares it, and undeclared clients never receive it"],
+  ["cockpitQuotaDaysV1", "staged engine-only producer (#4253): no app surface draws quota used per day yet; the page change that draws it declares it, and undeclared clients never receive it"],
 ]);
 
 // Declared by the Swift client, not advertised by SharedBackend.Capabilities(): the plain names gate the client's

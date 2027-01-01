@@ -180,7 +180,7 @@ test('a local count with a full model list marks no model as unused', async () =
 test('TE Quota shows the local count, labelled as observed and outside the shares', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const now = Date.parse('2026-11-04T12:00:00Z');
   const data = engineProviders()['kimi-local-counts'].display;
   const [row] = quotaRows(data, now);
@@ -255,7 +255,7 @@ test('TE Quota shows the local count, labelled as observed and outside the share
 async function shareScene(t, tools) {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const { setHiddenMembers } = await import('../../../cockpit/.tmp/compiled/src/members.js');
   const now = Date.parse('2026-11-04T12:00:00Z');
   const data = engineProviders()['kimi-local-counts'].display;
@@ -310,7 +310,7 @@ test('#3775 a hidden subscription stays in the total the share is of', async t =
 });
 
 test('#3775 a share counted in another unit than the figure written in its row is not drawn', async t => {
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const { data, refs, rows } = await shareScene(t, ['kimi', 'kimi', 'codex']);
   const listed = rows([refs[2]]);
   const now = Date.parse('2026-11-04T12:00:00Z');
@@ -368,7 +368,7 @@ test('after local midnight Usage and Quota keep 7 and 30 day local counts under 
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const now = Date.parse('2026-11-04T12:00:00Z'), yesterday = now - 86_400_000, blank = () => '';
   const data = engineProviders()['kimi-local-counts'].display;
   const rows = quotaRows(data, now);
@@ -409,7 +409,7 @@ test('incomplete history says so on Quota, and Usage keeps a figure for unreadab
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
   const data = engineProviders()['kimi-local-counts'].display;
   const rows = quotaRows(data, now);
@@ -428,7 +428,7 @@ const countScene = async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
   const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-  const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+  const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
   const now = Date.parse('2026-11-04T12:00:00Z'), blank = () => '';
   const data = engineProviders()['kimi-local-counts'].display;
   const [base] = data.details.publication?.models ?? data.details.publishedModels;

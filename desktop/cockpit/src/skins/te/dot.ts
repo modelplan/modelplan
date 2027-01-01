@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: MIT
-import { effortMark, knownMarks } from '../../display/effort-mark.js';
 import { escapeHTML } from './tape.js';
 import type { ModelKey } from './quota.js';
-
+import { effortMark, knownMarks } from '../../display/effort-mark.js';
 export { effortMark };
 
 // D24.2 small display (spec 1.2): 68 x 80, three 5 x 7 dot glyphs at a 3.6 pitch, the ★ glyph orange,

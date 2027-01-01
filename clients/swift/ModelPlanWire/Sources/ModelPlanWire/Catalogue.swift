@@ -7,6 +7,7 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
             "usage.noDailyTool": ["This tool doesn't report daily usage"],
             "usage.noDailyTools": ["These tools don't report daily usage"],
@@ -84,6 +85,7 @@ public enum WireCatalogue {
             "where.zeroConfirmed": ["0 confirmed sessions"],
         ],
         "zh-cn": [
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
             "usage.noDailyTool": ["这个工具不提供每天的用量"],
             "usage.noDailyTools": ["这些工具不提供每天的用量"],
@@ -175,6 +177,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

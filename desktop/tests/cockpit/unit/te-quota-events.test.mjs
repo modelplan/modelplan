@@ -10,7 +10,7 @@ import {edgeClock, teEdgeFixture} from '../te-edge-fixture.mjs';
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML,tapeSpan}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
-const {quotaEvents,resetAlertName}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+const {quotaEvents,resetAlertName}=await import('../../../cockpit/.tmp/compiled/src/display/quota-events.js');
 
 test('#3956 reset alerts distinguish the same key on different pages in both languages',()=>{
  const rows=Array.from({length:5},(_,index)=>({
