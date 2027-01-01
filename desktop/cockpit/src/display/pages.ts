@@ -9,7 +9,7 @@ import { resetAlertName } from './quota-events.js';
 import { tapeInputs } from './events.js';
 import { projectModelChart, projectModels, type ModelOptions } from './model-facts.js';
 import { projectModelsPage, type ChartOptions } from './models-page.js';
-import type { ModelKey } from './models.js';
+import { publishedModelLookup, type ModelKey } from './models.js';
 import type { QuotaRow } from './quota.js';
 import { countedDay, projectUsage, sameLocalDay } from './usage.js';
 import { observation, type ObservationFormat } from './observation.js';
@@ -41,6 +41,7 @@ function displayFacts(data?: WireCockpitData) {
   const deliveredAt = countedDay(data?.calculatedOn);
   return {
     deliveredAt,
+    publication: () => publishedModelLookup(data?.details),
     tape: tapeInputs(data ?? {}),
     summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data),
       sentence: (locale: string) => summarySentence(data, locale) },

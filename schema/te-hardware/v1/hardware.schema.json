@@ -176,7 +176,7 @@
       }
     },
     "HardwareKnobFace": {"type": "string", "enum": ["knob", "button"]},
-    "HardwareLaunchDisplayState": {"type": "string", "enum": ["normal", "preparing", "waiting", "three", "two", "one"]},
+    "HardwareLaunchDisplayState": {"type": "string", "enum": ["normal", "preparing", "waiting", "three", "two", "one", "skip", "back"]},
     "HardwareLaunchDisplay": {
       "type": "object",
       "required": ["kind", "display"],

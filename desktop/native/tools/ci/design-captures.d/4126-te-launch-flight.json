@@ -1,0 +1,22 @@
+{
+  "id": "4126-te-launch-flight",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4126Flight",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4273.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "flight-rest-silver-en-US.png",
+    "flight-rest-silver-zh-CN.png",
+    "flight-rest-black-en-US.png",
+    "flight-rest-black-zh-CN.png"
+  ],
+  "verifier": null
+}

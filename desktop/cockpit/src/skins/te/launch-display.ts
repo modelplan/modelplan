@@ -13,6 +13,8 @@ const arrow = ['    ##', '    ##', '    ##', ' ## ## ##', '  ######', '   ####',
 const patterns: Readonly<Record<Shown, readonly string[]>> = {
   preparing: [],
   waiting: arrow,
+  skip: arrow,
+  back: arrow,
   three: ['  ######', '  ######', '##      ##', '##      ##', '        ##', '        ##', '    ####', '    ####', '        ##', '        ##', '##      ##', '##      ##', '  ######', '  ######'],
   two: ['  ######', '  ######', '##      ##', '##      ##', '        ##', '        ##', '      ##', '      ##', '    ##', '    ##', '  ##', '  ##', '##########', '##########'],
   one: ['    ##', '    ##', '  ####', '  ####', ...Array<string>(8).fill('    ##'), '  ######', '  ######'],
@@ -22,8 +24,8 @@ const inks: Readonly<Record<string, string>> = { '#': 'on', r: 'star', '-': 'not
 
 export function launchDisplay(state: Shown, locale: keyof typeof teLaunchWords) {
   const words = teLaunchWords[locale];
-  const [text, label] = state === 'preparing' || state === 'waiting' ? [words[state], words.label[state]] :
-    [words.counting, words.label.counting(seconds[state])];
+  const [text, label] = state === 'three' || state === 'two' || state === 'one' ?
+    [words.counting, words.label.counting(seconds[state])] : [words[state], words.label[state]];
   let dots = '';
   for (let row = 0; row < 14; row++) for (let column = 0; column < 17; column++) {
     const ink = inks[patterns[state][row]?.[column] ?? ''];
@@ -32,6 +34,52 @@ export function launchDisplay(state: Shown, locale: keyof typeof teLaunchWords) 
   return { label, html: `<svg viewBox="0 0 68 80" aria-hidden="true"><rect class="bg" width="68" height="80"/>
     <text class="name${state === 'preparing' ? ' note' : ''}" x="5" y="13">${escapeHTML(text)}</text>${dots}</svg>` };
 }
+
+// #4126: let WebKit rasterize the same localized SVGs as the live display. Resolve the Deck's
+// colours and font on a hidden sibling, then remove it before any image loads or the next paint.
+async function flightDisplays() {
+  const deck = document.querySelector('.te-deck[data-hardware=native]');
+  if (!deck) throw new Error('No native Deck');
+  const locale = document.documentElement.lang === 'zh-CN' ? 'zh-CN' : 'en';
+  const dot = document.createElement('output');
+  dot.className = 'te-dot';
+  dot.style.visibility = 'hidden';
+  const sources = new Map<string, string>();
+  const serializer = new XMLSerializer();
+  deck.append(dot);
+  try {
+    for (const state of ['waiting', 'three', 'two', 'one', 'skip', 'back'] as const) {
+      dot.innerHTML = launchDisplay(state, locale).html;
+      const svg = dot.querySelector('svg')!;
+      const { width, height } = svg.viewBox.baseVal;
+      svg.setAttribute('width', String(width * 2));
+      svg.setAttribute('height', String(height * 2));
+      for (const part of svg.querySelectorAll<SVGElement>('rect, text, circle')) {
+        const style = getComputedStyle(part);
+        part.style.fill = style.fill;
+        if (part.tagName === 'text') part.style.font = style.font;
+      }
+      sources.set(state, 'data:image/svg+xml,' + encodeURIComponent(serializer.serializeToString(svg)));
+    }
+  } finally {
+    dot.remove();
+  }
+  const canvas = document.createElement('canvas');
+  const context = canvas.getContext('2d')!;
+  const result: Record<string, string> = {};
+  for (const [state, source] of sources) {
+    const image = new Image();
+    image.src = source;
+    await image.decode();
+    canvas.width = image.naturalWidth;
+    canvas.height = image.naturalHeight;
+    context.drawImage(image, 0, 0);
+    result[state] = canvas.toDataURL();
+  }
+  return result;
+}
+
+if (typeof window !== 'undefined') Object.assign(window, { flightDisplays });
 
 const shown = new WeakMap<TE, Shown>();
 

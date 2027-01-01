@@ -710,10 +710,11 @@
     {
       "area": "models-launch",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{ModelsLaunchController,ModelsLaunchOverlay,ModelsFlight,DeckLaunch}.swift"
       ],
       "classes": {
         "app-integration": [
+          "DeckLaunchTests",
           "ModelsLaunchControllerTests",
           "ModelsLaunchWindowTests"
         ]

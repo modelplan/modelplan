@@ -379,7 +379,7 @@ private extension HardwareKnobStop {
         guard deck.launch.showsButton, let view = parts["knob"] else { return }
         let lang: TEControlStrings.Language = deck.controls.presentation?.locale == .en ? .en : .zh
         view.setAccessibilityLabel(TEControlStrings.launchLabel(lang))
-        view.setAccessibilityValue(TEControlStrings.launchValue(deck.metal.launchDisplay, lang))
+        view.setAccessibilityValue(TEControlStrings.launchValue(deck.launch.display, lang))
     }
     private func activated(_ view: DeckPartView, pointerGen: Int) {
         if kind(view) == .key, view.part.kind == .knob { deck.launch.press() }

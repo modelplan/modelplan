@@ -838,7 +838,14 @@
       "desktop/official-visuals/dock/RegressionBaselines/native-working-critical-pose7.png": "fa814aad80884b73bb332d28f359e8b0f38d1dcdae176a73924901b8a520427d",
       "desktop/official-visuals/dock/RegressionBaselines/native-working-critical-pose8.png": "fea0d557e4d783aebaa4e97db75c10191882d42457372c255743166525f8c30b",
       "desktop/official-visuals/dock/RegressionBaselines/native-empty-44-right.png": "baadf0a9b9d365e7872a2b2868a9480ffcb5c691a26a674fbbff78f2afbeb644",
-      "desktop/official-visuals/dock/RegressionBaselines/fixtures.json": "a19d083d91e4e7387980a5368ed1b38806b19caa2e8c19fd747d0a84406a164f"
+      "desktop/official-visuals/dock/RegressionBaselines/fixtures.json": "a19d083d91e4e7387980a5368ed1b38806b19caa2e8c19fd747d0a84406a164f",
+      "desktop/official-visuals/runtime/launch-flight/brands/alibaba.svg": "7dcf47ea670dcd4229e4a990c78d3804026c79b660d0642bdcd56d7c415b894a",
+      "desktop/official-visuals/runtime/launch-flight/brands/claude.svg": "8f88b4b3f7c2fab756622f9846628fc8c2d592f5436f9640e8b139d36f972e32",
+      "desktop/official-visuals/runtime/launch-flight/brands/kimi-white.svg": "f841ede12291e36416865b4d40209eedae45aa4608aec00ec5a8268704f90339",
+      "desktop/official-visuals/runtime/launch-flight/brands/meta.svg": "52db1bada9836f9a7937d5c124fe9ce70ae73f31b701b4ed1a6718727a2313f1",
+      "desktop/official-visuals/runtime/launch-flight/brands/openai-white.svg": "7aa153b5a665fa57ac60e016f9cb4900ca560c4df7fa14f8aec7d101e8644c47",
+      "desktop/official-visuals/runtime/launch-flight/brands/xiaomi-mi.svg": "21529497ad720be9223903a5c88c23444d09b46633f88a46c23832e97277ef22",
+      "desktop/official-visuals/runtime/launch-flight/launch-flight.js": "29b04866f88378063b0521dbecca24c09db03595015c38bd606773d04bc07f63"
     },
     "historicalMit": {
       "desktop/official-visuals/HISTORICAL-MIT.txt": "6d98a3aa9160bbfd0ee9420a2cec649267ea4c3513436c32306b922666555abe",

@@ -36,12 +36,16 @@ export function fitModelsLower(c: TE) {
 
 export function createModelsPage(): ModelsPage {
   let wireframe = false;
+  function clearFlight() {
+    if (typeof window !== 'undefined') Reflect.deleteProperty(window, 'flightData');
+  }
   let unfolded = false;
   return {
     id: 'models',
     unpaged: true,
     get wireframe() { return wireframe; },
     render(c, v) {
+      clearFlight();
       const words = teModelWords[v.appearance.locale];
       // Nothing subscribed (or still reading): there is nothing to compare, so the lower half is the Quota page's own block
       // (the empty state, or the waiting line), the upper half is blank and the title carries no legend or hint.
@@ -68,6 +72,24 @@ export function createModelsPage(): ModelsPage {
       const height = 192 - (line ? 24 : 0) - (settingsOffer ? 28 : 0) - (marks ? 24 : 0);
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, chart.emptyNotice, c.showAllModels,
         facts, height, chart.comparison);
+      if (map.wireframe && typeof window !== 'undefined') {
+        // Resolve the publication only on a launch. No account, route or session crosses into the flight.
+        Object.assign(window, { flightData: () => {
+          if (c.screenPage !== 3 || !wireframe) return null;
+          const published = pagesFor(v.model).publication();
+          const rows = keys.flatMap(({ model, chartEffort, unused, chartExcluded }) => {
+            const item = published.get(model.id);
+            const level = model.efforts.find(e => e.effort === chartEffort);
+            if (!item || !level || chartExcluded) return [];
+            const { ability, cost, time, effort } = level;
+            return [{ id: item.id, name: item.name, maker: item.developerId, effort, ability, cost, time, unused }];
+          });
+          const used = rows.filter(row => !row.unused);
+          const flies = (row: typeof rows[number]) => row.ability != null && row.cost != null && row.time != null;
+          const fleet = used.some(flies) ? used : rows;
+          return fleet.filter(flies).concat(fleet.filter(row => !flies(row))).slice(0, 9);
+        } });
+      }
       if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
       const comparison = key && chart.other && !map.wireframe && !unscored ? compareModels(c, key, chart.other, facts.read) : undefined;
       const entry = key && !map.wireframe && !facts.unfolded ?
@@ -99,7 +121,7 @@ export function createModelsPage(): ModelsPage {
       };
     },
     onReselect() { wireframe = !wireframe; },
-    onLeave() { wireframe = false; },
-    clear() { wireframe = false; },
+    onLeave() { wireframe = false; clearFlight(); },
+    clear() { wireframe = false; clearFlight(); },
   };
 }

@@ -128,7 +128,7 @@ export interface HardwareLockedKeyHint {
 
 export type HardwareKnobFace = "knob" | "button";
 
-export type HardwareLaunchDisplayState = "normal" | "preparing" | "waiting" | "three" | "two" | "one";
+export type HardwareLaunchDisplayState = "normal" | "preparing" | "waiting" | "three" | "two" | "one" | "skip" | "back";
 
 export interface HardwareLaunchDisplay {
   readonly kind: "launchDisplay";
@@ -710,7 +710,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "waiting",
       "three",
       "two",
-      "one"
+      "one",
+      "skip",
+      "back"
     ]
   },
   "HardwareLaunchDisplay": {

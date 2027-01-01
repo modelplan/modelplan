@@ -11,10 +11,17 @@ let package = Package(
     .library(name: "ModelPlanTEShell", targets: ["ModelPlanTEShell"]),
     .executable(name: "te-shell-render", targets: ["te-shell-render"]),
   ],
-  dependencies: [.package(path: "../../official-visuals/te-shell")],
+  dependencies: [
+    .package(path: "../../official-visuals/te-shell"),
+    .package(path: "../../../clients/swift/ModelPlanWire"),
+  ],
   targets: [
     .target(name: "ModelPlanShellInterface"),
-    .target(name: "ModelPlanTEShell", dependencies: ["ModelPlanShellInterface", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
+    .target(name: "ModelPlanTEShell", dependencies: [
+      "ModelPlanShellInterface",
+      .product(name: "ModelPlanTEShellVisuals", package: "te-shell"),
+      .product(name: "ModelPlanWire", package: "ModelPlanWire"),
+    ]),
     .executableTarget(name: "te-shell-render", dependencies: ["ModelPlanTEShell"]),
     .testTarget(name: "ModelPlanTEShellTests", dependencies: ["ModelPlanTEShell", "ModelPlanShellInterface", .product(name: "ModelPlanTEShellVisuals", package: "te-shell")]),
   ]

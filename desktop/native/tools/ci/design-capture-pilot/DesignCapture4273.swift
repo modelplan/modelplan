@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #4273: the knob on its way down and at its lowest, the launch button ready, held, pressed and without its picture, the
 // 3D view under Alerts and after a preview, and the Reduce Motion fade, in the whole official Deck.
-// The shell gets a clock that stands still, so each picture shows the named moment. The app has no host that can launch
-// yet, so the scene says yes in its place. Staged by the Design-captures registry into the integration target.
+// The shell gets a clock that stands still, so each picture shows the named moment. The button study isolates the cap,
+// while the flight scene arms the production host. Staged by the Design-captures registry into the integration target.
 import AppKit
 import ModelPlanShellInterface
 import ModelPlanTEShell
@@ -14,6 +14,14 @@ import XCTest
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture4273LaunchButton() async throws {
+        try await launchStudy(flight: false)
+    }
+
+    func testHostedDesignCapture4126Flight() async throws {
+        try await launchStudy(flight: true)
+    }
+
+    private func launchStudy(flight: Bool) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -38,9 +46,9 @@ extension G1SettingsJourneys {
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in ["en-US", "zh-CN"] {
-                for reduced in [false, true] {
+                for reduced in (flight ? [false] : [false, true]) {
                     images += try await launchPictures(capture, bundle: bundle, official: official, fixture: fixture,
-                                                       finish: finish, locale: locale, reduced: reduced)
+                                                       finish: finish, locale: locale, reduced: reduced, flight: flight)
                 }
             }
         }
@@ -49,13 +57,13 @@ extension G1SettingsJourneys {
             "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
             "headSHA": capture.headSHA,
             "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "4273-te-launch-button", "captures": images
+            "runAttempt": capture.attempt, "area": flight ? "4126-te-launch-flight" : "4273-te-launch-button", "captures": images
         ])
     }
 
     private func launchPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle, official: URL,
                                 fixture: WireCockpitData, finish: String, locale: String,
-                                reduced: Bool) async throws -> [[String: Any]] {
+                                reduced: Bool, flight: Bool) async throws -> [[String: Any]] {
         let dark = finish == "black", suffix = "\(finish)-\(locale)"
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -81,8 +89,12 @@ extension G1SettingsJourneys {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let web = try XCTUnwrap(page.verificationWebView)
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-        mount.launch.canLaunch = true
-        mount.launch.pictureReady = true
+        if flight {
+            mount.launch.enableFlight()
+        } else {
+            mount.launch.canLaunch = true
+            mount.launch.pictureReady = true
+        }
         let models = try XCTUnwrap(mount.input.parts["key-page-models"])
         let alerts = try XCTUnwrap(mount.input.parts["key-alert"])
         let knob = try XCTUnwrap(mount.input.parts["knob"])
@@ -135,10 +147,15 @@ extension G1SettingsJourneys {
 
         try await press(models)
         try await chart("ladder")
-        clock.advance(2_000) // the lamps of the keys have settled
+        // The chart can arrive ahead of the timer that seats the lever and the needle.
+        try await g1Wait("the lever and knob at rest in \(suffix)") {
+            mount.lastFrame?.recommendedTier == .m && mount.input.lever.nextDeadlineMs == nil &&
+                mount.input.knob.nextDeadlineMs == nil
+        }
+        try await advance(2_000)
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
-        if !reduced {
+        if !reduced && !flight {
             XCTAssertEqual(mount.controls.recommendedTier, .m, "The resting knob must show a starred M in \(suffix)")
             images.append(try await picture("knob"))
         }
@@ -146,7 +163,26 @@ extension G1SettingsJourneys {
         try await chart("wireframe")
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
-        let words = locale == "en-US" ? "Launch" : "按下 发射"
+        let words = WireCatalogue.sentence("launch.waiting", locale: locale)!
+        if flight {
+            try await advance(2_000)
+            try await display(words)
+            try await press(knob)
+            try await advance(1_000)
+            try await g1Wait("the module to settle in \(suffix)", seconds: 45) {
+                mount.launch.controller?.state == .settled
+            }
+            let overlay = try XCTUnwrap(mount.launch.flight?.window)
+            XCTAssertFalse(overlay.isKeyWindow)
+            var result = try await capture.capture(overlay, scenario: "flight-rest-\(suffix)",
+                                                   locale: locale, scale: 2, activate: false)
+            result["teFinish"] = finish
+            let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
+            _ = try await renderer.evaluateJavaScript("document.querySelector('button').click()")
+            try await g1Wait("the Deck to return") { mount.launch.flight == nil }
+            XCTAssertFalse(overlay.isVisible)
+            return [result]
+        }
         // Without Reduce Motion: the knob partway down, then just after the faces changed, everything at its lowest. With
         // it: the button half faded in.
         if !reduced {
@@ -208,7 +244,7 @@ extension G1SettingsJourneys {
         let draws = mount.metal.drawCount
         mount.launch.pictureReady = false
         try await g1Wait("the dark button") { mount.metal.drawCount > draws }
-        try await display(locale == "en-US" ? "Preparing" : "准备中")
+        try await display(WireCatalogue.sentence("launch.preparing", locale: locale)!)
         XCTAssertEqual(mount.metal.launchDisplay, .preparing)
         images.append(try await picture("preparing"))
         return images

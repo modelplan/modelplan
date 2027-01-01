@@ -44,7 +44,7 @@ enum CockpitSchemeResponse {
     let data = try bundle.resource(path: String(url.path.dropFirst()))
     let mime = [
       "html": "text/html", "js": "text/javascript", "css": "text/css",
-      "json": "application/json", "png": "image/png", "svg": "image/svg+xml",
+      "json": "application/json", "png": "image/png", "webp": "image/webp", "svg": "image/svg+xml",
       "woff2": "font/woff2", "woff": "font/woff", "txt": "text/plain", "md": "text/plain",
     ][url.pathExtension] ?? "application/octet-stream"
     return (make(url: url, mime: mime, bytes: data.count), data)
@@ -79,6 +79,13 @@ public typealias CockpitSystemSignalSource = @MainActor (@escaping @MainActor (C
 
 public enum CockpitBridgeDiagnostic: String {
   case rejectedMessage = "cockpit.bridge.message-rejected"
+}
+
+extension VerifiedCockpitBundle {
+  /// A child page shares verified files, never the cockpit's resource failure callback.
+  @MainActor public func installResources(in configuration: WKWebViewConfiguration) {
+    configuration.setURLSchemeHandler(BundleScheme(self), forURLScheme: "modelplan-cockpit")
+  }
 }
 
 final class BundleScheme: NSObject, WKURLSchemeHandler {
