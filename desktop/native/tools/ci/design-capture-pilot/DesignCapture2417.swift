@@ -40,6 +40,7 @@ private struct CaptureVariant {
 private let captureOffer = AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7")
 
 extension G1SettingsJourneys {
+    #if MODELPLAN_UPDATE_OFFER_CAPTURE
     func testHostedDesignCapture4553() async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let environment = ProcessInfo.processInfo.environment
@@ -89,6 +90,8 @@ extension G1SettingsJourneys {
             "runAttempt": capture.attempt, "captures": images
         ])
     }
+
+    #endif
 
     func testHostedDesignCapture2417() async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())

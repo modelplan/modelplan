@@ -10,7 +10,8 @@
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"
   ],
   "swiftFlags": [
-    "-DMODELPLAN_TEST_ONLY_SPI"
+    "-DMODELPLAN_TEST_ONLY_SPI",
+    "-DMODELPLAN_UPDATE_OFFER_CAPTURE"
   ],
   "npmBuild": true,
   "outputs": ["manifest.json"],
