@@ -472,7 +472,20 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitErr
 	}
 	if !readOnlyCommand && quota.IdentityOff() {
-		if err := quota.EraseCodexHolds(st.Dir); err != nil && !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
+		erase := func() error {
+			if err := quota.EraseCodexHolds(st.Dir); !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
+				return err
+			}
+			return nil
+		}
+		if cmd == "consent" || cmd == "connect" || cmd == "disconnect" {
+			// A withdrawal is saved first; a busy ledger must not stop it. The next command erases what is left.
+			defer func() {
+				if err := erase(); err != nil {
+					fmt.Fprintln(stderr, err)
+				}
+			}()
+		} else if err := erase(); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitErr
 		}

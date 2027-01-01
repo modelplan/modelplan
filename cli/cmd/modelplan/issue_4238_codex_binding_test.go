@@ -1034,3 +1034,48 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 		})
 	}
 }
+
+// A busy ledger must not stop a withdrawal: it is saved first, and a later command erases what is left (#4398).
+func TestIdentityOffSavesAWithdrawalBesideABusyLedger(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	grant := func(n int, allow, deny []string) (uint64, string) {
+		t.Helper()
+		before, err := consent.EnsureStore(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, out, stderr := consentRun([]string{"consent", "grant", "--json"}, apiRequest(t, n, before.Generation, allow, deny, nil))
+		after, err := consent.Load(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Generation <= before.Generation {
+			t.Fatalf("the choice was not saved: %s %s", out, stderr)
+		}
+		return after.Generation, out
+	}
+	held := func() bool {
+		data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Contains(data, []byte(ref))
+	}
+	grant(1, []string{"codex"}, nil)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	busy := filepath.Join(j.st.Dir, "observed", "perf.lock")
+	if err := os.WriteFile(busy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := grant(2, nil, []string{"codex"}); !strings.HasPrefix(strings.TrimSpace(out), "{") || !held() {
+		t.Fatalf("no answer, or the busy ledger was written: %s", out)
+	}
+	if err := os.Remove(busy); err != nil {
+		t.Fatal(err)
+	}
+	grant(3, []string{"codex"}, nil)
+	if held() {
+		t.Fatal("the held reference survived the next command")
+	}
+}
