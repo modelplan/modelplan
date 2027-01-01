@@ -394,9 +394,10 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   const active = run(A, "in_progress");
   const job = { id: 91, name: "train-native-headless / native-headless (macos-latest)", run_id: active.id,
     run_attempt: 1, head_sha: A, labels: ["self-hosted", "modelplan-mac-nongui"], status: "queued" };
-  const shared = { ...job, id: 92, name: "hosted-mac-checks-v2", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
+  const shared = { ...job, id: 92, name: "hosted-mac-cockpit", labels: ["macos-15"], runner_name: "GitHub Actions 1" };
   const finished = [
     { ...shared, status: "completed", conclusion: "success" },
+    { ...shared, id: 98, name: "hosted-mac-dock", status: "completed", conclusion: "success" },
     { ...shared, id: 95, name: "hosted-mac-evidence-v3", status: "completed", conclusion: "success" },
     { ...shared, id: 96, name: "train-native / native-hosted-gui (macos-15)", status: "completed", conclusion: "success" },
     { ...shared, id: 93, name: "fallback", status: "completed", conclusion: "skipped" },
@@ -422,7 +423,7 @@ test("#4149: the sweep releases only a still queued first-attempt headless owner
   assert.deepEqual(await sweep(30, {}, { extra: instead({ status: "in_progress", conclusion: null, started_at: new Date(now - 30 * 60_000).toISOString() }) }), []);
   assert.deepEqual(await sweep(11, {}, { extra: instead({ status: "queued", conclusion: null }) }), []);
   assert.deepEqual(await sweep(11, {}, { extra: instead({ conclusion: "failure", steps: [{ name: "Tests", conclusion: "failure" }] }) }), []);
-  for (const name of [shared.name, "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
+  for (const name of [shared.name, "hosted-mac-dock", "hosted-mac-evidence-v3", "train-native / native-hosted-gui (macos-15)"]) {
     assert.deepEqual(await sweep(11, {}, { extra: finished.filter((j) => j.name !== name) }), [], name + " is not listed yet");
     assert.deepEqual(await sweep(11, {}, { extra: finished.map((j) => j.name === name ? { ...j, conclusion: "skipped" } : j) }), [], name + " was skipped");
   }
