@@ -27,7 +27,10 @@ import ModelPlanWire
     }
 
     func close() {
-        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        if let sheet = window.attachedSheet {
+            window.endSheet(sheet, returnCode: .cancel)
+            sheet.orderOut(nil)
+        }
         preview.hide()
     }
 

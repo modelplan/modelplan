@@ -128,6 +128,7 @@ final class CockpitFieldBudgetTests: XCTestCase {
       func openAndClose() async throws -> FieldBudgetProcesses {
       events.removeAll()
       panel.open(payload: payload, near: nil)
+      defer { panel.close() }
       let deadline = ContinuousClock.now + readyWait
       while !events.contains("ready") && ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
       XCTAssertTrue(events.contains("ready"), "cycle \(cycle): the real field page becomes ready")
@@ -162,7 +163,6 @@ final class CockpitFieldBudgetTests: XCTestCase {
       print("CKP-FIELD-BUDGET cycle=\(cycle) scene=\(scene) shape=\(shape) openCPU=\(String(format: "%.2f", open))% openAppMiB=\(mib(getpid())) openWebContentMiB=\(processes.web.map { mib($0) }.joined(separator: "+")) openGPUMiB=\(processes.gpu.isEmpty ? "--" : processes.gpu.map { mib($0) }.joined(separator: "+")) gpu=\(processes.gpuBasis)")
       openCPUs.append(open)
       HostedRunnerTiming.enforce("cycle \(cycle): App + WebContent + GPU average at most 10% of one core with the field open at rest", measured: open, atMost: budget)
-      panel.close()
       return processes
       }
       let processes = try await openAndClose()

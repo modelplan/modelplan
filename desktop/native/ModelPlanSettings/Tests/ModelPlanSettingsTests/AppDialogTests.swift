@@ -30,7 +30,6 @@ import XCTest
                               backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
         window.orderFront(nil)
-        addTeardownBlock { @MainActor in window.close() }
         return window
     }
 
@@ -38,6 +37,28 @@ import XCTest
         let calling = window(), other = window()
         let alert = NSAlert()
         alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
+        addTeardownBlock { @MainActor in
+            let sheet = alert.window
+            let windows = [sheet, calling, other]
+            let numbers = windows.map(\.windowNumber)
+            if calling.attachedSheet === sheet { calling.endSheet(sheet, returnCode: .cancel) }
+            for window in windows {
+                window.orderOut(nil)
+                window.close()
+            }
+            // AppKit can finish closing before WindowServer drops the window numbers.
+            let deadline = ContinuousClock.now + .seconds(2)
+            while true {
+                let listed = (NSWindow.windowNumbers(options: [.allSpaces]) ?? []).map(\.intValue)
+                let remaining = numbers.filter(listed.contains)
+                if remaining.isEmpty { return }
+                if ContinuousClock.now >= deadline {
+                    XCTFail("Dialog windows still on screen after closing: \(remaining)")
+                    return
+                }
+                try await Task.sleep(for: .milliseconds(10))
+            }
+        }
         let answered = expectation(description: "answered")
         var response: NSApplication.ModalResponse?
         AppDialog.show(alert, for: calling) { response = $0; answered.fulfill() }
@@ -72,6 +93,7 @@ import XCTest
     /// drained in this test process; CrashLaunchHookJourneyTests and the packaged measurement show that in the app.
     func testAnAwaitedQuestionWithNoWindowOpensOutsideTheCallersJob() async {
         let alert = NSAlert()
+        addTeardownBlock { @MainActor in alert.window.close() }
         alert.addButton(withTitle: "OK"); alert.addButton(withTitle: "Cancel")
         let seen = Seen()
         let look = Timer(timeInterval: 0.05, repeats: true) { _ in
@@ -94,6 +116,7 @@ import XCTest
 
     func testAnOpenQuestionRecoversItsLevelAfterALateReset() async {
         let alert = NSAlert()
+        addTeardownBlock { @MainActor in alert.window.close() }
         alert.addButton(withTitle: "OK")
         let seen = Seen()
         let deadline = ContinuousClock.now + .seconds(20)
@@ -132,6 +155,7 @@ import XCTest
 
     func testOnlyAWindowOnScreenTakesASheet() {
         let shown = window()
+        addTeardownBlock { @MainActor in shown.close() }
         XCTAssertTrue(AppDialog.sheetParent(shown) === shown)
         shown.orderOut(nil)
         XCTAssertNil(AppDialog.sheetParent(shown))
