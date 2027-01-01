@@ -167,8 +167,9 @@ struct WidgetTableRow: Decodable {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         }
         let name = "spend-no-balance"
-        let scene = WidgetScene(name: name, rows: .engine("spent_today"))
-        let member = try XCTUnwrap(teWidgetScene("spent_today").rows.first { $0.tile == .nothing }).memberId
+        let engineScene = try WidgetTableRow.scene("card-spend-no-balance")
+        let scene = WidgetScene(name: name, rows: .engine(engineScene))
+        let member = try XCTUnwrap(teWidgetScene(engineScene).rows.first { $0.tile == .nothing }).memberId
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 for peak in [false, true] {
@@ -282,6 +283,7 @@ struct WidgetTableRow: Decodable {
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed",
         ]
+        pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
     }
@@ -1267,10 +1269,13 @@ struct WidgetTableRow: Decodable {
     }
 
     private func assertPaidSpend(_ card: DockCardView, language: SettingsLanguage) throws {
-        let english = language == .english
+        let row = try WidgetTableRow.row("card-spend-no-balance")
+        let words = language == .english ? row.en : row.zh
+        let lines = words.components(separatedBy: CharacterSet(charactersIn: ";；"))
+        guard lines.count == 2 else { return XCTFail("Expected two spend lines") }
         try assertOneLineEach(card, [
-            ("te.conclusion", english ? "Today ≈$3.4" : "今天 ≈$3.4"),
-            ("te.basis", english ? "7 days ≈$1.2k · pay as you go" : "7天 ≈$1.2k · 按量付费，没有额度"),
+            ("te.conclusion", lines[0].replacingOccurrences(of: "$3.40", with: "$3.4")),
+            ("te.basis", lines[1].trimmingCharacters(in: .whitespaces)),
         ])
     }
 

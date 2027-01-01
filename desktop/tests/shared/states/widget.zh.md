@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（68 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（69 个状态）
 
 ## 1. tile-current-s-m
 
@@ -836,6 +836,18 @@
 - 出处：design v5
 - 引擎场景：empty
 - 代码与设计不同处：engine label for the widget is "额度条 / Quota Bar"; native key label not matched to v5.
+
+## 69. card-spend-no-balance
+
+- 中文字样：今天 ≈$3.40；7天 ≈$1.2k · 按量付费，没有额度
+- 英文字样：Today ≈$3.40; 7 days ≈$1.2k · pay as you go
+- 情形：A pay-as-you-go account without a wallet balance has a priced amount in its own history for today or for seven days
+- 要看到：Line 1 shows today and line 2 shows seven days with the payment words. With only one amount, show it with its period and say the payment words once. Each estimate bears ≈. A confirmed running peak adds the card-peak row.
+- 操作：Hover card P12
+- 不能出现：Bars, reset, button, failure words, dimming, age, extra estimate line
+- 放不下时：Each line fits in full.
+- 出处：#4385
+- 引擎场景：spent_today
 
 ## 动效（movements）
 
