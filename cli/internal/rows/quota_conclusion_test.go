@@ -26,7 +26,13 @@ func scopedWindow(id string, left float64, reset time.Duration) Window {
 }
 
 func concluded(row Row, account Account) *QuotaConclusion {
-	return quotaTimeline(row, account, q2Now)[0].Conclusion
+	return statementDisplay(row, account).Conclusion
+}
+
+func statementDisplay(row Row, account Account) QuotaDisplay {
+	row.Accounts = []Account{account}
+	attachQuotaDisplays([]Row{row}, q2Now)
+	return row.Accounts[0].QuotaDisplay[0]
 }
 
 func lasts() *QuotaConclusion {
@@ -40,7 +46,7 @@ func runsOut(a *Account, i int, at time.Duration) {
 }
 
 func TestQuotaConclusionStates(t *testing.T) {
-	cannot := &QuotaConclusion{State: QuotaConclusionCannotTell}
+	cannot := &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: QuotaTooFewReadings}
 	for _, c := range []struct {
 		name   string
 		change func(*Row, *Account)
@@ -59,11 +65,20 @@ func TestQuotaConclusionStates(t *testing.T) {
 		{"a hard limit wins over an overage", func(_ *Row, a *Account) { spent(a, 0); spent(a, 1); a.Windows[0].Full = true },
 			&QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "w", ReturnsAt: q2In(72 * time.Hour)}},
 		{"one model's quota used up", func(_ *Row, a *Account) { a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour)) },
-			&QuotaConclusion{State: QuotaConclusionModelUsedUp, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+			&QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 1, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
 		{"one model's overage is that model's alone", func(_ *Row, a *Account) {
 			a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour))
 			a.Windows[2].Full = true
-		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, PayAsYouGo: true, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 1, PayAsYouGo: true, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+		{"two distinct models across overlapping windows", func(_ *Row, a *Account) {
+			a.Windows = append(a.Windows, scopedWindow("m", 0, 48*time.Hour), scopedWindow("n", 0, 24*time.Hour))
+			a.Windows[3].ModelScope.Models = []string{"opus", "sonnet"}
+		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 2, WindowID: "m", ReturnsAt: q2In(48 * time.Hour)}},
+		{"a separate pool is no model", func(_ *Row, a *Account) {
+			pool := scopedWindow("review", 0, 48*time.Hour)
+			pool.ModelScope, pool.PoolKey = nil, "review"
+			a.Windows = append(a.Windows, pool)
+		}, lasts()},
 		{"only pools: an overage", func(_ *Row, a *Account) {
 			a.Windows = []Window{scopedWindow("a", 0, 24*time.Hour)}
 			a.Windows[0].Full = true
@@ -85,6 +100,13 @@ func TestQuotaConclusionStates(t *testing.T) {
 		{"an old reading of a used-up window still is used up", func(_ *Row, a *Account) { a.ObservedAt = q2In(-StaleHintAfter); spent(a, 0) },
 			&QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "s", ReturnsAt: q2In(2 * time.Hour)}},
 		{"a plan value withdrawn before its reset is not judged", func(_ *Row, a *Account) { a.Windows[1].DisplayUntil = q2In(-time.Minute) }, cannot},
+		{"a renewed week is unknown while the session still lasts", func(_ *Row, a *Account) {
+			a.Windows[1].ResetsAt, a.Windows[1].DisplayUntil = q2In(0), q2In(0)
+		}, cannot},
+		{"a renewed month is unknown while the session still lasts", func(_ *Row, a *Account) {
+			a.Windows[1].Role, a.Windows[1].expiredValue = RoleMonthly, true
+			a.Windows[1].ResetsAt, a.Windows[1].DisplayUntil, a.Windows[1].RemainingPercent = q2In(0), q2In(0), nil
+		}, cannot},
 		{"a model's quota nobody judged does not stop the plan", func(_ *Row, a *Account) {
 			a.Windows = append(a.Windows, scopedWindow("m", 30, 48*time.Hour))
 			a.Windows[2].Forecast = nil
@@ -100,7 +122,7 @@ func TestQuotaConclusionStates(t *testing.T) {
 		}, lasts()},
 		{"only pools: one used up", func(_ *Row, a *Account) {
 			a.Windows = []Window{scopedWindow("a", 0, 24*time.Hour), scopedWindow("b", 50, 48*time.Hour)}
-		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, WindowID: "a", ReturnsAt: q2In(24 * time.Hour)}},
+		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 1, WindowID: "a", ReturnsAt: q2In(24 * time.Hour)}},
 		{"only pools: all used up", func(_ *Row, a *Account) {
 			a.Windows = []Window{scopedWindow("a", 0, 24*time.Hour), scopedWindow("b", 0, 48*time.Hour)}
 		}, &QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "b", ReturnsAt: q2In(48 * time.Hour)}},
@@ -119,8 +141,16 @@ func TestQuotaConclusionStates(t *testing.T) {
 	} {
 		row, account := lastingBase()
 		c.change(&row, &account)
-		if got := concluded(row, account); !reflect.DeepEqual(got, c.want) {
-			t.Errorf("%s: %s, want %s", c.name, said(got), said(c.want))
+		display := statementDisplay(row, account)
+		if got := display.Conclusion; !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%s: %+v, want %+v", c.name, got, c.want)
+		}
+		if c.want == nil {
+			for _, w := range display.Windows {
+				if w.Conclusion != nil {
+					t.Errorf("%s: unreadable window %s has a statement", c.name, w.ID)
+				}
+			}
 		}
 	}
 }
@@ -130,6 +160,9 @@ func said(c *QuotaConclusion) string {
 		return "nothing"
 	}
 	out := string(c.State) + " " + c.WindowID
+	if c.Reason != "" {
+		out += " " + string(c.Reason)
+	}
 	if c.PayAsYouGo {
 		out += " pay-as-you-go"
 	}
@@ -143,6 +176,94 @@ func said(c *QuotaConclusion) string {
 		out += " early " + time.Duration(c.Span.Count).String() + " " + string(c.Span.Unit)
 	}
 	return out
+}
+
+// quota.json all-* and one-* and widget.json card-just-reset use the same engine facts.
+func TestQuotaPageStatements(t *testing.T) {
+	unknown := cannotTell()
+	for _, tc := range []struct {
+		name   string
+		change func(*Account)
+		want   *QuotaConclusion
+	}{
+		{"all-lasts", func(*Account) {}, lasts()},
+		{"all-early / one-early", func(a *Account) { runsOut(a, 1, 24*time.Hour) },
+			&QuotaConclusion{State: QuotaConclusionRunsOut, WindowID: "w", ReturnsAt: q2In(72 * time.Hour),
+				RunsOutAt: q2In(24 * time.Hour), Span: &QuotaSpan{2, QuotaSpanDays}}},
+		{"all-early-hours / one-early-hours", func(a *Account) { runsOut(a, 1, 54*time.Hour) },
+			&QuotaConclusion{State: QuotaConclusionRunsOut, WindowID: "w", ReturnsAt: q2In(72 * time.Hour),
+				RunsOutAt: q2In(54 * time.Hour), Span: &QuotaSpan{18, QuotaSpanHours}}},
+		{"all-used-up", func(a *Account) { spent(a, 0) },
+			&QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "s", ReturnsAt: q2In(2 * time.Hour)}},
+		{"all-paid-use", func(a *Account) { spent(a, 0); a.Windows[0].Full = true },
+			&QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "s", ReturnsAt: q2In(2 * time.Hour), PayAsYouGo: true}},
+		{"all-just-reset / one-just-reset / card-just-reset, week", func(a *Account) {
+			a.Windows[1].Forecast = nil
+			a.Windows[1].ResetsAt, a.Windows[1].DisplayUntil = q2In(160*time.Hour), q2In(160*time.Hour)
+		}, &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: QuotaJustReset, WindowID: "w"}},
+		{"all-just-reset / one-just-reset / card-just-reset, session", func(a *Account) {
+			a.Windows[0].Forecast = nil
+			a.Windows[0].ResetsAt, a.Windows[0].DisplayUntil = q2In(290*time.Minute), q2In(290*time.Minute)
+		}, &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: QuotaJustReset, WindowID: "s"}},
+		{"all-cannot-tell / one-cannot-tell", func(a *Account) { a.Windows[1].Forecast = nil }, unknown},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row, account := lastingBase()
+			tc.change(&account)
+			display := statementDisplay(row, account)
+			if !reflect.DeepEqual(display.Conclusion, tc.want) {
+				t.Fatalf("subscription: %+v, want %+v", display.Conclusion, tc.want)
+			}
+			for i, w := range display.Windows {
+				want := tc.want
+				if w.ID != tc.want.WindowID && !(tc.want == unknown && w.ID == "w") {
+					want = &QuotaConclusion{State: QuotaConclusionLasts, WindowID: w.ID, ReturnsAt: account.Windows[i].ResetsAt}
+				}
+				if !reflect.DeepEqual(w.Conclusion, want) {
+					t.Errorf("window %s: %+v, want %+v", w.ID, w.Conclusion, want)
+				}
+			}
+		})
+	}
+}
+
+func TestQuotaResetEvidence(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		elapsed      time.Duration
+		left         float64
+		otherUnknown bool
+		reason       QuotaConclusionReason
+	}{
+		{"just started", 0, 51, false, QuotaJustReset},
+		{"below both bounds", 29 * time.Minute, 51, false, QuotaJustReset},
+		{"exactly ten percent elapsed", 30 * time.Minute, 51, false, QuotaTooFewReadings},
+		{"exactly half used", 10 * time.Minute, 50, false, QuotaTooFewReadings},
+		{"before the cycle", -time.Minute, 80, false, QuotaTooFewReadings},
+		{"another unknown wins", 10 * time.Minute, 80, true, QuotaTooFewReadings},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row, account := lastingBase()
+			w := &account.Windows[0]
+			w.Forecast, w.RemainingPercent = nil, &tc.left
+			w.ResetsAt = q2In(5*time.Hour - tc.elapsed - time.Minute)
+			w.DisplayUntil = w.ResetsAt
+			if tc.otherUnknown {
+				account.Windows[1].Forecast = nil
+			}
+			display := statementDisplay(row, account)
+			want := &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: tc.reason}
+			if tc.reason == QuotaJustReset {
+				want.WindowID = "s"
+			}
+			if !reflect.DeepEqual(display.Conclusion, want) {
+				t.Errorf("subscription: %+v, want %+v", display.Conclusion, want)
+			}
+			if tc.otherUnknown && display.Windows[0].Conclusion.Reason != QuotaJustReset {
+				t.Error("the session lost its own reason")
+			}
+		})
+	}
 }
 
 // Each state wins over every state after it, whichever window causes it.
@@ -229,14 +350,14 @@ func TestQuotaConclusionPreview(t *testing.T) {
 		want   []string
 	}{
 		// The five hours renew and the week goes on; past the week's reset nothing is forecast.
-		{"lasting", func(*Account) {}, []string{"72h0m0s: cannot_tell "}},
+		{"lasting", func(*Account) {}, []string{"72h0m0s: cannot_tell  too_few_readings"}},
 		{"a run-out arrives, then the next cycle is unknown", func(a *Account) { runsOut(a, 1, 22*time.Hour) },
-			[]string{"22h0m0s: used_up w back 72h0m0s", "72h0m0s: cannot_tell "}},
+			[]string{"22h0m0s: used_up w back 72h0m0s", "72h0m0s: cannot_tell  too_few_readings"}},
 		{"a used-up window comes back", func(a *Account) { spent(a, 0) },
-			[]string{"2h0m0s: lasts w back 72h0m0s", "72h0m0s: cannot_tell "}},
+			[]string{"2h0m0s: lasts w back 72h0m0s", "72h0m0s: cannot_tell  too_few_readings"}},
 		{"only pools: a renewed pool is not known to last", func(a *Account) {
 			a.Windows = []Window{scopedWindow("a", 50, 24*time.Hour), scopedWindow("b", 40, 48*time.Hour)}
-		}, []string{"24h0m0s: cannot_tell "}},
+		}, []string{"24h0m0s: cannot_tell  too_few_readings"}},
 		{"nothing to preview without a conclusion", func(a *Account) { a.LastFailure = &Failure{Code: CodeHTTP401} }, nil},
 	} {
 		if got := preview(c.change); !reflect.DeepEqual(got, c.want) {
@@ -257,6 +378,8 @@ func TestLongQuota(t *testing.T) {
 		{"monthly only", func(_ *Row, a *Account) { a.Windows = []Window{month} }, "mo"},
 		{"no long quota", func(_ *Row, a *Account) { a.Windows = a.Windows[:1] }, ""},
 		{"a failed read", func(_ *Row, a *Account) { a.LastFailure = &Failure{Code: CodeHTTP401} }, ""},
+		{"a retained reading after a network failure", zaiKept(CodeNetwork), ""},
+		{"a stale reading", func(_ *Row, a *Account) { a.ObservedAt = q2In(-StaleHintAfter) }, ""},
 	} {
 		row, account := q2Base()
 		c.change(&row, &account)
