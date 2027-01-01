@@ -302,7 +302,7 @@ func TestUsageRankingByTotalTokensWithSharesCostAndBackgroundReview(t *testing.T
 	old := day(now.AddDate(0, 0, -3))
 	sess := []PerfSession{
 		// Output-light but cache-heavy: ranks first by total tokens, last by output.
-		{Ref: "1111111111111111", Key: "k1", Source: "claude-code", ProjectRef: "pa", ProjectLabel: "alpha", ProjectKind: KindRepo, ProjectRule: projectRule, Title: "Cache heavy", LastAt: now, FirstAt: now.Add(-time.Hour),
+		{Ref: "1111111111111111", Key: "k1", Source: "claude-code", ProjectRef: "pa", ProjectLabel: "alpha", ProjectKind: KindRepo, ProjectRule: projectRule, Title: "Cache heavy", TitleOrigin: TitleNamed, LastAt: now, FirstAt: now.Add(-time.Hour),
 			Days: []SessionDay{usageDay(today, "opus", 10, 100, 5000, 100)}},
 		{Ref: "2222222222222222", Key: "k2", Source: "codex", ProjectRef: "pa", ProjectLabel: "alpha", ProjectKind: KindRepo, ProjectRule: projectRule, LastAt: now,
 			Days: []SessionDay{usageDay(today, "sol", 900, 100, 100, 0), usageDay(old, "sol", 1000, 0, 0, 0)}},
@@ -509,26 +509,26 @@ func TestUsageViewHoldsNoPathOrUserName(t *testing.T) {
 	}
 }
 
-// A Codex thread's title is threads.name (the app-generated or user-set name); a thread with no name falls back to
-// its title column (the first message, one bounded line; b8-owner-64: the owner's session list read "Codex · no
-// project · date" for every unnamed thread). The title stays local like every title.
+// A Codex thread's title is threads.name (the app-generated or user-set name). A thread with no name has only its first
+// message, which never becomes a title (#4252).
 func TestCodexTitleIsTheThreadName(t *testing.T) {
 	home := d470Home(t)
 	db := sqliteDB(t, filepath.Join(home, ".codex", "state_5.sqlite"), `CREATE TABLE threads (id TEXT PRIMARY KEY, name TEXT, title TEXT);`)
 	exec(t, db, `INSERT INTO threads VALUES ('t-1', 'Fix the tape', 'FIRST MESSAGE'), ('t-2', '', 'Read the brief
 and fix it'), ('t-3', NULL, '')`)
 	l := PerfLedger{titles: true}
-	if got := l.codexLabels("t-1").title; got != "Fix the tape" {
-		t.Fatalf("%q", got)
-	}
-	if got := l.codexLabels("t-2").title; got != "Read the brief and fix it" {
-		t.Fatalf("a thread with no name is titled by its first message: %q", got)
-	}
-	if got := l.codexLabels("t-3").title; got != "" {
-		t.Fatalf("no name and no first message: %q", got)
-	}
-	if got := l.codexLabels("missing").title; got != "" {
-		t.Fatalf("%q", got)
+	for thread, want := range map[string]struct {
+		title  string
+		origin TitleOrigin
+	}{
+		"t-1":     {"Fix the tape", TitleNamed},
+		"t-2":     {"", TitleFirstMessage},
+		"t-3":     {"", TitleUnknown},
+		"missing": {"", TitleUnknown},
+	} {
+		if h := l.codexHint(thread); h.np.Title != want.title || h.origin != want.origin {
+			t.Errorf("%s: %+v, want %+v", thread, h, want)
+		}
 	}
 }
 
@@ -550,7 +550,7 @@ func TestCodexFirstMessageReadRequiresProjectLabels(t *testing.T) {
 	cache := t.TempDir()
 	seedPerf(t, cache, t0.Add(-time.Minute))
 	p := filepath.Join(t.TempDir(), "rollout-"+thread+".jsonl")
-	for i, labels := range []bool{false, true, false} {
+	for i, labels := range []bool{false, true, false} { // the last step turns them off again
 		now := t0.Add(time.Duration(i+1) * time.Minute)
 		writeLines(t, p, cxSession(home, float64(20*i), 700)...)
 		before := codexFirstMessageReads.Load()
@@ -561,14 +561,16 @@ func TestCodexFirstMessageReadRequiresProjectLabels(t *testing.T) {
 		if !ok || len(l.Sessions) != 1 {
 			t.Fatal("expected one stored session")
 		}
-		title := l.Sessions[0].Title
 		read := codexFirstMessageReads.Load() - before
+		want := TitleOrigin("")
 		if labels {
-			if read == 0 || title != "Synthetic first message "+strings.Repeat("x", maxTitle-1-len("Synthetic first message "))+"…" {
-				t.Errorf("opt-in fallback: %d query evaluations, title %q", read, title)
-			}
-		} else if read != 0 || title != "" {
-			t.Errorf("labels disabled: %d query evaluations, title %q", read, title)
+			want = TitleFirstMessage
+		}
+		if s := l.Sessions[0]; s.Title != "" || s.TitleOrigin != want || (read > 0) != labels {
+			t.Errorf("labels %v: %d query evaluations, title %q, origin %q", labels, read, s.Title, s.TitleOrigin)
+		}
+		if b, _ := os.ReadFile(PerfPath(cache)); strings.Contains(string(b), "Synthetic first message") {
+			t.Error("the first message is on disk")
 		}
 	}
 }
