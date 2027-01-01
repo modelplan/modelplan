@@ -187,6 +187,21 @@ class LogTests(unittest.TestCase):
         self.assertEqual(perf.engine_start_ms(self.LINES), 1250)
         self.assertIsNone(perf.engine_start_ms(self.LINES[:3]))
 
+    def test_startup_trace_separates_the_request_from_delivery(self):
+        lines = [
+            self.LINES[0],
+            "2026-12-23T10:00:00.300Z notice [engine] timing launch stage=engine-handshake uptimeMs=5200",
+            "2026-12-23T10:00:00.400Z notice [engine] timing launch stage=engine-first-rows uptimeMs=5300",
+            self.LINES[-1],
+        ]
+        spawn = perf.datetime.fromisoformat("2026-12-23T10:00:00.100+00:00").timestamp()
+        self.assertEqual(perf.startup_trace(lines, [spawn - 1, spawn + 0.7]), {
+            "engine-handshake": 200, "engine-first-rows": 300, "first-fresh.codex": 1250,
+            "codexRequestWallMs": 700,
+        })
+        self.assertEqual(perf.startup_trace(self.LINES, [spawn - 1]), {"first-fresh.codex": 1250})
+        self.assertEqual(perf.engine_start_ms(lines), 1250)
+
     def test_fresh_line_time(self):
         self.assertIsNone(perf.fresh_at(self.LINES[:2]))
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)

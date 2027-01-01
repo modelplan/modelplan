@@ -48,7 +48,7 @@ func grokAgentChange(path, change string, a HistoryAccess) string {
 	return change
 }
 
-func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64) ([]historyDatum, error) {
+func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64, retry *bool) ([]historyDatum, error) {
 	dir := filepath.Dir(path)
 	if !historyDiscoveryAllowed(a.StillValid) {
 		return nil, errHistoryDiscoveryRevoked
@@ -84,7 +84,9 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 		if turn.Primary == "" && len(turn.Models) == 0 {
 			if fallback == "" && !checkedModel {
 				checkedModel = true
-				fallback = strings.TrimSpace(string(grokSidecar(dir, "grok-session-model", 256, a, bytesRead)))
+				var model []byte
+				model, *retry = grokSidecar(dir, "grok-session-model", 256, a, bytesRead)
+				fallback = strings.TrimSpace(string(model))
 			}
 			turn.display = fallback
 		}
@@ -96,7 +98,8 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 			var meta struct {
 				Updated int64 `json:"updatedAtMs"`
 			}
-			if json.Unmarshal(grokSidecar(dir, "meta.json", 64<<10, a, bytesRead), &meta) == nil && meta.Updated > 0 {
+			data, _ := grokSidecar(dir, "meta.json", 64<<10, a, bytesRead)
+			if json.Unmarshal(data, &meta) == nil && meta.Updated > 0 {
 				snapshot.Updated = time.UnixMilli(meta.Updated).UTC().Format(time.RFC3339Nano)
 				turn.At = snapshot.Updated
 			}
@@ -112,14 +115,26 @@ func decodeGrokAgent(data []byte, path string, a HistoryAccess, bytesRead *int64
 	return decodeGrokTurns(turns)
 }
 
-func grokSidecar(dir, name string, limit int64, a HistoryAccess, bytesRead *int64) []byte {
-	if !historyDiscoveryAllowed(a.StillValid) || *bytesRead+limit > 32<<20 {
-		return nil
+// The second result reports whether a later pass could complete this read.
+func grokSidecar(dir, name string, limit int64, a HistoryAccess, bytesRead *int64) ([]byte, bool) {
+	if !historyDiscoveryAllowed(a.StillValid) {
+		return nil, false
 	}
-	b, err := readRegular(filepath.Join(dir, name), limit)
+	path := filepath.Join(dir, name)
+	if *bytesRead+limit <= 32<<20 {
+		b, err := readRegular(path, limit)
+		if err == nil {
+			*bytesRead += int64(len(b))
+			return b, false
+		}
+		if os.IsNotExist(err) {
+			return nil, false
+		}
+	}
+	// A missing, non-regular or oversized sidecar cannot benefit from a retry.
+	info, err := os.Lstat(path)
 	if err != nil {
-		return nil
+		return nil, !os.IsNotExist(err)
 	}
-	*bytesRead += int64(len(b))
-	return b
+	return nil, info.Mode().IsRegular() && info.Size() <= limit
 }

@@ -179,6 +179,12 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
     }
 
     func testRetainedRowWithReaderOffThroughTheRowModel() {
+        guard let en = WireCatalogue.sentence("summary.readersOff", locale: "en"),
+              let zh = WireCatalogue.sentence("summary.readersOff", locale: "zh-CN") else {
+            return XCTFail("Missing reader-off text in the Wire bundle")
+        }
+        XCTAssertEqual(en, "Reading is off")
+        XCTAssertEqual(zh, "读取已关闭")
         let sub = SettingsSubscription(id: "claude", name: .init("Claude", "Claude"), vendor: "claude", source: .readerDisabled)
         let tool = FirstRunTool(tool: "claude", scopes: ["claude.local_history"], routes: [], block: nil, promptsKeychain: false)
         let model = SubscriptionRowModel.build(subscriptions: [sub], orderedIDs: ["claude"], hiddenIDs: [], tools: [tool], facts: [:],

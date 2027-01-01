@@ -92,7 +92,7 @@ func (l PaceLedger) QuotaDays(q QuotaDaysQuery, now time.Time) []QuotaDay {
 		day := QuotaDay{Day: date.Format(time.DateOnly), Today: date.Equal(today), State: DayNoReading}
 		for _, d := range series {
 			if d.Day == day.Day && present(d) {
-				day.read(d, series, date)
+				day.read(d, series, l.Cycles, date)
 			}
 		}
 		out = append(out, day)
@@ -100,10 +100,12 @@ func (l PaceLedger) QuotaDays(q QuotaDaysQuery, now time.Time) []QuotaDay {
 	return out
 }
 
-func (day *QuotaDay) read(d PaceDay, series []PaceDay, date time.Time) {
+func (day *QuotaDay) read(d PaceDay, series []PaceDay, cycles []PaceCycle, date time.Time) {
 	broken := d.Drop || d.Reset || d.LongGap
 	if d.Broken != nil {
 		broken = *d.Broken
+	} else if !broken {
+		broken = !d.withinOneCycle(cycles)
 	}
 	span := d.LastObservedAt.Sub(d.FirstObservedAt)
 	day.State = DayNotEnough

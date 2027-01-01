@@ -141,6 +141,28 @@ def engine_start_ms(lines: list[str]) -> int | None:
     return stages["first-fresh.codex"] - stages["engine-spawn"]
 
 
+def startup_trace(lines: list[str], requests: list[float]) -> dict[str, int]:
+    """Offsets from engine spawn. Only the fixture request uses the wall clock."""
+    stages = {match[1]: int(match[2]) for match in map(STAGE.search, lines) if match}
+    if "engine-spawn" not in stages:
+        return {}
+    trace = {name: stages[name] - stages["engine-spawn"]
+             for name in ("engine-handshake", "engine-first-rows", "first-reading.codex", "first-fresh.codex")
+             if name in stages}
+    for line in reversed(lines):
+        match = STAGE.search(line)
+        if match and match[1] == "engine-spawn":
+            stamp = line.split()[0]
+            if not stamp.endswith("Z"):
+                break
+            spawn = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            request = next((at for at in requests if at >= spawn), None)
+            if request is not None:
+                trace["codexRequestWallMs"] = round((request - spawn) * 1000)
+            break
+    return trace
+
+
 def fresh_at(lines: list[str]) -> float | None:
     """Wall-clock seconds of the first line that says the Codex row became current."""
     for line in lines:
@@ -369,6 +391,11 @@ def measure_engine_start(rig: Rig, home: Path) -> dict:
     for _ in range(REQUIRED):
         with Session(rig, home) as session:
             values.append(session.wait_for(lambda: engine_start_ms(session.log.lines()), 60, "the first Codex reading"))
+            try:
+                trace = startup_trace(session.log.lines(), fixtures.request_times(home, "codex"))
+                print(f"Startup sample {len(values)} offsets (ms) {trace}", flush=True)
+            except (OSError, ValueError, KeyError) as error:
+                print(f"Startup trace unavailable ({type(error).__name__})", flush=True)
     return {"firstCodexReadingMs": stats(values)["p90"], "samples": {"firstCodexReadingMs": values}}
 
 

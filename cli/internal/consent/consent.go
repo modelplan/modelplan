@@ -224,20 +224,29 @@ func (s State) CookieCleanupOwed(tool string) bool {
 	return s.Tools[tool].BrowserCookieCache || s.CookieCleanup[tool]
 }
 
-// The removed helper's GLM selection was stored beside consent.json. Without a recorded GLM
-// decision it grants nothing: ZCode's key, otherwise read by default, waits for consent.
+// A bare GLM allow predates the choice of a key source. Schema 1 migration copies
+// it to the API-key scope without recording an explicit grant generation.
+func bareGLMAllow(r Record) bool {
+	return r.Allowed && r.KeyEnv == "" && len(r.Profiles) == 0 &&
+		(r.Backend == "" || r.Backend == "native") && !r.DeniedSources[ExplicitKey]
+}
+
+// The removed helper's selection still vetoes ZCode's default until a new choice.
 func (s *State) vetoDroppedGLMSelection(dir string) {
-	if _, decided := s.Tools[toolid.Zai]; decided {
+	if r, decided := s.Tools[toolid.Zai]; decided && !bareGLMAllow(r) {
 		return
 	}
-	for id := range s.Scopes {
-		if strings.HasPrefix(id, toolid.Zai+".") {
-			return
-		}
+	if r, decided := s.Scopes[ScopeZaiAccountUsageAPIKey]; decided && (!bareGLMAllow(r) || s.AllowedGenerations[ScopeZaiAccountUsageAPIKey] != 0) {
+		return
+	}
+	if _, decided := s.Scopes[ScopeZaiAccountUsageSavedLogin]; decided {
+		return
 	}
 	if !helperSelectedGLM(dir) {
 		return
 	}
+	delete(s.Tools, toolid.Zai)
+	delete(s.Scopes, ScopeZaiAccountUsageAPIKey)
 	if s.NeedsConsent == nil {
 		s.NeedsConsent = map[string]bool{}
 	}
