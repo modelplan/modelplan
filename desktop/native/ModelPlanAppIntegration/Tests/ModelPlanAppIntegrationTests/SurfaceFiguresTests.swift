@@ -385,6 +385,21 @@ import ModelPlanTEShell
         await shown.app.composition.stop()
     }
 
+    /// #4370: a starting balance changes nothing on the card: the same lines at the same size, the balance first.
+    func testAWalletCardReadsTheSameWithAStartingBalance() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            var cards: [String: String] = [:]
+            let keep: @MainActor (String, NSView) throws -> Void = { name, view in
+                let card = try XCTUnwrap(view as? DockCardView)
+                cards[name] = "\(card.bounds.size)\n\(card.paintedLinesForChecks)"
+            }
+            try await drawWalletCards(theme: .day, language: language, save: keep)
+            try await drawBaselineWalletCard(theme: .day, language: language, save: keep)
+            XCTAssertNotNil(cards["wallet-cny"])
+            XCTAssertEqual(cards["wallet-cny-baseline"], cards["wallet-cny"])
+        }
+    }
+
     /// The detail of the money row the content provider makes of the case, on the default basis (the starting balance).
     private func creditsDetail(_ entry: Case, now: Date, language: SettingsLanguage) async throws -> String {
         let rows = try Self.snapshot(entry)

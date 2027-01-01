@@ -62,6 +62,15 @@ import ModelPlanEngineStore
 
     private func projected(_ file: String, basis: APIBalanceBasis = .default, budget: Double? = nil, english: Bool = false) async throws
         -> (input: DockInstrumentInput, row: DockContentRow) {
+        let content = try await pass(file, basis: basis, budget: budget, english: english, at: now).content
+        let input = try XCTUnwrap(content.snapshot.inputs.first)
+        let row = try XCTUnwrap(content.snapshot.presentationRows[input.id])
+        return (input, row)
+    }
+
+    /// One Provider pass: the content and the window proofs it issues for it.
+    private func pass(_ file: String, basis: APIBalanceBasis, budget: Double?, english: Bool, at: Date) async throws
+        -> EngineContentAndDeadline {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/" + file).standardizedFileURL
         let rows = try WireDecoder.decode(WireSuccess<WireRowsSnapshot>.self, from: Data(contentsOf: url)).result.data
@@ -72,10 +81,30 @@ import ModelPlanEngineStore
         await store.consume(.connection(.ready(context))); await store.consume(.context(context))
         await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
             consentGeneration: 7, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
-        let content = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: now)).content
-        let input = try XCTUnwrap(content.snapshot.inputs.first)
-        let row = try XCTUnwrap(content.snapshot.presentationRows[input.id])
-        return (input, row)
+        return provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: at))
+    }
+
+    /// #4370: the host keeps only the windows the Provider has proved. The balance ring had no proof, so a current
+    /// account with a starting balance or a budget lost its ring and read "Reading unavailable".
+    func testTheHostKeepsTheBalanceRingOfACurrentAccount() async throws {
+        let expired = now.addingTimeInterval(3600)
+        let cases: [(APIBalanceBasis, Double?, Date, Double?)] = [
+            (.observedBaseline, nil, now, 60), (.budget, 80, now, 45), (.balanceOnly, nil, now, nil),
+            (.observedBaseline, nil, expired, nil)]
+        for (basis, budget, at, percent) in cases {
+            let pair = try await pass("rows-api-account.json", basis: basis, budget: budget, english: true, at: at)
+            let proofs = pair.verifiedWindows.map {
+                HostVerifiedWindowFact(memberID: $0.memberID, windowID: $0.windowID, remainingPercent: $0.remainingPercent,
+                                       resetsAt: $0.resetsAt, issuedAt: $0.issuedAt, until: $0.until)
+            }
+            let shown = try HostVerifiedWindowAdapter.apply(pair.content, proofs: proofs, now: at, sourceToken: 1,
+                                                            sourceIsCurrent: { _ in true })
+            let input = try XCTUnwrap(shown.snapshot.inputs.first)
+            XCTAssertEqual(input.windows.first?.remainingPercent, percent, "\(basis) at \(at)")
+            let row = try XCTUnwrap(shown.snapshot.presentationRows[input.id])
+            XCTAssertNotEqual(row.reason, "Reading unavailable", "\(basis) at \(at)")
+            if at == now { XCTAssertEqual(row.cardReadingState, .ok, "\(basis)") }
+        }
     }
 
     func testObservedBaselineRingAndCardWording() async throws {

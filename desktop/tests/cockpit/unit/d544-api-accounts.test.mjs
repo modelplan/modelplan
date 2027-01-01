@@ -83,6 +83,18 @@ test('#4370: an expired wallet balance is not read back from the raw credits',()
  }
 });
 
+test('#4370: an engine without a timeline keeps the raw wallet figure after a failed read',()=>{
+ const projection=structuredClone(negotiated),account=projection.rows[0].accounts[0];
+ account.lastFailure=failed('deepseek','login_expired','2026-12-03T05:19:00Z');
+ account.valueState='retained';
+ projection.rows[0].state='needs_action';
+ for(const locale of ['en','zh-CN']){
+  const html=list(projection,locale);
+  assert.ok(html.includes('¥36.00'),locale);
+  assert.doesNotMatch(html,/data-role="never-read"/,locale);
+ }
+});
+
 test('D544: an older engine reply (no kind, no baseline) reads as before',()=>{
  const account=legacy.rows[0].accounts[0];
  assert.equal(isAPIAccount(account),false);
