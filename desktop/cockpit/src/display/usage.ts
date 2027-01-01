@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import * as catalogue from '../../generated/catalogue.js';
 import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
 import { usageExcludedKeySessions, usageExcludedSessions } from '../../generated/catalogue.js';
 import type { WireCockpitData } from '../../generated/wire.js';
@@ -61,10 +62,10 @@ function localDay(now: Date, offset: number) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
 
-/** Q16: the whole percent; above zero but under half a percent is "<1%". Shares are not forced to add up to 100. */
 const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
 
-export const shareText = (share: number) => share > 0 && share < 0.5 ? '&lt;1%' : Math.round(share) + '%';
+/** Q16: the whole percent; above zero but under half a percent is "<1%". Shares are not forced to add up to 100. */
+export const shareText = (share: number) => share > 0 && share < 0.5 ? '<1%' : Math.round(share) + '%';
 
 export function sameLocalDay(first: Date, second: Date) {
   return localDay(first, 0).getTime() === localDay(second, 0).getTime();
@@ -263,6 +264,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const usage = currentDay || retained ? bindings.history?.usage?.[modelWindow] : undefined;
   const bindingRows = usage?.bindings?.filter(binding => binding.subscriptionRef === null ||
     bindings.members.has(binding.subscriptionRef) && (!selected || selected.id === binding.subscriptionRef));
+  // The engine's share facts use the window for All and this account's bindings for one subscription.
+  const engineShares = !!bindingRows && usage?.sessions?.some(session => session.tokenShares?.length);
+  const withheld = !selected && !!bindingRows && bindingRows.length !== usage?.bindings?.length;
   const bindingOutput = bindingRows?.some(binding => !binding.tokens.complete &&
     (!selected || binding.subscriptionRef === selected.id));
   const usageUnit = bindingRows ? (bindingOutput ? 'output' : 'total') : (cost ? 'total' : 'output');
@@ -300,19 +304,28 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     .map(binding => binding.source));
   const unknownShare = (id: string) => bindings.history?.subscriptions.find(subscription => subscription.subscriptionRef === id)
     ?.sources.some(({ source }) => unlinked.has(source));
-  // All lists the readings Quota and Glance show, so a subscription without one has no figure here either.
+  // Legacy replies use the account readings. In a window with share facts, only a measured zero can
+  // stand in for a missing binding: a positive reading could add tokens outside the engine's denominator.
   const readings = selected ? quotaUsageView(data, rows, currentDay, range, retained).values :
     subscriptionUsageTotals(data, rows, range, instant, locale, currentDay, deliveredAt);
+  // A summary can replace a bucket count without carrying its price coverage.
+  const bucketTotals = !bindingRows && cost ? new Map(totals) : undefined;
   const bound = new Map(bindingRows ? totals : []);
-  if (!selected) totals.clear();
+  if (!selected && !engineShares) totals.clear();
   for (const [id, value] of readings) {
     const own = bound.get(id), unfit = value.tokens ? value.unit !== usageUnit : unknownShare(id);
-    if (own && (selected || unfit || own.tokens === value.tokens)) totals.set(id, own);
-    else if (!unfit) totals.set(id, { tokens: value.tokens, priced: cost && value.usd !== null ? value.tokens : 0, usd: value.usd ?? 0 });
+    if (own && (selected || engineShares || unfit || own.tokens === value.tokens)) totals.set(id, own);
+    else if (!unfit && (!engineShares || !value.tokens))
+      totals.set(id, { tokens: value.tokens, priced: cost && value.usd !== null ? value.tokens : 0, usd: value.usd ?? 0 });
   }
   const total = zero();
   for (const value of totals.values()) add(total, value);
   if (!selected) add(total, unbound);
+  // Reviews and use without a session are already inside the window and its bindings. Never add them twice.
+  // A window spanning hidden accounts cannot supply the visible subtotal, even when its own count is complete.
+  const allTokens = !selected && !withheld && bindingRows ? usage?.tokens : undefined;
+  // Incomplete bindings have no share denominator. Keep their output-only subtotal in the same unit as the rows.
+  if (engineShares && !bindingOutput && allTokens?.complete) total.tokens = allTokens.total;
   const models = new Map<string, UsageCount>();
   if (selected && !usage?.bindings && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
@@ -364,8 +377,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const missingReadings = !selected ? rows.filter(row =>
     !row.consent && !countRefs.has(row.id) && !displayedCount(row, totals.get(row.id))) : [];
   // Unattributed use is in the total, but the accounts' shares are unknown.
-  const incompleteTotal = missingReadings.some(row => waiting.tools.has(row.row.id) ||
-    readings.get(row.id)?.tokens !== 0 || !unknownShare(row.id));
+  const incompleteTotal = withheld || allTokens?.complete === false || !!bindingOutput && !!usage?.tokens ||
+    missingReadings.some(row => waiting.tools.has(row.row.id) || readings.get(row.id)?.tokens !== 0 || !unknownShare(row.id));
+  const shareBase = !incompleteTotal && !missingReadings.length && !listsLocal && !bindingOutput && total.tokens > 0;
   const sourceNames = new Map<string, string>();
   // A count without a subscription names its tool. So do unassigned records when there is no subscription row.
   for (const id of [...localEntries.filter(entry => !entry.source.subscriptionRef).map(entry => entry.source.source),
@@ -484,7 +498,9 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     const complete = model || trend?.reduce((sum, tokens) => sum + tokens, 0) === (value?.tokens ?? 0);
     entries.push({
       kind: 'reading', key, name, shortName: shortModelName(name, modelNames),
-      price: value ? usagePrice(value) : '', shareLabel: share === null ? '' : words.share + shareText(share), brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
+      price: value ? usagePrice(value) : '',
+      shareLabel: share === null ? '' : catalogue.whereShareRow(locale, { share: shareText(share) }),
+      brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
       member: !row.consent && !selected ? row.id : undefined,
       modelID: !row.consent && model ? linkedModel(model) : undefined,
       stale: row.stale, current: currentReading(row, retained), value, share,
@@ -506,7 +522,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   };
   if (selected) {
     for (const [id, value] of single) {
-      const share = !listsLocal && !bindingOutput && total.tokens > 0 ? Math.min(100, 100 * value.tokens / total.tokens) : null;
+      const share = shareBase ? Math.min(100, 100 * value.tokens / total.tokens) : null;
       reading(selected, selected.id + ':' + id, names.get(id)?.name ?? unlisted.get(id)?.name ?? id, value, share, id);
     }
     for (const entry of localEntries) {
@@ -523,7 +539,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   } else {
     for (const row of visible) {
       const value = totals.get(row.id);
-      const share = !missingReadings.length && !listsLocal && total.tokens > 0 && value ? 100 * value.tokens / total.tokens : null;
+      const share = shareBase && value ? 100 * value.tokens / total.tokens : null;
       if (value || !countRefs.has(row.id)) reading(row, row.id, rowName(row), value, share);
       for (const entry of localEntries.filter(entry => entry.source.subscriptionRef === row.id))
         local(entry, row.id, rowName(row), entry.window.tokens ?? 0, {
@@ -545,25 +561,61 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const emptyChart = single.length ? words.noTimeBreakdown : uncounted.notice ? words.historyNotCounted :
     nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty);
   const unboundLabel = teWhereWords[locale].unboundHistory;
-  const unboundAmount = unboundLabel + ' · ' + amount(unbound) + ' ' + greyUnit;
-  const chartSlots = slots.map((slot, index) => ({
-    ...slot, peak: overlapsPeak(slot), bar: bars[index], unconfirmed: grey[index],
-    showBar: !split || !!bars[index].tokens,
-    description: slot.name + ' · ' + (bars[index].tokens || (measuredRange && !slot.future) ? amount(bars[index]) + ' ' + unit :
-      waiting.notice || uncounted.notice || nothing || words.empty),
-    unconfirmedTitle: slot.name + ' · ' + unboundLabel + ' · ' + amount(grey[index]) + ' ' + greyUnit,
-  }));
+  const unboundText = (value: UsageCount) => unboundLabel + ' · ' + amount(value) + ' ' + greyUnit;
+  const unboundAmount = unboundText(unbound);
+  const chartSlots = slots.map((slot, index) => {
+    const bar = bars[index];
+    const measured = bar.tokens || (measuredRange && !slot.future);
+    const figure = measured ? amount(bar) : '';
+    return {
+      ...slot, peak: overlapsPeak(slot), bar, unconfirmed: grey[index],
+      showBar: !split || !!bar.tokens,
+      amount: range !== 'today' && bar.tokens ? figure : '',
+      description: slot.name + ' · ' + (measured ? figure + ' ' + unit :
+        waiting.notice || uncounted.notice || nothing || words.empty),
+      unconfirmedTitle: slot.name + ' · ' + unboundText(grey[index]),
+    };
+  });
   // The chart and its empty state use the same coverage decision as the heading.
   const lower = showChart ? (scoped ? 'chart' : 'no-breakdown') :
     notice === words.historyConsent ? 'settings' : localEntries.length ? 'local' :
     !notice && waiting.notice ? 'waiting' : 'message';
+  // Only the same admitted source can establish that this is a gap in its history.
+  // A stale delivery, an incomplete read or a missing time breakdown cannot.
+  const earlier = !showChart && !notice && !nothing && !uncounted.notice && !single.length && (currentDay || retained) &&
+    (cost?.daily ?? bindings.history?.daily ?? []).some(bucket => {
+      const owner = bindings.owner(bucket.source);
+      return owner && (!selected || owner === selected.id) && bucket.at < dayKey(new Date(slots[0].startsAt)) &&
+        ('pricedTokens' in bucket ? bucket.pricedTokens + bucket.unpricedTokens : bucket.observedOutputTokens) > 0;
+    });
+  const permission = !showChart && (notice === words.historyConsent || !!waiting.notice);
+  const countTools = new Set(localEntries.map(({ source }) =>
+    rows.find(row => row.id === source.subscriptionRef)?.row.id ?? sessionTool(source.source) ?? source.source));
+  const lowerReason = permission ? catalogue.usagePermission(locale) :
+    lower === 'local' ? (countTools.size > 1 ? catalogue.usageNoDailyTools(locale) : catalogue.usageNoDailyTool(locale)) :
+    earlier ? catalogue.usageNoRecords(locale) : '';
+  // Until a longer translation is approved the short label stands alone.
+  const title = permission ? catalogue.usagePermissionTitle(locale) : '';
+  const permissionTitle = title === lowerReason ? '' : title;
+  // A missing daily cost table says nothing about publication. Bindings still carry
+  // the number of priced tokens, even when no estimate can be drawn.
+  const pricedScope = bindingRows?.filter(binding => !selected || binding.subscriptionRef === selected.id);
+  const noPrice = pricedScope ? pricedScope.some(binding => binding.tokens.total > 0) &&
+    pricedScope.every(binding => binding.pricedTokens === 0) &&
+    (selected || withheld || !usage?.costState || usage.costState === 'unpriced') : !total.priced &&
+    [...totals].every(([id, count]) => {
+      const bucket = bucketTotals?.get(id);
+      return !count.tokens || (bucket?.tokens === count.tokens && bucket.priced === 0);
+    });
+  const priceNote = usageUnit === 'total' && total.tokens > 0 && noPrice ? catalogue.usageNoPrice(locale) : '';
   const price = usagePrice(total);
   const showDate = retained && !!(totals.size || hasTotals || split || single.length || localEntries.length);
   return {
     price, estimate: price ? price + ' ' + words.estimate : '',
     plan: planLabel(locale, selected), date: showDate ? retainedDate(locale, delivery) : undefined,
     unboundAmount, unboundNotice: unboundLabel + ' · ' + reason, unboundKey: unboundAmount + ' · ' + words.notInTotal,
-    offerHistory, entries, settingsNotice: notice === words.historyConsent ? notice : undefined,
+    offerHistory, entries, settingsNotice: lower === 'settings' ? lowerReason : undefined,
+    lowerReason, permission, permissionTitle, priceNote,
     range, locale, selected, unsubscribed, delivery, scopeLabel, retained, hasTotals, total, totals,
     usageUnit, unit, greyUnit, incompleteTotal, cost: !!cost, publicationStale: cost?.publicationStale,
     unboundRows, showUnbound: !!bindingRows && !!unboundBySource.size, reason, unbound,

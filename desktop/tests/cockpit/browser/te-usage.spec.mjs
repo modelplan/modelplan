@@ -395,8 +395,8 @@ test('D712: Usage changes granularity and keeps model shares within the selected
   await page.getByRole('button', { name: '1 · Codex' }).click();
   const scope = page.locator('[data-role=te-usage-rows]');
   await expect(scope).toContainText('Alpha');
-  await expect(scope).toContainText('Share 60%');
-  await expect(scope).toContainText('Share 20%');
+  await expect(scope).toContainText('60% of total');
+  await expect(scope).toContainText('20% of total');
   await expect(chart).toContainText('1M');
   await page.keyboard.press('t');
   await expect(ticks).toHaveCount(7);
@@ -417,10 +417,10 @@ test('Usage clears the previous tool history on a new display without its bindin
   const receive = await openUsage(page, data);
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   await page.getByRole('button', { name: '1 · Codex' }).click();
-  await expect(page.getByText('Share 60%')).toBeVisible();
+  await expect(page.getByText('60% of total')).toBeVisible();
   data.history.subscriptions.shift();
   expect(await receive('display', { data })).toBe(true);
-  await expect(page.getByText('Share 60%')).toHaveCount(0);
+  await expect(page.getByText('60% of total')).toHaveCount(0);
   await expect(page.getByText('No recorded usage')).toBeVisible();
 });
 
@@ -570,7 +570,7 @@ test('MP1705-2: Usage keeps the chart and model shares after the quota reader fa
   const chart = page.locator('[data-role=te-usage-chart]');
   await expect(chart.locator('h2')).toContainText('1M', { timeout: 2000 });
   await expect(chart.locator('[data-role=te-usage-bar]')).toHaveCount(24);
-  await expect(page.locator('[data-role=te-usage-rows]')).toContainText('Share 60%');
+  await expect(page.locator('[data-role=te-usage-rows]')).toContainText('60% of total');
   await page.getByRole('button', { name: 'Quota', exact: true }).click();
   await expect(page.getByRole('button', { name: /Retry now/ })).toBeVisible();
 });
@@ -654,7 +654,7 @@ test.describe('Local time outside UTC', () => {
     await expect(chart.locator('h2')).toContainText('7K');
     await page.getByRole('button', { name: '1 · Codex' }).click();
     // The reply now names the 5th, so the model shares are the day's again.
-    await expect(page.getByText(/Share \d+%/).first()).toBeVisible();
+    await expect(page.getByText(/\d+% of total/).first()).toBeVisible();
     await page.getByRole('button', { name: 'Quota', exact: true }).click();
     await page.getByRole('button', { name: 'Usage', exact: true }).click();
     await expect(chart.locator('h2')).toContainText('7K');
@@ -675,25 +675,25 @@ test.describe('Local time outside UTC', () => {
     await page.getByRole('button', { name: '1 · Codex' }).press('Enter');
     const rows = page.locator('[data-role=te-usage-rows]');
     const chart = page.locator('[data-role=te-usage-chart]');
-    await expect(rows).toContainText('Share 100%');
+    await expect(rows).toContainText('100% of total');
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('60% of total');
     expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
 
     for (const range of ['7 days', '30 days']) {
       await page.getByRole('button', { name: range, exact: true }).press('Enter');
-      await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
-      await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 40%');
+      await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('60% of total');
+      await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('40% of total');
       await expect(chart.locator('h2')).toContainText('1K tokens');
       await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
       const caption = rows.getByRole('row').filter({ hasText: 'Alpha' }).locator('.te-usage-caption');
-      await expect(caption).toHaveText('Share 60%');
+      await expect(caption).toHaveText('60% of total');
       expect(await caption.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     }
 
     await page.getByRole('button', { name: 'Today', exact: true }).press('Enter');
     await expect(rows.getByRole('row')).toHaveCount(0);
-    await expect(rows.getByText(/Share \d+%/)).toHaveCount(0);
+    await expect(rows.getByText(/\d+% of total/)).toHaveCount(0);
     await expect(chart.getByText('Nothing recorded today yet')).toBeVisible();
 
     // AUD-02: the kept reply drawn again on the new day keeps yesterday's date; one that does not say its day has no
@@ -702,7 +702,7 @@ test.describe('Local time outside UTC', () => {
     expect(await receive('display', { data })).toBe(true);
     await expect(rows.getByRole('row')).toHaveCount(0);
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 60%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('60% of total');
     await expect(chart.getByText(/As of Nov 4/)).toBeVisible();
     expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
     await expect(rows.getByRole('row')).toHaveCount(0);
@@ -715,9 +715,9 @@ test.describe('Local time outside UTC', () => {
     cost.models.today = [{ ...alpha, pricedTokens: 200 }];
     cost.models.recent7d = cost.models.recent30d = [{ ...alpha, pricedTokens: 800 }, bravo];
     expect(await receive('display', { data })).toBe(true);
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 100%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('100% of total');
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 67%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('67% of total');
     await expect(chart.getByText(/As of Nov 4/)).toHaveCount(0);
   });
 
@@ -737,10 +737,10 @@ test.describe('Local time outside UTC', () => {
     await page.getByRole('button', { name: '7 days', exact: true }).press('Enter');
     const rows = page.locator('[data-role=te-usage-rows]');
     const chart = page.locator('[data-role=te-usage-chart]');
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('30% of total');
     expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
-    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('Share 30%');
-    await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('Share 70%');
+    await expect(rows.getByRole('row').filter({ hasText: 'Alpha' })).toContainText('30% of total');
+    await expect(rows.getByRole('row').filter({ hasText: 'Bravo' })).toContainText('70% of total');
     await expect(chart.locator('h2')).toContainText('7 days 2M tokens As of Nov 4 · ≈$2 est.');
     await expect(chart.getByText('As of Nov 4', { exact: true })).toBeVisible();
   });
@@ -1015,8 +1015,8 @@ async function captureToday(page, testInfo, receive, state, en, zh, complete = f
       expect(await receive('appearance', { ...appearance, theme, locale })).toBe(true);
       await expect(deck).toHaveAttribute('data-finish', finish);
       await expect(heading).toHaveText(expected);
-      if (complete) await expect(rows.getByText(/Share 100%|占 100%/)).toHaveCount(1);
-      else await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+      if (complete) await expect(rows.getByText(/100% of total|占 100%/)).toHaveCount(1);
+      else await expect(rows.getByText(/% of total|占 /)).toHaveCount(0);
       await page.evaluate(() => document.fonts.ready);
       await deck.screenshot({ path: testInfo.outputPath(`today-${state}-${finish}-${locale}.png`), scale: 'css', animations: 'disabled' });
     }
@@ -1055,7 +1055,7 @@ test('D36 one unknown Today among known ones is not undercounted', async ({ page
   await captureToday(page, testInfo, receive, 'complete', 'Today 500 tokens', '今天 500 token', true);
   await expect(heading).toContainText('Today 500 tokens');
   await expect(heading).not.toContainText('Incomplete');
-  await expect(known).toContainText('Share 100%');
+  await expect(known).toContainText('100% of total');
 });
 
 for (const [range, en, zh] of [['recent7d', '7 days', '7天'], ['recent30d', '30 days', '30天']]) {
@@ -1083,7 +1083,7 @@ for (const [range, en, zh] of [['recent7d', '7 days', '7天'], ['recent30d', '30
         await expect(rows.getByRole('row').filter({ hasText: 'Codex' })).toContainText(missing);
         await expect(heading).toHaveText(expected);
         await expect(rows.locator('.te-bar')).toHaveCount(0);
-        await expect(rows.getByText(/Share |占 /)).toHaveCount(0);
+        await expect(rows.getByText(/% of total|占 /)).toHaveCount(0);
         await page.evaluate(() => document.fonts.ready);
         await deck.screenshot({ path: testInfo.outputPath(`range-${range}-${finish}-${locale}.png`), scale: 'css', animations: 'disabled' });
       }
@@ -1121,7 +1121,7 @@ test('D36 Today with a waiting tool or unattributed use', async ({ page }, testI
   data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
   expect(await receive('display', { data })).toBe(true);
   await expect(rows.getByText('No record')).toHaveCount(2);
-  await captureToday(page, testInfo, receive, 'unattributed', 'Today 9K tokens', '今天 9K token');
+  await captureToday(page, testInfo, receive, 'unattributed', 'Today 9K tokens No published price', '今天 9K token 没有公布价格');
 
   first.usage.today = { ...zero, state: 'not-reported' };
   window.bindings.push({ source: codex.id, subscriptionRef: first.subscriptionRef, state: 'bound', sessions: 1,
@@ -1129,7 +1129,7 @@ test('D36 Today with a waiting tool or unattributed use', async ({ page }, testI
   window.tokens = { ...tokens, total: 9500, input: 7300, output: 2200 };
   window.sessionCount = 2;
   expect(await receive('display', { data })).toBe(true);
-  await captureToday(page, testInfo, receive, 'unreported', 'Today 9K tokens · Incomplete', '今天 9K token · 不完整');
+  await captureToday(page, testInfo, receive, 'unreported', 'Today 9K tokens · Incomplete No published price', '今天 9K token · 不完整 没有公布价格');
 });
 
 test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {

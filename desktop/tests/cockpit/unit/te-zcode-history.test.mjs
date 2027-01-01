@@ -313,7 +313,7 @@ test('D36 a zero hidden while waiting for history permission leaves Today incomp
     const view = allUsage(data, 'today', locale);
     assert.match(view.top, /Waiting for consent|等你同意/);
     assert.equal(heading(view), expected);
-    assert.doesNotMatch(view.top, /Share |占 /);
+    assert.doesNotMatch(view.top, /% of total|占 /);
   }
 });
 
@@ -327,7 +327,7 @@ test('D36 unattributed use completes Today without giving either account a share
     const view = render(locale);
     assert.equal(rowSum(view), 9000);
     assert.equal(heading(view), expected);
-    assert.doesNotMatch(view.top, /Share |占 /);
+    assert.doesNotMatch(view.top, /% of total|占 /);
     assert.match(view.top, /te-usage-unbound/);
   }
   first.usage.today = reading(0, 'not-reported');
@@ -335,7 +335,7 @@ test('D36 unattributed use completes Today without giving either account a share
   for (const [locale, expected] of [['en', 'Today 9K tokens · Incomplete'], ['zh-CN', '今天 9K token · 不完整']]) {
     const view = render(locale);
     assert.equal(heading(view), expected);
-    assert.doesNotMatch(view.top, /Share |占 /);
+    assert.doesNotMatch(view.top, /% of total|占 /);
   }
 });
 
@@ -364,7 +364,7 @@ test('#2590 Usage All leaves a missing row with bound observations out of its to
     assert.match(view.top, /No record/);
     assert.equal(rowSum(view), 9000);
     assert.equal(heading(view), rangeName(range) + ' 9K tokens · Incomplete');
-    assert.doesNotMatch(view.top, /Share /);
+    assert.doesNotMatch(view.top, /% of total/);
     assert.doesNotMatch(view.lower, noRecorded);
   }
 });

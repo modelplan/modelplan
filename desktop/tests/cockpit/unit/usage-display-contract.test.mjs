@@ -222,7 +222,7 @@ test('Usage and Where project full and short labels, amounts, dates and hover te
     assert.equal(usage.plan, en ? 'Pro' : '专业');
     assert.equal(where.plan, usage.plan);
     assert.equal(usage.estimate, en ? '≈$0.12 est.' : '≈$0.12 估算');
-    assert.equal(usage.entries[0].shareLabel, en ? 'Share 1%' : '占 1%');
+    assert.equal(usage.entries[0].shareLabel, en ? '1% of total' : '占 1%');
     assert.equal(usage.unboundAmount, en ? 'Records without an account · 300 tokens' : '没对上账号的记录 · 300 token');
     assert.equal(usage.unboundKey, en ? 'Records without an account · 300 tokens · not in total' : '没对上账号的记录 · 300 token · 未计入合计');
     assert.equal(usage.unboundNotice, en ? 'Records without an account · Excluded from this account: 1 session could not be verified.'
