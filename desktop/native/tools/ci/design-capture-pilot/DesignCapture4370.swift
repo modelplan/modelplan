@@ -34,15 +34,6 @@ extension G1SettingsJourneys {
                 try DesignCapture3051.writePNG(self.walletImage(view),
                                                to: file("widget-wallet-cny-baseline-low-strip-\(suffix).png"))
             }
-            // The menu bar has no finish: once for each language, on the light bar.
-            if !dark {
-                try await cards.withBaselineWalletStatusItem(language: language) { button in
-                    try DesignCapture3051.writePNG(self.walletMenuBarImage(button),
-                                                   to: file("menubar-wallet-cny-baseline-\(locale).png"))
-                    let tooltip = try await self.walletTooltipImage(button)
-                    try DesignCapture3051.writePNG(tooltip, to: file("menubar-wallet-cny-baseline-tooltip-\(locale).png"))
-                }
-            }
             var images: [[String: Any]] = []
             for state in states {
                 images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark,
@@ -52,6 +43,42 @@ extension G1SettingsJourneys {
             }
             return images
         }
+        try await walletStatusItemPictures(cards)
+    }
+
+    /// The menu bar has no finish: once for each language, on the light bar. These come after the other pictures, which
+    /// need no place in the menu bar.
+    private func walletStatusItemPictures(_ cards: SurfaceFiguresTests) async throws {
+        let output = try XCTUnwrap(try HostedDesignCapture()).output
+        func file(_ name: String) -> URL { output.appendingPathComponent(name) }
+        let application = NSApplication.shared
+        let saved = application.appearance
+        defer { application.appearance = saved }
+        application.appearance = NSAppearance(named: .aqua)
+        // #3053, as U6StatusItemFrameTests does: finish launching, then deliver the queued events (walletDeliverEvents).
+        application.finishLaunching()
+        for (locale, language) in [("en-US", SettingsLanguage.english), ("zh-CN", SettingsLanguage.chinese)] {
+            try await cards.withBaselineWalletStatusItem(language: language) { button in
+                try DesignCapture3051.writePNG(self.walletMenuBarImage(button),
+                                               to: file("menubar-wallet-cny-baseline-\(locale).png"))
+                let tooltip = try await self.walletTooltipImage(button)
+                try DesignCapture3051.writePNG(tooltip, to: file("menubar-wallet-cny-baseline-tooltip-\(locale).png"))
+            }
+        }
+    }
+
+    /// xctest does not run the application's event loop. The menu bar's placement of a status item's window and the
+    /// pointer's entry that opens a tooltip both arrive as AppKit events, so deliver those that are queued.
+    private func walletDeliverEvents() {
+        let application = NSApplication.shared
+        while let event = application.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+            application.sendEvent(event)
+        }
+    }
+
+    private func walletMovePointer(to point: CGPoint) throws {
+        try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved, mouseCursorPosition: point,
+                              mouseButton: .left)).post(tap: .cgSessionEventTap)
     }
 
     /// A 2x sRGB context of this many points.
@@ -92,24 +119,38 @@ extension G1SettingsJourneys {
         return try XCTUnwrap(context.makeImage())
     }
 
-    /// AppKit owns the tooltip. As the 4409 scene does: hover the item and capture the tooltip's window alone.
+    /// AppKit owns the tooltip: hover the item once the menu bar has placed it, and capture the tooltip's window alone.
     private func walletTooltipImage(_ button: NSStatusBarButton) async throws -> CGImage {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let window = try XCTUnwrap(button.window)
         let screen = try XCTUnwrap(NSScreen.screens.first)
-        try await g1Wait("the status item on screen") { window.isVisible && screen.frame.intersects(window.frame) }
-        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        // Until placed, the window stays below the display. Hover only where it has stayed in the menu bar for a while.
+        var frame = CGRect.null
+        var since = ContinuousClock.now
+        do {
+            try await g1Wait("the status item placed in the menu bar") {
+                self.walletDeliverEvents()
+                let now = window.convertToScreen(button.convert(button.bounds, to: nil))
+                if now != frame { frame = now; since = .now }
+                let inBar = screen.frame.contains(CGPoint(x: now.midX, y: now.midY)) &&
+                    now.midY >= screen.frame.maxY - NSStatusBar.system.thickness
+                return window.isVisible && inBar && ContinuousClock.now - since >= .milliseconds(500)
+            }
+        } catch {
+            XCTFail("Status item window \(window.frame), visible \(window.isVisible), screens \(NSScreen.screens.map(\.frame))")
+            throw error
+        }
         let point = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
         let previous = try XCTUnwrap(CGEvent(source: nil)).location
-        defer { CGWarpMouseCursorPosition(previous) }
+        // A moved event, not only a warp, so the next hover starts with this item's tooltip closed.
+        defer { try? walletMovePointer(to: previous) }
         let before = try await SCShareableContent.current
         let existing = Set(before.windows.filter(\.isOnScreen).map(\.windowID))
-        let move = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                         mouseCursorPosition: point, mouseButton: .left))
-        move.post(tap: .cgSessionEventTap)
+        try walletMovePointer(to: point)
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
+            walletDeliverEvents()
             let content = try await SCShareableContent.current
             guard let tip = content.windows.first(where: {
                 $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier &&
