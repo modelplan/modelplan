@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { appendFileSync } from "node:fs";
-import { client } from "../merge-gates/github.mjs";
+// Historical train records can include a replacement after a verified hosted acquisition miss.
 import { HOSTED_MAC_LEGS, onHostedMac, TRAIN_OWN_LEGS } from "../merge-gates/hosted.mjs";
 import { MAX_ATTEMPTS, sharedMacJobs, stem } from "./shared-mac.mjs";
 export { stem };
@@ -104,34 +103,3 @@ export async function readCapacity(gh, run, jobs, { selecting = false, twoMisses
     && relevant.some((leg) => leg.match(job)))) : [];
   return { notes, tasks: new Set(fallbackPlan({ run, jobs, history, notes: new Set([...notes, ...priorNotes]), twoMisses })) };
 }
-
-async function main() {
-  const env = process.env;
-  const id = Number(env.GITHUB_RUN_ID), attempt = Number(env.GITHUB_RUN_ATTEMPT);
-  if (env.GITHUB_REPOSITORY !== "modelplan/modelplan" || env.GITHUB_REF !== "refs/heads/main"
-    || env.GITHUB_WORKFLOW_REF !== "modelplan/modelplan/" + workflow + "@refs/heads/main"
-    || !Number.isSafeInteger(id) || id < 1 || !Number.isSafeInteger(attempt) || attempt < 1) throw new Error("main train only");
-  const gh = client({ token: env.GITHUB_TOKEN, repo: env.GITHUB_REPOSITORY });
-  const run = await gh.get("/actions/runs/" + id);
-  if (!trainFor(run, env.GITHUB_SHA) || run.run_attempt !== attempt) throw new Error("train commit or attempt changed");
-  const jobs = await gh.pages("/actions/runs/" + id + "/attempts/" + attempt + "/jobs", "jobs", 1000);
-  if (!jobs.complete) throw new Error("incomplete current train jobs");
-  const switchOn = env.INVENTORY_SWITCH?.toLowerCase() === "on"; // vars.MAC_POOL_INVENTORY
-  const output = (name, value) => appendFileSync(env.GITHUB_OUTPUT, name + "=" + JSON.stringify(value) + "\nattempt=" + attempt + "\n");
-  const { tasks } = await readCapacity(gh, run, jobs.items, { selecting: true, twoMisses: !switchOn });
-  const wanted = [...tasks];
-  if (!switchOn) { // before #2507: two misses, no inventory
-    console.log(JSON.stringify({ run: id, attempt, fallback: wanted }));
-    return output("legs", wanted);
-  }
-  // #2430: an owner Mac takes a leg only while it is idle, one leg per idle Mac. Other misses stay with the hosted retry.
-  // Imported here: other readers of this module check out scripts/train and scripts/merge-gates only.
-  const { parseInventory, poolUnavailable } = await import("../ci-pool/select.mjs");
-  const label = "modelplan-mac-nongui", inventory = parseInventory(env.RUNNER_INVENTORY);
-  const unavailable = poolUnavailable({ label, inventory }), idle = unavailable ? 0 : inventory.pools[label].idle;
-  const selected = wanted.slice(0, idle), kept = wanted.slice(idle);
-  console.log(JSON.stringify({ run: id, attempt, fallback: selected, ...(kept.length ? { kept, why: unavailable ?? `${idle} idle non-GUI owner Mac(s)` } : {}) }));
-  output("legs", selected);
-}
-
-if (import.meta.url === "file://" + process.argv[1]) await main();

@@ -5,25 +5,17 @@
 //     leaves out is owed per candidate, never per train (#3053);
 //   - one issue (label train-owner-deferred, title TRAIN-OWNER-DEFERRED) once that lasts two hours, or at once for a
 //     reserved release candidate. It is updated in place, never per commit or per train, and closed by the covering train;
-//   - recovery: with an idle GUI Mac in the live inventory and no train waiting or running, a further full train on the newest
-//     main commit whose own train was deferred. The three-hour admission rule applies, with at most MAX_RECOVERIES per
-//     commit and no recovery after a failure. Cadence starts a commit without a train and never repeats a commit.
 // It also keeps one issue for a failed performance measurement (#3250), which fails no train.
 // It never publishes a check, never moves green and authorizes nothing.
-//   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (actions, issues: write), GITHUB_REPOSITORY,
-//   RUNNER_INVENTORY
-import { parseInventory, poolState, poolUnavailable } from "../ci-pool/select.mjs";
+//   node scripts/train/owner-evidence.mjs [--dry-run]   GITHUB_TOKEN (issues: write), GITHUB_REPOSITORY
 import { client } from "../merge-gates/github.mjs";
-import { recentTrain } from "./cadence.mjs";
 import { trainRuns } from "./requeue.mjs";
 import { DEFERRED_CONTEXT, evaluateSha, gitTools, latestPerSha, matchesRequestedSha, owedKeys, POLICY, readGreen } from "./train.mjs";
 
-const GUI_LABEL = "modelplan-mac-gui";
 export const LABEL = "train-owner-deferred";
 export const HOLD_MS = 2 * 3600_000;
 export const CANDIDATE_MS = 24 * 3600_000;
 export const MAX_JUDGED = 20;
-export const MAX_RECOVERIES = 2;
 const BOT_ID = 41898282; // github-actions[bot]
 const OWNER_KEYS = POLICY.legs.filter((l) => l.hostedFallback).map((l) => l.key);
 const CANDIDATE_RE = /^train-ok candidate ([0-9a-f]{40})$/;
@@ -106,20 +98,12 @@ export function candidateShas(runs, now) {
     && now - Date.parse(r.created_at) < CANDIDATE_MS).map((r) => CANDIDATE_RE.exec(r.display_title ?? "")?.[1]).filter(Boolean))];
 }
 
-// What Mac maintenance has to do. A busy Mac is not an outage (#2751). Three stable texts, so a sweep edits the issue only when
-// the pool comes or goes, not whenever a Mac starts a job.
-const ROUTES = {
-  offline: "No GUI Mac is online. Bring one back online.",
-  online: "A GUI Mac is online, so this is no outage: it was busy, or it refused the job at admission. A busy Mac needs no repair; a refusal needs a look at its admission rule.",
-  unknown: "The runner inventory does not show whether a GUI Mac is online. Check that first.",
-};
-
-export function render({ latest, since, candidates, state = "unknown" }, repo) {
+export function render({ latest, since, candidates }, repo) {
   const link = (sha) => `[${sha.slice(0, 12)}](https://github.com/${repo}/commit/${sha})`;
   return [
     "The main train ran the legs listed below on GitHub-hosted Macs, or not at all, and evidence for a public release is still open. Merging continues. A commit whose hosted GUI leg holds no proof that it ran every class does not move `green` and gets no test build; a release candidate cannot be released publicly until this evidence exists.",
     "",
-    "Route: Mac maintenance. " + ROUTES[state] + " The next train on main then measures the legs. If main does not move, a sweep repeats the train at its newest commit, at most " + MAX_RECOVERIES + " times and subject to the three-hour train window; after that a new commit is needed.",
+    "The `train-deferred` check on each commit lists the deferred evidence.",
     "",
     "- outstanding since: " + new Date(since).toISOString(),
     "- newest deferred commit: " + link(latest.sha) + ", train run " + latest.run + ", legs " + latest.keys.join(", "),
@@ -127,33 +111,13 @@ export function render({ latest, since, candidates, state = "unknown" }, repo) {
       + ". While this commit is the head of main, reserve it with `gh workflow run train-ok.yml --ref main -f candidate_sha=" + sha
       + "`. The reservation starts a new train with the performance measurement, subject to the three-hour window."),
     "",
-    "The `" + DEFERRED_CONTEXT + "` check on each commit lists the deferred evidence.",
-    "",
     "## Done when",
     "A later full train passes and no release candidate owes owner evidence.",
     `<!-- train-owner-deferred since=${since} -->`,
   ].join("\n");
 }
 
-// Whether to start the recovery train now. head: main's newest commit; run, e: its newest train run and that run's verdict, or null.
-export function recovery({ found, unavailable, idle, trains, head, run, e, now }) {
-  const no = (why) => ({ dispatch: false, why });
-  if (!found.length) return no("no deferred owner evidence on main");
-  if (unavailable) return no(unavailable);
-  if (!(idle > 0)) return no("every online GUI Mac is busy");
-  if (trains.some((r) => r.status !== "completed")) return no("a train is waiting or running");
-  const at = head.slice(0, 12);
-  if (!run || !e) return no("no train ran at " + at + " yet: the cadence starts it");
-  // First: a failed train stays the newest one at its commit, also when some of its legs are deferred. A later hosted pass
-  // would otherwise replace it without reproducing the failure.
-  if (e.state === "fail") return no("the train at " + at + " failed: the red path owns it");
-  if (!unproven(e)) return no("a full train already ran at " + at);
-  if (trains.filter((r) => r.head_sha === head).length > MAX_RECOVERIES) return no("the recovery trains at " + at + " are used up: the next commit gets its own train");
-  if (!(now - Date.parse(run.updated_at) >= HOLD_MS)) return no("the last train at " + at + " is under two hours old");
-  return { dispatch: true, why: "a GUI Mac is idle" };
-}
-
-export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.now, dryRun = false, say = () => {} }) {
+export async function runOwnerEvidence({ gh, git, repo, now = Date.now, dryRun = false, say = () => {} }) {
   const at = now();
   const cache = new Map();
   const listed = async () => gh.all(TRAINS + "/runs?branch=main", "workflow_runs", 100);
@@ -178,7 +142,7 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
   if (all.length && (due || issue)) {
     const noted = Number(/<!-- train-owner-deferred since=(\d+) -->/.exec(issue?.body ?? "")?.[1]);
     const since = Math.min(...all.map((f) => f.at), ...(noted > 0 ? [noted] : []));
-    const body = render({ latest: all[0], since, candidates: candidates.map((c) => c.sha), state: poolState({ label: GUI_LABEL, inventory, now: at }) }, repo);
+    const body = render({ latest: all[0], since, candidates: candidates.map((c) => c.sha) }, repo);
     say({ incident: issue?.number ?? "new", since, changed: issue?.body !== body });
     if (dryRun) { /* report only */ }
     else if (issue) { if (issue.body !== body) await gh.patch("/issues/" + issue.number, { body }); }
@@ -194,35 +158,14 @@ export async function runOwnerEvidence({ gh, git, inventory, repo, now = Date.no
     }
   }
 
-  const head = order[0], run = runs.get(head);
-  const e = run?.status === "completed" ? await judge(head, run) : null;
-  const plan = (list) => recovery({ found, unavailable: poolUnavailable({ label: GUI_LABEL, inventory, now: now() }), idle: inventory?.pools?.[GUI_LABEL]?.idle, trains: list, head, run, e, now: now() });
-  let next = plan(trains);
-  // Cadence skips an unchanged head. Recovery still shares its admission rule.
-  if (next.dispatch) {
-    const fresh = await listed();
-    next = plan(fresh);
-    const latest = latestPerSha(fresh).get(head);
-    if (next.dispatch && (latest?.id !== run.id || latest.run_attempt !== run.run_attempt))
-      next = { dispatch: false, why: "the train at main's head changed" };
-  }
-  if (next.dispatch) {
-    const last = await recentTrain(gh, now());
-    if (last) next = { dispatch: false, why: "train " + last.id + " was requested within the last three hours" };
-  }
-  if (next.dispatch && (await gh.get("/git/ref/heads/main"))?.object?.sha !== head) next = { dispatch: false, why: "main moved: the next sweep reads the new head" };
-  say({ recovery: next });
-  if (next.dispatch && !dryRun) {
-    await gh.post(TRAINS + "/dispatches", { ref: "main", inputs: { expected_sha: head, owner_gui: "true" } }, { retry: false });
-  }
   // Last: a failure to write this issue hides none of the duties above.
   const report = await tellReports({ gh, order, trains, judge, repo, dryRun, say });
-  return { found, candidates, dispatched: next.dispatch && !dryRun, report };
+  return { found, candidates, dispatched: false, report };
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {
   const env = process.env, repo = env.GITHUB_REPOSITORY;
   if (env.GITHUB_REF !== "refs/heads/main") throw new Error("main only");
-  await runOwnerEvidence({ gh: client({ token: env.GITHUB_TOKEN, repo }), git: gitTools(), inventory: parseInventory(env.RUNNER_INVENTORY), repo,
+  await runOwnerEvidence({ gh: client({ token: env.GITHUB_TOKEN, repo }), git: gitTools(), repo,
     dryRun: process.argv.includes("--dry-run"), say: (o) => console.log(JSON.stringify(o)) });
 }

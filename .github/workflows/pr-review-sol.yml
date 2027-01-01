@@ -6,9 +6,7 @@
 # workflow off for code reviews. Release notes can still be reviewed separately.
 #
 # When (owner D374, 11-21): every ready PR head is reviewed once ci.yml passes at it, whether or not it changes
-# desktop/native; the review no longer waits for the Mac compile. The mac-compile workflow_run stays an extra trigger
-# (harmless after the review: one verdict per lane per head), and the merge gate (scripts/merge-gates/rules.mjs) still
-# requires a mac-compile success status at the head of a native PR before it can merge.
+# desktop/native. The merge gate still requires the hosted mac-compile status for native changes.
 #
 # A dropped answer (no final VERDICT, no Record, a block without a blocker) is asked for once more with the reason; a
 # second invalid answer posts one advisory "review answer invalid, no verdict" note for the head (sol-call.mjs, sol-post.mjs).
@@ -78,12 +76,12 @@ run-name: >-
   || 'pr review sol' }}
 on:
   workflow_run:
-    workflows: [ci, mac-compile, review-label]
+    workflows: [ci, review-label]
     types: [completed]
   workflow_dispatch:
     inputs:
       pr:
-        description: PR number to review at its current head (ci, and mac-compile where needed, must have passed)
+        description: PR number to review at its current head after ci passes
         required: true
         type: string
       force:
@@ -128,11 +126,6 @@ jobs:
         github.event.workflow_run.conclusion == 'success' &&
         github.event.workflow_run.head_repository.full_name == github.repository &&
         github.event.workflow_run.pull_requests[0].number) ||
-       (github.event_name == 'workflow_run' && github.event.workflow_run.name == 'mac-compile' &&
-        github.event.workflow_run.path == '.github/workflows/mac-compile.yml' &&
-        github.event.workflow_run.head_branch == 'main' &&
-        github.event.workflow_run.conclusion == 'success' &&
-        github.event.workflow_run.head_repository.full_name == github.repository) ||
        (github.event_name == 'workflow_dispatch' && github.actor_id == '11829005' && github.triggering_actor == 'guanbear' && inputs.claude_head == ''))
     runs-on: ubuntu-24.04
     timeout-minutes: 5

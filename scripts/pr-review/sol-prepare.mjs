@@ -11,7 +11,7 @@ import { notesMarker } from "./brief.mjs";
 import { execFileSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { activeCompileRuns, compileResult } from "../mac-compile/result.mjs";
+import { compileResult } from "../mac-compile/result.mjs";
 import { client } from "../merge-gates/github.mjs";
 import { readDataSyncEvidence } from "../merge-gates/codex.mjs";
 import { connectorReviewScope, dataSyncProblem, dataSyncRunId, prRunScope, feed, parseGlmTiers, releaseNotesKey } from "../merge-gates/rules.mjs";
@@ -64,7 +64,7 @@ if (/^[0-9a-f]{40}$/.test(head)) {
   const last = ciRuns.sort((a, b) => (a.created_at < b.created_at ? 1 : -1))[0];
   ciRun = last;
   checks.ci = !!last && last.status === "completed" && last.conclusion === "success";
-  compile = await compileResult(gh, repo, head, n, { activeRuns: () => activeCompileRuns(gh) });
+  compile = await compileResult(gh, repo, head, n);
   checks.compile = compile?.state === "success";
 }
 if (claude && env.EVENT === "workflow_run") ciRun = await gh.get(`/actions/runs/${Number(env.RUN_ID)}`);

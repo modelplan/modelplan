@@ -7,7 +7,7 @@ import { join } from "node:path";
 import * as R from "../merge-gates/rules.mjs";
 import * as B from "../pr-review/brief.mjs";
 import { buildSolPrompt, renderSolComment, postProblem } from "../pr-review/sol.mjs";
-import { PR_REVIEW_PATH, PR_REVIEW_ROUTE, prReviewProblems, workflowProblems } from "../workflow-policy.mjs";
+import { workflowProblems } from "../workflow-policy.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const H = "a".repeat(40), OLD = "b".repeat(40);
@@ -215,34 +215,9 @@ test("output schema matches checkResult's fields", () => {
   assert.equal(schema.additionalProperties, false);
 });
 
-test("workflow policy: the reviewer workflow is the only route to the review runner", () => {
-  const text = readFileSync(join(root, PR_REVIEW_PATH), "utf8");
-  assert.deepEqual(workflowProblems(text, PR_REVIEW_PATH), []);
-  assert.ok(workflowProblems(text, ".github/workflows/other.yml").length > 0, "another file cannot use the route");
-  assert.ok(workflowProblems(`jobs:\n  a:\n    runs-on: [modelplan-review]\n`, ".github/workflows/x.yml").includes("review runner label outside pr-review.yml"));
-  const variants = [
-    text.replace("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n"),
-    text.replace("  workflow_run:\n", "  push:\n  workflow_run:\n"),
-    text.replace("permissions: {}\n", ""),
-    text.replace("persist-credentials: false", "persist-credentials: true"),
-    text.replace(PR_REVIEW_ROUTE, "runs-on: [self-hosted, modelplan-review]"),
-    text + `  second:\n    ${PR_REVIEW_ROUTE}\n`,
-  ];
-  for (const t of variants) assert.ok(workflowProblems(t, PR_REVIEW_PATH).length > 0, t.slice(0, 80));
-  assert.deepEqual(prReviewProblems(text), []);
-});
-
-test("runner hook admits only main's pr-review.yml review job", { skip: spawnSync("python3", ["--version"]).status !== 0 }, () => {
-  const ok = { GITHUB_REPOSITORY: "modelplan/modelplan", GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/pr-review.yml@refs/heads/main", GITHUB_REF: "refs/heads/main", GITHUB_EVENT_NAME: "workflow_run", GITHUB_JOB: "review" };
-  const hook = (over) => spawnSync("python3", ["-I", join(root, "scripts/pr-review/runner-hook.py")], { env: { PATH: process.env.PATH, ...ok, ...over }, encoding: "utf8" });
-  assert.equal(hook({}).status, 0);
-  assert.equal(hook({ GITHUB_EVENT_NAME: "workflow_dispatch" }).status, 0);
-  for (const bad of [
-    { GITHUB_REPOSITORY: "evil/modelplan" },
-    { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/pr-review.yml@refs/pull/7/merge" },
-    { GITHUB_WORKFLOW_REF: "modelplan/modelplan/.github/workflows/ci.yml@refs/heads/main" },
-    { GITHUB_REF: "refs/heads/feature" },
-    { GITHUB_EVENT_NAME: "pull_request" },
-    { GITHUB_JOB: "other" },
-  ]) assert.notEqual(hook(bad).status, 0, JSON.stringify(bad));
+test("#4593: the review runner label is rejected on every path", () => {
+  const text = "jobs:\n  review:\n    runs-on: [modelplan-review]\n";
+  for (const path of [".github/workflows/pr-review.yml", ".github/workflows/x.yml"]) {
+    assert.ok(workflowProblems(text, path).length);
+  }
 });

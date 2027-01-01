@@ -76,7 +76,7 @@ test("#3737: the updater compile of a pull request has the lane of its last digi
   assert.equal(evaluate(updater, dispatch({})), "mac-outside-lanes-updater-90");
 });
 
-test("#3032: merge groups, pushes, schedules, the train, main dispatches and the owner pool stay outside the lanes", () => {
+test("#3032: merge groups, pushes, schedules, the train, main dispatches stay outside the lanes", () => {
   const headless = laneBlock("desktop.yml", "native-headless");
   const own = (context) => {
     const group = evaluate(headless, context);
@@ -87,11 +87,7 @@ test("#3032: merge groups, pushes, schedules, the train, main dispatches and the
   for (const name of ["merge_group", "push", "schedule"]) own(event(name));
   own(dispatch({ pr: "" }));
   assert.notEqual(own(event("merge_group", 91)), own(event("merge_group", 92)), "a merge group never waits for another");
-  const picked = (attempt) => ({ "nongui-pool": { outputs: { pool: "owner", attempt } } });
-  own(pr(3032, { needs: picked("1") }));
-  // A selection from an earlier attempt runs hosted (trusted-mac.yml), so it takes the lane.
-  assert.equal(evaluate(headless, pr(3032, { needs: picked("0") })), LANES[2]);
-  assert.equal(evaluate(headless, pr(3032, { needs: { "nongui-pool": { outputs: { pool: "hosted", attempt: "1" } } } })), LANES[2]);
+  assert.equal(evaluate(headless, pr(3032)), LANES[2]);
 });
 
 test("#3032, #3163: a priority:P0 pull request takes a free Mac and waits in no lane, whatever lane is given", () => {
@@ -584,7 +580,4 @@ test("#3032: a lane cancels nothing; the workflow groups decide which waiting ru
   assert.deepEqual(mac(at("synchronize", { draft: true })), none);
   assert.deepEqual(mac(at("labeled", pictures, "hold")), none);
 
-  // A hand compile on the compile Macs groups by head and never cancels.
-  const sha = "a".repeat(40);
-  assert.deepEqual(topGroup("mac-compile.yml")(dispatch({ pr: "3032", sha })), { group: "mac-compile-head-" + sha, cancel: false });
 });

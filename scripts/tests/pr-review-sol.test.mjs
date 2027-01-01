@@ -370,13 +370,6 @@ test("mac-compile trust: latest status, posted by Actions, linking to main's mac
     assert.equal(S.compileRunHead(seedRun), null);
     assert.ok(S.compileRunProblem(seedRun, repo, H, 7), `${event} seed cannot vouch for a PR head`);
   }
-  // The seed title takes precedence, and each PR title still includes the exact head.
-  const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.equal(/^run-name: "\$\{\{ (.+) \}\}"$/m.exec(mc)?.[1], [
-    "(github.event_name == 'schedule' || inputs.seed) && 'mac-compile seed'",
-    "inputs.pr && inputs.sha && format('mac-compile PR #{0} @ {1}', inputs.pr, inputs.sha)",
-    "''",
-  ].join(" || "));
 });
 
 test("resolve: a status names a commit; exactly one open trusted PR into main must have it as head", () => {
@@ -417,15 +410,15 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
   assert.match(text, /\(vars\.PR_REVIEW_SOL_MODE == 'shadow' \|\| vars\.PR_REVIEW_SOL_MODE == 'count' \|\|/);
   assert.match(text, /LANE: \$\{\{ \(vars\.PR_REVIEW_SOL_MODE == 'count' \|\| \(github\.event_name == 'workflow_dispatch' && \(vars\.LOCAL_REVIEW_SCOPE == 'off' \|\| vars\.LOCAL_REVIEW_SCOPE == 'minimal'\) && inputs\.fallback_head != ''\)\) && 'ghsol' \|\| 'ghsolshadow' \}\}/);
   assert.match(text, /concurrency:\n {6}group: .+\n {6}cancel-in-progress: false/);
-  assert.match(text, /^ {4}workflows: \[ci, mac-compile, review-label\]$/m, "SOL-1: the mac-compile run's completion is a trigger (its job-token status is not)");
-  assert.match(text, /github\.event\.workflow_run\.name == 'mac-compile' &&\n\s+github\.event\.workflow_run\.path == '\.github\/workflows\/mac-compile\.yml' &&\n\s+github\.event\.workflow_run\.head_branch == 'main' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
+  assert.match(text, /^ {4}workflows: \[ci, review-label\]$/m);
+  assert.doesNotMatch(text, /workflow_run.name == 'mac-compile'/);
   assert.match(text, /github\.event\.workflow_run\.name == 'ci' &&\n\s+github\.event\.workflow_run\.event == 'pull_request' &&\n\s+github\.event\.workflow_run\.conclusion == 'success'/);
   assert.ok(!/^ {2}status:/m.test(text));
   const variants = [
     ["pull_request trigger", text.replace("  workflow_dispatch:\n", "  pull_request:\n  workflow_dispatch:\n")],
     ["pull_request_target", text.replace("  workflow_dispatch:\n", "  pull_request_target:\n  workflow_dispatch:\n")],
     ["status trigger", text.replace("  workflow_dispatch:\n", "  status:\n  workflow_dispatch:\n")],
-    ["other upstream workflow", text.replace("workflows: [ci, mac-compile, review-label]", "workflows: [ci, mac-compile, review-label, other]")],
+    ["other upstream workflow", text.replace("workflows: [ci, review-label]", "workflows: [ci, review-label, other]")],
     ["no top-level permissions", text.replace("permissions: {}\n", "")],
     ["persisted credentials", text.replace("persist-credentials: false", "persist-credentials: true")],
     ["PR checkout", text.replace("          ref: main\n          fetch-depth: 0", "          ref: ${{ steps.prep.outputs.head }}\n          fetch-depth: 0")],
@@ -828,23 +821,7 @@ test("resolve: a stale delivery never reaches the PR's queue; a mac-compile run 
     const stale = await ci(OLD);
     assert.deepEqual(stale.out, { pr: "", sha: "" }, "SOL-4: a delivery for an older head resolves to nothing");
     assert.match(stale.log, /moved from b{40}/);
-    const mc = () => resolve({ EVENT: "workflow_run", WORKFLOW: "mac-compile", RUN_ID: "55" });
-    assert.deepEqual((await mc()).out, { pr: "7", sha: H });
-    state.legacy = true;
-    assert.deepEqual((await mc()).out, { pr: "7", sha: H }, "a newer legacy report cannot hide the exact success");
-    state.legacy = false;
-    state.statusRun = 56;
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a status whose run is missing proves no success");
-    state.statusRun = 55; state.title = "mac-compile";
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "a run without a head or PR in its title resolves to nothing");
-    state.title = "mac-compile PR #7";
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "SOL-2: a dispatch that does not name the head proves nothing");
-    state.title = `mac-compile PR #7 @ ${H}`;
-    assert.deepEqual((await mc()).out, { pr: "7", sha: H }, "the owner's dispatch with the head");
-    state.title = `mac-compile PR #8 @ ${H}`;
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the dispatch named another PR");
-    state.title = `mac-compile ${H}`; state.head = OLD;
-    assert.deepEqual((await mc()).out, { pr: "", sha: "" }, "the compiled head is no longer the PR head");
+    assert.deepEqual((await resolve({ EVENT: "workflow_run", WORKFLOW: "mac-compile", RUN_ID: "55" })).out, { pr: "", sha: "" });
     state.head = H;
     assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "7" })).out, { pr: "7", sha: "" });
     assert.deepEqual((await resolve({ EVENT: "workflow_dispatch", PR_INPUT: "7", FALLBACK_HEAD: H })).out, { pr: "7", sha: H });
@@ -864,9 +841,6 @@ test("SOL-2: an owner dispatch proves a head only when its title names that head
   assert.ok(S.compileRunProblem(run({ display_title: `mac-compile PR #8 @ ${H}` }), repo, H, 7), "another PR's dispatch");
   assert.equal(S.compileRunHead(run({ display_title: `mac-compile PR #7 @ ${H}` })), H);
   assert.equal(S.compileRunPr(run({ display_title: `mac-compile PR #7 @ ${H}` })), 7);
-  const mc = readFileSync(join(root, ".github/workflows/mac-compile.yml"), "utf8");
-  assert.match(mc, /format\('mac-compile PR #\{0\} @ \{1\}', inputs\.pr, inputs\.sha\)/, "the dispatch title carries the head");
-  assert.match(mc, /\[ "\$EVENT" = workflow_dispatch \] && \[ "\$SHA_INPUT" != "\$sha" \]/, "the plan job refuses a dispatch whose sha is not the PR head");
 });
 
 test("SOL-8: a (ghglm) verdict on a tier it may no longer decide neither settles the head nor displaces a valid carry", () => {
@@ -900,35 +874,6 @@ test("SOL-9: the wait event is exactly 'tier-2 review waiting: GPT quota out', o
   const shadowNote = S.renderWaitNote({ head: H, lane: "ghsolshadow", tier: 2, who: ["openai"] });
   assert.equal(S.waitNoted(R.feed([comment(shadowNote)]), H), true, "a count run after a shadow note adds none");
   assert.equal(S.waitNoted(R.feed([comment(shadowNote)]), OLD), false);
-});
-
-test("SOL-4: resolve emits nothing when the PR moves while the mac-compile status is being read", async () => {
-  const dir = mkdtempSync(join(process.env.TMPDIR ?? tmpdir(), "sol-resolve4-"));
-  const repo = "modelplan/modelplan";
-  const state = { head: H };
-  const server = createServer((req, res) => {
-    res.setHeader("content-type", "application/json");
-    const u = req.url;
-    if (u.includes("/actions/workflows/mac-compile.yml/runs?")) return res.end('{"workflow_runs":[]}');
-    if (u.startsWith(`/repos/${repo}/pulls/7`)) return res.end(JSON.stringify(pr({ head: { sha: state.head, repo: { full_name: repo } } })));
-    if (u.startsWith(`/repos/${repo}/actions/runs/55`)) return res.end(JSON.stringify({ id: 55,
-      display_title: `mac-compile ${H}`, repository: { full_name: repo }, path: ".github/workflows/mac-compile.yml",
-      head_branch: "main", status: "completed", conclusion: "success", event: "workflow_run" }));
-    if (u.startsWith(`/repos/${repo}/commits/${H}/pulls`)) return res.end(JSON.stringify([{ number: 7, ...pr() }]));
-    if (u.startsWith(`/repos/${repo}/commits/${H}/statuses`)) {
-      state.head = OLD; // the PR moves while the status lookup is in flight
-      return res.end(JSON.stringify([{ context: "mac-compile", state: "success", creator: { ...S.ACTIONS_BOT }, target_url: `https://github.com/${repo}/actions/runs/55` }]));
-    }
-    res.statusCode = 404; res.end("{}");
-  });
-  await new Promise((ok) => server.listen(0, "127.0.0.1", ok));
-  try {
-    const outFile = join(dir, "out");
-    writeFileSync(outFile, "");
-    const code = await new Promise((ok) => spawn(process.execPath, [join(root, "scripts/pr-review/sol-resolve.mjs")], { env: { PATH: process.env.PATH, GITHUB_OUTPUT: outFile, GITHUB_REPOSITORY: repo, GITHUB_API_URL: `http://127.0.0.1:${server.address().port}`, EVENT: "workflow_run", WORKFLOW: "mac-compile", RUN_ID: "55" } }).on("close", ok));
-    assert.equal(code, 0);
-    assert.match(readFileSync(outFile, "utf8"), /^pr=\nsha=\n$/, "the stale head never joins the PR's queue");
-  } finally { server.close(); rmSync(dir, { recursive: true, force: true }); }
 });
 
 test("owner 11-20: the GLM coding-plan endpoint joins to <base>/chat/completions with GLM_MODEL (GLM-5.4)", async () => {
@@ -1307,7 +1252,7 @@ test("D374: the post step turns the noverdict marker into the advisory note and 
   const wf = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
   assert.match(wf, /Review \(model credentials only here\)\n\s+if: [^\n]+\n\s+env:\n\s+HEAD_SHA: \$\{\{ steps\.prep\.outputs\.head \}\}/);
   assert.deepEqual(prReviewSolProblems(wf), []);
-  assert.match(wf, /workflows: \[ci, mac-compile, review-label\]/, "the mac-compile workflow_run stays an extra trigger");
+  assert.match(wf, /workflows: \[ci, review-label\]/);
 });
 
 // ---- D395/D396 (owner 2026-11-24): GLM reviews NORMAL PRs and counts; no assignment holds it back ----
@@ -2186,7 +2131,7 @@ test("the pr-review environment and the reviewer App credentials stay in main-on
   assert.deepEqual(reviewerCredentialProblems(gatesMint, ".github/workflows/merge-gates.yml"), []);
   assert.ok(reviewerCredentialProblems(bad.find(([w]) => w === "App key elsewhere")[1], ".github/workflows/merge-gates.yml").length > 0);
   // Every workflow in this repository passes, including the Mac workflows.
-  for (const f of ["mac-compile-sweep.yml", "mac-compile-pr.yml", "mac-compile-pr-job.yml", "pr-review.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
+  for (const f of ["mac-compile-sweep.yml", "mac-compile-pr.yml", "mac-compile-pr-job.yml", "pr-review-sol.yml", "merge-gates-probe.yml"]) {
     const p = `.github/workflows/${f}`;
     assert.deepEqual(reviewerCredentialProblems(readFileSync(join(root, p), "utf8"), p), [], f);
   }

@@ -15,7 +15,6 @@ import { classifyHostedCapacity, NOT_ACQUIRED, readHostedRetry } from "../merge-
 import { main as rerunOnce } from "../rerun-once.mjs";
 import * as Tail from "../merge-gates/mac-tail.mjs";
 import * as Gui from "../merge-gates/gui-defer.mjs";
-import { allJobs, collectDeferrals } from "../ci-pool/deferrals.mjs";
 import { finalVerdict } from "../ci-ok/final.mjs";
 import { matches, pathList } from "../ci-ok/queue-scope.mjs";
 import { PRODUCER_WORKFLOWS } from "../ci-ok/producer-scope.mjs";
@@ -184,7 +183,7 @@ test("#2312 a producer-policy change runs every Linux family, also when an earli
 });
 
 test("a change of the merge gate, the runner choice or another workflow adds no visual or Mac job", (t) => {
-  for (const file of ["scripts/merge-gates/rules.mjs", "scripts/ci-pool/select.mjs", ".github/workflows/merge-gates.yml"]) {
+  for (const file of ["scripts/merge-gates/rules.mjs", "scripts/workflow-policy.mjs", ".github/workflows/merge-gates.yml"]) {
     const s = scratch(t);
     const earlier = s.commit(file);
     const own = trueOf(s.run().outputs);
@@ -195,14 +194,12 @@ test("a change of the merge gate, the runner choice or another workflow adds no 
 });
 
 test("the producer workflows are ci.yml and every workflow that it calls, also through another one", () => {
-  // Only the Mac pool's helpers stay outside: they choose or list runners and write no Linux result.
-  const helpers = ["nongui-pool", "runner-inventory"].map((name) => `.github/workflows/${name}.yml`);
   const reached = new Set([CI]);
   for (const path of reached) {
     for (const [, called] of wfText(path).matchAll(/\buses:\s*["']?\.\/(\.github\/workflows\/[^\s"'#]+)/g)) reached.add(called);
   }
   assert.ok(reached.size > 20);
-  assert.deepEqual([...reached].sort(), [...PRODUCER_WORKFLOWS, ...helpers].sort());
+  assert.deepEqual([...reached].sort(), [...PRODUCER_WORKFLOWS].sort());
 });
 
 test("#2312 a wrong commit, event or base and a missing or repeated path list fail without any decision", (t) => {
@@ -703,7 +700,10 @@ test("#2312 the legacy waiters find a cover in a later shared run, with a proven
   const put = (name, over) => { const j = jobs.find((x) => x.name === name); if (j) Object.assign(j, over); else jobs.push({ ...jobs[0], id: 5000 + jobs.length, name, steps: [], ...over }); };
   put("u14-macos / mac-tail / defer", { steps: [{ name: R.MAC_RAN_STEP, conclusion: "success" }] });
   put("u14-macos / macos-skeleton", { conclusion: "success", labels: ["macos-latest"] });
-  for (const name of ["gui-scope", "native (macos-latest) / native (macos-latest)", "native-headless (macos-latest) / native-headless (macos-latest)", "cockpit-spi-tests", "app-smoke"]) put(`desktop / ${name}`, { conclusion: "success", labels: ["macos-latest"] });
+  for (const name of ["gui-scope", "native-hosted (macos-15) / native-hosted-gui (macos-15)", "native-headless (macos-latest) / native-headless (macos-latest)", "cockpit-spi-tests", "app-smoke"]) put(`desktop / ${name}`, { conclusion: "success", labels: ["macos-latest"] });
+  put("desktop / native-hosted (macos-15) / native-hosted-gui (macos-15)", {
+    steps: [{ name: "Hosted GUI leg: every mapped class ran and passed", conclusion: "success" }],
+  });
   const run = laterRun(jobs);
   const opts = { repo: REPO, sha: G, runId: 1, sinceMs: 0 };
   const macos = { ...opts, workflow: ".github/workflows/u14-macos.yml" };
@@ -716,11 +716,4 @@ test("#2312 the legacy waiters find a cover in a later shared run, with a proven
   // A red leg covers nothing either.
   const red = { ...run, conclusion: "failure", jobs: run.jobs.map((j) => /macos-skeleton$/.test(j.name) ? { ...j, conclusion: "failure" } : j) };
   assert.equal((await Tail.findCover({ ...macos, gh: coverApi(red) })).run, null);
-});
-
-test("#2312 the nightly alert finds owner GUI deferrals on every page of a shared run", async () => {
-  const pages = [Array.from({ length: 100 }, (_, i) => ({ name: `job ${i}` })), [{ name: "desktop / gui-owner-deferral", conclusion: "success" }]];
-  const get = async (path) => ({ total_count: 101, jobs: pages[Number(/&page=(\d+)/.exec(path)[1]) - 1] });
-  const run = { id: 5, event: "merge_group", created_at: "2026-12-22T00:00:00Z", head_branch: `gh-readonly-queue/main/pr-8-${QUEUE_BASE}`, head_sha: later };
-  assert.deepEqual(await collectDeferrals({ runs: [run], jobsOf: (r) => allJobs(get, r.id) }), [{ pr: 8, sha: later, run: 5 }]);
 });

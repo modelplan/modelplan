@@ -58,16 +58,11 @@ export const TRAIN_LEGS = Object.freeze([
   // transport and sequences: the macOS callers of trusted-mac.yml (their Linux twins are transport-linux, sequences-linux).
   { workflow: ".github/workflows/u4b-engine-client.yml", key: "transport", name: /^transport(?: \/ [^/]+)?$/, kind: MAC },
   { workflow: ".github/workflows/u6-engine-store-core.yml", key: "sequences", name: /^sequences(?: \/ [^/]+)?$/, kind: MAC },
-  // desktop.yml: the GUI leg (both pools), native-headless and their trusted-mac.yml children.
-  { workflow: DESKTOP, key: "native", name: /^native \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
+  // desktop.yml: the hosted GUI and headless legs.
   { workflow: DESKTOP, key: "native-hosted", name: /^native-hosted \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
-  { workflow: DESKTOP, key: "native-owner-gui", name: /^native-owner-gui \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
   { workflow: DESKTOP, key: "native-headless", name: /^native-headless \([^)/]*\)(?: \/ [^/]+)?$/, kind: MAC },
-  // desktop.yml GUI plumbing on Linux runners: selection, the D488 waiter, pool choice, owner deferral and alerts.
-  ...["gui-scope", "gui-defer", "gui-pool", "gui-owner-deferral", "gui-deferral-alert"]
+  ...["gui-scope", "gui-defer"]
     .map((key) => ({ workflow: DESKTOP, key, name: new RegExp(`^${key}$`), kind: WAITER })),
-  // The live runner inventory for gui-pool (#2430). It calls runner-inventory.yml, whose jobs skip merge groups.
-  { workflow: DESKTOP, key: "gui-inventory", name: /^gui-inventory(?: \/ [^/]+)?$/, kind: WAITER },
   // The D547 macOS tail waiter of every caller (the skipped caller reports as "mac-tail").
   ...MAC_TAIL_CALLERS.map((workflow) => ({ workflow, key: "mac-tail", name: /^mac-tail(?: \/ defer)?$/, kind: WAITER })),
 ]);
