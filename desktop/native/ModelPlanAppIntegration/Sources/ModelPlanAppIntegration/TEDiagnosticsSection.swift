@@ -66,7 +66,7 @@ import ModelPlanWire
         case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
         case "rpc_error": return t("服务出错", "Service error")
-        case "closed": return t("原因未知", "Unknown cause") // #3001: the engine does not know why it closed
+        case "closed": return WireCatalogue.sentence("settings.unknownCause", locale: t.english ? "en" : "zh-CN")!
         case "http_5xx": return t("服务不可用", "Service down")
         case "http_429": return t("请求太频繁", "Rate limited")
         case "schema_changed", "unknown_store_format": return t("格式变了", "New format")
@@ -101,7 +101,7 @@ import ModelPlanWire
         case .fresh: return sub.payAsYouGo ? t("正常 · 按量付费", "OK · pay as you go") : t("正常", "OK")
         case .stale: return t("读数已过期", "Reading is out of date")
         case .denied: return t("没有同意读取", "Reading not allowed")
-        case .readerDisabled: return WireCatalogue.summaryReadersOff(locale: language.rawValue)
+        case .readerDisabled: return WireCatalogue.sentence("summary.readersOff", locale: language.rawValue)!
         case .unavailable:
             // #3001: a paused tool is named by how its last read ended.
             if let code = sub.causeCode == "never_read" ? sub.lastCauseCode : sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
@@ -285,11 +285,11 @@ import ModelPlanWire
             key.setAccessibilityLabel(title)
             return key
         }
-        let export = button(t("导出诊断包…", "Export Diagnostics Bundle…"), #selector(exportDiagnostics))
+        let locale = p.language.rawValue
+        let export = button(WireCatalogue.sentence("settings.exportBundle", locale: locale)!, #selector(exportDiagnostics))
         var controls: [NSView] = [export]
         var finder: [NSView] = []
-        var note = t("仅在本机保存；不含密钥、令牌、账户名、项目名",
-                     "Saved locally without keys, tokens, account names or project names")
+        var note = WireCatalogue.sentence("settings.exportNote", locale: locale)!
         if context.diagnosticsExportFile != nil {
             let reveal = button(t("在访达中显示", "Show in Finder"), #selector(showExport))
             finder.append(reveal)
@@ -301,8 +301,7 @@ import ModelPlanWire
             .init(id: "export", title: t("导出诊断", "Export diagnostics"), note: note, controls: controls,
                   enabled: context.capabilities.diagnosticsExportAvailable, alwaysEnabled: finder, noteStyle: .path),
             .init(id: "feedback", title: t("发送反馈", "Send feedback"),
-                  note: t("先预览公开表单，确认后才打开浏览器。不会自动附上文件。",
-                          "Preview the public form before opening it. Files stay on this Mac."),
+                  note: WireCatalogue.sentence("settings.feedbackNote", locale: locale)!,
                   controls: [button(t("发送反馈…", "Send Feedback…"), #selector(sendFeedback))]),
         ])
     }

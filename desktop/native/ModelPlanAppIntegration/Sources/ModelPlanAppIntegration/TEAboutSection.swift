@@ -110,15 +110,15 @@ import ModelPlanWire
             for copy in installed {
                 guard let version = Self.olderVersion(copy.output, bundled: c.about.cliVersion) else { continue }
                 let locale = p.language.rawValue
-                var params = ["installed": version, "bundled": c.about.cliVersion]
                 if let folder = copy.folder {
-                    params["folder"] = folder
-                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale, params: params) ?? ""
+                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion, "folder": folder])!
                     command = WireCatalogue.sentence("about.folderUpdateCommand", locale: locale,
-                                                     params: ["folder": Self.shellFolder(folder)]) ?? ""
+                                                     params: ["folder": Self.shellFolder(folder)])!
                 } else {
-                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale, params: params) ?? ""
-                    command = WireCatalogue.aboutUpdateCommand(locale: locale)
+                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion])!
+                    command = WireCatalogue.sentence("about.updateCommand", locale: locale)!
                 }
                 break
             }
@@ -155,14 +155,14 @@ import ModelPlanWire
         if let build = c.about.buildNumber, !build.isEmpty {
             version += t("（" + build + "）", " (" + build + ")")
         }
+        let locale = p.language.rawValue
         let identity = TEWindowIdentity(version: version,
-            summary: t("不被额度卡住，也不让额度白白过期。", "Don't run out mid-task. Don't let quota go to waste."), finish: finish)
+            summary: WireCatalogue.sentence("about.summary", locale: locale)!, finish: finish)
         let ready = c.about.displayCLIVersion.map { $0 + t(" · 正常", " · OK") } ?? t("正常", "OK")
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
         let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
         let cli = TEWindowValueText(status, finish: finish)
-        let locale = p.language.rawValue
-        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.aboutCliTitle(locale: locale),
+        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.sentence("about.cliTitle", locale: locale)!,
                                    note: cliPath, controls: [cli], noteStyle: .path)
         if !notice.isEmpty, !command.isEmpty {
             cliRow.commandLine = (notice, TEWindowValueText(command, finish: finish, selectable: true))
@@ -199,7 +199,7 @@ import ModelPlanWire
             .init(id: "machine", title: "", rows: [
                 .init(id: "architecture", title: t("架构", "Architecture"), controls: [TEWindowValueText(chip, finish: finish)]),
             ]),
-            .init(id: "cli", title: WireCatalogue.aboutCommandLine(locale: locale), rows: [cliRow]),
+            .init(id: "cli", title: WireCatalogue.sentence("about.commandLine", locale: locale)!, rows: [cliRow]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows),
             // Font and licence names read the same in both languages, so they sit outside the translated pair.
             .init(id: "credits", content: credits),

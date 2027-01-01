@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanWire
 
 /// D87 slice 6/7 and D371 (B5): the Subscriptions rows. Every row sits on one column grid (`SettingsGrid`): mark, name and
 /// status line, alias field, display switch, grip, up, down. The status line carries the fix action as a blue word
@@ -356,7 +357,8 @@ import AppKit
     }
 
     private func capabilityHeader() -> NSView {
-        let flex = NSTextField(labelWithString: configuration.look == nil ? "" : text(.init("Name / Plan", "名称 / 套餐")))
+        let heading = configuration.look == nil ? "" : WireCatalogue.sentence("settings.namePlan", locale: language.rawValue)!
+        let flex = NSTextField(labelWithString: heading)
         flex.font = .systemFont(ofSize: 10)
         flex.textColor = .secondaryLabelColor
         flex.translatesAutoresizingMaskIntoConstraints = false

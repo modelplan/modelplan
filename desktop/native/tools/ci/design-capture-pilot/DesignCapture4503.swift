@@ -26,7 +26,7 @@ extension G1SettingsJourneys {
                         detectedTools: detected, sendAppearance: !quota) { page in
                         switch variant {
                         case "first-run-mixed", "first-run-tour":
-                            let waiting = WireCatalogue.consentWaiting(locale: locale)
+                            let waiting = WireCatalogue.sentence("consent.waiting", locale: locale)!
                             let unknown = locale == "en-US" ? "Source not identified" : "尚未识别本机额度读取位置"
                             let lines = "[...document.querySelectorAll('.te-first-row > span')]"
                             try await page.waitDOM("\(lines).length === 3 && \(lines)[0].textContent === '\(waiting)' && "

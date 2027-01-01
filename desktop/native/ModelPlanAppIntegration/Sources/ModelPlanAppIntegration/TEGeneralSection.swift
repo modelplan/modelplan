@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 
 /// P2-40 General: start at login, language, the two shortcuts, updates and the one-time hints (settings table, "通用").
 /// Deleted by the table and no longer shown here: opening, countdown and menuDisplay (their keys leave the catalogue).
@@ -256,7 +257,8 @@ import ModelPlanTEShell
         button.target = self
         button.action = #selector(checkForUpdates)
         button.setAccessibilityLabel(title == t("安装…", "Install…") ? t("安装新版本", "Install the new version") : title)
-        return .init(id: "updateStatus", title: t("更新状态", "Update status"), note: note, controls: [button],
+        return .init(id: "updateStatus", title: WireCatalogue.sentence("settings.updateStatus", locale: p.language.rawValue)!,
+                     note: note, controls: [button],
                      enabled: update != .checking && update != .unavailable, noteStyle: update == .checking ? .checking : .regular)
     }
 

@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 
 /// P2-40 Appearance: the body finish, contrast, reduced motion, Deck lighting, the run lamp, haptics and the start-up self test
 /// (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored values
@@ -61,8 +62,10 @@ import ModelPlanTEShell
 
     private func build(english: Bool, _ p: SettingsPreferences) {
         let t = TESettingsText(english: english)
-        let appearance = SettingsPictures(kind: .finish, name: t("外观", "Appearance"),
-                                          labels: [t("跟随系统", "Follow System"), t("银", "Silver"), t("黑", "Black")]) { [weak self] index in
+        let locale = p.language.rawValue
+        let finishes = [t("跟随系统", "Follow System"), WireCatalogue.sentence("settings.silver", locale: locale)!,
+                        WireCatalogue.sentence("settings.black", locale: locale)!]
+        let appearance = SettingsPictures(kind: .finish, name: t("外观", "Appearance"), labels: finishes) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.appearance([.system, .day, .night][index])) }
         }
         let contrast = rocker([t("标准", "Standard"), t("增强", "Increased")], selected: p.te.contrast ? 1 : 0, name: t("对比度", "Contrast")) { [weak self] index in
@@ -107,8 +110,7 @@ import ModelPlanTEShell
                       note: t("拖动完整面板时，光照随位置变化。减弱动态效果开启时，光照固定。",
                               "Lighting shifts as you drag the Deck. Reduce motion keeps it fixed."), controls: [deckLight]),
                 .init(id: "showAllModels", title: t("显示全部模型", "Show all models"),
-                      note: t("关闭时只列订阅可用的模型；开启时其他模型显示为灰色",
-                              "Off lists your plans’ models. On shows other models dimmed."), controls: [models]),
+                      note: WireCatalogue.sentence("settings.showAllModelsNote", locale: locale)!, controls: [models]),
                 .init(id: "teRunLamp", title: t("运行灯", "Run lamp"),
                       note: t("白灯表示这个工具在最近 10 分钟内运行过；选“常亮”只是不再呼吸，其他动效不变",
                               "White means the tool ran in the last 10 minutes. Steady stops the breathing. Other motion continues."), controls: [lamp]),

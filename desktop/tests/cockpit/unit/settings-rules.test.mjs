@@ -35,8 +35,10 @@ const chain = (swift, first) => {
 
 test('#4236 a closed reader with no known cause has the short Diagnostics label', () => {
   const diagnostics = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEDiagnosticsSection.swift');
-  const words = found(diagnostics, /case "closed": return t\(("[^"]+", "[^"]+")\)/);
-  assert.deepEqual(JSON.parse('[' + words + ']'), ['原因未知', 'Unknown cause']);
+  const key = found(diagnostics, /case "closed": return WireCatalogue\.sentence\("([^"]+)", locale: t\.english \? "en" : "zh-CN"\)!/);
+  const words = JSON.parse(readFileSync(new URL(
+    '../../../../cli/internal/catalogue/i18n/messages/settings/' + key + '.json', import.meta.url), 'utf8'));
+  assert.deepEqual([words['zh-CN'], words.en], ['原因未知', 'Unknown cause']);
 });
 
 test('the login item says why it cannot be switched (#3387)', () => {

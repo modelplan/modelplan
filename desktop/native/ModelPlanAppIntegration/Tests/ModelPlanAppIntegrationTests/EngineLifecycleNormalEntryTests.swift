@@ -190,6 +190,7 @@ private actor LifecycleEngine: EngineClient {
         let activations = ActivationCounter()
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: { activations.value += 1 })
         let surface = LifecycleFirstRunProbe(); app.makeFirstRunSurface = { _ in surface }
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         app.setActivityPaused(true)
         let workspace = NotificationCenter()
@@ -213,7 +214,6 @@ private actor LifecycleEngine: EngineClient {
         for _ in 0..<1000 { if surface.shows >= 3, activations.value >= 2 { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(surface.shows, 3, "Explicit navigation remains available after resumption")
         XCTAssertEqual(activations.value, 2, "An explicit open still activates")
-        await app.stopLifecycle()
     }
 
     /// Native-shell spec item 2 (tail): the cockpit page is usually prewarmed before the lifecycle exists. It still
@@ -225,6 +225,7 @@ private actor LifecycleEngine: EngineClient {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in LifecycleEngine(store: store, rows: fixture) }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         let source = try XCTUnwrap(app.cockpitSystemSignals, "the app's source exists before the lifecycle starts")
         var received: [CockpitSystemSignal] = []
@@ -239,7 +240,6 @@ private actor LifecycleEngine: EngineClient {
         cancel()
         workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
         XCTAssertEqual(received.count, 3, "a closed page gets nothing")
-        await app.stopLifecycle()
     }
 
     /// G3-116 (build 14f): the engine crashed past its restart budget, so the client accepts only an explicit retry.
@@ -253,6 +253,7 @@ private actor LifecycleEngine: EngineClient {
     private func supervisedApp(_ root: URL, rows: WireRowsSnapshot) async throws -> (EngineDockMenuApplication, LifecycleEngine) {
         var client: LifecycleEngine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: rows); client = value; return value }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         return (app, try XCTUnwrap(client))
     }
@@ -266,7 +267,7 @@ private actor LifecycleEngine: EngineClient {
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
         tearDownOnMain {
-            await engine.releaseStop(); await engine.releaseRefresh(); await engine.releaseExclude(); await app.stopLifecycle()
+            await engine.releaseStop(); await engine.releaseRefresh(); await engine.releaseExclude()
         }
         if !rows { await engine.deferInitialRows() }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -331,7 +332,10 @@ private actor LifecycleEngine: EngineClient {
         context.subscriptions = [.init(id: "codex", name: .init("Codex", "Codex"), vendor: "openai",
                                        source: .unavailable, cause: .words("rpc_error"), tool: "codex")]
         editor.update(context: context)
-        page.perform(tool: "codex", action: "retry", window: NSWindow())
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        page.perform(tool: "codex", action: "retry", window: window)
         XCTAssertEqual(entry.controller.retryNotice(tool: "codex"), .waiting(.readings))
         let before = await engine.refreshRequests()
         XCTAssertEqual(before, 0)
@@ -504,7 +508,7 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await engine.releaseStop(); await app.stopLifecycle() }
+        tearDownOnMain { await engine.releaseStop() }
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -537,7 +541,6 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await app.stopLifecycle() }
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -573,7 +576,6 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await app.stopLifecycle() }
         app.usesPackagedTEDeck = true
         _ = try await completedOnboarding(app.foundationStore)
         try await app.foundationStore.update { $0.showDock = false }
@@ -651,7 +653,6 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await app.stopLifecycle() }
         await engine.deferInitialRows()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -786,7 +787,6 @@ private actor LifecycleEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-stated-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await app.stopLifecycle() }
         await engine.deferInitialRows()
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -823,7 +823,6 @@ private actor LifecycleEngine: EngineClient {
         DiagnosticsLog.shared.configure(app: log, engine: nil)
         addTeardownBlock { DiagnosticsLog.shared.configure(app: previous.app, engine: previous.engine) }
         let (app, engine) = try await supervisedApp(root, rows: try rowsFixture())
-        tearDownOnMain { await app.stopLifecycle() }
         await engine.failNextConsent(.rpc(code: WireErrorCode.consentChanged, context: try .init(sessionId: "synthetic-1")))
         let workspace = NotificationCenter()
         app.startLifecycle(workspace: workspace, local: NotificationCenter(), lockEvents: NotificationCenter(),
@@ -864,7 +863,6 @@ private actor LifecycleEngine: EngineClient {
         await until({ !app.lifecyclePaused }, "the supervisor's fresh session restores the readings")
         let counts = await engine.counts(); XCTAssertEqual(counts.0, 1, "adopted, not started again")
         XCTAssertEqual(app.composition.store.snapshot.delivery?.sessionID, "synthetic-1")
-        await app.stopLifecycle()
     }
     /// Recovery step 6: a crash while awake (crash limit, cooldown, half-open attempt) ends in the supervisor's new
     /// session; the lifecycle publishes its rows and the engine is no longer reported stopped, with no Refresh.
@@ -881,7 +879,6 @@ private actor LifecycleEngine: EngineClient {
         let counts = await engine.counts(); XCTAssertEqual(counts.0, 2, "the first start and the supervisor's own restart; the lifecycle started nothing")
         XCTAssertEqual(counts.1, 0, "and stopped nothing")
         let retries = await engine.retryCount(); XCTAssertEqual(retries, 0)
-        await app.stopLifecycle()
     }
     /// Recovery step 6: a pause reason (sleep) still wins. A session the supervisor brings up while the app sleeps is
     /// not adopted and shows nothing; the wake's own resume brings the readings back.
@@ -900,7 +897,6 @@ private actor LifecycleEngine: EngineClient {
         for _ in 0..<20_000 { if await engine.counts().0 >= 3 { break }; await Task.yield() }
         try await engine.publishFresh() // the wake's own session publishes its rows
         await until({ !app.lifecyclePaused }, "the wake's resume shows fresh readings")
-        await app.stopLifecycle()
     }
     func testResumeRetriesAnEngineThatNeedsAnExplicitRetry() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("lifecycle-retry-" + UUID().uuidString)
@@ -909,13 +905,13 @@ private actor LifecycleEngine: EngineClient {
         let fixture = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         var client: LifecycleEngine?
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false, makeClient: { _, store in let value = LifecycleEngine(store: store, rows: fixture); client = value; return value }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare(); let engine = try XCTUnwrap(client); await engine.requireRetry()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         for _ in 0..<1000 { if !app.lifecyclePaused { break }; try await Task.sleep(for: .milliseconds(10)) }
         let retries = await engine.retryCount()
         XCTAssertEqual(retries, 1, "The resume retries the stopped engine once")
         XCTAssertFalse(app.lifecyclePaused, "Fresh rows after the retry restore the readings")
-        await app.stopLifecycle()
     }
 
     /// #4131: memory pressure that is never reported over, then a lock. The lock hides the Deck and stops the engine, the
@@ -943,6 +939,7 @@ private actor LifecycleEngine: EngineClient {
                 }, makeConsole: { SharedEngineCockpitConsole(owner: owner, composition: $0, isForeground: { false }, activate: {}) },
                 activateSettings: {})
             app.cockpitRecovery = { [weak coordinator] in coordinator?.recover() }
+            tearDownOnMain { await coordinator.shutdown(); await app.prepareForTermination() }
             await app.prepare()
             let engine = try XCTUnwrap(client), locks = NotificationCenter()
             app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
@@ -979,8 +976,6 @@ private actor LifecycleEngine: EngineClient {
             XCTAssertEqual(pages.filter { !$0.discarded }.count, 1)
             XCTAssertTrue(try XCTUnwrap(pages.last).prewarmed)
             XCTAssertEqual(pages.last?.opens, 0, "hidden: the unlock opens no Deck")
-            await coordinator.shutdown()
-            await app.stopLifecycle()
         }
     }
 
@@ -1001,6 +996,7 @@ private actor LifecycleEngine: EngineClient {
             makeClient: { _, store in let result = LifecycleEngine(store: store, rows: fixture); client = result; return result }, activateSettings: {})
         let workspace = NotificationCenter(), local = NotificationCenter(), lockEvents = NotificationCenter()
         var displayIDs: Set<UInt32> = [1]
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         app.startLifecycle(workspace: workspace, local: local, lockEvents: lockEvents,
                            displayIDs: { displayIDs }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -1079,7 +1075,6 @@ private actor LifecycleEngine: EngineClient {
         try await engine.publishFresh()
         for _ in 0..<100 where app.lifecyclePaused { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(app.lifecyclePaused)
-        await app.stopLifecycle()
     }
 }
 
@@ -1137,7 +1132,7 @@ private actor LifecycleEngine: EngineClient {
             isolatedResetNotificationLedger: isolatedResetNotificationLedger, activateSettings: {})
         beforePrepare?(app)
         await app.prepare()
-        tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
+        tearDownOnMain { await app.prepareForTermination() }
         return app
     }
 
@@ -1695,6 +1690,8 @@ private actor LifecycleEngine: EngineClient {
     }
 
     func testD18NormalEntryExposesBilingualControlLabels() async throws {
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "en")), "Reading is off")
+        XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "zh-CN")), "读取已关闭")
         let (rows, ids) = try aliasedRows(memberCount: 2)
         let app = try await make(profile(), topology: Topology(), rows: rows) {
             $0.autoHide = true

@@ -37,6 +37,9 @@ class PackageNeutralFixture:
         (self.script.parent / 'distribution').mkdir()
         shutil.copyfile(ROOT / 'desktop/native/tools/distribution/check_release_names.py',
                         self.script.parent / 'distribution/check_release_names.py')
+        message = self.repo / 'cli/internal/catalogue/i18n/messages/summary/summary.readersOff.json'
+        message.parent.mkdir(parents=True)
+        message.write_text('{"en":"Reading is off","zh-CN":"读取已关闭"}')
         (self.repo / 'LICENSE').write_text('Synthetic MIT fixture; no product or helper bytes.')
         visuals = self.repo / json.loads((ROOT / 'source-policy.json').read_text())['reservedVisuals']['prefix']
         visuals.mkdir(parents=True)
@@ -94,6 +97,12 @@ elif name == 'swift':
         raise SystemExit(0)
     build.mkdir(parents=True)
     (build / 'ModelPlanCommunityApp').write_bytes(b'synthetic App executable ' + arch.encode())
+    layout = os.environ.get('PACKAGING_WIRE_LAYOUT', 'Contents/Resources/messages')
+    messages = build / 'ModelPlanWire_ModelPlanWire.bundle' / layout
+    message = messages / 'summary/summary.readersOff.json'
+    message.parent.mkdir(parents=True)
+    if os.environ.get('PACKAGING_WIRE_MISSING') != '1':
+        message.write_text('{"en":"Reading is off","zh-CN":"读取已关闭"}')
     resources = build / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
     resources.mkdir()
     (resources / 'fixture.txt').write_text('synthetic resource')
@@ -227,6 +236,17 @@ class PackageNeutralHookTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         self.addCleanup(self.temp.cleanup)
         self.fixture = PackageNeutralFixture(Path(self.temp.name))
+
+    def test_flat_wire_bundle_is_verified_before_signing(self):
+        result = self.fixture.run(environment={'PACKAGING_WIRE_LAYOUT': 'messages'})
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('Verified packaged catalogue', result.stdout)
+
+    def test_missing_wire_message_stops_before_signing(self):
+        result = self.fixture.run(environment={'PACKAGING_WIRE_MISSING': '1'})
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Missing or stale packaged catalogue', result.stderr)
+        self.assertFalse(any(c['command'] == 'codesign' for c in self.fixture.commands()))
 
     def test_current_script_orchestration_orders_identity_before_outer_seal(self):
         inputs = list(self.fixture.archives.iterdir()) + list(self.fixture.artifact.iterdir())

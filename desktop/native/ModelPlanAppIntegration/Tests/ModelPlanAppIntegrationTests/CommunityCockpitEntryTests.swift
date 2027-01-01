@@ -15,15 +15,32 @@ actor RouteClient: EngineClient { // internal: the real-page size test (OwnerTes
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
     var stops=0
     var holdCockpit=false
-    var cockpitWaiter:CheckedContinuation<EngineRequestCompletion,Error>?
-    var cockpitPending:Bool { cockpitWaiter != nil }
+    // A close can cancel a query and reopen before the fixture releases the first call.
+    var cockpitWaiter: CheckedContinuation<EngineRequestCompletion, Error>?
+    private var earlierWaiters: [CheckedContinuation<EngineRequestCompletion, Error>] = []
+    var cockpitPending: Bool { cockpitWaiter != nil }
     func suspendCockpit(){holdCockpit=true}
-    func failCockpit(){cockpitWaiter?.resume(throwing:EngineClientError.featureDecode(.cockpit));cockpitWaiter=nil}
+    func failCockpit() {
+        cockpitWaiter?.resume(throwing: EngineClientError.featureDecode(.cockpit))
+        cockpitWaiter = nil
+    }
     func start() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
     func retry() throws -> EngineDeliveryContext { throw EngineClientError.notReady }
-    func stop() { stops += 1 }
+    func stop() {
+        stops += 1
+        holdCockpit = false
+        failCockpit()
+        for waiter in earlierWaiters { waiter.resume(throwing: CancellationError()) }
+        earlierWaiters.removeAll()
+    }
     func cockpit(timeout:Duration?) async throws -> EngineRequestCompletion {
-        if holdCockpit { return try await withCheckedThrowingContinuation { cockpitWaiter=$0 } }
+        if holdCockpit {
+            try Task.checkCancellation()
+            return try await withCheckedThrowingContinuation { next in
+                if let cockpitWaiter { earlierWaiters.append(cockpitWaiter) }
+                cockpitWaiter = next
+            }
+        }
         throw EngineClientError.unsupportedCapability
     }
     func subscribeRows(timeout:Duration?) throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
@@ -320,6 +337,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
     @MainActor func testNormalFactoryReopenRetainsDetachedPosition() throws {
         let (owner,bundle,context,anchor)=try shellFixture()
         let first=owner.makePage(context:context,verified:bundle)
+        defer { first.discard() }
         first.open()
         let window=try XCTUnwrap(first.window)
         first.setAttached(false)
@@ -360,6 +378,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             makeClient:{_,_ in client},makeConsole:{ composition in
                 SharedEngineCockpitConsole(owner:owner,composition:composition,activate:{})
             },activateSettings:{})
+        tearDownOnMain { await coordinator.shutdown(); await app.prepareForTermination() }
         app.composition.dock.setPresentationAllowed(true)
         _=app.composition.dock.perform(NSSelectorFromString("openConsole"))
         for _ in 0..<100 { if pages.count == 1 { break }; await Task.yield() }
@@ -384,7 +403,6 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(reopened.frame.origin.y,origin.y,accuracy:1)
         let fit=try XCTUnwrap(CockpitShellLayout.fit(usable:try XCTUnwrap(NSScreen.main).visibleFrame,anchor:anchor))
         XCTAssertEqual(reopened.frame.height,fit.frame.height,accuracy:1)
-        second.discard();await coordinator.shutdown();await app.composition.stop()
     }
     // G3-13 / R-06: exercise the ordinary entry and real CLI transport. No
     // refresh or second subscription is sent after the synthetic local update.
@@ -979,6 +997,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             let anchor=CGRect(x:x,y:usable.maxY,width:20,height:20)
             owner.anchor={ anchor }
             let page=owner.makePage(context:context,verified:bundle)
+            defer { page.discard() }
             page.open()
             let window=try XCTUnwrap(page.window,name)
             XCTAssertEqual(window.frame.maxY,anchor.minY-6,accuracy:1,"\(name): top is 6 pt under the icon")
@@ -987,7 +1006,6 @@ final class CommunityCockpitEntryTests:XCTestCase {
             XCTAssertEqual(window.frame.minX,expected.frame.minX,accuracy:1,"\(name): centred and clamped to the screen")
             XCTAssertGreaterThanOrEqual(window.frame.minX,usable.minX-1,name)
             XCTAssertLessThanOrEqual(window.frame.maxX,usable.maxX+1,name)
-            page.discard()
         }
     }
 
@@ -1044,6 +1062,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
                 SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{true},activate:{},requestNotice:{notices.append($0)},
                     now:{clock.now},schedule:{clock.arm($0,$1)})
             },activateSettings:{})
+        tearDownOnMain { await coordinator.shutdown(); await app.prepareForTermination() }
         app.composition.dock.setPresentationAllowed(true)
         _=app.composition.dock.perform(NSSelectorFromString("openConsole"))
         for _ in 0..<100 { if pages.count == 1 { break }; await Task.yield() }
@@ -1084,7 +1103,6 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(notices.count,1,"the third dead page in 10 minutes is announced")
         XCTAssertFalse(notices.first?.bundleProblem ?? true,"with the generic notice, never the repair one")
         XCTAssertFalse(lines.contains { $0.contains("page-failure failure=bundleResource") },lines.joined(separator:"\n"))
-        app.toggleConsole();await coordinator.shutdown();await app.composition.stop()
     }
     /// Cockpit recovery step 3 (G3-96, G3-116; CKP-SHELL-27, #470 staging) through the normal entry: the Dock's console
     /// button opens the cockpit on the real composition with the cockpit entry enabled and the coordinator presents a
@@ -1107,6 +1125,7 @@ final class CommunityCockpitEntryTests:XCTestCase {
             makeClient:{_,_ in client},makeConsole:{ composition in
                 SharedEngineCockpitConsole(owner:owner,composition:composition,isForeground:{true},activate:{},requestNotice:{ _ in XCTFail("no notice") })
             },activateSettings:{})
+        tearDownOnMain { await coordinator.shutdown(); await app.prepareForTermination() }
         app.composition.dock.setPresentationAllowed(true)
         _=app.composition.dock.perform(NSSelectorFromString("openConsole"))
         for _ in 0..<100 { if pages.count == 1 { break }; await Task.yield() }
@@ -1140,7 +1159,6 @@ final class CommunityCockpitEntryTests:XCTestCase {
         XCTAssertEqual(sent.count,2)
         XCTAssertEqual(failures,[]);XCTAssertEqual(pages.count,1,"never rebuilt")
         XCTAssertFalse(lines.contains { $0.hasPrefix("page-failure") },lines.joined(separator:"\n"))
-        app.toggleConsole();await coordinator.shutdown();await app.composition.stop()
     }
 #endif
 }

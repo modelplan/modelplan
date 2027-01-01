@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// ALR-52 (WP-11, V1-FINAL §11; supersedes SET-9-18 and SET-9-29): v1 sends only two kinds of system notification,
 /// a reset happened (`.reset`) and an official banked reset (`.official`). Forecasts, expiring resets and stale data are
@@ -17,8 +18,7 @@ public extension NotificationAuthorization {
         case .notDetermined: return .init("System permission not requested", "尚未请求系统权限")
         case .authorized: return .init("System permission authorized", "系统权限已允许")
         case .provisional: return .init("System permission provisional", "系统为临时授权")
-        case .denied: return .init("macOS blocked notifications. Allow ModelPlan in System Settings.",
-                                   "macOS 已阻止通知。请在系统设置中允许 ModelPlan 发送通知。")
+        case .denied: return .init(catalogue: { WireCatalogue.sentence("settings.notificationsBlocked", locale: $0)! })
         case .unavailable: return .init("System notifications unavailable", "系统通知不可用")
         }
     }
