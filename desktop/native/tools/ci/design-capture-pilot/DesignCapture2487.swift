@@ -391,6 +391,10 @@ extension G1SettingsJourneys {
         var rows: [[String: Any]]
         if let quotaRows {
             rows = try quotaRows(clock, XCTUnwrap(projection["rows"] as? [[String: Any]]))
+        // A complete snapshot supplies its own accounts. Unread scenes still need the failure fixture below.
+        } else if let snapshot = given, !area.hasPrefix("unread-"), codes[area] == nil {
+            let encoded = try JSONEncoder().encode(snapshot.projection.rows)
+            rows = try XCTUnwrap(JSONSerialization.jsonObject(with: encoded) as? [[String: Any]])
         } else if given != nil || codes[area] != nil {
             let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
@@ -533,10 +537,11 @@ extension G1SettingsJourneys {
                   given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false, reduceMotion: Bool? = nil,
                   quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil,
                   detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
-                  onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
+                  onFailure: EdgeDeckFailure? = nil, fixedNow: Date? = nil,
+                  steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
-        let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
+        let fixedClock = fixedNow != nil || dateReset || area == "usage-kept" || area == "usage-unbound-name"
+        let now = try fixedNow ?? (fixedClock ? XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date())
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
@@ -546,8 +551,8 @@ extension G1SettingsJourneys {
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
-            || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || quotaRows != nil
-            || area == "unconfirmed"
+            || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area == "unconfirmed" || given != nil || quotaRows != nil
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used" || motion
         let fixture: WireCockpitData

@@ -2,6 +2,7 @@
 import Foundation
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// MENU-03 / MENU-04: the text beside the menu-bar icon. It reads the tightest visible
 /// subscription through the same evaluator as the Dock, and is empty without a reading.
@@ -16,8 +17,17 @@ enum EngineMenuBarTitle {
     }
 
     static func menuPercentage(remaining: Double, input: DockInstrumentInput) -> String {
-        let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
         let shown = percentage(remaining: remaining, used: input.showUsedPercent)
+        if let balance = input.balanceReadout, let amount = input.startingBalanceText {
+            let locale = input.englishLabels ? "en" : "zh-CN"
+            let detail = input.showUsedPercent
+                ? WireCatalogue.sentence("wallet.startingBalanceUsed", locale: locale,
+                                         params: ["balance": balance, "percent": shown, "amount": amount])
+                : WireCatalogue.sentence("wallet.startingBalance", locale: locale,
+                                         params: ["balance": balance, "percent": shown, "amount": amount])
+            if let detail { return detail }
+        }
+        let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
         return "\(basis) \(shown)"
     }
 
