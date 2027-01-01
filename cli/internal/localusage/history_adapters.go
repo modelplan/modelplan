@@ -36,6 +36,7 @@ type historyDatum struct {
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
+var errDroidTokenRange = errors.New("Droid token count out of range")
 
 type historyDecodeState struct {
 	grokFile     string
@@ -47,6 +48,7 @@ type historyDecodeState struct {
 }
 
 const maxHistoryCount = 1e15
+const droidTool = "droid"
 
 func historyCount(p *int64) *int64 {
 	if p == nil || *p < 0 || *p > maxHistoryCount {
@@ -204,7 +206,7 @@ func historyAllowed(tool, rel string) bool {
 		return len(p) == 3 && p[0] == "projects" && projectionSessionName(name)
 	case "amp":
 		return len(p) == 1 && strings.HasPrefix(name, "T-") && strings.HasSuffix(name, ".json")
-	case "droid":
+	case droidTool:
 		return len(p) == 2 && strings.HasSuffix(name, ".settings.json")
 	case "kimi":
 		// Legacy Kimi CLI: <group>/<session>/wire.jsonl. Kimi Code: <wd>/<session>/agents/<agent>/wire.jsonl.
@@ -301,7 +303,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		return out, nil
 	case "amp":
 		return decodeAmpHistory(b)
-	case "droid":
+	case droidTool:
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
 		var r struct {
@@ -329,7 +331,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				continue
 			}
 			if historyCount(n) == nil {
-				return nil, fmt.Errorf("Droid token count out of range")
+				return nil, errDroidTokenRange
 			}
 			hasUsage = hasUsage || *n > 0
 		}

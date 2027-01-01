@@ -118,8 +118,9 @@ type historyCursor struct {
 }
 type historyState struct {
 	QwenCopyFiles           []string                 `json:"qwenCopyFiles,omitempty"`
-	AmpDecoder              int                      `json:"ampDecoder,omitempty"`  // 0 before event-ledger and total support
-	QwenDecoder             int                      `json:"qwenDecoder,omitempty"` // 1 added unkeyed usage, 2 shares record IDs across files
+	AmpDecoder              int                      `json:"ampDecoder,omitempty"`   // 0 before event-ledger and total support
+	DroidDecoder            int                      `json:"droidDecoder,omitempty"` // 0 before whole-snapshot validation
+	QwenDecoder             int                      `json:"qwenDecoder,omitempty"`  // 1 added unkeyed usage, 2 shares record IDs across files
 	Admission               *consent.CaptureStamp    `json:"admission,omitempty"`
 	ValidationBytes         int64                    `json:"validationBytes"`
 	SchemaVersion           int                      `json:"schemaVersion"`
@@ -1060,6 +1061,15 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		}
 		s.AmpDecoder = 1
 	}
+	if tool == droidTool && s.DroidDecoder == 0 {
+		// Revalidate reachable settings once. A cursor outside this pass's
+		// read budget stays marked for retry, and missing files keep their rows.
+		for k, c := range s.Files {
+			c.Retry = true
+			s.Files[k] = c
+		}
+		s.DroidDecoder = 1
+	}
 	if tool == toolid.Qwen && s.QwenDecoder < 2 {
 		// The old hashes cannot yield the record ID. Replay reachable logs once
 		// to replace their file-scoped keys and pick up usage without a uuid.
@@ -1305,7 +1315,12 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if errors.Is(err, errUnsupportedHistory) {
 					markFile("not_supported_yet")
 				}
-				return false
+				if !errors.Is(err, errDroidTokenRange) {
+					return false
+				}
+				// A decoded but rejected snapshot supersedes its cached row.
+				// Keep the refusal and replace this file's rows with none.
+				rows = nil
 			}
 			rejected := cursor.Decode.kimiRejected
 			cursor.Decode.kimiRejected = nil
