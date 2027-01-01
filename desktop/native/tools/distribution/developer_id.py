@@ -575,9 +575,9 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
         raise StageError('Signing record was made for another cockpit entry or update channel (D770)')
     verify_signed(app, record, team, run)
     # The build job checked the helper's own version before signing. Never execute it beside signing secrets.
-    version = cli_pin.load_pin(ROOT / cli_pin.PIN)['version']
+    version = cli_pin.app_version(source_commit)
     if owner_test:
-        version = cli_pin.owner_version(version, source_commit)
+        version = cli_pin.owner_version(json.loads((ROOT / cli_pin.PIN).read_text())['version'], source_commit)
     try:
         provenance = cli_pin.cli_provenance(info, source_commit, version)
     except ValueError as error:
@@ -647,6 +647,8 @@ def notarize_app(app, output, env, root, run, pin_file=CREDENTIAL_PIN_FILE, upda
         **provenance,
         'cliSHA256': record['cliSHA256'], 'credentialHelper': record['credentialHelper'],
     }
+    if not owner_test:
+        build['cliSourceSHA256ByArchitecture'] = info['ModelPlanSourceHelperSHA256ByArchitecture']
     (output / 'build-receipt.json').write_text(json.dumps(build, indent=2) + '\n')
     (output / 'SHA256SUMS').write_text(f'{build["archiveSHA256"]}  {archive.name}\n')
     return build

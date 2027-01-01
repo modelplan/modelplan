@@ -97,7 +97,7 @@ registered ids. An empty line fails too.
 | --- | --- | --- |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
-| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
+| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCaptureStates`, for Settings `testHostedDesignCapture2487Settings` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
 | `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `4126-te-launch-flight` | Models launch through the Deck host to the settled plane with the model picker open, silver and black, English and Chinese at 2x. Press Return and check removal. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
@@ -189,3 +189,18 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
+
+A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
+(`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:
+
+- **It only names Deck states** that the shared file already draws: set `filter` to
+  `G1SettingsJourneys/testHostedDesignCaptureStates`, keep `DesignCapture2487.swift` in `harnessFiles` and list the states
+  in `states`, in the order to draw them. Set `locales` only when the languages are not `en-US` and `zh-CN`. No Swift
+  changes.
+- **It has steps of its own**: put its test in its own file in `design-capture-pilot/`, add that file to `harnessFiles`
+  and name the test in `filter`. `edgeCaptures` runs both finishes and each language and writes the manifest.
+  `edgeDeck(...) { page in ... }` opens the Deck and hands it to the file's own presses, waits and pictures, and `given:`
+  sets its rows (`DesignCapture4290.swift`).
+
+A state that only the page draws (focus, a hover hint of the web Deck, a list) is pictured by the page's own WebKit test.
+A native scene is for what the Mac draws.
