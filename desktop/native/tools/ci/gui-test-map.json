@@ -45,6 +45,7 @@
           "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
           "TEGlanceFaceTests",
@@ -162,6 +163,7 @@
       "classes": {
         "app-integration": [
           "CommunityCockpitEntryTests",
+          "D544APIAccountTests",
           "DockWidgetStripJourneyTests",
           "EngineRowsEntryTests",
           "FindQuotaWidgetWindowTests",
@@ -173,6 +175,7 @@
           "ResourceDockBridgeTests",
           "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
           "ZaiMarkSwitchTests"
