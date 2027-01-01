@@ -46,7 +46,7 @@ MAX_ITEMS = 20
 MINIMUM_SYSTEM = '15.0'
 
 
-def first_new_thing(notes: str) -> str | None:
+def first_new_thing(notes: str):
     """The bold phrase that opens the first note paragraph or list item, as plain text. A slogan above it is no new thing."""
     found = re.search(r'^(?:[-*] )?\*\*(.+?)\*\*', notes, re.MULTILINE)
     phrase = found[1].strip().rstrip('.。') if found else ''
