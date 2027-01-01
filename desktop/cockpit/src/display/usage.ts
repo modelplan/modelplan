@@ -313,8 +313,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   // Reviews and use without a session are already inside the window and its bindings. Never add them twice.
   // A window spanning hidden accounts cannot supply the visible subtotal, even when its own count is complete.
   const allTokens = !selected && !withheld && bindingRows ? usage?.tokens : undefined;
-  const windowTotal = bindingOutput ? allTokens?.output : allTokens?.total;
-  if (engineShares && windowTotal !== undefined) total.tokens = windowTotal;
+  // Incomplete bindings have no share denominator. Keep their output-only subtotal in the same unit as the rows.
+  if (engineShares && !bindingOutput && allTokens?.complete) total.tokens = allTokens.total;
   const models = new Map<string, UsageCount>();
   if (selected && !usage?.bindings && (currentDay || retained)) for (const entry of subscriptionUsageModelRows(bindings, range, selected.id)) {
     const count = models.get(entry.model) ?? zero();
