@@ -225,33 +225,36 @@ for (const words of LOCALES) {
     await expectOrder(page);
   });
 
-  test(`a row is as certain as the line: used up, or only likely (${locale})`, async ({ page }) => {
-    const readings = page.locator('.te-top [data-role=reading-number]');
-    const saying = word => readings.evaluateAll((nodes, text) => nodes.filter(node => node.textContent === text).length, word);
-    // The same forecast holds with and without the engine's local history.
-    for (const options of [{}, { scope: 'codex' }, { scope: 'codex', history: true }, { showUsed: true }]) {
+  const readings = page => page.locator('.te-top [data-role=reading-number]');
+  const saying = (page, word) => readings(page).evaluateAll((nodes, text) => nodes.filter(node => node.textContent === text).length, word);
+  for (const [view, options] of [
+    ['All', {}], ['one', { scope: 'codex' }], ['one with history', { scope: 'codex', history: true }], ['show used', { showUsed: true }],
+  ]) {
+    test(`a row is as certain as the line: used up, or only likely (${view}, ${locale})`, async ({ page }) => {
       await open(page, scene(usual(), { forecasts, ...options }), locale);
       await choose(page, 48);
-      await expect.poll(() => saying(words.row.likely)).toBe(1);
-      expect(await saying(words.row.used)).toBe(0);
+      await expect.poll(() => saying(page, words.row.likely)).toBe(1);
+      expect(await saying(page, words.row.used)).toBe(0);
       if (options.history) await expect(page.locator('.te-home-single')).toHaveCount(1);
       // The subscription's own page has a note beside the reading: nothing is waited for on a forecast alone.
       const waiting = page.locator('.te-top').getByText(words.row.wait, { exact: true });
       if (options.scope) await expect(waiting).toHaveCount(0);
-      const cell = readings.filter({ hasText: words.row.likely });
+      const cell = readings(page).filter({ hasText: words.row.likely });
       expect(await cell.evaluate(node => { const box = node.closest('.te-reading-clip');
         return box.scrollWidth <= box.clientWidth; })).toBe(true);
       // An empty reading stays certain.
       await open(page, scene(usedUp(), options), locale);
       await choose(page, 26);
-      await expect.poll(() => saying(options.showUsed ? '100%' : words.row.used)).toBeGreaterThan(0);
-      expect(await saying(words.row.likely)).toBe(0);
+      await expect.poll(() => saying(page, options.showUsed ? '100%' : words.row.used)).toBeGreaterThan(0);
+      expect(await saying(page, words.row.likely)).toBe(0);
       if (options.scope) await expect(waiting).toHaveCount(1);
-    }
-    // A limit of one model has a row beside the plan's, and its own certainty.
+    });
+  }
+
+  test(`a model's own forecast appears on its row (${locale})`, async ({ page }) => {
     await open(page, withModel(single({ forecasts: modelForecast }), 'Fable', modelLeft()), locale);
     await choose(page, 48);
-    await expect.poll(() => saying(words.row.likely)).toBe(1);
+    await expect.poll(() => saying(page, words.row.likely)).toBe(1);
   });
 
   test(`a return of quota names its window (${locale})`, async ({ page }) => {

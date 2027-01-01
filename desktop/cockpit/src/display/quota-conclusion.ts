@@ -155,7 +155,7 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
     const detail = event.kind === 'restore' && !chosen && back ?
-      [teQuotaNoun(locale, teWindowWord(locale, back.wire)), events.restore(when(true))].join(' ') :
+      [teQuotaNoun(locale, teWindowWord(locale, back.wire)), events.restore(when())].join(' ') :
       event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) :
       chosen && (event.kind === 'restore' || event.kind === 'overage') ? chosen[event.kind](returned) : events[event.kind](time);
     return lead(detail + pageNote);
