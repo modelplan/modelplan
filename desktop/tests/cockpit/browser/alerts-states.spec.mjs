@@ -5,7 +5,7 @@
 // No pictures. Fixed clock, synthetic alerts only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { base, deck, LOCALES, NOW, readTable, wordsOf } from '../page-states-fixture.mjs';
-import { resetEvent } from '../quota-states-fixture.mjs';
+import { after, openDeck, resetEvent, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -28,6 +28,30 @@ async function openList(d, data, options) {
 }
 const unread = () => teEdgeFixture('alerts-unread', NOW);
 const quiet = () => base();
+// The engine keeps the same weekly reminder through both failures (#4632).
+const weeklyID = 'a'.repeat(32);
+function weeklyReading(forecast, failure) {
+  const now = after(5, SEEN_0920);
+  const weekly = win('week', { left: forecast ? 70 : 15 });
+  const tool = sub('codex', { windows: [weekly], observed: SEEN_0920, failure });
+  const forecasts = forecast ? { codex: { week: after(60, now) } } : {};
+  const reading = scene([tool], { now, forecasts });
+  reading.data.projection.unread = { records: [{ id: weeklyID, source: tool.id, subscriptionRef: tool.ref,
+    windowId: weekly.kind, severity: forecast ? 'warning' : 'critical', expiresAt: weekly.reset }] };
+  return reading;
+}
+
+const openWeekly = (d, forecast) => openDeck(d.page, weeklyReading(forecast), d.locale, { expect });
+
+async function keptReading(d, forecast = false) {
+  const { receive } = await openWeekly(d, forecast);
+  const failed = weeklyReading(forecast, 'network');
+  await receive('display', { data: failed.data });
+  failed.data.projection.rows[0].accounts[0].lastFailure.at = after(-1, failed.now);
+  await receive('display', { data: failed.data });
+}
+
+const weeklyRow = d => d.page.locator(`${ITEMS}[data-unread-id="${weeklyID}"]`);
 /** The host's word that a newer version is known, and whether this build can update itself. */
 const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa', teCanUpdate: canUpdate } });
 /** Codex's last read failed because the format changed; the last good reading is still kept. */
@@ -74,6 +98,58 @@ const STATES = {
       await openList(d, unread());
       await d.never('back in');
     }, en(CHANGE)),
+  ],
+  'alerts-kept-reading-unread': [
+    check('the fresh weekly reminder lights the lamp and has the critical colour', async d => {
+      await openWeekly(d, false);
+      await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '1');
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
+    }),
+    check('the kept quota is grey and dated', async d => {
+      await keptReading(d);
+      await expect(d.page.locator('.stale [data-role=reading-number]')).toHaveText('15%');
+      await d.says(words('alerts-kept-reading-unread', d.locale)[0]);
+    }),
+    check('the ALERT lamp stays lit', async d => {
+      await keptReading(d);
+      await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '1', { timeout: 1000 });
+    }, both('#4632')),
+    check('the unread row keeps its critical colour', async d => {
+      await keptReading(d);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
+      await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
+    }, both('#4632')),
+    check('closing acknowledges the shown reminder', async d => {
+      await keptReading(d);
+      const key = d.page.locator(KEY);
+      await key.press('Enter');
+      await expect(d.page.locator(LIST)).toBeVisible();
+      await key.press('Enter');
+      const ids = await d.page.evaluate(() => window.sent.filter(m => m.action === 'unreadAck').map(m => m.ids));
+      expect(ids).toEqual([[weeklyID]]);
+    }, both('#4632')),
+  ],
+  'alerts-kept-reading-forecast': [
+    check('the fresh reading has a forecast reminder at 70%', async d => {
+      await openWeekly(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-forecast', 'true');
+    }),
+    check('the unread row shows the kept weekly percentage and last successful read', async d => {
+      await keptReading(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
+      await d.rowSays(weeklyRow(d), words('alerts-kept-reading-forecast', d.locale)[0]);
+    }, both('#4632')),
+    check('the kept forecast has no run-out warning', async d => {
+      await keptReading(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(d.page.locator(LIST)).toBeVisible();
+      await d.count(`${ITEMS}[data-forecast=true]`, 0);
+      await d.never(d.locale === 'en' ? 'runs out' : '用完');
+    }),
   ],
   'alerts-update-available': [
     check('one row about the update', async d => {
