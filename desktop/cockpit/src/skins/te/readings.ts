@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { canPlayRefill, showFull } from './controls.js';
-import { planWide, type QuotaRow } from '../../display/quota.js';
+import { fullRefill } from '../../display/quota-page.js';
+import type { QuotaRow } from '../../display/quota.js';
 import type { TE } from './state.js';
 
 /** The same row may stay visible while what its number says changes: then no number moves from the old reading. */
@@ -33,8 +34,7 @@ export function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFu
       [...segments].slice(previous.lit).forEach((segment, index) =>
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
       // Only a plan-wide window speaks for the whole subscription; a side window lights its new cells alone.
-      const restarted = selected.windows.find(window => selected.id + ':' + window.wire.id === reading.dataset.reading);
-      if (next.remaining === 100 && canShowFull && restarted && planWide(restarted)) showFull(c, c.local(selected.row.name));
+      if (canShowFull && fullRefill(selected, reading.dataset.reading, next.remaining)) showFull(c, c.local(selected.row.name));
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;

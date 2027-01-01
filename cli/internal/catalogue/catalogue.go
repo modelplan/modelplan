@@ -19,9 +19,35 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
+		"rows.savedKeyStep": {"An older saved key may be here. Allow API key reading to show the quota."},
+		"rows.savedKeyWaits": {"Saved key needs permission"},
+		"settings.allowKey": {"Allow API key…"},
+		"settings.deepSeekKeyLocation": {"; otherwise the key in DEEPSEEK_API_KEY, if it is set"},
+		"settings.needsOk": {"Needs OK"},
+		"settings.needsPermission": {"Needs permission"},
+		"settings.notVerified": {"Not verified"},
+		"settings.openCodeKeyLocation": {"; otherwise the key in OPENCODE_API_KEY"},
+		"settings.savedKeyLocation": {"A key saved earlier in ModelPlan, if there is one"},
+		"settings.savedKeyPath": {"An older saved key may be here. No quota is read with it until you allow this path."},
+		"settings.unusableKey": {"The saved entry can't be used"},
+		"settings.zaiKeyLocation": {"; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
+		"rows.savedKeyStep": {"可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"},
+		"rows.savedKeyWaits": {"保存的密钥需要授权"},
+		"settings.allowKey": {"授权 API 密钥…"},
+		"settings.deepSeekKeyLocation": {"；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）"},
+		"settings.needsOk": {"需要授权"},
+		"settings.needsPermission": {"需要授权"},
+		"settings.notVerified": {"尚未核实"},
+		"settings.openCodeKeyLocation": {"；没有时用 OPENCODE_API_KEY 里的密钥"},
+		"settings.savedKeyLocation": {"以前在 ModelPlan 里保存的密钥（如有）"},
+		"settings.savedKeyPath": {"可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。"},
+		"settings.unusableKey": {"已保存的条目无法使用"},
+		"settings.zaiKeyLocation": {"；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +76,71 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
+}
+
+// RowsSavedKeyStep is the message "rows.savedKeyStep".
+func RowsSavedKeyStep() Message {
+	return Message{Key: "rows.savedKeyStep", Params: map[string]any{}}
+}
+
+// RowsSavedKeyWaits is the message "rows.savedKeyWaits".
+func RowsSavedKeyWaits() Message {
+	return Message{Key: "rows.savedKeyWaits", Params: map[string]any{}}
+}
+
+// SettingsAllowKey is the message "settings.allowKey".
+func SettingsAllowKey() Message {
+	return Message{Key: "settings.allowKey", Params: map[string]any{}}
+}
+
+// SettingsDeepSeekKeyLocation is the message "settings.deepSeekKeyLocation".
+func SettingsDeepSeekKeyLocation() Message {
+	return Message{Key: "settings.deepSeekKeyLocation", Params: map[string]any{}}
+}
+
+// SettingsNeedsOk is the message "settings.needsOk".
+func SettingsNeedsOk() Message {
+	return Message{Key: "settings.needsOk", Params: map[string]any{}}
+}
+
+// SettingsNeedsPermission is the message "settings.needsPermission".
+func SettingsNeedsPermission() Message {
+	return Message{Key: "settings.needsPermission", Params: map[string]any{}}
+}
+
+// SettingsNotVerified is the message "settings.notVerified".
+func SettingsNotVerified() Message {
+	return Message{Key: "settings.notVerified", Params: map[string]any{}}
+}
+
+// SettingsOpenCodeKeyLocation is the message "settings.openCodeKeyLocation".
+func SettingsOpenCodeKeyLocation() Message {
+	return Message{Key: "settings.openCodeKeyLocation", Params: map[string]any{}}
+}
+
+// SettingsSavedKeyLocation is the message "settings.savedKeyLocation".
+func SettingsSavedKeyLocation() Message {
+	return Message{Key: "settings.savedKeyLocation", Params: map[string]any{}}
+}
+
+// SettingsSavedKeyPath is the message "settings.savedKeyPath".
+func SettingsSavedKeyPath() Message {
+	return Message{Key: "settings.savedKeyPath", Params: map[string]any{}}
+}
+
+// SettingsUnusableKey is the message "settings.unusableKey".
+func SettingsUnusableKey() Message {
+	return Message{Key: "settings.unusableKey", Params: map[string]any{}}
+}
+
+// SettingsZaiKeyLocation is the message "settings.zaiKeyLocation".
+func SettingsZaiKeyLocation() Message {
+	return Message{Key: "settings.zaiKeyLocation", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

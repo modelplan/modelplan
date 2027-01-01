@@ -1,3 +1,16 @@
 {
+  "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
+  "rows.savedKeyStep": "An older saved key may be here. Allow API key reading to show the quota.",
+  "rows.savedKeyWaits": "Saved key needs permission",
+  "settings.allowKey": "Allow API key…",
+  "settings.deepSeekKeyLocation": "; otherwise the key in DEEPSEEK_API_KEY, if it is set",
+  "settings.needsOk": "Needs OK",
+  "settings.needsPermission": "Needs permission",
+  "settings.notVerified": "Not verified",
+  "settings.openCodeKeyLocation": "; otherwise the key in OPENCODE_API_KEY",
+  "settings.savedKeyLocation": "A key saved earlier in ModelPlan, if there is one",
+  "settings.savedKeyPath": "An older saved key may be here. No quota is read with it until you allow this path.",
+  "settings.unusableKey": "The saved entry can't be used",
+  "settings.zaiKeyLocation": "; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set",
   "summary.readersOff": "Reading is off"
 }

@@ -7,9 +7,35 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
+            "rows.savedKeyStep": ["An older saved key may be here. Allow API key reading to show the quota."],
+            "rows.savedKeyWaits": ["Saved key needs permission"],
+            "settings.allowKey": ["Allow API key…"],
+            "settings.deepSeekKeyLocation": ["; otherwise the key in DEEPSEEK_API_KEY, if it is set"],
+            "settings.needsOk": ["Needs OK"],
+            "settings.needsPermission": ["Needs permission"],
+            "settings.notVerified": ["Not verified"],
+            "settings.openCodeKeyLocation": ["; otherwise the key in OPENCODE_API_KEY"],
+            "settings.savedKeyLocation": ["A key saved earlier in ModelPlan, if there is one"],
+            "settings.savedKeyPath": ["An older saved key may be here. No quota is read with it until you allow this path."],
+            "settings.unusableKey": ["The saved entry can't be used"],
+            "settings.zaiKeyLocation": ["; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
+            "rows.savedKeyStep": ["可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"],
+            "rows.savedKeyWaits": ["保存的密钥需要授权"],
+            "settings.allowKey": ["授权 API 密钥…"],
+            "settings.deepSeekKeyLocation": ["；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）"],
+            "settings.needsOk": ["需要授权"],
+            "settings.needsPermission": ["需要授权"],
+            "settings.notVerified": ["尚未核实"],
+            "settings.openCodeKeyLocation": ["；没有时用 OPENCODE_API_KEY 里的密钥"],
+            "settings.savedKeyLocation": ["以前在 ModelPlan 里保存的密钥（如有）"],
+            "settings.savedKeyPath": ["可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。"],
+            "settings.unusableKey": ["已保存的条目无法使用"],
+            "settings.zaiKeyLocation": ["；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +53,58 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
+    }
+
+    public static func rowsSavedKeyStep(locale: String) -> String {
+        sentence("rows.savedKeyStep", locale: locale)!
+    }
+
+    public static func rowsSavedKeyWaits(locale: String) -> String {
+        sentence("rows.savedKeyWaits", locale: locale)!
+    }
+
+    public static func settingsAllowKey(locale: String) -> String {
+        sentence("settings.allowKey", locale: locale)!
+    }
+
+    public static func settingsDeepSeekKeyLocation(locale: String) -> String {
+        sentence("settings.deepSeekKeyLocation", locale: locale)!
+    }
+
+    public static func settingsNeedsOk(locale: String) -> String {
+        sentence("settings.needsOk", locale: locale)!
+    }
+
+    public static func settingsNeedsPermission(locale: String) -> String {
+        sentence("settings.needsPermission", locale: locale)!
+    }
+
+    public static func settingsNotVerified(locale: String) -> String {
+        sentence("settings.notVerified", locale: locale)!
+    }
+
+    public static func settingsOpenCodeKeyLocation(locale: String) -> String {
+        sentence("settings.openCodeKeyLocation", locale: locale)!
+    }
+
+    public static func settingsSavedKeyLocation(locale: String) -> String {
+        sentence("settings.savedKeyLocation", locale: locale)!
+    }
+
+    public static func settingsSavedKeyPath(locale: String) -> String {
+        sentence("settings.savedKeyPath", locale: locale)!
+    }
+
+    public static func settingsUnusableKey(locale: String) -> String {
+        sentence("settings.unusableKey", locale: locale)!
+    }
+
+    public static func settingsZaiKeyLocation(locale: String) -> String {
+        sentence("settings.zaiKeyLocation", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

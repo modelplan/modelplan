@@ -309,18 +309,16 @@ import ModelPlanWire
     /// #4291: nobody has looked yet whether the older file holds this tool's key, and allowing the path also allows the key
     /// that is used without it. Only for OpenCode Go does the engine say now whether its variable is set.
     private func waitingKeyLocation(_ scope: WireConsentScope, tool: String) -> String {
-        let saved = text("A key saved earlier in ModelPlan, if there is one", "以前在 ModelPlan 里保存的密钥（如有）")
+        let saved = WireCatalogue.settingsSavedKeyLocation(locale: language.rawValue)
         switch ReaderKeyProvider(rawValue: tool) {
         case .opencodego:
             let route = entry.controller.facts?.readerRoutes?.first { $0.scope == scope.scope }
             guard route?.presence == "present" else { return saved }
-            return saved + text("; otherwise the key in OPENCODE_API_KEY", "；没有时用 OPENCODE_API_KEY 里的密钥")
+            return saved + WireCatalogue.settingsOpenCodeKeyLocation(locale: language.rawValue)
         case .deepseek:
-            return saved + text("; otherwise the key in DEEPSEEK_API_KEY, if it is set",
-                                "；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）")
+            return saved + WireCatalogue.settingsDeepSeekKeyLocation(locale: language.rawValue)
         case .zai:
-            return saved + text("; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set",
-                                "；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）")
+            return saved + WireCatalogue.settingsZaiKeyLocation(locale: language.rawValue)
         case nil: return saved
         }
     }

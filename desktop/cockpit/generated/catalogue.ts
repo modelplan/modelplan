@@ -4,11 +4,89 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
+    "rows.savedKeyStep": [
+      "An older saved key may be here. Allow API key reading to show the quota."
+    ],
+    "rows.savedKeyWaits": [
+      "Saved key needs permission"
+    ],
+    "settings.allowKey": [
+      "Allow API key…"
+    ],
+    "settings.deepSeekKeyLocation": [
+      "; otherwise the key in DEEPSEEK_API_KEY, if it is set"
+    ],
+    "settings.needsOk": [
+      "Needs OK"
+    ],
+    "settings.needsPermission": [
+      "Needs permission"
+    ],
+    "settings.notVerified": [
+      "Not verified"
+    ],
+    "settings.openCodeKeyLocation": [
+      "; otherwise the key in OPENCODE_API_KEY"
+    ],
+    "settings.savedKeyLocation": [
+      "A key saved earlier in ModelPlan, if there is one"
+    ],
+    "settings.savedKeyPath": [
+      "An older saved key may be here. No quota is read with it until you allow this path."
+    ],
+    "settings.unusableKey": [
+      "The saved entry can't be used"
+    ],
+    "settings.zaiKeyLocation": [
+      "; otherwise the key in Z_AI_API_KEY or in the settings of ZCode or Claude Code, if one is set"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
+    ],
+    "rows.savedKeyStep": [
+      "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+    ],
+    "rows.savedKeyWaits": [
+      "保存的密钥需要授权"
+    ],
+    "settings.allowKey": [
+      "授权 API 密钥…"
+    ],
+    "settings.deepSeekKeyLocation": [
+      "；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）"
+    ],
+    "settings.needsOk": [
+      "需要授权"
+    ],
+    "settings.needsPermission": [
+      "需要授权"
+    ],
+    "settings.notVerified": [
+      "尚未核实"
+    ],
+    "settings.openCodeKeyLocation": [
+      "；没有时用 OPENCODE_API_KEY 里的密钥"
+    ],
+    "settings.savedKeyLocation": [
+      "以前在 ModelPlan 里保存的密钥（如有）"
+    ],
+    "settings.savedKeyPath": [
+      "可能有以前保存的密钥。授权此读取路径前，不会用它读取额度。"
+    ],
+    "settings.unusableKey": [
+      "已保存的条目无法使用"
+    ],
+    "settings.zaiKeyLocation": [
+      "；没有时用 Z_AI_API_KEY，或 ZCode、Claude Code 设置里的密钥（如已设置）"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +97,58 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
+}
+
+export function rowsSavedKeyStep(locale: string): string {
+  return format(patterns, locale, "rows.savedKeyStep", {});
+}
+
+export function rowsSavedKeyWaits(locale: string): string {
+  return format(patterns, locale, "rows.savedKeyWaits", {});
+}
+
+export function settingsAllowKey(locale: string): string {
+  return format(patterns, locale, "settings.allowKey", {});
+}
+
+export function settingsDeepSeekKeyLocation(locale: string): string {
+  return format(patterns, locale, "settings.deepSeekKeyLocation", {});
+}
+
+export function settingsNeedsOk(locale: string): string {
+  return format(patterns, locale, "settings.needsOk", {});
+}
+
+export function settingsNeedsPermission(locale: string): string {
+  return format(patterns, locale, "settings.needsPermission", {});
+}
+
+export function settingsNotVerified(locale: string): string {
+  return format(patterns, locale, "settings.notVerified", {});
+}
+
+export function settingsOpenCodeKeyLocation(locale: string): string {
+  return format(patterns, locale, "settings.openCodeKeyLocation", {});
+}
+
+export function settingsSavedKeyLocation(locale: string): string {
+  return format(patterns, locale, "settings.savedKeyLocation", {});
+}
+
+export function settingsSavedKeyPath(locale: string): string {
+  return format(patterns, locale, "settings.savedKeyPath", {});
+}
+
+export function settingsUnusableKey(locale: string): string {
+  return format(patterns, locale, "settings.unusableKey", {});
+}
+
+export function settingsZaiKeyLocation(locale: string): string {
+  return format(patterns, locale, "settings.zaiKeyLocation", {});
 }
 
 export function summaryReadersOff(locale: string): string {

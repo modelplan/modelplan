@@ -3,6 +3,7 @@ package wire
 
 import (
 	"encoding/json"
+	"slices"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/rows"
@@ -145,7 +146,8 @@ func ProjectWithEvents(value rows.Projection, events *[]rows.ResetEvent, enabled
 	lastCause := len(sourceEnabled) > 12 && sourceEnabled[12]  // lastCauseV1 follows localUsageV1
 	causes := len(sourceEnabled) > 14 && sourceEnabled[14]     // causeFactsV1 follows resetArrivalsV1
 	speeds := len(sourceEnabled) > 15 && sourceEnabled[15]     // liveSpeedV1 follows causeFactsV1
-	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds)
+	conclusion := len(sourceEnabled) > 16 && sourceEnabled[16] // quotaConclusionV1 follows liveSpeedV1
+	result := project(value, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds, conclusion)
 	if len(sourceEnabled) > 4 && sourceEnabled[4] {
 		forecasts := ProjectForecasts(value, func(string) bool { return true }, time.Now())
 		result.Forecasts = &forecasts
@@ -199,7 +201,7 @@ func ProjectResetEvents(events []rows.ResetEvent, links, arrivals bool) []rows.R
 }
 
 func Project(value rows.Projection) RowsProjection {
-	return project(value, false, false, false, false, false, false, false, false, false, false, false, false)
+	return project(value, false, false, false, false, false, false, false, false, false, false, false, false, false)
 }
 
 // project removes the additive fields a client did not negotiate. Without apiAccountsV1 (D544) an API
@@ -211,9 +213,10 @@ func Project(value rows.Projection) RowsProjection {
 // Without localUsageV1 a row loses its local usage state. Without lastCauseV1 a paused row loses the
 // code of its last cause; its sentence still names it. Without causeFactsV1 (#3313) a reason loses its class and a
 // failure keeps its code and time only. Without liveSpeedV1 (#4254) an account loses its live speed.
-func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds bool) RowsProjection {
+// Without quotaConclusionV1 (#4253) accounts and their display entries lose the conclusion.
+func project(value rows.Projection, expose, members, today, api, deadlines, display, refill, expiry, localUsage, lastCause, causes, speeds, conclusion bool) RowsProjection {
 	result := RowsProjection{RowsVersion: value.RowsVersion, Rows: append([]rows.Row{}, value.Rows...), RowsSummary: value.RowsSummary}
-	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes && speeds {
+	if expose && members && today && api && deadlines && display && refill && expiry && localUsage && lastCause && causes && speeds && conclusion {
 		return result
 	}
 	if !causes {
@@ -258,6 +261,10 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 			if !display {
 				account.QuotaDisplay = nil
 			}
+			if !display || !conclusion {
+				account.QuotaConclusionPreview = nil
+				account.QuotaDisplay = withoutConclusions(account.QuotaDisplay)
+			}
 			if !api {
 				account.Kind = ""
 				if account.Credits != nil && (account.Credits.Baseline != nil || account.Credits.BaselineSince != nil) {
@@ -294,6 +301,15 @@ func project(value rows.Projection, expose, members, today, api, deadlines, disp
 		}
 	}
 	return result
+}
+
+// withoutConclusions copies a timeline, so the shared snapshot keeps its conclusions for other clients.
+func withoutConclusions(timeline []rows.QuotaDisplay) []rows.QuotaDisplay {
+	out := slices.Clone(timeline)
+	for i := range out {
+		out[i].Conclusion = nil
+	}
+	return out
 }
 
 type ConsentScope struct {

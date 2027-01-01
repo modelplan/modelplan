@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D90 (2026-11-09): an optional manual key for the key-only providers, offered in the Subscriptions
 /// area after auto-detect. A signed app keeps the key in its own Keychain item (P2-54), any
@@ -147,7 +148,7 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// #4291: the same place for an entry that was never sent to a provider.
-    public static let unusableLine = SettingsText("The saved entry can't be used", "已保存的条目无法使用")
+    public static let unusableLine = SettingsText(catalogue: WireCatalogue.settingsUnusableKey)
     /// Why the saved key has to be replaced or removed.
     public static func problemLine(unusable: Bool) -> SettingsText { unusable ? unusableLine : refusedLine }
     /// The standing line about where the key is, when the user has something to know or decide.

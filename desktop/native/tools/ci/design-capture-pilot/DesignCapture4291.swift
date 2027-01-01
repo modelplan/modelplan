@@ -4,6 +4,7 @@ import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanTEWindowLayout
+import ModelPlanWire
 import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
@@ -77,7 +78,7 @@ extension G1SettingsJourneys {
             XCTAssertTrue(host.showFirstRun(focus: tool))
             let window = try XCTUnwrap(host.firstRunWindow)
             let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-            let place = locale == "en-US" ? "A key saved earlier in ModelPlan, if there is one" : "以前在 ModelPlan 里保存的密钥（如有）"
+            let place = WireCatalogue.settingsSavedKeyLocation(locale: locale)
             let words = [place] + (name == "variable-set" ? ["OPENCODE_API_KEY"] : [])
             let script = """
             const part = document.querySelector(scope);

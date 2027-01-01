@@ -30,7 +30,7 @@ public struct CapabilityCell: Equatable, Sendable {
         if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
         if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
         // #4291: the column cuts "Needs permission". The hover text and the line below the name have the whole words.
-        if word == .init("Needs permission", "需要授权") { return .init("Needs OK", "需要授权") }
+        if word == .init(catalogue: WireCatalogue.settingsNeedsPermission) { return .init(catalogue: WireCatalogue.settingsNeedsOk) }
         if capability == .quota, word == .init("Reading is old", "读数过期") { return .init("Old reading", "读数过期") }
         return word
     }
@@ -134,7 +134,7 @@ public enum SubscriptionCapabilities {
         case .waiting: return .init(capability: capability, mark: .hollow, word: .init("Waiting", "等待读取"), isProblem: false)
         case .transient: return .init(capability: capability, mark: .hollow, word: .init("Unavailable for now", "暂时读不到"), isProblem: true)
         case .cannotRead: return .init(capability: capability, mark: .hollow, word: .init("Can't read", "读不到"), isProblem: true)
-        case .permission: return .init(capability: capability, mark: .hollow, word: .init("Needs permission", "需要授权"), isProblem: true)
+        case .permission: return .init(capability: capability, mark: .hollow, word: .init(catalogue: WireCatalogue.settingsNeedsPermission), isProblem: true)
         case .stale: return .init(capability: capability, mark: .half, word: .init("Reading is old", "读数过期"), isProblem: true)
         case .unprovided: return .init(capability: capability, mark: .none, word: notProvided, isProblem: false)
         case .unknown: return .init(capability: capability, mark: .none, word: .init("—", "—"), isProblem: false)

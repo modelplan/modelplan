@@ -12,7 +12,7 @@ globalThis.document = { documentElement: {}, timeline: { currentTime: 0 }, creat
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
-const { quotaRowsHTML } = await import(compiled + 'skins/te/pages/quota.js');
+const { quotaRowsHTML } = await import('../quota-page-fixture.mjs');
 const { teCopy } = await import(compiled + 'strings/te/common.js');
 
 const read = name => JSON.parse(readFileSync(new URL('../../shared/' + name, import.meta.url), 'utf8'));

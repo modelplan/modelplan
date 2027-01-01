@@ -9,6 +9,7 @@ import { causeWords } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 globalThis.document ??= { createElement: () => ({ getContext: () => null }), documentElement: {} };
+const { projectFailure } = await import('../../../cockpit/.tmp/compiled/src/display/quota-failure.js');
 const { unread } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const { validSubscriptions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/subscriptions.js');
 const { firstRunPanel } = await import('../../../cockpit/.tmp/compiled/src/skins/te/first-run.js');
@@ -52,6 +53,17 @@ for (const entry of cases) for (const [key, locale] of locales) {
 // #4291: a possible older saved key. The engine's own rows (saved-key-scenes.json) give the words.
 const waiting = JSON.parse(readFileSync(new URL('../../shared/saved-key-scenes.json', import.meta.url), 'utf8')).scenes;
 for (const [key, locale] of locales) {
+  test(`a waiting saved key without a recovery action leads to Subscriptions (${locale})`, () => {
+    const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
+    for (const { id, reason } of waiting['waits-no-variable'].rows) {
+      const selected = { row: { id, reason }, display: {}, windows: [], observed: NaN };
+      const failure = projectFailure(c, selected, 0);
+      assert.equal(failure.label, reason.text[key]);
+      assert.equal(failure.asks, true);
+      assert.equal(failure.action, 'subscriptions');
+    }
+  });
+
   test(`a waiting saved key: the quota block leads to native Subscriptions (${locale})`, () => {
     const c = { appearance: { locale, teCanUpdate: false }, text: name => name, local: text => text[key] };
     const row = waiting['read-before'].rows.find(entry => entry.id === 'opencodego');
