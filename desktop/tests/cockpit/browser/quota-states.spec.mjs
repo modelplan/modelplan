@@ -1154,6 +1154,40 @@ const STATES = {
       await d.openRow(LONG_NAME);
     }),
   ],
+  'all-monthly-amount-no-limit': [
+    check('the monthly amount template keeps the amount and the month', async d => {
+      const [amount] = words('all-monthly-amount-no-limit', d.locale);
+      expect(amount).toContain('{amount}');
+      expect(amount).toContain(d.locale === 'en' ? 'month' : '本月');
+    }),
+    check('both no-limit labels', async d => {
+      const month = win('month', { left: null, reset: null });
+      const what = scene([sub('codex', { windows: [month] })]);
+      what.data.projection.rows[0].accounts[0].windows[0].limitKey = 'credits';
+      await d.open(what);
+      const [, status] = words('all-monthly-amount-no-limit', d.locale);
+      await d.says(status, ROWS);
+      await d.says(status, LINE);
+    }, both('#4637')),
+  ],
+  'key-removal-unfinished': [
+    check('the question mark, cause and next step for a kept reading', async d => {
+      // Supply the removal failure as a user action with the engine's own cause and step.
+      const what = opened(failed('other', { state: 'needs_action' }));
+      const failure = what.data.projection.rows[0].accounts[0].lastFailure;
+      const [, enCause, enStep] = words('key-removal-unfinished', 'en');
+      const [, zhCause, zhStep] = words('key-removal-unfinished', 'zh-CN');
+      Object.assign(failure, {
+        class: 'user_must_act', action: 'open_settings_consent',
+        text: { en: enCause, zh: zhCause }, nextStep: { en: enStep, zh: zhStep },
+      });
+      await d.open(what);
+      const [badge, cause, step] = words('key-removal-unfinished', d.locale);
+      expect(await d.texts('.te-lower .te-badge')).toEqual([badge]);
+      await d.says(cause, LINE);
+      await d.says(step, '.te-lower');
+    }),
+  ],
 };
 
 const LONG_NAME = 'Synthetic subscription with a very long display name';

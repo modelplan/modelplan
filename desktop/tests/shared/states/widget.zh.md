@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（72 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（76 个状态）
 
 ## 1. tile-current-s-m
 
@@ -882,6 +882,46 @@
 - 放不下时：Each line fits in full.
 - 出处：#4385
 - 引擎场景：spent_today
+
+## 73. card-monthly-amount-no-limit
+
+- 中文字样：本月已用 {amount} 点数
+- 英文字样：{amount} credits used this month
+- 情形：The only figure is the month's credit use without a reported limit
+- 要看到：The hover headline gives the amount once. Use 1 credit in English for 1.
+- 操作：Hover card P12
+- 不能出现：Bar, forecast, second window row repeating the amount
+- 出处：#4637; #4642; #4645
+
+## 74. tile-monthly-amount-no-limit
+
+- 中文字样：本月已用
+- 英文字样：mo used
+- 情形：The only figure is the month's credit use without a reported limit
+- 要看到：The number is the amount formatted like other credit amounts. The window word marks monthly use.
+- 操作：Tile P11
+- 不能出现：Percentage, reset
+- 出处：#4637; #4642; #4645
+
+## 75. tile-key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：A saved reader key is withheld after unfinished removal
+- 要看到：The user must act. Kept numbers are grey with a question mark. The card gives the cause and next step.
+- 操作：Tile P11
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+
+## 76. card-key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：Quota bar card for a saved reader key withheld after unfinished removal
+- 要看到：Kept numbers are grey with a question mark. The card gives the cause and the step the user must take.
+- 操作：Hover card P12
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
 
 ## 动效（movements）
 
