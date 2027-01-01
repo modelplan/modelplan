@@ -19,7 +19,10 @@ final class G8WidgetEmptyReasonTests: XCTestCase {
         value["id"] = tool; value["vendorKey"] = tool; value["name"] = ["en": "Tool", "zh": "工具"]
         value["state"] = "needs_action"; value["consent"] = "implicit"; value["surfaces"] = ["menu", "settings"]; value["accounts"] = [[String: Any]]()
         value["reason"] = ["code": cause.code, "text": ["en": cause.reason.english, "zh": cause.reason.chinese]]
-        value["expiresAt"] = "2099-01-01T00:00:00Z"; value.removeValue(forKey: "stateAfterExpiry"); value.removeValue(forKey: "nextStep")
+        value["expiresAt"] = "2099-01-01T00:00:00Z"; value.removeValue(forKey: "stateAfterExpiry")
+        if let step = cause.nextStep {
+            value["nextStep"] = ["action": "refresh", "text": ["en": step.english, "zh": step.chinese]]
+        }
         projection["rows"] = [value]
         json["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json)).projection.rows
@@ -30,6 +33,10 @@ final class G8WidgetEmptyReasonTests: XCTestCase {
         for entry in CauseWords.entries {
             guard let tool = entry.tools.first, !ReaderCause.notOpen(entry.code, tool: tool) else { continue }
             let r = try rows(tool, entry.cause)
+            for language in [SettingsLanguage.english, .chinese] {
+                let explanation = WidgetEmptyReason.explanation(status: .ready, rows: r, language: language)
+                XCTAssertEqual(explanation.step, entry.cause.stepBesideReason?.value(language), entry.code)
+            }
             XCTAssertEqual(WidgetEmptyReason.text(status: .ready, rows: r, language: .english), "Tool no reading · \(entry.text.en)", entry.code)
             XCTAssertEqual(WidgetEmptyReason.text(status: .ready, rows: r, language: .chinese), "工具 读不到 · \(entry.text.zh)", entry.code)
         }

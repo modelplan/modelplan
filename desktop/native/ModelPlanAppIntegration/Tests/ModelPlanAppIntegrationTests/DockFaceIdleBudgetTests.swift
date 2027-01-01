@@ -130,6 +130,7 @@ import ModelPlanWire
                 applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
                 dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
+            try teAnswerCards(app.composition, ["native-forecast", "current"])
             await app.prepare(); app.allowDockPresentation()
             tearDownOnMain { await app.composition.stop() }
             await app.composition.start()
@@ -162,8 +163,10 @@ import ModelPlanWire
             try checkForecast(percent: "42%", minutes: 40, timeLeft: 35)
             XCTAssertEqual(try dock.cardContent(for: control)?.rows.first?.value, "Can't tell yet if it will last")
             dock.setTETapePreview(wall.addingTimeInterval(20 * 60))
+            try teAnswerAgain(app.composition, ["native-forecast", "current"], previews: ["native-forecast-20m", "current"])
             try checkForecast(percent: "21%", minutes: 20, timeLeft: 34)
             dock.setTETapePreview(wall.addingTimeInterval(60 * 60))
+            try teAnswerAgain(app.composition, ["native-forecast", "current"], previews: ["native-forecast-60m", "current"])
             let tile = try XCTUnwrap(view.interactionAnchor(id))
             let expired = try XCTUnwrap(bitmap(of: view).colorAt(x: Int(tile.maxX) - 2, y: Int(tile.midY))?.usingColorSpace(.sRGB))
             XCTAssertLessThan(expired.redComponent, 0.2, "preview at exhaustion keeps the restoration state")
@@ -215,6 +218,7 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, edition: .official, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows, finished: finished) }, activateSettings: {})
+        try teAnswerCards(app.composition, ["native-paid"])
         await app.prepare()
         app.allowDockPresentation()
         tearDownOnMain { await app.composition.stop() }
@@ -303,6 +307,7 @@ import ModelPlanWire
             }
         }
 
+        try teAnswerCards(app.composition, ["loading"])
         try await deliver("pending", sequence: 8)
         XCTAssertEqual(app.composition.presentedContent.snapshot.presentationRows[id]?.cardReadingState, .loading)
         XCTAssertEqual(try dock.cardContent(for: id)?.sourceAndAge, WidgetCardText.reading.value(.english))

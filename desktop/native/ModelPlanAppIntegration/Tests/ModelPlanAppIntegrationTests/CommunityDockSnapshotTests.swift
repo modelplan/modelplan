@@ -5,6 +5,7 @@ import XCTest
 import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor final class CommunityDockSnapshotTests: XCTestCase {
@@ -34,9 +35,21 @@ import ModelPlanSettings
         return .make(personal: personal,
             presentation: PersonalProjection.evaluate(personal, now: now, ledger: &ledger), publication: nil)
     }
-    private func adapt(_ snapshot: JoinedSnapshot?, diagnostics: StoreDiagnostics? = nil, canonicalConsent: ConsentPreview? = nil) -> CommunityDockSnapshot {
+    private func adapt(_ snapshot: JoinedSnapshot?, diagnostics: StoreDiagnostics? = nil, canonicalConsent: ConsentPreview? = nil,
+                       surfaceRows: [WireSurfaceRow] = []) -> CommunityDockSnapshot {
         var ready = StoreDiagnostics(); ready.personal = nil
-        return CommunityDockSnapshot(snapshot: snapshot, diagnostics: diagnostics ?? ready, now: now, canonicalConsent: canonicalConsent)
+        return CommunityDockSnapshot(snapshot: snapshot, diagnostics: diagnostics ?? ready, now: now,
+                                     canonicalConsent: canonicalConsent, surfaceRows: surfaceRows)
+    }
+    /// Rebind just the identifier on the engine's Keychain picture to the synthetic locator.
+    private func keychainRow(_ id: String) throws -> WireSurfaceRow {
+        let surface = try teWidgetScene(WidgetTableRow.scene("card-permission-keychain"))
+        let source = try WidgetTableRow.cardRow("card-permission-keychain", in: surface)
+        let name = try RowsText(en: "Claude Code", zh: "Claude Code")
+        return try WireSurfaceRow(card: source.card, kind: .subscription, memberId: id, rowId: "claude",
+            markDimmed: source.markDimmed, name: name, plan: source.plan, label: source.label,
+            labelLong: source.labelLong, value: source.value, unit: source.unit, detail: source.detail,
+            mark: source.mark, emphasis: source.emphasis, tile: source.tile, peak: source.peak, spoken: source.spoken)
     }
     private func canonicalConsent(_ ids: [String]) throws -> ConsentPreview {
         var capture = try GeneratedAppCLIFixtures.object("consented-consent.json")
@@ -59,12 +72,24 @@ import ModelPlanSettings
             ["id": "claude", "authorization": ["status": "yes"], "quota": ["status": "no", "reason": "consent_required"]],
             ["id": "codex", "authorization": ["status": "no"], "quota": ["status": "missing"]]
         ]])
-        let result = adapt(joined, canonicalConsent: try canonicalConsent(["claude"]))
+        let consent = try canonicalConsent(["claude"])
+        let withoutAnswer = adapt(joined, canonicalConsent: consent)
+        let id = try XCTUnwrap(withoutAnswer.inputs.first?.id)
+        XCTAssertEqual(withoutAnswer.presentationRows[id]?.reason, "")
+        let answer = try keychainRow(id)
+        let result = adapt(joined, canonicalConsent: consent, surfaceRows: [answer])
         XCTAssertEqual(result.inputs.count, 1)
         XCTAssertTrue(result.subscriptions.isEmpty)
         let status = try XCTUnwrap(result.presentationRows[result.inputs[0].id])
         XCTAssertTrue(status.reason.contains("Keychain"))
-        XCTAssertTrue(status.nextStep.contains("Settings"))
+        let step = try XCTUnwrap(answer.card?.guidance)
+        XCTAssertEqual(status.nextStep, step.en + " / " + step.zh)
+        var diagnostics = StoreDiagnostics(); diagnostics.personal = nil
+        let content = LegacyDockContentProvider().makeContent(.init(snapshot: joined, diagnostics: diagnostics,
+            now: now, canonicalConsent: consent, language: .english, surfaceRows: [answer]))
+        XCTAssertEqual(content.menuStatusLines, [try XCTUnwrap(answer.card?.menuLine.en)])
+        let duplicate = adapt(joined, canonicalConsent: consent, surfaceRows: [answer, answer])
+        XCTAssertEqual(duplicate.presentationRows[id]?.reason, "")
         XCTAssertTrue(status.input.windows.isEmpty)
         XCTAssertEqual(status.input.dataState, .unavailable)
     }
@@ -75,15 +100,17 @@ import ModelPlanSettings
             ["id": "claude", "authorization": ["status": "yes"], "quota": ["status": "no", "reason": "consent_required"]]]])
         var ready = StoreDiagnostics(); ready.personal = nil
         let consent = try canonicalConsent(["claude"])
+        let answer = try keychainRow(XCTUnwrap(adapt(joined, canonicalConsent: consent).inputs.first?.id))
         for language in SettingsLanguage.allCases {
-            let result = CommunityDockSnapshot(snapshot: joined, diagnostics: ready, now: now, canonicalConsent: consent, language: language)
+            let result = CommunityDockSnapshot(snapshot: joined, diagnostics: ready, now: now, canonicalConsent: consent,
+                                               language: language, surfaceRows: [answer])
             let status = try XCTUnwrap(result.presentationRows.values.first)
             for text in [status.reason, status.nextStep] {
                 XCTAssertFalse(text.contains(" / "), text)
                 XCTAssertEqual(text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }, language == .chinese, text)
             }
         }
-        let legacy = try XCTUnwrap(adapt(joined, canonicalConsent: consent).presentationRows.values.first)
+        let legacy = try XCTUnwrap(adapt(joined, canonicalConsent: consent, surfaceRows: [answer]).presentationRows.values.first)
         XCTAssertTrue(legacy.reason.contains(" / "), "callers that do not know the language keep the paired text")
     }
     func testAccountAgePreservesOriginalObservationAndNeverUsesRenderTime() throws {
@@ -496,6 +523,10 @@ import ModelPlanSettings
                 await coordinator.reload()
                 _ = try await coordinator.editor.commit(.language(.chinese))  // explicit: the default now follows the macOS list
                 var ready = StoreDiagnostics(); ready.personal = nil
+                if !accountRow {
+                    let answer = try keychainRow(id)
+                    host.teDockRows = { [answer] }
+                }
                 host.updateDockConsent(readback)
                 host.render(snapshot: joined, diagnostics: ready); host.setPresentationAllowed(true)
                 if official { XCTAssertEqual(supplied.map(\.subscriptionID), [id]) }
@@ -506,7 +537,12 @@ import ModelPlanSettings
                 // WP-15 DOCK-3.8-50 uses WidgetCardText's updated/unknown card-header copy.
                 XCTAssertEqual(source.stringValue, accountRow ? "刚刚更新" : "还没读取")
                 XCTAssertEqual(source.accessibilityLabel(), source.stringValue)
-                if !accountRow { XCTAssertTrue(labels.contains { $0.stringValue.contains("Keychain") }) }
+                if !accountRow {
+                    let answer = try XCTUnwrap(host.teDockRows().first?.card)
+                    XCTAssertTrue(labels.contains { $0.stringValue.contains(answer.cause.zh) })
+                    XCTAssertTrue(labels.contains { $0.stringValue.contains(answer.guidance.zh) })
+                    XCTAssertFalse(labels.contains { $0.stringValue.contains("consent_required") })
+                }
                 let button = try XCTUnwrap(descendants(host.card).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "dock.card.enter" })
                 XCTAssertEqual(button.title, "设置")
                 let target = try XCTUnwrap(button.target as? NSObject), action = try XCTUnwrap(button.action)
@@ -532,7 +568,8 @@ import ModelPlanSettings
             let joined = try snapshot(accounts: [stale, account(nil, source: "native:cursor", windows: [window()])],
                 extras: ["connections": [["id": "native:claude", "authorization": ["status": "yes"],
                     "quota": ["status": "no", "reason": "consent_required"]]]])
-            let model = adapt(joined)
+            let answer = try keychainRow(membership ? "real" : "presentation.account.0")
+            let model = adapt(joined, surfaceRows: [answer])
             let status = model.presentationRows.values.first { $0.reason.contains("Keychain") }
             XCTAssertNotNil(status, "an unavailable account must retain its connection's specific remedy")
             guard let status else { continue }
@@ -546,6 +583,7 @@ import ModelPlanSettings
             }, currentDate: { self.now }, createsNativePanels: false)
             defer { host.close() }
             let app = SettingsApplicationCoordinator(store: try SettingsStore(url: folder.appendingPathComponent("settings.json"))) { host.apply($0) }
+            host.teDockRows = { [answer] }
             await app.reload()
             var ready = StoreDiagnostics(); ready.personal = nil
             host.render(snapshot: joined, diagnostics: ready); host.setPresentationAllowed(true)
@@ -554,7 +592,10 @@ import ModelPlanSettings
             XCTAssertFalse(titles.contains("native:")); XCTAssertFalse(titles.contains("consent_required"))
             try presentSyntheticHostCard(host, id: status.input.id)
             func labels(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(labels) }
-            XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains("Keychain") })
+            let cause = try XCTUnwrap(answer.card?.cause)
+            let step = try XCTUnwrap(answer.card?.guidance)
+            XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains(cause.en) || $0.stringValue.contains(cause.zh) })
+            XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains(step.en) || $0.stringValue.contains(step.zh) })
             XCTAssertNil(host.nativePanel)
         }
     }

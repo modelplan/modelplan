@@ -11,6 +11,8 @@ public struct RetryNotice: Equatable, Sendable {
     public let until: Date?
     /// The reader is working or will try again on its own. Both answers require a visible, enabled row.
     public let promisesRead: Bool
+    /// A scheduled retry already explains the wait. A read in progress has its own start time.
+    public var isCooldown: Bool { promisesRead && readingSince == nil }
     /// The app holds the press and has not sent it: the tool keeps its row until it does.
     public let isHeld: Bool
     /// The engine's admission time, used to distinguish this attempt from the reading already on the row.
@@ -114,7 +116,7 @@ public struct RetryNotice: Equatable, Sendable {
         let admitted = own.filter { $0.disabledReason == nil }
         if !admitted.isEmpty {
             guard tool != nil, let started = admitted.compactMap({ date($0.at) }).min() else { return nil }
-            return RetryNotice(text: .init("Reading…", "正在读取…"), short: .init("Reading…", "正在读取…"),
+            return RetryNotice(text: .init(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }), short: .init(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }),
                                readingSince: started)
         }
         let waiting = own.filter { $0.disabledReason == .cooldown }

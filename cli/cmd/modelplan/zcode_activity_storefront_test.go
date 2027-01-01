@@ -21,8 +21,11 @@ import (
 
 func TestZCodeActivityUsesTheSelectedInstallation(t *testing.T) {
 	for _, route := range []string{"zcode.signin", "zcode.provider_file_key"} {
-		for _, redirected := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s/redirected=%t", route, redirected), func(t *testing.T) {
+		for _, tc := range []struct{ redirected, linked bool }{
+			{false, false}, {true, false}, {false, true}, {true, true},
+		} {
+			redirected := tc.redirected
+			t.Run(fmt.Sprintf("%s/redirected=%t/linked=%t", route, redirected, tc.linked), func(t *testing.T) {
 				now := time.Now().UTC().Add(time.Minute)
 				other := t.TempDir()
 				var base string
@@ -66,9 +69,19 @@ func TestZCodeActivityUsesTheSelectedInstallation(t *testing.T) {
 				if got := sample(); len(got) != 1 || !got[0].BindingVerified || got[0].SubscriptionRef != b11Ref {
 					t.Fatalf("selected installation: %+v", got)
 				}
-				// An explicitly selected database outside the installation can supply usage only.
+				// A foreign database can supply usage only, whether reached by override or link.
 				path := filepath.Join(cli(inactive), "db", "db.sqlite")
-				t.Setenv("MODELPLAN_ZCODE_DB", path)
+				if tc.linked {
+					link := speed.ZCodeDB(home)
+					if err := os.MkdirAll(filepath.Dir(link), 0o700); err != nil {
+						t.Fatal(err)
+					}
+					if err := os.Symlink(path, link); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					t.Setenv("MODELPLAN_ZCODE_DB", path)
+				}
 				if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 					t.Fatal(err)
 				}
@@ -90,7 +103,7 @@ func TestZCodeActivityUsesTheSelectedInstallation(t *testing.T) {
 				}
 				for _, session := range ledger.Sessions {
 					if !session.Unbound || session.SubscriptionRef != "" {
-						t.Errorf("outside database attributed: %+v", session)
+						t.Errorf("foreign database attributed: %+v", session)
 					}
 				}
 				if err := os.Remove(filepath.Join(cli(selected), "config.json")); err != nil {

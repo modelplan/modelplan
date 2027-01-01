@@ -181,6 +181,7 @@
           "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -417,6 +418,7 @@
           "FixedCalendarTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
+          "HostVerifiedWindowAdapterTests",
           "IgnitionEntryTests",
           "NativeDeckMountTests",
           "NormalEntryActivityTests",
@@ -506,6 +508,7 @@
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
+          "HostVerifiedWindowAdapterTests",
           "IgnitionEntryTests",
           "IgnitionHoldEntryTests",
           "NativeDeckMountTests",

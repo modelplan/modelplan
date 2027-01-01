@@ -67,6 +67,9 @@ func TestSurfacesRefuseUnknownPreferences(t *testing.T) {
 		{`"Asia/Shanghai"`, `"Nowhere/Town"`}, {`"Asia/Shanghai"`, `""`}, {`"order":[]`, `"order":null`}, {`"order":[]`, `"order":[],"seen":null`},
 		{`"order":[]`, `"order":[],"path":"x"`}, {`"order":[]`, `"order":[],"at":null`}, {`"order":[]`, `"order":[],"at":"later"`},
 		{`"order":[]`, `"order":[],"glanceOpened":null`}, {`"order":[]`, `"order":[],"glanceOpened":"yes"`},
+		{`"order":[]`, `"order":[],"lastReads":null`},
+		{`"order":[]`, `"order":[],"lastReads":[{"memberId":"a"}]`},
+		{`"order":[]`, `"order":[],"lastReads":[{"memberId":"a","at":"2026-12-16T03:30:00Z"},{"memberId":"a","at":"2026-12-16T03:31:00Z"}]`},
 		{surfacesPreferences, ``}, {surfacesPreferences, `{}`},
 	} {
 		raw := strings.Replace(surfacesPreferences, change[0], change[1], 1)

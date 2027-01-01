@@ -7,7 +7,7 @@ enum SurfaceScenes {
         var root = URL(fileURLWithPath: source)
         for _ in 0..<6 { root.deleteLastPathComponent() }
         let directory = root.appendingPathComponent("schema/app-cli/surfaces/scenes")
-        let shared = ["glanceExpiry", "glanceExpiryPictures", "noticeScenes", "now", "timeZone", "version", "walletExpiry"]
+        let shared = ["glanceExpiry", "glanceExpiryPictures", "hoverCards", "noticeScenes", "now", "timeZone", "version", "walletExpiry"]
         var fixture: [String: Any] = [:]
         var scenes: [Any] = []
         for file in try FileManager.default.contentsOfDirectory(atPath: directory.path).sorted() {
