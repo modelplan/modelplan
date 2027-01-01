@@ -60,7 +60,8 @@ extension SubscriptionRowsView {
         }
     }
 
-    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, primary: String?) -> NSView {
+    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, primary: String?,
+                                   retryShown: Bool) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -81,7 +82,8 @@ extension SubscriptionRowsView {
         }
         if item.pending { note(text(.init("Confirm this change to reading permissions?", "确认这次读取权限变更？"))) }
         // The management key opens the host's sheet for saved keys. The row's fix opens the inline editor.
-        for action in item.actions where action != primary && action != "retry" {
+        // Retry stays here until the row has drawn it, whichever action leads the closed row.
+        for action in item.actions where action == "retry" ? !retryShown : action != primary {
             if let control = managementButton(action, row: row) { stack.addArrangedSubview(control) }
         }
         return stack
@@ -112,6 +114,7 @@ extension SubscriptionRowsView {
             causeFix = fixButton(caused, prefix: "subscriptions.", id: "causeFix.")
         }
         var detailRepair: NSButton?
+        var retryShown = false
         if let lineText = reason {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
             look.dress(status, !hidden && capability?.hasProblem == true ? .name : .note)
@@ -143,6 +146,11 @@ extension SubscriptionRowsView {
             } else {
                 repair = nil
             }
+            // The row's own fix can be Retry under another title, such as "Try again".
+            retryShown = [repair, open ? detailRepair : nil].compactMap { $0 }.contains {
+                $0.accessibilityIdentifier() == "subscriptions.retry." + row.id
+                    || ($0 === offered && row.withCapabilityFix.fix?.target == .retry)
+            }
             views.append(SubscriptionStatusLine(reason: status, links: repair.map { [$0] } ?? [], alignTrailing: true))
         }
         if open {
@@ -153,7 +161,9 @@ extension SubscriptionRowsView {
             if let capability, capability.hasProblem {
                 views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
             }
-            if item != nil { views.append(managementDetails(row, look: look, primary: reason == nil ? nil : primary)) }
+            if item != nil {
+                views.append(managementDetails(row, look: look, primary: reason == nil ? nil : primary, retryShown: retryShown))
+            }
             if row.isNeverRead && item?.needsInspection != true {
                 let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) {

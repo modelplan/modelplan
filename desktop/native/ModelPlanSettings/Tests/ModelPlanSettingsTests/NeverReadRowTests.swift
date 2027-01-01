@@ -61,6 +61,47 @@ import XCTest
         }
     }
 
+    /// The opened row lists Retry unless the row already draws it, as its own button or as its fix; never both.
+    func testTheOpenedHostedRowKeepsRetryExactlyOnce() throws {
+        struct Case {
+            let name: String, cause: ReaderCause, actions: [String], canFix: Bool, shown: [String]
+        }
+        func never(_ last: String?) -> ReaderCause { .words("never_read", tool: "kiro", lastCause: last) }
+        let cases: [Case] = [
+            .init(name: "permissions leads", cause: never("file_unreadable"), actions: ["permissions", "retry"], canFix: true,
+                  shown: ["permissions", "retry"]),
+            .init(name: "update leads", cause: never("schema_changed"), actions: ["update", "retry"], canFix: true,
+                  shown: ["update", "retry"]),
+            .init(name: "the row's fix is Retry", cause: never(nil), actions: ["retry"], canFix: true, shown: ["fix"]),
+            .init(name: "Retry under the cause's step", cause: never("not_signed_in"), actions: ["retry"], canFix: true,
+                  shown: ["causeFix", "fix"]),
+            .init(name: "the closed row's Retry", cause: never(nil), actions: ["retry"], canFix: false, shown: ["retry"]),
+        ]
+        func identifiers(_ root: NSView) -> [String] {
+            if let button = root as? NSButton { return [button.accessibilityIdentifier()] }
+            return root.subviews.flatMap { identifiers($0) }
+        }
+        for item in cases {
+            let management = SettingsScopeConsentView.SubscriptionManagement(
+                tool: "kiro", details: [], actions: item.actions, notice: nil, needsInspection: false,
+                removed: false, pending: false, request: nil, perform: { _, _ in })
+            let subscription = SettingsSubscription(id: "kiro", name: .init("Kiro", "Kiro"), vendor: "kiro", source: .unavailable,
+                                                    isUnstable: true, cause: item.cause, tool: "kiro")
+            let view = SubscriptionRowsView(.init(
+                model: model(subscription), language: .english, mark: { _ in NSView() }, toolName: { _ in .init("", "") },
+                lockedReason: { _ in nil }, canMutate: true, canSave: true, canResetOrder: false,
+                fixAvailable: { _ in item.canFix }, notInstalledExpanded: false, notices: [:], handlers: .init(),
+                highlightedID: nil, management: ["kiro": management], expandedDetails: ["kiro"], look: PlainHostedLook(),
+                mayRead: { _ in true }))
+            let row = try XCTUnwrap(find(view, "subscriptions.row.kiro"), item.name)
+            let drawn = identifiers(row)
+            for action in ["fix", "causeFix", "permissions", "update", "retry"] {
+                let count = drawn.filter { $0 == "subscriptions." + action + ".kiro" }.count
+                XCTAssertEqual(count, item.shown.contains(action) ? 1 : 0, item.name + ": " + action)
+            }
+        }
+    }
+
     func testThePausedRowSaysSoAndIsNoReminder() throws {
         let row = try XCTUnwrap(model().added.first)
         XCTAssertEqual(row.status, sentence)
