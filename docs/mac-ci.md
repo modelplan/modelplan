@@ -210,6 +210,8 @@ process into the `gui-leg-log` artifact (#3033). At the deadline it samples the 
 before stopping it. If XCTest has already gone, it samples the command that started the group. The failed PR GUI step
 uploads its batch logs and diagnostics in `gui-classes-log-<sha>`. Both artifacts include the tested commit, runner image
 version when available, macOS build and Xcode version. On an owner Mac the watchdog keeps no raw crash report or sample.
+The GUI artifact there includes the exception codes and selected crashed-thread frames, or selected sampled frames on a
+timeout. The watchdog reads the sample through a pipe and omits paths, arguments and unrelated images.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
