@@ -325,6 +325,13 @@ for (const words of LOCALES) {
     await expect(voice(page)).toContainText(words.restore);
   });
 
+  test(`a billed window keeps the other lane from implying quota left (${locale})`, async ({ page }) => {
+    await open(page, scene(billed(), { scope: 'codex' }), locale);
+    await choose(page, 3);
+    await expect(line(page)).not.toContainText(words.available);
+    await expect(voice(page)).not.toContainText(words.available);
+  });
+
   test(`an available band says quota is left (${locale})`, async ({ page }) => {
     await open(page, scene(usual(), { scope: 'codex' }), locale);
     await choose(page, 72);
@@ -389,7 +396,7 @@ for (const words of LOCALES) {
     const cell = page.locator('.te-overage-reset');
     await expect(cell).toHaveText(words.billed);
     expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await expect(cell).toHaveAttribute('title', locale === 'en' ? /^Overage · in / : /^超额按量 · .*后$/);
+    await expect(cell).toHaveAttribute('title', locale === 'en' ? /^Overage · resets in / : /^超额按量 · .*后恢复$/);
   });
 
   test(`a narrow billed line stays clear of the next column (${locale})`, async ({ page }) => {

@@ -53,6 +53,7 @@ const COLUMNS = '.te-quota-home-labels small';
 const CELLS = `${ROWS} [data-role=quota-value]`;
 const RESETS = `${CELLS} small`;
 const VERDICT = '[data-role=quota-verdict]';
+const WINDOW_VERDICT = '.te-window-row .te-home-window-note';
 const VALUES = `${CELLS} [data-role=reading-number]`;
 const LINE = '.te-lower h2';
 // P2-44 draws the empty state, with its keys, in the upper glass.
@@ -220,7 +221,7 @@ const column = (id, make) => check('column 4 says it', async d => {
 /** A statement beside a window of one subscription. */
 const beside = (id, make) => check('the window says it', async d => {
   await d.open(make());
-  await statement(d, id, '.te-window-row .te-home-window-note');
+  await statement(d, id, WINDOW_VERDICT);
 });
 const shows = (id, options) => check('the row says it', async d => {
   await d.open(quotaHistoryScene(options));
@@ -237,8 +238,8 @@ const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
     const subscription = sub('codex', { windows: [win(kind, { reset })] });
     const conclusion = { state: 'cannot_tell', reason: 'just_reset', windowId: kind };
     await d.open(withVerdict(view(subscription), conclusion));
-    await d.says(words(id, d.locale)[0].split(' / ')[index], view === opened ? '.te-home-window-note' : VERDICT);
-  }, both('#4257')));
+    await d.says(words(id, d.locale)[0].split(' / ')[index], view === opened ? WINDOW_VERDICT : VERDICT);
+  }));
 
 const STATES = {
   'current-all': [
@@ -314,7 +315,7 @@ const STATES = {
     }),
     check('the statement that a window lasts', async d => {
       await d.open(lasting(opened));
-      await d.says(words('current-one', d.locale)[4], '.te-window-row .te-home-window-note');
+      await d.says(words('current-one', d.locale)[4], WINDOW_VERDICT);
     }),
     check('windows, remaining, reserve and time strip', async d => {
       await d.open(one());
@@ -356,7 +357,7 @@ const STATES = {
     shows('today-late', { today: late }),
     check('the first reading of a monthly quota', async d => {
       await d.open(quotaHistoryScene({ kind: 'month', id: 'claude', today: late }));
-      const [, sentence] = words('today-late', d.locale);
+      const [sentence] = words('today-late', d.locale);
       await d.says(sentence.replace('weekly', 'monthly').replace('周额度', '月额度'), historyRow('today'));
       await d.count(historyRow('weeks'), 0);
       await d.count(historyRow('days'), 1);
@@ -1370,11 +1371,13 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
     await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
     await page.evaluate(() => document.fonts.ready);
     await d.count(VERDICT, 4);
-    for (const id of ['all-early-hours', 'all-paid-use', 'all-lasts', 'all-cannot-tell']) {
-      await statement(d, id, VERDICT);
+    for (const [name, id] of [['Codex', 'all-early-hours'], ['Claude Code', 'all-paid-use'],
+      ['Cursor', 'all-lasts'], ['Gemini CLI', 'all-cannot-tell']]) {
+      await statement(d, id, `${ROWS}:has-text("${name}") ${VERDICT}`);
     }
     await d.openRow();
-    await d.says(words('one-early-hours', locale)[0], '.te-home-window-note');
+    await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
+    await d.says(words('current-one', locale)[4], WINDOW_VERDICT);
     await noTokenRows(d);
     for (const [kind, id] of [['today', 'today-late'], ['days', 'days-used'], ['weeks', 'weeks-some']]) {
       const selector = historyRow(kind);
@@ -1382,7 +1385,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
       await d.says(words(id, locale).at(-1), selector);
       await expect(page.locator(selector)).toBeInViewport({ ratio: 1 });
     }
-    for (const row of await page.locator(`${VERDICT}, ${historyRow('today')}, ${historyRow('days')}, ${historyRow('weeks')}`).all()) {
+    for (const row of await page.locator(`${WINDOW_VERDICT}, ${historyRow('today')}, ${historyRow('days')}, ${historyRow('weeks')}`).all()) {
       expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     }
   });

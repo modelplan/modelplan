@@ -290,6 +290,10 @@ extension G1SettingsJourneys {
           windows: windows.map(w => ({ id: w.id, state: kept ? 'stale' : w.remainingPercent === 0 ? 'used_up' : 'normal' })) });
         account.quotaDisplay = [display];
         if (countedUsed && kept) Object.assign(display, { available: false, readingUsable: false });
+        if (countedUsed && index === 0) {
+          display.conclusion = { state: 'model_used_up', windowId: limiting, modelCount: 1, returnsAt: windows[2].resetsAt };
+          display.windows[2].conclusion = display.conclusion;
+        }
         if (countedUsed && index === 1) {
           const forecast = { source: row.id, subscriptionRef: account.subscriptionRef, windowId: limiting,
             observedAt: observed, runsOutAt: at(180), pace: 'tight', basis: 'recent-rate' };
@@ -1139,7 +1143,7 @@ extension G1SettingsJourneys {
         case "rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading":
             try await press("key-sub-1")
             let list = "document.querySelector('[data-role=quota-home-window-scroll]')"
-            try await waitDOM("\(list)?.querySelectorAll('.te-home-window-row').length === 4")
+            try await waitDOM("\(list)?.querySelectorAll('.te-home-window-row:not([data-role])').length === 4")
             if area == "rows-top" {
                 try await waitDOM("!!document.querySelector('[data-role=quota-days]')")
             }

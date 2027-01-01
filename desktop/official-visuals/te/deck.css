@@ -1070,7 +1070,6 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-window-row > span:has(+ .te-home-window-note > small:empty) .te-value > small { right:auto; width:184px }
 .te-deck .te-quota-history { grid-column:2 / 5 }
 .te-deck .te-quota-history b { font-size:14px; font-weight:600 }
-.te-deck .te-quota-history small > span + span { margin-left:10px }
 .te-deck .te-home-window-label b { font-size:14px; font-weight:700 }
 .te-deck .te-home-window-label small { font:500 11px/14px var(--te-font) }
 .te-deck .te-home-line-one, .te-deck .te-home-line-two {

@@ -2305,7 +2305,7 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
     for (const theme of ['day', 'night']) {
       expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
       const pageKeys = deck.locator('[data-role=te-page-key]');
-
+      await pageKeys.nth(0).click();
       await pageKeys.nth(1).click();
       const rows = deck.locator('[data-role=te-usage-rows]');
       for (const name of ['Aurora', 'Aurora Frontier']) {

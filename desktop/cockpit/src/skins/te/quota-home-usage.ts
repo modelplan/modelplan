@@ -11,7 +11,7 @@ export function historyRows({ today, days }: ReturnType<typeof projectQuotaHisto
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(days.label)}</b>
     <small class="te-home-line-two">${html(days.caption)}</small></span>
     <span class="te-quota-history" role="cell"><small class="te-home-line-one">${days.items.map(item =>
-      `<span title="${html(item.title)}"><span class="te-muted">${html(item.date)}</span> ${html(item.text)}</span>`).join(' ')}</small>
+      `<span title="${html(item.title)}"><span class="te-muted">${html(item.date)}</span> ${html(item.text)}</span>`).join(' · ')}</small>
     <small class="te-home-line-two">${html(days.total)}</small></span></div>`);
   return rows;
 }

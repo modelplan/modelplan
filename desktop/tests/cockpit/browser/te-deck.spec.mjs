@@ -285,7 +285,7 @@ test('#4205: token figures and links belong to Usage', async ({ page }) => {
   await expect(top.locator('[data-role=quota-verdict]')).toHaveCount(4);
   await expect(top).not.toContainText('3.9B');
   await page.locator('[data-role=te-subscription]').first().click();
-  await expect(top.locator('[data-reading-row]')).toHaveCount(3);
+  await expect(top.locator('.te-window-row')).toHaveCount(3);
   await expect(top.locator('[data-lead]')).toHaveCount(0);
   await expect(top).not.toContainText(/300M|3.9B/);
   await page.locator('[data-role=te-page-key][data-act=page1]').click();
@@ -579,7 +579,11 @@ test('Signed Deck redesign: row ticks mirror the numbered key and arrow focus st
 for (const locale of ['en', 'zh-CN']) {
   test(`#3295 keyboard reaches the quota timeline and returns to the rows in ${locale}`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
-    expect(await receive('display', { data: readings() })).toBe(true);
+    const data = readings();
+    const windows = data.projection.rows[0].accounts[0].windows;
+    // A fifth row makes this list scrollable on a payload without history.
+    for (const id of ['pool-a', 'pool-b']) windows.push({ ...windows[2], id, poolKey: id, remainingPercent: 80 });
+    expect(await receive('display', { data })).toBe(true);
     const screen = page.locator('.te-screen');
     const tape = screen.locator('[data-role=quota-tape]');
     const plate = screen.locator('.te-tape-preview .te-tape-plate');
@@ -610,7 +614,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(screen.locator('[data-back]')).toBeVisible();
     // The list of this subscription leads from its quota readings to the timeline.
     const readingRows = screen.locator('[data-reading-row]');
-    await expect(readingRows).not.toHaveCount(0);
+    await expect(readingRows).toHaveCount(windows.length);
     for (const row of await readingRows.all()) {
       await page.keyboard.press('ArrowDown');
       await expect(row).toBeFocused();
@@ -1261,7 +1265,7 @@ for (const locale of ['en', 'zh-CN']) {
     expect(await receive('display', { data })).toBe(true);
     const values = page.locator('[data-role=quota-value]');
     const fiveHours = values.first();
-    const assertBasis = async (amount, basis) => {
+    const assertBasis = async (amount, basis, single = false) => {
       await expect(fiveHours.locator('b')).toHaveText(amount + '%');
       await expect(fiveHours.locator('.te-bar .lit')).toHaveCount(10);
       // One hour left in a five-hour window puts the tick on the third cell.
@@ -1272,7 +1276,7 @@ for (const locale of ['en', 'zh-CN']) {
         await expect(labels).toHaveText(Array(3).fill(locale === 'en' ? 'used' : '已用'));
         await expect(values.filter({ hasText: '100%' }).locator('.te-bar .lit')).toHaveCount(0);
       } else {
-        await expect(labels).toHaveCount(0);
+        await expect(labels).toHaveText(single ? Array(2).fill(locale === 'en' ? 'left' : '剩') : []);
         await expect(values.locator('.te-used-up')).toHaveText(locale === 'en' ? 'Used' : '用完');
       }
       if (basis) await page.screenshot({ path: testInfo.outputPath(`quota-${locale}-${basis}.png`), animations: 'disabled' });
@@ -1287,7 +1291,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(page.locator('.te-home-window-row [data-role=quota-value]')).toHaveCount(3);
     await assertBasis(20);
     expect(await receive('appearance', { ...deckAppearance, showUsedPercent: false })).toBe(true);
-    await assertBasis(80);
+    await assertBasis(80, undefined, true);
   });
 }
 
@@ -1537,7 +1541,7 @@ test('D710 N1: a single subscription reads down its windows with their cadence a
   const windows = page.getByRole('table', { name: 'Quota · Codex' }).getByRole('row')
     .filter({ has: page.locator('[data-role=quota-value]') });
   await expect(windows).toHaveCount(3);
-  await expect(windows.nth(0)).toContainText(/5 hours.*10%.*In 1h.*Above even pace/s);
+  await expect(windows.nth(0)).toContainText(/5 hours.*10% left.*Resets in 1h.*Above even pace/s);
   await expect(windows.nth(0)).not.toContainText('Every 5 hours');
   await expect(windows.nth(1)).toContainText(/Week.*Every 7 days.*79%.*Below even pace/s);
   await expect(windows.nth(2)).toContainText(/Extra model.*Used.*Wait for the reset/s);
@@ -2258,7 +2262,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       const account = data.projection.rows[0].accounts[0];
       const extra = account.windows.find(window => window.id === 'extra');
       const primary = account.windows[ms <= 5 * 3_600_000 ? 0 : 1];
-      // Let this specialty win its engine-selected column without replacing Usage.
+      // Keep the specialty in its engine-selected column.
       account.windows.find(window => window !== primary && window !== extra).remainingPercent = 10;
       Object.assign(extra, {
         role: primary.role, durationSeconds: primary.durationSeconds, remainingPercent: 12,
@@ -2270,7 +2274,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       expect(await receive('display', { data })).toBe(true);
       const line = page.locator('.te-top [data-lcd-key="0"] [data-reading$=":extra"] .te-label-reset');
       const time = locale === 'en' ? en : zh.replaceAll(' ', '').replace('小时', '时');
-      await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· In ${time}` : `· ${time}后`);
+      await expect(line.locator('.te-label-time')).toHaveText(locale === 'en' ? `· in ${time}` : `· ${time}后`);
       const label = locale === 'en' ? extra.label.en : extra.label.zh;
       await expect(line).toHaveAttribute('title', locale === 'en' ? `${label} · In ${time}` : `${label} · ${zh}后`);
       const box = await line.evaluate(node => {
@@ -3641,7 +3645,7 @@ for (const [locale, settings, plate] of [
 }
 
 // #2501 design round 3, item 1: on a subscription's own page the overage and kept-window lines run into the empty note cell.
-for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading'], ['zh-CN', '5 小时', '没有当前读数']]) {
+for (const [locale, fiveHours, kept] of [['en', '5 hours', 'No current reading'], ['zh-CN', '5时', '没有当前读数']]) {
   for (const [name, minutes] of [['1h', 60], ['4h 59m', 299], ['6d 23h', 6 * 1440 + 23 * 60], ['a kept window', null]]) {
     test(`#2501: the own page does not cut the line under ${name} (${locale})`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
