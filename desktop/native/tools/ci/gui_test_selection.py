@@ -24,7 +24,8 @@ The selection is conservative. Any path it cannot place is a reason to run the f
 Usage: gui_test_selection.py select --changed <file with one path per line, or NUL-separated with --nul> [--root <repo>]
 prints one line: "full", "none" or a comma-separated class list, and the reasons on stderr.
 
-  types --base <commit> --head <commit>   the pull request's own Mac job (#3053): the same one line, narrower. It picks the
+  types --base <commit> --head <commit>   the pull request's own Mac job (#3053). "whole" requires the entire hosted
+         leg for a new GUI class or shared infrastructure (#4477). Otherwise it picks the
          GUI classes that name a type whose declaration the change touches, and the classes of a changed test file. A path
          that declares no type (CI, resources, documents) picks nothing, except a state table: a changed row, or a changed
          scene a row is shown by, picks the GUI classes that read the table, and those that name the row through a helper. "full" means that no selection could be made
@@ -62,6 +63,17 @@ SCRIPT = re.compile(r"^desktop/native/(verification|tools)/.*\.(py|mjs|sh)$")
 # Above this share of the GUI classes a selection saves little: run the whole share instead.
 FULL_SHARE = 0.6
 MAX_CHANGED = 300
+GUI_HARNESS = {
+    partition.MANIFEST_PATH, partition.LEFT_OUT_PATH, partition.UNSTABLE_PATH,
+    "desktop/native/tools/ci/gui_test_selection.py",
+    "desktop/native/tools/ci/native_test_partition.py",
+    "desktop/native/tools/ci/gui-watchdog.pl",
+    "desktop/native/tools/ci/pr-gui-classes.sh",
+    ".github/workflows/mac-compile-pr-job.yml",
+}
+WINDOW_INFRASTRUCTURE = re.compile(
+    r"(?:App)?LifecycleCoordinator|HostVerifiedWindowAdapter|SettingsWindowHost|"
+    r"CockpitWindow(?:Controller(?:\+\w+)?|Types|Layout|Input|Animation)|SettingsWindowController")
 TOP_LEVEL_DECL = re.compile(
     r"^(?:@\w+(?:\([^)\n]*\))?\s+)*"
     r"((?:(?:public|internal|package|open|final|private|fileprivate|nonisolated|indirect|static)\s+)*)"
@@ -350,6 +362,33 @@ def state_classes(suite: Suite, root: Path, tables: dict[str, tuple[str, str]]) 
     return found
 
 
+def changed_unknown_class(old: str, new: str) -> bool:
+    """Compare class headers, including multiline ones. Only direct XCTest declarations have a known kind."""
+    def headers(text: str) -> list[str]:
+        code = partition._strip_code(text)
+        unknown = []
+        for match in re.finditer(r"\bclass\b(?!\s+(?:func|var|subscript)\b)[^{};]*", code):
+            if partition.CLASS_RE.fullmatch(match.group().strip()):
+                continue
+            start = code.rfind("\n", 0, match.start()) + 1
+            unknown.append(" ".join(code[start:match.end()].split()))
+        return unknown
+
+    return headers(old) != headers(new)
+
+
+def listing_requires_whole(root: Path, listing: Path) -> bool:
+    """Swift can discover classes through inheritance, aliases and generated code."""
+    pkg = partition.package(partition.load_manifest(), PACKAGE_KEY)
+    prefix = pkg["testModule"] + "."
+    ids = partition.listed_ids(listing.read_text(), pkg["testModule"])
+    listed = {test[len(prefix):].split("/")[0] for test in ids if test.startswith(prefix)}
+    unknown = listed - partition.source_classes(root, pkg).keys()
+    if unknown:
+        print(f"gui-selection: classes known only to Swift: {', '.join(sorted(unknown))}", file=sys.stderr)
+    return bool(unknown)
+
+
 def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None = None) -> tuple[str, list[str]]:
     """The GUI classes that name a type changed between two commits; `root` is a checkout of `head`."""
     def full(why: str) -> tuple[str, list[str]]:
@@ -361,17 +400,38 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         return full("the diff names no changed file")
     if any(ord(ch) < 0x20 or ord(ch) == 0x7F or 0xD800 <= ord(ch) <= 0xDFFF for p in changed for ch in p):
         return full("a changed path is not plain text")
+    if GUI_HARNESS.intersection(changed):
+        return "whole", []
     graph = package_graph(root)
-    swift = [p for p in changed if p.endswith(".swift") and in_graph(p, graph)]
-    if len(swift) > MAX_CHANGED:
-        return full(f"{len(swift)} changed Swift files, more than {MAX_CHANGED}")
+    native_tests = {p for p in changed
+                    if p.startswith("desktop/native/") and p.endswith(".swift") and is_other_test_dir(p)}
+    swift = [p for p in changed if p.endswith(".swift") and (in_graph(p, graph) or p in native_tests)]
     suite = Suite(root, manifest or partition.load_manifest())
     tests = suite.every_class()
-    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph).split("\0"))
+    before = set(git(root, "ls-tree", "-r", "-z", "--name-only", base, "--", *graph, *sorted(native_tests)).split("\0"))
     texts: dict[str, tuple[str, str]] = {}
     for path in swift:
         new = (root / path).read_text() if (root / path).is_file() else ""
         texts[path] = (git(root, "show", f"{base}:{path}") if path in before else "", new)
+    # Compare declarations across the target, including both ends of a file move.
+    previous = {name for path, info in suite.files.items() if path not in texts for name in info["classes"]}
+    for path, (old, new) in texts.items():
+        if path in native_tests and changed_unknown_class(old, new):
+            print(f"gui-selection: changed class of unknown kind in {path}", file=sys.stderr)
+            return "whole", []
+        stem = Path(path).stem
+        if path.startswith(suite.test_dir + "/"):
+            previous.update(partition.CLASS_RE.findall(old))
+            if stem in {"MainTeardown", "HostedRunnerTiming"} or stem.endswith(("TestHarness", "WindowObserver")):
+                return "whole", []
+        elif not is_other_test_dir(path) and WINDOW_INFRASTRUCTURE.fullmatch(stem):
+            return "whole", []
+    added = set(suite.gui) - previous
+    if added:
+        print(f"gui-selection: new GUI classes: {', '.join(sorted(added))}", file=sys.stderr)
+        return "whole", []
+    if len(swift) > MAX_CHANGED:
+        return full(f"{len(swift)} changed Swift files, more than {MAX_CHANGED}")
     # Names declared here, the removed ones included; an extension of any other type is no type of the change.
     repo_names = {n for texts_ in texts.values() for text in texts_ for n in declarations(text)[0]}
     for directory in graph:
@@ -522,19 +582,23 @@ def report(only: str, log: str, root: Path = ROOT, manifest: dict | None = None,
     pkg = partition.package(manifest, PACKAGE_KEY)
     files = partition.source_classes(root, pkg)
     gui = {name for name in files if name not in pkg["headless"]}
-    chosen = partition.parse_only(only)
+    required = only == "whole"
+    chosen = partition.parse_only("full" if required else only)
     asked = gui if chosen is None else gui & set(chosen)
     excused = {name: rule for name, rule in (unstable or {}).items() if name in asked}
     late = [name for name in late if name in asked]
     cases = partition.CASE_RE.findall(log)
     ran = {name for module, name, _, status in cases if module == pkg["testModule"] and status != "skipped"} & gui - set(late)
     line = f"GUI classes: {len(ran)} ran, {len(gui) - len(ran)} left out"
-    if chosen is None:
+    if required:
+        line += "; whole hosted share required by #4477"
+    elif chosen is None:
         line += "; no selection could be made, so the whole hosted share was asked for"
     elif not chosen:
         line += "; none names a changed type or state row"
     if late:
-        line += f"; {len(late)} did not fit into the time cap and stay in the train: {', '.join(late)}"
+        outcome = "block the job" if required else "stay in the train"
+        line += f"; {len(late)} did not fit into the time cap and {outcome}: {', '.join(late)}"
     if excused:
         line += "; unstable on hosted Macs, not run here: " + ", ".join(f"{n} (#{r['issue']}, until {r['until']})" for n, r in sorted(excused.items()))
     # Test by test, because a class that ran can still lack one. A skipped test did run for this purpose: it is judged by the
@@ -577,6 +641,9 @@ def main(argv: list[str] | None = None) -> int:
     t = sub.add_parser("types")
     t.add_argument("--base", required=True)
     t.add_argument("--head", required=True)
+    listing = sub.add_parser("check-list")
+    listing.add_argument("--list", required=True, type=Path)
+    listing.add_argument("--only", required=True)
     r = sub.add_parser("report")
     r.add_argument("--only", required=True)
     r.add_argument("--log", required=True, type=Path)
@@ -587,10 +654,13 @@ def main(argv: list[str] | None = None) -> int:
     c = sub.add_parser("cut")
     c.add_argument("--only", required=True)
     c.add_argument("--log", required=True, type=Path, help="rewritten in place")
-    for p in (t, r, b, c):
+    for p in (t, r, b, c, listing):
         p.add_argument("--root", type=Path, default=ROOT)
         p.add_argument("--unstable-ref", default=partition.DEFAULT_FROZEN_REF, help="git ref to read gui-unstable.json, gui-left-out.json and the owner's list from, never the checkout")
     ns = parser.parse_args(argv)
+    if ns.command == "check-list":
+        print("whole" if listing_requires_whole(ns.root.resolve(), ns.list) else ns.only)
+        return 0
     if ns.command == "cut":
         log = ns.log.read_text(errors="replace")
         # The trimmed log goes to verify, which cannot see skips in unfinished classes.
@@ -605,9 +675,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1 if refused else 0
     if ns.command in ("report", "batches"):
         root = ns.root.resolve()
-        unstable = unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())
+        whole = ns.only == "whole"
+        unstable = {} if whole else unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())
         if ns.command == "batches":
-            print("\n".join(batches(ns.only, unstable, ns.size, root)))
+            # Keep the hosted partition's complete Swift listing for both plan and verify.
+            print("full" if whole else "\n".join(batches(ns.only, unstable, ns.size, root)))
             return 0
         text = ns.log.read_text(errors="replace") if ns.log.is_file() else ""
         late = ns.late.read_text().split() if ns.late and ns.late.is_file() else []

@@ -1203,7 +1203,8 @@ test("#3250: a GUI test that failed on the owner Mac in a train from before #433
 // --- workflow wiring ---------------------------------------------------------------------------------------------------
 // Evaluates a workflow expression for one set of inputs and every former answer of the pool choice.
 function evaluate(expression, { MAC_POOL_INVENTORY, pool, result, attempt, owner_gui, u11 }) {
-  const needs = { plan: { result: "success", outputs: {} }, "gui-pool": { result, outputs: { pool, attempt } }, "hosted-u11-native": { result: u11 } };
+  const needs = { plan: { result: "success", outputs: {} }, "release-inputs": { result: "success" },
+    "gui-pool": { result, outputs: { pool, attempt } }, "hosted-u11-native": { result: u11 } };
   const js = String(expression).replace(/^\$\{\{|\}\}$/g, "").replace(/needs\.([a-z-]+)/g, 'needs["$1"]');
   return new Function("needs", "vars", "github", "inputs", "cancelled", "return " + js)(needs, { MAC_POOL_INVENTORY }, { run_attempt: "2" }, { owner_gui }, () => false);
 }
@@ -1212,15 +1213,15 @@ test("#3250, #4336: every train runs the hosted GUI leg; owner_gui adds only the
   const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
   assert.equal(jobs["gui-inventory"], undefined);
   assert.equal(jobs["gui-pool"], undefined);
-  assert.deepEqual(jobs.native.needs, ["plan", "hosted-u11-native"]);
+  assert.deepEqual(jobs.native.needs, ["plan", "release-inputs", "hosted-u11-native"]);
   assert.equal(jobs["native-owner"], undefined);
   assert.deepEqual(Object.keys(jobs).filter((name) => JSON.stringify([jobs[name].if, jobs[name].with, jobs[name].steps]).includes("inputs.owner_gui")), ["plan", "perf"]);
   assert.deepEqual(Object.keys(jobs).filter((name) => ["native", "native-owner-gui"].includes(jobs[name].with?.task)), [], "no GUI test leg asks for the owner GUI Mac");
   assert.deepEqual(jobs.perf.with, { task: "perf", os: "macos-15" });
-  assert.equal(jobs.perf.needs, "plan");
+  assert.deepEqual(jobs.perf.needs, ["plan", "release-inputs"]);
   for (const name of ["native", "perf"]) {
     assert.ok(jobs["start-train-ok"].needs.includes(name));
-    assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success'"), name);
+    assert.ok(jobs[name].if.startsWith("${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success'"), name);
     assert.doesNotMatch(JSON.stringify([jobs[name].if, jobs[name].with]), /gui-pool|gui-inventory|MAC_POOL_INVENTORY/, name);
   }
   const marker = jobs.plan.steps.find((s) => s.name === POLICY.legs.find((l) => l.key === "perf").ordinaryPlanStep);

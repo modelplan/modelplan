@@ -68,16 +68,16 @@ func TestGeminiMatchesCcusage(t *testing.T) {
 	}
 }
 
-// QwenExpected follows ccusage@58866ba6 with the owner override: cached prompt
+// QwenExpected follows ccusage@63eef166: cached prompt
 // tokens count once, so input excludes cachedContentTokenCount.
 //
-//	q-a0 11-15  only totalTokenCount 321: output 321 (total fallback), model unknown  total   321
+//	q-a0 11-15  only totalTokenCount 321: unclassified 321, model unknown           total   321
 //	q-a1 11-16  input 4000, cache read 8000, output 300, reasoning 0                total 12300
 //	q-a1 again  in the resumed file: same session, time, model and buckets, dropped
 //	q-a2 11-16  input 500, output 40, reasoning 10 (thoughts; total 550 adds none)   total   550
 //	user and tool_result records do not count, whatever usageMetadata they carry.
 var qwenToday = Buckets{Input: 4000 + 500, CacheRead: 8000, Output: 300 + 40, Reasoning: 10}
-var qwen7d = Buckets{Input: 4000 + 500, CacheRead: 8000, Output: 321 + 300 + 40, Reasoning: 10}
+var qwen7d = Buckets{Input: 4000 + 500, CacheRead: 8000, Output: 300 + 40, Reasoning: 10, Unclassified: 321}
 
 func qwenEntries(t *testing.T) []Entry {
 	dir := "qwen/projects/-redacted-repo/chats/"
@@ -174,7 +174,7 @@ func TestQwenCachedPromptNormalizationBeforeFallback(t *testing.T) {
 		{"total fallback", `{"promptTokenCount":100,"cachedContentTokenCount":80,"totalTokenCount":150}`, 20, 80, 50, 150},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			raw := []byte(`{"type":"assistant","usageMetadata":` + tc.usage + `}`)
+			raw := []byte(`{"type":"assistant","timestamp":"2026-11-16T08:00:09.000Z","usageMetadata":` + tc.usage + `}`)
 			entries := Qwen(raw, "redacted", "session", now)
 			if len(entries) != 1 {
 				t.Fatalf("entries: %+v", entries)
@@ -184,5 +184,66 @@ func TestQwenCachedPromptNormalizationBeforeFallback(t *testing.T) {
 				t.Fatalf("cached tokens overlap: %+v", got)
 			}
 		})
+	}
+}
+
+// ccusage@63eef166 rust/adapters/qwen/src/parser.rs, parse_usage_with_pricing
+// and its callers. The last cases exercise the same rules at their boundaries.
+func TestQwenUsagePartitions(t *testing.T) {
+	for _, tc := range []struct {
+		name, usage string
+		want        Buckets
+	}{
+		{"inside candidates", `{"promptTokenCount":1000,"candidatesTokenCount":200,"thoughtsTokenCount":50,"cachedContentTokenCount":400,"totalTokenCount":1200}`, Buckets{Input: 600, CacheRead: 400, Output: 200}},
+		{"outside candidates", `{"promptTokenCount":1000,"candidatesTokenCount":200,"thoughtsTokenCount":50,"cachedContentTokenCount":400,"totalTokenCount":1250}`, Buckets{Input: 600, CacheRead: 400, Output: 200, Reasoning: 50}},
+		{"zero candidates", `{"promptTokenCount":1000,"candidatesTokenCount":0,"thoughtsTokenCount":50,"totalTokenCount":1050}`, Buckets{Input: 1000, Reasoning: 50}},
+		{"no total", `{"promptTokenCount":500,"candidatesTokenCount":120,"thoughtsTokenCount":30,"cachedContentTokenCount":80}`, Buckets{Input: 420, CacheRead: 80, Output: 120}},
+		{"no candidates", `{"promptTokenCount":1000,"totalTokenCount":1500,"thoughtsTokenCount":60}`, Buckets{Input: 1000, Output: 500}},
+		{"thoughts alone", `{"promptTokenCount":100,"thoughtsTokenCount":20}`, Buckets{Input: 100, Reasoning: 20}},
+		{"no prompt", `{"totalTokenCount":1500}`, Buckets{Unclassified: 1500}},
+		{"zero prompt", `{"promptTokenCount":0,"totalTokenCount":1500}`, Buckets{Output: 1500}},
+		{"overstated cache and candidates", `{"promptTokenCount":100,"cachedContentTokenCount":110,"candidatesTokenCount":40,"totalTokenCount":120}`, Buckets{CacheRead: 100, Output: 20}},
+		{"unexplained remainder", `{"promptTokenCount":100,"candidatesTokenCount":20,"thoughtsTokenCount":5,"totalTokenCount":130}`, Buckets{Input: 100, Output: 20, Reasoning: 5, Unclassified: 5}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := []byte(`{"type":"assistant","timestamp":"2026-02-23T14:24:56.857Z","sessionId":"s","model":"qwen3-coder-plus","usageMetadata":` + tc.usage + `}`)
+			got := Qwen(raw, "project", "chat", now)
+			if len(got) != 1 {
+				t.Fatalf("entries: %+v", got)
+			}
+			want(t, tc.name, got[0].Buckets, tc.want)
+		})
+	}
+}
+
+func TestQwenUntimedJSONLUsage(t *testing.T) {
+	// ccusage@63eef166 parser.rs, untimed_jsonl_usage_is_diagnosed_without_using_file_mtime.
+	raw := []byte(`{"type":"assistant","usageMetadata":{"promptTokenCount":1}}
+{"type":"assistant","timestamp":"invalid","usageMetadata":{"promptTokenCount":1}}
+{"type":"assistant","timestamp":"1970-01-01T00:00:00Z","usageMetadata":{"promptTokenCount":1}}
+{"type":"assistant","usageMetadata":{}}`)
+	got := Qwen(raw, "project", "chat", now)
+	if len(got) != 1 || !got[0].At.Equal(time.Unix(0, 0)) || got[0].Input != 1 {
+		t.Fatalf("entries: %+v", got)
+	}
+}
+
+func TestQwenPartialReplayKeepsFirstRecord(t *testing.T) {
+	partial := Qwen([]byte(`{"type":"assistant","timestamp":"2026-01-02T00:00:00.000Z","sessionId":"session-a","model":"qwen3-coder","usageMetadata":{"totalTokenCount":321}}`), "project", "chat", now)
+	complete := Qwen([]byte(`{"type":"assistant","timestamp":"2026-01-02T00:00:00.000Z","sessionId":"session-a","model":"qwen3-coder","usageMetadata":{"candidatesTokenCount":321,"totalTokenCount":321}}`), "project", "copy", now)
+	got := DedupeQwen(partial, complete)
+	if len(got) != 1 || got[0].Output != 0 || got[0].Unclassified != 321 {
+		t.Fatalf("entries: %+v", got)
+	}
+}
+
+func TestQwenReplayUsesTimestampText(t *testing.T) {
+	// ccusage@63eef166 parser.rs, replay_keys_match_across_allocations_but_keep_distinct_source_timestamps.
+	raw := []byte(`{"type":"assistant","timestamp":"2026-02-23T14:24:56.857Z","sessionId":"s","model":"qwen3-coder-plus","usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":7}}
+{"type":"assistant","timestamp":"2026-02-23T14:24:56.857+00:00","sessionId":"s","model":"qwen3-coder-plus","usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":7}}`)
+	entries := Qwen(raw, "project", "chat", now)
+	got := DedupeQwen(entries, Qwen(raw, "project", "copy", now))
+	if len(got) != 2 || !got[0].At.Equal(got[1].At) {
+		t.Fatalf("entries: %+v", got)
 	}
 }

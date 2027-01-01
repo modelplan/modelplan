@@ -17,6 +17,12 @@ Own-session cumulative `tokenUsage` counters: input, output, cache read, cache c
 
 Pulse and ccusage file the whole cumulative count under the settings' current model. ModelPlan leaves the model empty on purpose, because a session can change model and the file does not say which tokens belong to which. The missing `m` in the #2515 comparison is this rule; the token counts agree.
 
+## Reference watch #4531
+
+[ccusage@d6816a58](https://github.com/ccusage/ccusage/blob/d6816a58/rust/adapters/droid/src/parser.rs#L94-L124) checks the combined token count in `parse_token_usage` and skips empty usage. ModelPlan rejects a snapshot if any selected bucket exceeds the local history range of 0 through 10¹⁵. It skips snapshots with no positive selected counter. The existing per-file error path preserves healthy sessions and marks coverage partial. `TestDroidRejectsUnrepresentableSnapshots` and `TestDroidSkipsZeroUsage` use the [upstream loader fixtures](https://github.com/ccusage/ccusage/blob/d6816a58/rust/adapters/droid/src/loader.rs#L226-L245).
+
+The price lookup cache in `DroidPrices::price` serves ccusage's dated billing reports. This reader has no price lookup. It keeps explicit thinking tokens separate and ignores `totalTokens` because the cumulative settings cannot attribute a remainder to output or reasoning.
+
 ## Candidate paths
 
 | Path | Carrier | Auth | Endpoint status | Side effects | Red-line check |

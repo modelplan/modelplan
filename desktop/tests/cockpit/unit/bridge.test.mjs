@@ -153,6 +153,8 @@ test('D532 option B: the update lamp rides the shell and its gear action is fixe
   const last=f.events.at(-1);assert.equal(last.action,'openSettingsUpdate');assert.equal(last.key,undefined);assert.equal(last.pane,undefined);
   assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:true}),source),true);
   assert.equal(f.bridge.receive(f.send('shell',{...shell,updateAvailable:'yes'}),source),false,'only a boolean');
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,readersOff:true}),source),true);
+  assert.equal(f.bridge.receive(f.send('shell',{...shell,readersOff:{en:'Off',zh:'关'}}),source),false,'the page has the words');
   assert.equal(f.bridge.receive(f.send('shell',{...shell,update:true}),source),false,'no other key');
 });
 test('only fixed actions are emitted, history is limited to currently displayed rows',()=>{

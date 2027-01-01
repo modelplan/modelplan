@@ -77,7 +77,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const projects = shownProjects.map(project =>
     `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(count(project.sessions))}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
-  if (remainder) projects.push(`<li class="te-where-rest">${nameHTML((remainder.count === 1 ? words.oneOtherProject : words.otherProjects).replace('{n}', String(remainder.count)), 'b')}${
+  if (remainder) projects.push(`<li class="te-where-rest">${nameHTML(remainder.label, 'b')}${
     remainder.totals ? `<small>${html(count(remainder.totals.sessions))}</small>
       <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';

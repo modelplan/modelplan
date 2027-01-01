@@ -37,7 +37,7 @@ of the feeds it writes; the GitHub releases keep every build.
 ## Releasing
 
 1. Prepare `notes/<version>.en.md` and `notes/<version>.zh.md` (what changed, for someone deciding whether to install),
-   the CLI version and native engine pin, review inventory and acceptance checklist continuously as changes land.
+   the review inventory and acceptance checklist continuously as changes land.
 2. Reserve or join the exact candidate train using the [main train reservation](../../../docs/mac-ci.md#main-train-d587-wp2). Wait for full green proof at that SHA. Dispatch
    "macOS release signing" (`macos-release.yml`) from main with `expected_sha` set to that full SHA, the version and
    channel (`updater` on). Main may have moved on: the workflow file runs from the head, and the hosted `candidate` job
@@ -90,8 +90,8 @@ verify all of the following against that SHA:
 
 - The exact commit has a passing, current train proof (`train-ok`, see [Main train](../../../docs/mac-ci.md#main-train-d587-wp2)).
   Record the train run and attempt. A later green commit or a proof for an earlier commit cannot qualify this candidate.
-- Record the version and hashes from `desktop/native/consent-cli-pin.json` at the candidate commit. The build checks out
-  that commit and checks the packaged helper against its pin. A later change to the engine pin belongs to another candidate.
+- Check that `cliSourceCommit` equals the candidate commit and `cliVersion` ends in `+app.` followed by its first
+  twelve hexadecimal digits. The build verifies both raw Darwin hashes and the signed arm64 helper hash.
 - `build-receipt.json` `sourceCommit` equals `expected_sha`, and its `workflowRun` identifies the recorded run. The run's
   own head SHA is the main commit the workflow file came from and may be newer. Keep the archive SHA-256 and the existing artifact comparison and publication checks below.
 - Record the conformance decision, review inventory, acceptance checklist and applicable scenario results for this SHA
@@ -138,10 +138,14 @@ archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); i
 (#4337). Use the finished run's summary and artifact for review. Check the receipt for Developer ID signing,
 notarization, stapling, version, build and channel.
 
-1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346).
+1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346,
+   [how](../verification/update-rehearsal/README.md)).
    Only after a pass, publish the draft as a GitHub prerelease, never as the latest release, and record
    `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable `MACOS_UPDATE_REHEARSAL`.
    Use the digest of the tested file. Clear the record on failure.
+   The run's draft carries neither the prerelease mark nor the one against "latest", and `install.sh` takes the CLI from
+   the latest release, so publish a beta with both:
+   `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
 2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version and mode.
    Check the run and version before approving the `macos-update` deployment. Restrict this environment to
    `main` with a required owner review. Its secrets `R2_UPDATES_ACCOUNT_ID`,

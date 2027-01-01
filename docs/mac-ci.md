@@ -205,7 +205,10 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
 When its test process ends by a signal, `gui-watchdog.pl` prints the frames of the crashed thread and puts the crash report of that
-process into the `gui-leg-log` artifact (#3033). On an owner Mac it keeps none.
+process into the `gui-leg-log` artifact (#3033). At the deadline it samples the live XCTest process in the test group
+before stopping it. If XCTest has already gone, it samples the command that started the group. The failed PR GUI step
+uploads its batch logs and diagnostics in `gui-classes-log-<sha>`. Both artifacts include the tested commit, runner image
+version when available, macOS build and Xcode version. On an owner Mac the watchdog keeps no raw crash report or sample.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
@@ -566,7 +569,8 @@ workflow checks the first-parent green commit. It waits for another day while a 
 It dispatches only after an app change since the last candidate or published Mac release.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
 required route cases, the updater key and both notes before checking the full train.
-The daily planner skips the pinned engine comparison. #4483 must land first to build the engine from the app commit.
+The daily planner skips the pinned engine comparison. The release build compiles the engine from the app commit
+and verifies the bundled helper against that commit before signing.
 If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
 a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
 The next daily run checks the result. A running train holds dispatch. A failed measurement stays in
@@ -991,7 +995,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
    The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
-   It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
+   It plans requested captures before the build. It builds once, runs the headless leg, the GUI selection (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
@@ -1001,9 +1005,18 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 4. **`design captures (report only)`** shows whether the captures were made. Red there fails nothing else.
 
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
-`desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
-pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
+`desktop/native/tools/ci/pr-gui-classes.sh` runs the selected window-server classes of the app integration tests.
+A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
 
+- **Whole leg (#4477).** A new GUI class requires the entire hosted share in one XCTest process. The selector compares
+  class names across the test target, so moving a class or editing an existing one keeps the ordinary selection.
+  A new or changed class declaration of unknown kind in native tests also requires the whole leg.
+  For native changes the runner checks the Swift test listing before filtering or skipping execution.
+  Any listed app-integration class missing from the source inventory requires the whole hosted share.
+  The whole leg also runs for changes to the shared lifecycle coordinators, window controllers and adapters, test
+  teardown, timing, harness or observer, the partition and its exclusions, the GUI selector, watchdog, runner or PR Mac job.
+  The hosted leg has a 30-minute step limit with a 90-second margin for cleanup. A timeout fails the job.
+  The whole leg includes unstable classes and keeps the hosted partition and skip rules.
 - **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
@@ -1028,14 +1041,14 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   "merge main to get the rule of #3053".
 - **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
   test, owner class or build flag gets its entry in a pull request of its own before the test arrives.
-- **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
+- **Time cap.** Ordinary selections end within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
   classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
   fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without
   output for 90 seconds when the cap stops it, and a cap reached before one class finished.
   Measured on hosted Macs (run 51755245200, 2026-12-25): the replay of #2864, the heaviest of the last 61 pull requests with Swift
   changes, took 281 s; 61 classes ran and 23 were named as not fitting. Half of the 61 need under half a minute by the test
   times of a hosted run.
-- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. This job does not run
+- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. Ordinary selections omit
   them and names them with their issue and end date. An entry needs `issue`, `until` (YYYY-MM-DD) and `evidence` (the link of
   a run); `native_test_partition.py check` is red without them. After the end date the class blocks again. The job reads the
   list from `main`, so a pull request cannot excuse its own failure; an invalid list excuses nothing.
