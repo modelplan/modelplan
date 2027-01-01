@@ -124,10 +124,10 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The current or wallet scene's rows in the captured snapshot's envelope, and the notification scenes.
-    private func engineScenes(wallet: Bool = false, kept: Bool = false) throws -> Scenes {
+    private func engineScenes(wallet: Bool = false, kept: Bool = false, named: String? = nil) throws -> Scenes {
         let all = try schema("surfaces/scenes.json")
         let list = try XCTUnwrap(all["scenes"] as? [[String: Any]])
-        let name = try WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
+        let name = try named ?? WidgetTableRow.scene(wallet ? "tile-prepaid" : "tile-current-s-m")
         let scene = try XCTUnwrap(list.first { $0["name"] as? String == name }, name)
         var projected = try XCTUnwrap(scene["projection"] as? [String: Any])
         if kept {
@@ -216,7 +216,8 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// The key provider has an allowed scope while listed and an undetected, undecided one after removal.
-    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) throws -> WireConsentFacts {
+    private func facts(tools: [String], keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false,
+                       signIn: Bool = false) throws -> WireConsentFacts {
         var object = try schema("captures/WireConsentFacts.json")
         let base = try XCTUnwrap((object["scopes"] as? [[String: Any]])?.first)
         var scopes = tools.map { tool -> [String: Any] in
@@ -225,6 +226,7 @@ private actor SettingsSceneEngine: EngineClient {
             if keyRead || tool == keyProvider?.rawValue || tool == ReaderKeyProvider.deepseek.rawValue {
                 scope["scope"] = tool + ".account_usage.api_key"; scope["route"] = "api_key_api"
             }
+            if signIn { scope["scope"] = tool + ".account_usage.saved_login"; scope["route"] = "saved_login_api" }
             scope["state"] = "allowed"; scope["detected"] = true; scope["retired"] = false
             scope["defaultCheck"] = true; scope["cleanupPending"] = false
             scope.removeValue(forKey: "disabledReason"); scope.removeValue(forKey: "keychain")
@@ -252,7 +254,8 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The app on an invented profile, as its own launch builds it.
     private func launch(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
-                        keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false) async throws -> EngineDockMenuApplication {
+                        keyProvider: ReaderKeyProvider? = nil, keyRead: Bool = false,
+                        signIn: Bool = false) async throws -> EngineDockMenuApplication {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("settings-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -265,7 +268,7 @@ private actor SettingsSceneEngine: EngineClient {
             $0.motion = .on
             $0.notifications.optedIn = true
         }
-        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider, keyRead: keyRead)
+        let consent = try facts(tools: scenes.tools, keyProvider: keyProvider, keyRead: keyRead, signIn: signIn)
         let rows = scenes.rows, now = scenes.now
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
@@ -565,11 +568,11 @@ private actor SettingsSceneEngine: EngineClient {
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = bounds.size
         chrome.cacheDisplay(in: bounds, to: bitmap)
-        let samples: [NSColor] = (1...9).flatMap { row -> [NSColor] in
-            (1...9).compactMap { column -> NSColor? in
-                bitmap.colorAt(x: bitmap.pixelsWide * column / 10, y: bitmap.pixelsHigh * row / 10)
-            }
-        }
+        // A tall page is mostly background: all of 81 points missed a fully drawn one. Look every 8 pixels instead,
+        // over the same middle part, which leaves the title bar out.
+        let columns = stride(from: bitmap.pixelsWide / 10, through: bitmap.pixelsWide * 9 / 10, by: 8)
+        let samples: [NSColor] = stride(from: bitmap.pixelsHigh / 10, through: bitmap.pixelsHigh * 9 / 10, by: 8)
+            .flatMap { y in columns.compactMap { x in bitmap.colorAt(x: x, y: y) } }
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         if let notice {
             try checkNotice(notice, in: chrome, bitmap: bitmap, file: file)
@@ -929,6 +932,49 @@ private actor SettingsSceneEngine: EngineClient {
         }, file: file, into: folder)
     }
 
+    /// #4042: a Cursor row open on its whole location line, and below it the list that the line names, open on the
+    /// Cursor sign-in.
+    private func savedSignInPicture(finish: TEWindowFrame.Finish, english: Bool, suffix: String,
+                                    into folder: URL) async throws -> [String: Any] {
+        let scenes = try engineScenes(named: "months")
+        let app = try await launch(scenes, finish: finish, english: english, signIn: true)
+        defer { app.settingsHost.suspend() }
+        let line = english
+            ? "The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."
+            : "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"
+        let path = "scope.allow.cursor.account_usage.saved_login"
+        let file = "settings-subs-sign-in-\(suffix)"
+        let image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+            let row = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "cursor" })
+            let details = "subscriptions.details." + row.id
+            try await self.wait(details) { (self.control(details, in: frame) as? NSButton)?.isEnabled == true }
+            try XCTUnwrap(self.control(details, in: frame) as? NSButton, details).performClick(nil)
+            frame.layoutSubtreeIfNeeded()
+            try XCTUnwrap(self.control("scope.details.toggle", in: frame) as? NSButton).performClick(nil)
+            try await self.wait("the list is open on the Cursor sign-in") { self.control(path, in: frame) != nil }
+            // The wrapping lines take their column width before the page is measured.
+            try await Task.sleep(for: .milliseconds(200))
+            if let page = (frame as? TEWindowFrame)?.bodyView.subviews.first as? TESettingsPage {
+                page.invalidateRowSizes()
+                page.layoutSubtreeIfNeeded()
+            }
+        }, file: file, into: folder)
+        let frame = try XCTUnwrap(app.settingsHost.window?.contentView, file)
+        var views = [frame], lines: [NSTextField] = []
+        while let view = views.popLast() {
+            if let field = view as? NSTextField, field.stringValue == line { lines.append(field) }
+            views += view.subviews
+        }
+        XCTAssertEqual(lines.count, 1, "the location line is on the page once: " + file)
+        let field = try XCTUnwrap(lines.first, file)
+        let needed = try XCTUnwrap(field.cell, file).cellSize(forBounds: NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000))
+        XCTAssertGreaterThanOrEqual(field.visibleRect.height + 1, needed.height, "the location line is cut: " + file)
+        let list = try XCTUnwrap(control(path, in: frame), file)
+        XCTAssertLessThan(field.convert(field.bounds, to: frame).maxY, list.convert(list.bounds, to: frame).minY,
+                          "the list is below the line: " + file)
+        return image
+    }
+
     private func showInstalledCodex(_ app: EngineDockMenuApplication, frame: NSView, english: Bool) async throws {
         let entry = app.scopeConsentEntry
         try await wait("the plugin controls are ready") { entry.controller.canRequestPlugin }
@@ -1125,6 +1171,7 @@ private actor SettingsSceneEngine: EngineClient {
                     prepare: { frame in try await self.removeGLMKey(frame, app: glm, scenes: scenes) },
                     file: "settings-subs-zai-removed-\(suffix)", into: folder))
                 glm.settingsHost.suspend()
+                images.append(try await savedSignInPicture(finish: finish, english: english, suffix: suffix, into: folder))
             }
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])

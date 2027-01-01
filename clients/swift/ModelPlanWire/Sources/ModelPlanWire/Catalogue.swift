@@ -7,6 +7,9 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "glance.announcedReset": [" announced reset "],
+            "glance.conditionalResetSeparator": [", announced reset by "],
+            "glance.extraReset": [" extra reset "],
             "hover.allowReading": ["Allow reading"],
             "hover.api": ["API"],
             "hover.back": ["Back in ", "{value}"],
@@ -84,6 +87,7 @@ public enum WireCatalogue {
             "hover.weekSpend": ["7 days ", "{value}"],
             "hover.weekly": ["Weekly"],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
+            "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
             "summary.readersOff": ["Reading is off"],
             "time.back": ["back in ", "{value}"],
             "time.dayPeriod": ["{value}", "-day"],
@@ -98,6 +102,9 @@ public enum WireCatalogue {
             "time.yesterdayAt": ["yesterday ", "{value}"],
         ],
         "zh-cn": [
+            "glance.announcedReset": [" 官方公告 "],
+            "glance.conditionalResetSeparator": ["，官方预告 "],
+            "glance.extraReset": [" 额外重置"],
             "hover.allowReading": ["允许读取"],
             "hover.api": ["API"],
             "hover.back": ["{value}", "后恢复"],
@@ -175,6 +182,7 @@ public enum WireCatalogue {
             "hover.weekSpend": ["7天 ", "{value}"],
             "hover.weekly": ["周额度"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
+            "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
             "summary.readersOff": ["读取已关闭"],
             "time.back": ["{value}", "后恢复"],
             "time.dayPeriod": ["{value}", "天"],
@@ -203,6 +211,18 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func glanceAnnouncedReset(locale: String) -> String {
+        sentence("glance.announcedReset", locale: locale)!
+    }
+
+    public static func glanceConditionalResetSeparator(locale: String) -> String {
+        sentence("glance.conditionalResetSeparator", locale: locale)!
+    }
+
+    public static func glanceExtraReset(locale: String) -> String {
+        sentence("glance.extraReset", locale: locale)!
     }
 
     public static func hoverAllowReading(locale: String) -> String {
@@ -359,6 +379,10 @@ public enum WireCatalogue {
 
     public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
         sentence("rows.accountQuotaConclusionPreview", locale: locale)!
+    }
+
+    public static func subscriptionsSavedSignInPermission(locale: String) -> String {
+        sentence("subscriptions.savedSignInPermission", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
