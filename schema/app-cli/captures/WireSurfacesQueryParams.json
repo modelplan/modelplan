@@ -6,6 +6,12 @@
   "seen": [
     "0123456789abcdef"
   ],
+  "lastReads": [
+    {
+      "memberId": "0123456789abcdef",
+      "at": "2026-10-29T12:00:00Z"
+    }
+  ],
   "aliases": [
     {
       "memberId": "0123456789abcdef",

@@ -97,6 +97,7 @@ import ModelPlanWire
             settingsStore:try store(),createsNativePanels:false,dockEnvironment:normalEntryTestEnvironment,
             makeClient:{_,store in SettingsJourneyClient(store:store,rows:rows)},activateSettings:{})
         tearDownOnMain { await app.prepareForTermination() }
+        try teAnswerCards(app.composition)
         await app.prepare();app.allowDockPresentation();await app.composition.start()
         let host=app.composition.dock
         let row=try XCTUnwrap(host.journeyRows.first),index=try XCTUnwrap(row["rowIndex"] as? Int)

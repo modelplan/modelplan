@@ -41,6 +41,7 @@ type sub struct {
 	failed     string
 	balance    *float64
 	keepUntil  *time.Time
+	credits    *rows.CreditsInput // the credits of a plan, beside its quotas
 	reserve    int
 	lapses     *time.Time // when the first banked reset lapses
 	running    bool
@@ -137,6 +138,9 @@ func projectAt(clock time.Time, subs ...sub) rows.Projection {
 		if s.balance != nil {
 			account.Route = rows.RouteAPIKeyAPI
 			account.Credits = &rows.CreditsInput{Balance: s.balance, Unit: "money", Currency: "USD", ObservedAt: observed, KeepUntil: s.keepUntil}
+		}
+		if s.credits != nil {
+			account.Credits = s.credits
 		}
 		if s.reserve > 0 {
 			account.ResetCards = &rows.ResetCards{State: rows.ResetCardPartial, Count: &s.reserve, Truncated: true,
@@ -303,6 +307,20 @@ func scenes() []scene {
 	)
 	out = append(out, tableScenes()...)
 	for i := range out {
+		// The wire decoder requires both the provider and the publication identity.
+		for j := range out[i].ResetEvents {
+			event := &out[i].ResetEvents[j]
+			if event.Provider == "" {
+				event.Provider = map[string]string{"codex": "openai", "claude": "anthropic"}[event.RowID]
+			}
+			if event.Provider == "" {
+				panic("missing provider on reset " + event.ID)
+			}
+			if event.Source.PublicationID == "" {
+				event.Source.Kind = "publication"
+				event.Source.PublicationID = "surface-scenes"
+			}
+		}
 		out[i].Projection = project(out[i].input...)
 		if out[i].Name == "glance_date_reset_today" {
 			out[i].Projection.Rows = rows.WithDisplayEvents(out[i].Projection.Rows, out[i].ResetEvents, now.In(time.FixedZone("Shanghai", 8*3600)))
@@ -425,7 +443,7 @@ func sceneFiles(drawn []scene) (map[string][]byte, error) {
 		return nil
 	}
 	for name, value := range map[string]any{"version": 1, "now": now, "timeZone": "Asia/Shanghai",
-		"noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
+		"hoverCards": hoverCards(), "noticeScenes": noticeScenes(), "glanceExpiry": expiryReply(),
 		"walletExpiry": BuildQuery(walletExpiryInput()), "glanceExpiryPictures": expiryPictures()} {
 		if err := add(name, value); err != nil {
 			return nil, err

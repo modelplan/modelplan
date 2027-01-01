@@ -5,6 +5,7 @@ import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, typ
 import { sharedKeySuffix } from './quota-events.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
+import { calendarToday } from '../../generated/catalogue.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
@@ -27,7 +28,8 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = dayOffset(now, at);
   if (days === 0 && !dateOnly) return { text: clock, dated: false };
-  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
+  // #4288: the seventh day ahead bears today's weekday too.
+  const day = days === 0 ? calendarToday(locale) : Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
     teEventMonthDay[locale](date);
   // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
   if (dateOnly) return { text: day, dated: true };

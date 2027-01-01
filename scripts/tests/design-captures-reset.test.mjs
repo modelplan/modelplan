@@ -48,3 +48,18 @@ test("the confirmed extra reset with an unchanged count has four card pictures (
   assert.deepEqual(scenario.outputs, ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `card-confirmed-not-seen-${finish}-${locale}.png`)));
 });
+
+test("the Glance and Deck reset and Kiro captures share one Swift build (#4288)", () => {
+  const ids = ["4196-te-glance-date-reset", "4142-te-deck-date-reset", "3593-te-kiro-kept", "3593-te-kiro-format"];
+  const { scenarios } = plan("Design-captures: " + ids.join(", "), registry);
+  assert.deepEqual(scenarios.map(s => s.id), ids);
+  for (const scene of scenarios) {
+    assert.deepEqual(scene.swiftFlags, ["-DMODELPLAN_TEST_ONLY_SPI"], scene.id);
+  }
+  const [glance, ...decks] = scenarios;
+  const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture4196.swift";
+  assert.ok(glance.harnessFiles.includes(file));
+  assert.ok(decks.every(scene => !scene.harnessFiles.includes(file)));
+  const harness = fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8");
+  assert.ok(harness.includes("func " + glance.filter.split("/")[1] + "()"));
+});

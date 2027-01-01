@@ -145,6 +145,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "gemini",
@@ -263,7 +267,75 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "guidance": {
+              "en": "Sign in to Gemini again",
+              "zh": "重新登录 Gemini 后再读"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Gemini CLI · Last reading",
+              "zh": "Gemini CLI · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Gemini CLI · Sign-in expired · Sign in to Gemini again",
+              "zh": "Gemini CLI · 登录过期 · 重新登录 Gemini 后再读"
+            },
+            "heldUsedMenuLine": {
+              "en": "Gemini CLI · Last reading",
+              "zh": "Gemini CLI · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Sign-in expired · last ok 12/12",
+              "zh": "? 登录过期 · 上次成功 12/12"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Gemini CLI · Sign-in expired · Sign in to Gemini again",
+              "zh": "Gemini CLI · 登录过期 · 重新登录 Gemini 后再读"
+            },
             "name": {
               "en": "Gemini CLI",
               "zh": "Gemini CLI"

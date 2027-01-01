@@ -200,6 +200,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reader consent is needed",
+            "zh": "需要读取授权"
+          },
           "kind": "subscription",
           "memberId": "consent:codex",
           "rowId": "codex",
@@ -246,6 +250,10 @@
           }
         },
         {
+          "reason": {
+            "en": "ZCode sign-in found; reading it needs your permission",
+            "zh": "已找到 ZCode 登录，读取需要你的授权"
+          },
           "kind": "subscription",
           "memberId": "consent:zai",
           "rowId": "zai",
@@ -292,6 +300,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Reader consent is needed",
+            "zh": "需要读取授权"
+          },
           "kind": "subscription",
           "memberId": "consent:antigravity",
           "rowId": "antigravity",

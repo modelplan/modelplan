@@ -135,7 +135,15 @@ extension G1SettingsJourneys {
                                   value: (amount, amount), under: detail, mark: failed ? .question : .none,
                                   needsUser: failed, spoken: (amount, amount))
         }
-        let finished = try engineWidget([tile])
+        // The card is the engine's; a mixed account has the figures of the shared current card.
+        let mixed = account.windows.contains { $0.remainingPercent != nil }
+        let failure = account.lastFailure.map { $0.code.rawValue }
+        let card = try mixed ? teHoverCard("current") : WP15Rows.monthlyCard(old: kept && failure == nil, failure: failure)
+        var answer = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(tile)) as? [String: Any])
+        answer["rowId"] = "codex"
+        answer["card"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
+        let row = try JSONDecoder().decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: answer))
+        let finished = try engineWidget([row])
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
