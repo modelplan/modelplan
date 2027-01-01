@@ -7,7 +7,7 @@ import { admission, admittedMirrorHead, GATE_CREATOR, queueEvidence } from "./ad
 import { all } from "./queue-removals.mjs";
 import { EVIDENCE_TTL, fixedHold, gateMark, readinessMark, requiredEvidence, stackMark } from "./evidence.mjs";
 import { lastRelease, releaseUrl } from "../merge-gates/release.mjs";
-import { EVALUATION_BUDGET, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
+import { advancedFrom, EVALUATION_BUDGET, openPulls, readStackMembership, sameStack } from "../merge-gates/native-stacks.mjs";
 
 const OUTCOME_FIELDS = `updatedAt stack { id } stackEntry { id }
   outcomes: timelineItems(last: 1, itemTypes: [ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, CLOSED_EVENT, MERGED_EVENT, REOPENED_EVENT]) {
@@ -24,9 +24,8 @@ const READINESS = `query Readiness($owner: String!, $name: String!, $number: Int
     number state baseRefName headRefOid isDraft isInMergeQueue mergeable reviewDecision
     labels(first: 50) { nodes { name } } stack { id } stackEntry { id } ${HEAD_ROLLUP} } }
 }`;
-// The cheap listing also carries what lets an entry be skipped or ordered before any evidence read: draft, queue and
-// existing auto-merge state, and the priority labels.
-const SCOPE_FIELDS = "number state baseRefName headRefOid isDraft isInMergeQueue autoMergeRequest { enabledAt } labels(first: 50) { nodes { name } } stack { id }";
+// The scope listing includes mergeability so a conflicting head cannot spend the readiness budget.
+const SCOPE_FIELDS = "number state baseRefName headRefOid isDraft isInMergeQueue mergeable autoMergeRequest { enabledAt } labels(first: 50) { nodes { name } } stack { id }";
 const SCOPE_PR = `query ScopedOutcome($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) { pullRequest(number: $number) { ${SCOPE_FIELDS} } }
 }`;
@@ -166,11 +165,11 @@ export { EVALUATION_BUDGET };
 // own bound per run, so a sweep that spent its evaluation budget can still confirm a submission.
 export const REFRESH_BUDGET = 10;
 const RECONCILE_MS = 5 * 60 * 1000;
-// An entry that can never be submitted needs no evidence: a queued entry (GitHub owns it) or a draft without an earlier
-// auto-merge request to withdraw.
+// A queued entry belongs to GitHub. Drafts and conflicting heads may still need a withdrawal.
+const canHold = pr => !pr?.isDraft && pr?.mergeable !== "CONFLICTING";
 function cheapNone(pr) {
   if (pr.isInMergeQueue) return "in the merge queue";
-  if (pr.isDraft && !pr.autoMergeRequest) return "draft";
+  if (!pr.autoMergeRequest && !canHold(pr)) return pr.isDraft ? "draft" : "merge conflict with main";
   return null;
 }
 // A trusted success evaluated after the last release of this PR.
@@ -189,8 +188,7 @@ export async function verifiedAncestry(gh, statuses, parentHead, childHead) {
   const cache = ancestryCache.get(gh);
   const pair = `${parentHead}...${childHead}`;
   if (!cache.has(pair)) {
-    const c = await gh.get(`/compare/${pair}?per_page=1`);
-    cache.set(pair, c?.status === "ahead" && c?.behind_by === 0 && c?.ahead_by > 0);
+    cache.set(pair, await advancedFrom(gh, parentHead, childHead));
   }
   return cache.get(pair);
 }
@@ -433,10 +431,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   }
   async function collectStack(first, remaining) {
     // unread: the reads failed, are incomplete or contradict each other, so the stack may be ready and still presses at the
-    // priority of its bottom member. Only an established policy violation presses nobody.
+    // priority of its bottom member if that head could land.
     const refuse = (why, unread) => {
       candidates.push({ pr: first, unit: unitOf(first.number), rank: priority(first), decision: { action: "none", why } });
-      if (!unread || first.baseRefName !== "main") return;
+      if (!unread || first.baseRefName !== "main" || !canHold(first)) return;
       unreadableRank = Math.min(unreadableRank, priority(first));
       out(`::warning::#${first.number}: stack membership is unresolved; lower priorities wait`);
     };
@@ -499,7 +497,10 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
     } catch (e) {
       evidence.delete(number);
       // A failed scoped read may have no labels. It could hide any higher rank.
-      unreadableRank = Math.min(unreadableRank, pr?.number === number ? priority(pr) : listedRank);
+      const candidate = pr?.number === number ? pr : cheap.get(number);
+      if (canHold(bottomOf(candidate))) {
+        unreadableRank = Math.min(unreadableRank, pr?.number === number ? priority(pr) : listedRank);
+      }
       failures.record(number, "readiness read", e, pr?.headRefOid);
     }
   }
@@ -536,9 +537,9 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   // that must land before its parent. Membership is still checked live at collection.
   const bottoms = new Map([...(listed ?? cheap).values()]
     .filter(pr => pr.stack?.id && pr.baseRefName === "main").map(pr => [pr.stack.id, pr]));
+  const bottomOf = pr => pr?.stack && stackable(pr.number) ? bottoms.get(pr.stack.id) ?? pr : pr;
   for (const pr of wanted.filter(pr => examined.includes(pr) || rest.includes(pr))) {
-    const bottom = stackable(pr.number) && bottoms.get(pr.stack?.id);
-    const rank = priority(bottom || pr);
+    const rank = priority(bottomOf(pr));
     tiers.set(rank, [...tiers.get(rank) ?? [], pr]);
   }
   const turn = Math.floor(now / RECONCILE_MS);
@@ -552,7 +553,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
       const remaining = pr.autoMergeRequest ? Infinity : EVALUATION_BUDGET - evaluations;
       if ((!pr.autoMergeRequest && (deferred.length || remaining < 1)) || await collect(pr.number, rank, remaining) === false) {
         deferred.push(pr.number);
-        unreadableRank = Math.min(unreadableRank, rank);
+        if (canHold(bottomOf(pr))) unreadableRank = Math.min(unreadableRank, rank);
         out(`#${pr.number}: deferred to a later run (evaluation budget ${EVALUATION_BUDGET})`);
         continue;
       }
@@ -565,7 +566,7 @@ export async function runAsync({ gh, submit, now, out, repo, sw, stacks, loadReq
   const limitOf = rank => rank <= 1 ? rank - 1 : 1;
   const priorityLimit = Math.max(...candidates.filter(c => armedLow(c) || (c.decision.action === "arm" && c.included !== false)).map(c => limitOf(priority(c.pr))));
   // A stack that its switch does not cover presses nobody and needs no read.
-  const canPress = pr => !cheapNone(pr) && !(pr.stack && !stackable(pr.number));
+  const canPress = pr => canHold(pr) && !cheapNone(pr) && !(pr.stack && !stackable(pr.number));
   async function higherAmong(open, limit) {
     const higher = open.filter(pr => priority(pr) <= limit && canPress(pr) && !revoked.has(pr.number));
     const eligible = await Promise.all(higher.map(pr => trialEligibility(gh, pr)));
