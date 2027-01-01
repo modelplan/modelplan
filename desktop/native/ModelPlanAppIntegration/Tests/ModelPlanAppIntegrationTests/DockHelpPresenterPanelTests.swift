@@ -17,7 +17,7 @@ import ModelPlanSettings
         let presenter = DockHelpPresenter(currentSurface: { surface }, isCurrent: { _ in true }, blockers: { _ in [] },
             windowPolicy: { _ in (.readOnly, []) }, language: { .english }, accessibility: { (true, true) },
             copy: { _, _ in ("Synthetic hint", "OK") }, dismiss: { _ in }, layer: layer)
-        addTeardownBlock { @MainActor in presenter.dispose() }
+        tearDownOnMain { presenter.dispose() }
         var hints = FirstUseHints()
         var context = HintContext(dockReveal: surface.revealID)
         context.v1MinimalHints = true
@@ -44,7 +44,7 @@ import ModelPlanSettings
         let presenter = DockHelpPresenter(currentSurface: { surface }, isCurrent: { _ in true }, blockers: { _ in [] },
             windowPolicy: { _ in (.readOnly, []) }, language: { .english }, accessibility: { (true, true) },
             copy: { _, _ in nil }, dismiss: { _ in }, activate: { activations += 1 }, now: { clock }, layer: layer)
-        addTeardownBlock { @MainActor in presenter.dispose() }
+        tearDownOnMain { presenter.dispose() }
         func open(_ dismiss: @escaping @MainActor (HelpUIDismissReason?) -> Void) throws {
             let viewport = try XCTUnwrap(presenter.prepareMap(surface: surface))
             let input = try XCTUnwrap(DockRequestedHelpLayout.make(session: surface.layoutID, viewport: viewport.size,
@@ -94,7 +94,7 @@ import ModelPlanSettings
             windowPolicy: { _ in (.readOnly, []) }, language: { .english }, accessibility: { (true, true) },
             copy: { _, _ in nil }, dismiss: { _ in }, activate: { /* macOS refused: the app stays inactive */ },
             outsidePointerMonitor: { handler in outside.append(handler); return { removed += 1 } }, now: { clock }, layer: layer)
-        addTeardownBlock { @MainActor in presenter.dispose() }
+        tearDownOnMain { presenter.dispose() }
         func open(_ dismiss: @escaping @MainActor (HelpUIDismissReason?) -> Void) throws {
             let viewport = try XCTUnwrap(presenter.prepareMap(surface: surface))
             let input = try XCTUnwrap(DockRequestedHelpLayout.make(session: surface.layoutID, viewport: viewport.size,
@@ -153,7 +153,7 @@ import ModelPlanSettings
             copy: { _, _ in nil }, dismiss: { _ in }, activate: {},
             outsidePointerMonitor: { handler in outside.append(handler); return {} },
             now: { clock }, isModal: { modal }, notificationCenter: center, layer: layer)
-        addTeardownBlock { @MainActor in presenter.dispose() }
+        tearDownOnMain { presenter.dispose() }
         func open(_ dismiss: @escaping @MainActor (HelpUIDismissReason?) -> Void) throws {
             let viewport = try XCTUnwrap(presenter.prepareMap(surface: surface))
             let input = try XCTUnwrap(DockRequestedHelpLayout.make(session: surface.layoutID, viewport: viewport.size,

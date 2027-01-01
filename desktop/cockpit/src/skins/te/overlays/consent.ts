@@ -114,8 +114,7 @@ export function firstRunHTML(c: TE, firstRun: boolean, visiblePending: ReturnTyp
   return rows + (tourFirst && visiblePending.length < 4 ? `<p class="te-tour-add">${teTourWords[c.appearance.locale].addHint}</p>` : '');
 }
 
-export function historyConsentOffer(c: TE, tool: string | undefined): string {
-  if (!tool || !c.detected.some(entry => entry.id === tool && entry.historyConsentPending)) return '';
-  const words = teConsentWords[c.appearance.locale];
+export function historyConsentHTML(locale: keyof typeof teConsentWords) {
+  const words = teConsentWords[locale];
   return `<div class="te-focused-consent"><p>${words.historyNotAllowed}</p><button type="button" class="te-outline" data-primary data-act="history-consent">${words.allowHistory}</button></div>`;
 }

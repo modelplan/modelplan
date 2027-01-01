@@ -171,7 +171,7 @@
       },
       "selection": {
         "app": "CodexBar",
-        "sha": "a26ca57b",
+        "sha": "4fe80b98",
         "file": "Sources/CodexBarCore/Providers/Codex/CodexProviderDescriptor.swift",
         "symbol": "resolveStrategies"
       }
@@ -233,7 +233,7 @@
       },
       "selection": {
         "app": "CodexBar",
-        "sha": "a26ca57b",
+        "sha": "4fe80b98",
         "file": "Sources/CodexBarCore/Providers/Claude/ClaudeProviderDescriptor.swift",
         "symbol": "resolveStrategies"
       }
@@ -379,7 +379,7 @@
       },
       "selection": {
         "app": "CodexBar",
-        "sha": "a26ca57b",
+        "sha": "4fe80b98",
         "file": "Sources/CodexBarCore/Providers/Kimi/KimiProviderDescriptor.swift",
         "symbol": "resolveStrategies"
       }
@@ -400,7 +400,7 @@
       },
       "selection": {
         "app": "Pulse",
-        "sha": "fd98328a",
+        "sha": "64754ef5",
         "file": "Sources/Pulse/Providers/DeepSeekUsageService.swift",
         "symbol": "fetch"
       }
@@ -436,7 +436,7 @@
       },
       "selection": {
         "app": "CodexBar",
-        "sha": "a26ca57b",
+        "sha": "4fe80b98",
         "file": "Sources/CodexBarCore/Providers/MiniMax/MiniMaxProviderDescriptor.swift",
         "symbol": "resolveStrategies"
       }
@@ -506,7 +506,7 @@
       },
       "selection": {
         "app": "TokenMonitor",
-        "sha": "9c63e554",
+        "sha": "e85e487d",
         "file": "src/shared/providers/antigravity/limits.js",
         "symbol": "fetchAntigravityLimits"
       }
@@ -548,7 +548,7 @@
       },
       "selection": {
         "app": "CodexBar",
-        "sha": "a26ca57b",
+        "sha": "4fe80b98",
         "file": "Sources/CodexBarCore/Providers/Gemini/GeminiProviderDescriptor.swift",
         "symbol": "resolveStrategies"
       }
@@ -648,7 +648,7 @@
       },
       "selection": {
         "app": "Pulse",
-        "sha": "7e248229",
+        "sha": "64754ef5",
         "file": "Sources/Pulse/Providers/CursorUsageService.swift",
         "symbol": "fetch"
       }
@@ -686,7 +686,7 @@
       },
       "selection": {
         "app": "Pulse",
-        "sha": "7e248229",
+        "sha": "64754ef5",
         "file": "Sources/Pulse/Providers/KiroUsageService.swift",
         "symbol": "fetch"
       }

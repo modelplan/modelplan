@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // P2-44: the first-run page. It lists the sign-ins found on this Mac, then asks for consent one tool at a time: nothing is
 // read before that tool's own consent, one press changes that one provider, and there is no "allow all". The host draws the
-// window body; this page is the inside of the black glass only. The allow key sends the same per-tool request the
-// Subscriptions window sends.
+// window body; this page is the inside of the black glass only. The allow key asks for that one tool's consent and names
+// no other.
 import { providerCatalogue } from '../../../generated/providers.js';
 import { teCommonWords, teCopy } from '../../strings/te/common.js';
 import { teConsentWords } from '../../strings/te/consent.js';
@@ -57,7 +57,10 @@ export function firstRunPanel(post: (message: string) => void) {
     const keychain = named && !either;
     // Where the host names both places for the Claude sign-in, its words stay.
     const shown = either ? location : place(locale, tool);
-    return { keychain, either, shown, text: keychain ? words.keychainSource : shown };
+    // The first-run host supplies a short source label for a local sign-in. Keep the file
+    // disclosure in the consent details, even when the list uses that label.
+    const summary = tool.quotaConsent && tool.activeRoute === 'local' && location && !location.includes('/') ? location : shown;
+    return { keychain, either, shown, text: keychain ? words.keychainSource : summary };
   }
 
   /** Where the saved sign-in a quota read takes its token from: the host's own path, else the Deck consent's. A local
@@ -139,8 +142,7 @@ export function firstRunPanel(post: (message: string) => void) {
       <div class="te-first-detail">
       ${line(words.detailReads, reads)}
       ${line(keychain ? words.keychain : words.detailWhere, keychain ? words.keychainNote : shown || subscription.signIn)}
-      ${line(words.detailKeeps, words.detailStorage)}
-      ${line(words.detailNever, fill(words.detailLimits, { name: tool.name }))}</div>
+      ${line(words.detailKeeps, words.detailStorage)}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
       <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name, askable(tool))}
       ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;

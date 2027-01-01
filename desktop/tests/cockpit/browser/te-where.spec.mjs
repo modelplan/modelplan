@@ -530,6 +530,8 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
       expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
       await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
       await expect(row('No project')).toHaveText(independentTokens);
+      await expect(projects.locator('h2')).toContainText('1 project ');
+      await expect(projects.locator('h2')).not.toContainText('2 projects');
       await expect.soft(label).toBeVisible({ timeout: 750 });
       if (capped) {
         const positions = await projects.locator('li').evaluateAll(rows => rows.map(row => ({
@@ -1017,6 +1019,16 @@ test('Where names unassigned tools in both languages', async ({ page }) => {
   }
 });
 
+test('#4409 Where counts two projects and keeps the unassigned tokens in their own row', async ({ page }) => {
+  const { receive, projects } = await openWhere(page, teEdgeFixture('where-no-project'), new Date(edgeClock));
+  for (const [locale, heading, bucket] of [['en', '2 projects', 'No project'], ['zh-CN', '2 个项目', '没有项目']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(projects.locator('h2')).toContainText(heading);
+    await expect(projects.locator('li strong')).toHaveText(['8K', '7K', '6K']);
+    await expect(projects.locator('li').last()).toContainText(bucket);
+  }
+});
+
 test('Where capture keeps all four tool names whole and clear of the status column', async ({ page }) => {
   const { receive, sessions } = await openWhere(page, teEdgeFixture('where-unassigned'), new Date(edgeClock));
   const rows = sessions.getByRole('row');
@@ -1269,7 +1281,7 @@ test('#2044: the page under a range wipe stays where the Where list was scrolled
   await expect.poll(() => page.evaluate(() => window.ghostOffset)).toBe(offset);
 });
 
-test('#2118 unpublished models keep their names and tokens on Where and Usage', async ({ page }) => {
+test('#2118 unpublished models keep their names and tokens on Where and Usage', async ({ page }, info) => {
   const data = usageData();
   const ref = data.subscriptions[0].subscriptionRef;
   const seed = data.history.usage.today.sessions[1];
@@ -1292,6 +1304,14 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
+  await page.evaluate(() => document.fonts.ready);
+  const model = where.getByRole('row').filter({ hasText: 'Aurora · Unlisted' }).locator('.te-where-model');
+  const gap = await model.evaluate(node => {
+    const [name, marker] = node.children;
+    return marker.getBoundingClientRect().top - name.getBoundingClientRect().bottom;
+  });
+  expect(gap).toBe(8);
+  await page.locator('[data-role=te-deck]').screenshot({ path: info.outputPath('where-unlisted.png'), animations: 'disabled' });
   await page.getByRole('button', { name: 'Usage', exact: true }).click();
   const usage = page.locator('[data-role=te-usage-rows]').getByRole('row').filter({ hasText: 'Aurora' });
   await expect(usage.getByTitle('Aurora · Unlisted', { exact: true })).toHaveText('Aurora');

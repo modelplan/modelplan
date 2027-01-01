@@ -15,8 +15,3 @@ export const providerMarkFile=(name:string):string|undefined=>{
  const logo=logoKeys.get(name);
  return logo===undefined?undefined:Object.hasOwn(files,logo)?files[logo]:logo+'.svg';
 };
-/** The same mark for the rocket skin, whose per-mark sizing (cockpit.css) knows Claude's by this second name. */
-export const engineMarkFile=(name:string):string|undefined=>{
- const file=providerMarkFile(name);
- return file==='claude.svg'?'claude-rounded.svg':file;
-};

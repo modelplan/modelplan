@@ -38,7 +38,7 @@ enum CockpitMemberScopes {
         let suffix=key[key.index(after:separator)...]
         return !suffix.isEmpty && suffix.utf8.allSatisfy { (48...57).contains($0) }
     }
-    /// An entry of the hidden list: a member key, or the tool id the Subscriptions window's Hide records for an entry
+    /// An entry of the hidden list: a member key, or the tool id Hide in Settings records for an entry
     /// with no member key (the page's `validHidden`, bridge.ts).
     static func isHiddenEntry(_ key:String) -> Bool {
         if key=="all" { return false }

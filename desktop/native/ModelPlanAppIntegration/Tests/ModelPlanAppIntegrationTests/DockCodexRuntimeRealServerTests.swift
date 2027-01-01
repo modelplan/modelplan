@@ -158,7 +158,7 @@ import XCTest
                 bundleURL: root.appendingPathComponent("Synthetic.app"),
                 dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
                 deadlineNow: { Date() }, deadlineElapsed: { elapsed }, deadlineScheduling: RuntimeCardTimer(), activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare()
             app.allowDockPresentation()
             return app
@@ -312,7 +312,7 @@ import XCTest
                 topology.pointer = pointer
                 return topology
             }, deadlineElapsed: { elapsed }, deadlineScheduling: RuntimeCardTimer(), activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
         let delivery = try await app.composition.client.start()

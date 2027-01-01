@@ -138,8 +138,9 @@ final class TEDeckAluminiumTests: XCTestCase {
           let dx = Double(x) + 0.5, dy = Double(y) + 0.5
           guard (58...62).contains(hypot(dx, dy)) else { continue }
           let index = (Int((atan2(dx, -dy) * 15 / .pi).rounded()) + 30) % 30
-          let a = Int(actual.pixel(1128 + x, 1072 + y).g)
-          let b = Int(thin.pixel(1128 + x, 1072 + y).g)
+          // Around the approved knob centre (496, 472).
+          let a = Int(actual.pixel((496 + 64) * 2 + x, (472 + 64) * 2 + y).g)
+          let b = Int(thin.pixel((496 + 64) * 2 + x, (472 + 64) * 2 + y).g)
           extra[index] += theme == "black" ? a - b : b - a
         }
       }
@@ -156,6 +157,7 @@ final class TEDeckAluminiumTests: XCTestCase {
   /// The pointer turns, the lamp does not: the shaded wall of its slot is the one on the lamp side at every angle.
   func testPointerShadowAndCutMarksStayLitFromTheOneLamp() throws {
     let r = try renderer(), layout = try deck()
+    let tuning = r.parameterOverrides
     for theme in TEShellScene.themes {
       let scene = try TEShellScene.bundled(theme)
       var ring: [UInt8]?
@@ -169,7 +171,7 @@ final class TEDeckAluminiumTests: XCTestCase {
         for row in -70..<70 {
           for column in -70..<70 {
             let x = (Double(column) + 0.5) / 2, y = (Double(row) + 0.5) / 2
-            let p = image.pixel((500 + 64) * 2 + column, (472 + 64) * 2 + row)
+            let p = image.pixel((496 + 64) * 2 + column, (472 + 64) * 2 + row)
             if (24...34).contains(hypot(x, y)) { outside += [p.r, p.g, p.b] }
             let across = cos(angle) * x + sin(angle) * y, along = -sin(angle) * x + cos(angle) * y + 14
             guard hypot(across, max(abs(along) - 4.8, 0)) <= 0.95 else { continue }
@@ -183,11 +185,21 @@ final class TEDeckAluminiumTests: XCTestCase {
         XCTAssertGreaterThan(towardsLamp / weight, 0.4, "\(name): the shaded wall is on the lamp side")
         // The marks belong to the fixed ring: nothing on it moves with the knob.
         if let ring { XCTAssertEqual(outside, ring, name) } else { ring = outside }
-        // Top and bottom mark: the wall that looks left, to the lamp, is the lit one.
+        // Top and bottom mark: the wall that looks left, to the lamp, is the lit one. The grain is fixed to the window, not
+        // to the knob, and in silver it is stronger than the bottom wall: measure without it, against the marks with no lit wall.
+        r.parameterOverrides = tuning.merging(["grain.sigma": 0]) { $1 }
+        let clean = try r.render(scene, frame: frame, layout: layout)
+        r.parameterOverrides["tick.wall"] = 0
+        let unlit = try r.render(scene, frame: frame, layout: layout)
+        r.parameterOverrides = tuning
         for y in [472 - 31, 472 + 30] {
           let at = (y + 64) * 2
-          let left = mean(image, [(499 + 64) * 2, at, 1, 2])[1], right = mean(image, [(500 + 64) * 2 + 1, at, 1, 2])[1]
-          XCTAssertGreaterThan(right, left + 3, "\(name): mark at y \(y)")
+          let walls = [[(495 + 64) * 2, at, 1, 2], [(496 + 64) * 2 + 1, at, 1, 2]]
+          let left = mean(clean, walls[0]), right = mean(clean, walls[1])
+          XCTAssertGreaterThan(right[1], left[1], "\(name): mark at y \(y)")
+          XCTAssertEqual(left, mean(unlit, walls[0]), "\(name): the wall away from the lamp at y \(y) catches no light")
+          let gain = zip(right, mean(unlit, walls[1])).reduce(0) { $0 + $1.0 - $1.1 }
+          XCTAssertGreaterThan(gain, 3, "\(name): the lit wall at y \(y), red, green and blue together")
         }
       }
     }
@@ -213,7 +225,7 @@ final class TEDeckAluminiumTests: XCTestCase {
         ("grey key", dark ? Ink.Black.grey : Ink.Silver.grey, [26, 376, 10, 6]),
         ("number key", dark ? Ink.Black.number : Ink.Silver.number, [26, 250, 10, 6]),
         ("page key", dark ? Ink.Black.page : Ink.Silver.page, [26, 426, 10, 6]),
-        ("tier M", tier, [454, 440, 6, 4]), ("tier XH", tier, [550, 440, 6, 4]), ("tier MAX", tier, [552, 498, 6, 4]),
+        ("tier M", tier, [450, 440, 6, 4]), ("tier XH", tier, [546, 440, 6, 4]), ("tier MAX", tier, [548, 498, 6, 4]),
       ]
       for label in labels {
         let ground = mean(image, [(label.ground[0] + 64) * 2, (label.ground[1] + 64) * 2, label.ground[2] * 2, label.ground[3] * 2])
@@ -314,7 +326,7 @@ final class TEDeckAluminiumTests: XCTestCase {
       XCTAssertLessThan(foot, 0.8 * open, "\(theme): the foot of the key is dark")
       XCTAssertLessThan(two, 0.96 * open, "\(theme): the shadow still shows two points below the key")
       XCTAssertEqual(near, open, accuracy: 2, "\(theme): the plate is clear 4 points below the key")
-      let ring = mean(image, [1072, 1104, 16, 16])[1], under = mean(image, [1118, 1120, 16, 6])[1]
+      let ring = mean(image, [1064, 1104, 16, 16])[1], under = mean(image, [1110, 1120, 16, 6])[1]
       XCTAssertLessThan(under, 0.8 * ring, "\(theme): the ring lies in the shadow of the cap")
     }
   }

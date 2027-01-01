@@ -737,14 +737,18 @@ test("D169: desktop.yml starts GUI legs only on dispatch, in the merge queue and
   assert.match(macReader, /persist-credentials: false/);
   assert.match(macReader, /reader_perf\.py --dir/);
   assert.doesNotMatch(macReader, /--report-only|secrets\./);
-  // #2101: the packaged app is measured for a given commit on the same runners, read-only, and only collected so far.
+  // #4046: one packaged app on the same read-only runners, judged against its budgets.
   assert.match(macReader, /^permissions:\n  contents: read\nconcurrency:/m);
   assert.deepEqual([...new Set(macReader.match(/runs-on: .*/g))].sort(), ["runs-on: macos-15", "runs-on: ubuntu-latest"]);
   assert.equal(macReader.match(/permissions:/g).length, 2, "only train-idle has its own permissions");
-  assert.match(macReader, /before_sha:[\s\S]*?default: 49e0083a918425575379e0bf71e7e2e0985a8765\n/);
+  assert.deepEqual([...macReaderOn.matchAll(/^      ([a-z_]+):/gm)].map((m) => m[1]), ["sha"]);
+  assert.doesNotMatch(macReader, /matrix:|matrix\.|before_sha|BEFORE_SHA|baseline|--packaged-collect/);
+  assert.equal(macReader.match(/SUBJECT_SHA: \$\{\{ inputs\.sha \|\| github\.sha \}\}/g).length, 2);
   assert.match(macReader, /"\$SUBJECT_SHA" =~ \^\[0-9a-f\]\{40\}\$/);
   assert.match(macReader, /packaged_perf\.py measure/);
-  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-collect/);
+  assert.match(macReader, /--out "\$RUNNER_TEMP\/packaged-values\/current\.json" --sha "\$SUBJECT_SHA"/);
+  assert.match(macReader, /reader_perf\.py --dir "\$RUNNER_TEMP\/packaged-table" --packaged-hosted/);
+  assert.match(macReader, /--packaged "\$values\/current\.json"/);
   for (const name of ["cockpit-pins", "cockpit-spi-tests", "app-smoke", "native-headless"])
     assert.match(job(name), /github\.event_name != 'schedule'/, name);
 
@@ -1575,10 +1579,10 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   assert.ok(list && list.length >= 4 && list.every((n, i) => n === i + 1), "matrix shard: [1..N] with N >= 4");
   assert.match(shard, /fail-fast: false/);
   assert.deepEqual(list, [...WEBKIT_SHARDS], "the matrix and the merge gate (queue-mac.mjs WEBKIT_SHARDS) name the same shards");
-  // Both the test run and the evidence listing split by the matrix's own size: a copied number could differ between them.
+  // The test run splits by the matrix's own size: a copied number could differ from it.
   const split = `--shard=${"$"}{{ matrix.shard }}/${"$"}{{ strategy.job-total }}`;
-  assert.equal(shard.split(split).length - 1, 2, "the run and the listing pass --shard=<i>/<matrix size>");
-  assert.equal(shard.split("--shard=").length - 1, 2, "no other --shard split");
+  assert.equal(shard.split(split).length - 1, 1, "the run passes --shard=<i>/<matrix size>");
+  assert.equal(shard.split("--shard=").length - 1, 1, "no other --shard split");
   assert.ok(shard.includes(`timeout-minutes: 25
         run: npm run test:webkit --prefix desktop/cockpit -- ${split} --reporter=dot,../tests/cockpit/shard-reporter.mjs`),
     "the timed run adds the reporter alongside Playwright's CI output");
@@ -1592,15 +1596,9 @@ test("U11 cockpit webkit: the suite is sharded and one aggregate job named webki
   assert.match(agg, /needs\.webkit-shard\.result/);
   assert.match(agg, /^    timeout-minutes: \d+$/m);
   assert.doesNotMatch(agg, /playwright/, "the aggregate runs no tests");
-  // macrevc-1548-1: each evidence producer must be verified by a shard, or the aggregate is red (a withheld spec cannot skip silently).
-  for (const ev of ["callback_counts", "click_walk"]) {
-    assert.match(shard, new RegExp(`^      ev_${ev}: \\$\\{\\{ steps\\.${ev}\\.outputs\\.verified \\}\\}$`, "m"), `shard job output ev_${ev}`);
-    assert.match(shard, new RegExp(`^        id: ${ev}\\n(?:.*\\n)*?.*echo "verified=yes" >> "\\$GITHUB_OUTPUT"`, "m"), `step ${ev} records verified=yes after its checks`);
-    assert.match(agg, new RegExp(`needs\\.webkit-shard\\.outputs\\.ev_${ev}`), `aggregate requires ev_${ev}`);
-  }
-  assert.match(shard, /- name: Capture rocket scenes for the owner report\n(?: {8}[^\n]*\n)*? {8}continue-on-error: true/);
-  assert.match(shard, /--project=rocket .*visual-capture\.spec\.mjs/);
-  assert.doesNotMatch(agg, /VISUAL_CAPTURE|ev_visual_capture/, "D700: rocket captures are report-only");
+  assert.match(shard, /npm run test:webkit --prefix desktop\/cockpit -- --shard=/);
+  assert.match(agg, /\[ "\$SHARDS" = success \]/);
+  assert.match(text, /--project=behaviour te-models\.spec\.mjs --grep 'TE display visual evidence'/);
 });
 
 test("D254: the PR-triggered Mac workflows carry the PR-only cancel and the shared-Mac legs call the pinned trusted-mac", () => {
@@ -1800,6 +1798,9 @@ test("workflow policy: merge-gates.yml runs on GitHub-hosted runners only (#2737
   assert.deepEqual(workflowProblems(text, MERGE_GATES_PATH), []);
   assert.deepEqual(mergeGatesProblems(text), []);
   assert.doesNotMatch(text, /self-hosted|MERGE_GATES_RUNNER|runner_probe/);
+  const evaluator = parseWorkflowYaml(text).doc.jobs;
+  const step = Object.values(evaluator).flatMap(job => job.steps).find(s => s.run === "node scripts/merge-gates/evaluate.mjs");
+  assert.equal(step.env.RELEASE_NOTES_MODE, "${{ vars.RELEASE_NOTES_MODE }}");
   const RETIRED = `runs-on: \${{ github.ref == 'refs/heads/main' && vars.MERGE_GATES_RUNNER != 'hosted' && fromJSON('["self-hosted","Linux","ARM64","modelplan-gates"]') || 'ubuntu-latest' }}`;
   const variants = [
     text.replace("on:\n  issue_comment:", "on:\n  pull_request:\n  issue_comment:"),

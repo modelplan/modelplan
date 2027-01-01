@@ -11,7 +11,7 @@ const states = [
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
   'preview-max', 'compare-hover-preview', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
-  'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
+  'long-name', 'unlisted', 'unlisted-more', 'unlisted-long', 'key-break', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
   'mixed-history', 'two-accounts-one-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
@@ -27,7 +27,7 @@ const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-l
 function checkImages(models, states) {
   assert.ok(models.swiftFlags.includes('-DMODELPLAN_TEST_ONLY_SPI'));
   assert.equal(models.verifier, 'desktop/native/tools/ci/design-capture-pilot/verify2487.py');
-  const expected = ['manifest.json', 'contact-sheet.html'];
+  const expected = ['manifest.json'];
   for (const state of states) {
     for (const finish of silverOnly.has(state) ? ['silver'] : ['silver', 'black']) {
       for (const locale of ['en-US', 'zh-CN']) expected.push(`deck-models-${state}-${finish}-${locale}.png`);
