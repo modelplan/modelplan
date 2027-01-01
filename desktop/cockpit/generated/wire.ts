@@ -130,6 +130,7 @@ export type WireCockpitCycleGroup = {
   readonly "attribution": string;
   readonly "cycles": ReadonlyArray<WireCockpitCycle>;
   readonly "kind": string;
+  readonly "pastQuotaWeeks"?: WireCockpitPastQuotaWeeks;
   readonly "subscriptionRef": string;
 };
 
@@ -311,6 +312,14 @@ export type WireCockpitModelCost = {
   readonly "source": string;
   readonly "trend"?: ReadonlyArray<number>;
   readonly "unpricedTokens": number;
+};
+
+export type WireCockpitPastQuotaWeeks = {
+  readonly "averageLeft"?: number;
+  readonly "counted": number;
+  readonly "lasted": number;
+  readonly "ranOut": number;
+  readonly "state": string;
 };
 
 export type WireCockpitPeak = {
@@ -1624,6 +1633,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "kind": {
         "type": "string"
       },
+      "pastQuotaWeeks": {
+        "$ref": "#/$defs/CockpitPastQuotaWeeks"
+      },
       "subscriptionRef": {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
@@ -2634,6 +2646,42 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "estimatedUsd",
       "pricedTokens",
       "unpricedTokens"
+    ],
+    "type": "object"
+  },
+  "CockpitPastQuotaWeeks": {
+    "additionalProperties": false,
+    "properties": {
+      "averageLeft": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "counted": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "lasted": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "ranOut": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "state": {
+        "pattern": "^(some_ran_out|none_ran_out|all_ran_out|insufficient|unavailable)$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "counted",
+      "ranOut",
+      "lasted"
     ],
     "type": "object"
   },

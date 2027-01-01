@@ -3472,17 +3472,20 @@ public struct WireCockpitCycleGroup: Codable, Sendable {
     public let `kind`: String
     public let `attribution`: String
     public let `cycles`: [WireCockpitCycle]
+    public let `pastQuotaWeeks`: WireCockpitPastQuotaWeeks?
     private enum CodingKeys: String, CodingKey {
         case `subscriptionRef`
         case `kind`
         case `attribution`
         case `cycles`
+        case `pastQuotaWeeks`
     }
-    public init(`subscriptionRef`: String, `kind`: String, `attribution`: String, `cycles`: [WireCockpitCycle]) throws {
+    public init(`subscriptionRef`: String, `kind`: String, `attribution`: String, `cycles`: [WireCockpitCycle], `pastQuotaWeeks`: WireCockpitPastQuotaWeeks? = nil) throws {
         self.`subscriptionRef` = `subscriptionRef`
         self.`kind` = `kind`
         self.`attribution` = `attribution`
         self.`cycles` = `cycles`
+        self.`pastQuotaWeeks` = `pastQuotaWeeks`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -3491,6 +3494,8 @@ public struct WireCockpitCycleGroup: Codable, Sendable {
         self.`kind` = try c.decode(String.self, forKey: .`kind`)
         self.`attribution` = try c.decode(String.self, forKey: .`attribution`)
         self.`cycles` = try c.decode([WireCockpitCycle].self, forKey: .`cycles`)
+        if c.contains(.`pastQuotaWeeks`), try c.decodeNil(forKey: .`pastQuotaWeeks`) { throw WireDecodeError.invalidIdentity }
+        self.`pastQuotaWeeks` = try c.decodeIfPresent(WireCockpitPastQuotaWeeks.self, forKey: .`pastQuotaWeeks`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -3500,6 +3505,7 @@ public struct WireCockpitCycleGroup: Codable, Sendable {
         try c.encode(`kind`, forKey: .`kind`)
         try c.encode(`attribution`, forKey: .`attribution`)
         try c.encode(`cycles`, forKey: .`cycles`)
+        try c.encodeIfPresent(`pastQuotaWeeks`, forKey: .`pastQuotaWeeks`)
     }
     private func validate() throws {
         try WireValidation.reference(`subscriptionRef`)
@@ -4493,6 +4499,56 @@ public struct WireCockpitModelCost: Codable, Sendable {
     private func validate() throws {
         guard `pricedTokens` >= 0 else { throw WireDecodeError.invalidBound }
         guard `unpricedTokens` >= 0 else { throw WireDecodeError.invalidBound }
+    }
+}
+
+public struct WireCockpitPastQuotaWeeks: Codable, Sendable {
+    public let `state`: String
+    public let `counted`: Int
+    public let `ranOut`: Int
+    public let `lasted`: Int
+    public let `averageLeft`: Int?
+    private enum CodingKeys: String, CodingKey {
+        case `state`
+        case `counted`
+        case `ranOut`
+        case `lasted`
+        case `averageLeft`
+    }
+    public init(`state`: String, `counted`: Int, `ranOut`: Int, `lasted`: Int, `averageLeft`: Int? = nil) throws {
+        self.`state` = `state`
+        self.`counted` = `counted`
+        self.`ranOut` = `ranOut`
+        self.`lasted` = `lasted`
+        self.`averageLeft` = `averageLeft`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`state` = try c.decode(String.self, forKey: .`state`)
+        self.`counted` = try c.decode(Int.self, forKey: .`counted`)
+        self.`ranOut` = try c.decode(Int.self, forKey: .`ranOut`)
+        self.`lasted` = try c.decode(Int.self, forKey: .`lasted`)
+        if c.contains(.`averageLeft`), try c.decodeNil(forKey: .`averageLeft`) { throw WireDecodeError.invalidIdentity }
+        self.`averageLeft` = try c.decodeIfPresent(Int.self, forKey: .`averageLeft`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`state`, forKey: .`state`)
+        try c.encode(`counted`, forKey: .`counted`)
+        try c.encode(`ranOut`, forKey: .`ranOut`)
+        try c.encode(`lasted`, forKey: .`lasted`)
+        try c.encodeIfPresent(`averageLeft`, forKey: .`averageLeft`)
+    }
+    private func validate() throws {
+        guard `counted` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `counted` <= 10 else { throw WireDecodeError.invalidBound }
+        guard `ranOut` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `ranOut` <= 10 else { throw WireDecodeError.invalidBound }
+        guard `lasted` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `lasted` <= 10 else { throw WireDecodeError.invalidBound }
     }
 }
 

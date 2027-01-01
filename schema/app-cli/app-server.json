@@ -657,6 +657,9 @@
         "kind": {
           "type": "string"
         },
+        "pastQuotaWeeks": {
+          "$ref": "#/$defs/CockpitPastQuotaWeeks"
+        },
         "subscriptionRef": {
           "maxLength": 16,
           "pattern": "^[a-f0-9]{16}$",
@@ -1698,6 +1701,42 @@
         "estimatedUsd",
         "pricedTokens",
         "unpricedTokens"
+      ],
+      "type": "object"
+    },
+    "CockpitPastQuotaWeeks": {
+      "additionalProperties": false,
+      "properties": {
+        "averageLeft": {
+          "maximum": 100,
+          "minimum": 1,
+          "type": "integer"
+        },
+        "counted": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "lasted": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "ranOut": {
+          "maximum": 10,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "state": {
+          "pattern": "^(some_ran_out|none_ran_out|all_ran_out|insufficient|unavailable)$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "state",
+        "counted",
+        "ranOut",
+        "lasted"
       ],
       "type": "object"
     },

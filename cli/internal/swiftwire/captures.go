@@ -22,6 +22,7 @@ type captureRoot struct {
 func captureRoots() []captureRoot {
 	roots := []reflect.Type{
 		reflect.TypeFor[wire.DisplayMessage](), reflect.TypeFor[wire.DisplayMessageArgs](),
+		reflect.TypeFor[wire.CockpitPastQuotaWeeks](),
 		reflect.TypeFor[rows.DisplayEventCandidate](),
 		reflect.TypeFor[wire.Request](), reflect.TypeFor[wire.ErrorContext](), reflect.TypeFor[wire.RPCError](), reflect.TypeFor[wire.Failure](),
 		reflect.TypeFor[wire.InitializeParams](), reflect.TypeFor[wire.SystemSignal](), reflect.TypeFor[wire.ReadExclusions](), reflect.TypeFor[wire.InitializeResult](), reflect.TypeFor[wire.Empty](), reflect.TypeFor[wire.CancelParams](),
@@ -52,6 +53,10 @@ func captureRoots() []captureRoot {
 	)
 }
 func (m *model) seed(t reflect.Type, name string) (reflect.Value, error) {
+	if t == reflect.TypeFor[wire.CockpitPastQuotaWeeks]() {
+		left := 35
+		return reflect.ValueOf(wire.CockpitPastQuotaWeeks{State: "some_ran_out", Counted: 8, RanOut: 3, Lasted: 5, AverageLeft: &left}), nil
+	}
 	now := time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
 	if t == reflect.TypeFor[rows.DisplayEventCandidate]() {
 		// Same window, timeline and clock as the Q2 "runs_out over runs_out" contract.
