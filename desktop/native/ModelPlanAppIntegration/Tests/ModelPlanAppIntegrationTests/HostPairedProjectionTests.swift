@@ -1237,6 +1237,17 @@ actor EntrySyntheticClient: EngineClient {
         XCTAssertFalse(text(dock.card).contains { $0.hasPrefix("extra reset ") }, "an arrived reset is no longer news")
         XCTAssertFalse(text(dock.card).contains("Local reading rose · your balance is the local reading"))
         XCTAssertNil(app.composition.resetSignals.first { $0.id == id }?.reset, "no dot either")
+        // #4384: the arrival ends the news dot, but the event still has its sources.
+        let arrival = try XCTUnwrap(dock.cardContent(for: id, at: wall))
+        let links = arrival.links.map(\.url.absoluteString)
+        // This test file is also staged independently by the reset-click capture.
+        let tableURL = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../desktop/tests/shared/states/widget.json")
+        let rows = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: tableURL)) as? [[String: Any]])
+        let row = try XCTUnwrap(rows.first { $0["id"] as? String == "card-arrived-reset" })
+        let pending = (row["code_differs"] as? String)?.hasSuffix("[differs: native]") == true
+        XCTAssertEqual(links == [aihotURL, originalURL, officialURL], !pending,
+                       "card-arrived-reset: links remain after the news dot goes out")
         XCTAssertEqual(try reserve().value, "1")
         XCTAssertTrue(text(dock.card).contains("expired"))
         let confirmedAction = try XCTUnwrap(dock.card.onOpenURL)
