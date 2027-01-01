@@ -120,6 +120,7 @@ type accountSnap struct {
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	// An explicit zero ends the evidence. An absent field is a legacy snapshot.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
 	// A failed attempt can outlive the windows in Good. Keep only the original
 	// verification and its grant, separately from the quota display.
@@ -1101,6 +1102,15 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			if s.Status == "ok" || s.FailedReadBinding == nil {
 				e := s.binding().current(current, loginGeneration, now)
 				if err := speed.PublishCodexBinding(cache, e.Ref, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
+					// The account lock and consent fence still protect the old snapshot.
+					// A busy ledger can delay settlement, but a later return to the old
+					// account must never bridge a break we already observed.
+					prior := previous.binding().evidence
+					if !published && prior.Ref != "" && (e.Ref != prior.Ref || e.Since.After(prior.Observed)) {
+						previous.SessionBindingSince = &time.Time{}
+						previous.FailedReadBinding = nil
+						return errors.Join(err, save(cache, previous))
+					}
 					return err
 				}
 			} else if err := publish(); err != nil {

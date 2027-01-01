@@ -16,6 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -318,6 +319,20 @@ func TestCodexHeldSessionsSettleWithoutAnotherTurn(t *testing.T) {
 	}
 }
 
+func (j *bindingJourney) readWhileBusy(email string) {
+	j.t.Helper()
+	j.write(j.bin+".account", fmt.Sprintf(`{"type":"chatgpt","email":%q}`, email), j.at(5))
+	unlock, ok := speed.LockLedgersForCleanup(j.st.Dir)
+	if !ok {
+		j.t.Fatal("could not hold the ledger lock")
+	}
+	defer unlock()
+	err := quota.RefreshCodexAccount(context.Background(), j.st.Dir, j.bin, j.at(5))
+	if err == nil || !strings.Contains(err.Error(), "performance ledger busy") {
+		j.t.Fatalf("expected ledger contention, got %v", err)
+	}
+}
+
 func TestCodexHeldSessionsBusyLedgerCannotPublishEarly(t *testing.T) {
 	j := newBindingJourney(t)
 	ref := j.holdTwo()
@@ -328,15 +343,7 @@ func TestCodexHeldSessionsBusyLedgerCannotPublishEarly(t *testing.T) {
 		t.Fatal(err)
 	}
 	// An independent writer owns the ledger while the account answers.
-	unlock, ok := speed.LockLedgersForCleanup(cache)
-	if !ok {
-		t.Fatal("could not hold the ledger lock")
-	}
-	err = quota.RefreshCodexAccount(context.Background(), cache, j.bin, j.at(5))
-	unlock()
-	if err == nil || !strings.Contains(err.Error(), "performance ledger busy") {
-		t.Fatalf("expected ledger contention, got %v", err)
-	}
+	j.readWhileBusy(accountA)
 	after, err := os.ReadFile(path)
 	if err != nil || !bytes.Equal(before, after) {
 		t.Fatal("the busy ledger left a new account snapshot on disk")
@@ -351,6 +358,89 @@ func TestCodexHeldSessionsBusyLedgerCannotPublishEarly(t *testing.T) {
 	}
 	if got := j.usage(ref); got.accounts[ref] != got.total {
 		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestCodexHeldSessionsBusyLedgerAccountSwitch(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	j.readWhileBusy(accountB)
+	j.restart()
+	j.rewriteLogin(8)
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); len(got.accounts) != 0 || got.reasons[speed.SignedOutAtRead] != got.total {
+		t.Fatalf("the intervening account change must leave all %d tokens unassigned, got %v", got.total, got.accounts)
+	}
+	ledger, _ := speed.LoadPerf(j.st.Dir)
+	for _, s := range ledger.Sessions {
+		if s.Held != nil || !s.Unbound || s.SubscriptionRef != "" {
+			t.Fatal("a conflicting reading must end the hold")
+		}
+	}
+}
+
+func TestDetectIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"detect", "--json"}, nil, &out, &stderr); code != 0 {
+		t.Fatalf("detect exit %d: %s", code, stderr.String())
+	}
+	var report detect.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Tools) == 0 || strings.Contains(out.String(), ref) {
+		t.Fatal("invalid detection or account reference exposed while identity is off")
+	}
+	if !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatal("detect changed the cache")
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestIdentityOffReadOnlyCommandsKeepCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	for _, args := range [][]string{
+		{"agent-quota"},
+		{"consent", "--json"},
+		{"connect", "--detected", "--json"},
+		{"connections", "--json"},
+		{"connections", "refresh", "--offline"},
+		{"doctor", "readers", "--json"},
+		{"codexbar", "status", "--json"},
+		{"project-labels", "status"},
+		{"statusline", "--preview", "--offline"},
+		{"usage", "gemini", "status"},
+		{"qwen-usage", "--json"},
+		{"quota", "--offline", "--json"},
+		{"version"},
+		{"windows", "--json"},
+		{"publication", "--offline", "--json"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			before := tree(t, j.st.Dir)
+			var out, stderr bytes.Buffer
+			code := run(args, strings.NewReader("{}"), &out, &stderr)
+			// A fresh profile has no cached publication for these two queries.
+			if code != 0 && !(code == exitNoData && (args[0] == "windows" || args[0] == "publication")) {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			if !maps.Equal(before, tree(t, j.st.Dir)) {
+				t.Fatal("read-only command changed the cache")
+			}
+		})
 	}
 }
 

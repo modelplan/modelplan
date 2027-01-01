@@ -334,7 +334,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
-	if cmd != "doctor" && cmd != "history" {
+	// Offline commands can still record observations. Classify the actual
+	// operation before opening the cache or erasing identity evidence.
+	readOnlyCommand := false
+	switch cmd {
+	case "agent-quota", "detect", "doctor", "qwen-usage", "version", "windows":
+		readOnlyCommand = true
+	case "desktop":
+		readOnlyCommand = *readOnly
+	case "consent":
+		readOnlyCommand = fs.NArg() == 0
+	case "connect":
+		readOnlyCommand = c.json
+	case "connections", "codexbar", "project-labels":
+		readOnlyCommand = fs.NArg() == 0 || fs.Arg(0) == "status" ||
+			cmd == "connections" && fs.Arg(0) == "refresh" && c.offline
+	case "usage":
+		readOnlyCommand = fs.Arg(1) != "enable" && fs.Arg(1) != "disable"
+	case "statusline":
+		readOnlyCommand = *preview
+	case "publication", "quota", "models", "lineup", "plan", "effort":
+		readOnlyCommand = c.offline
+	}
+	if !readOnlyCommand && cmd != "history" {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if cmd == "lineup" || cmd == "plan" {
@@ -442,7 +464,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	open := store.Open
-	if cmd == "agent-quota" || cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
+	if readOnlyCommand || cmd == "consent" || cmd == "connect" || cmd == "disconnect" {
 		open = store.Locate // creates nothing
 	}
 	st, err := open()
@@ -450,7 +472,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "cache:", err)
 		return exitErr
 	}
-	if !*readOnly && quota.IdentityOff() {
+	if !readOnlyCommand && quota.IdentityOff() {
 		if err := speed.EraseCodexHolds(st.Dir); err != nil {
 			fmt.Fprintln(stderr, err)
 			return exitErr
