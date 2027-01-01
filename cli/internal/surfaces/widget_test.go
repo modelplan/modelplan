@@ -12,6 +12,33 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestMonthlyCreditsTile(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	for _, tc := range []struct {
+		used float64
+		want string
+	}{{0, "0"}, {1, "1"}, {12.5, "12.5"}, {19614.375, "19,614"}, {0.2, "<1"}} {
+		account := rows.Account{ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+			{ID: "monthly", Role: rows.RoleMonthly, LimitKey: "credits", UsedCredits: &tc.used, DisplayUntil: &reset},
+		}, QuotaDisplay: []rows.QuotaDisplay{{State: rows.QuotaStateNormal, Windows: []rows.QuotaWindowDisplay{
+			{ID: "monthly", State: rows.QuotaStateNormal},
+		}}}}
+		projection := rows.Projection{Rows: []rows.Row{{ID: "codex", State: rows.StateFresh,
+			Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}}}
+		in := Input{Now: now, Zone: time.UTC, Projection: projection}
+		tile := Build(in).Widget.Rows[0]
+		if tile.Tile != wire.SurfaceTileAmount || tile.Value != same(tc.want) || tile.Label != text("本月已用", "mo used") ||
+			tile.Unit != (rows.Text{}) || tile.Bar != nil || tile.Reset != nil {
+			t.Fatalf("monthly credits %v: %+v", tc.used, tile)
+		}
+		in.Now = reset
+		if tile := Build(in).Widget.Rows[0]; tile.Tile == wire.SurfaceTileAmount {
+			t.Fatalf("amount survived reset: %+v", tile)
+		}
+	}
+}
+
 func TestCountedUsedUpCardShowsBothReturns(t *testing.T) {
 	scene := sceneNamed(t, "card_counted_used_up")
 	tiles := scene.Surfaces.Widget.Rows

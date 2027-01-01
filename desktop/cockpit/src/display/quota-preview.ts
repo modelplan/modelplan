@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { projectedRemaining } from './events.js';
+import { usageOnly } from './quota.js';
 import { lapsesAt, planSlot, planWide, quotaCells, type QuotaRow, type QuotaWindow } from './quota.js';
 
 /** A null preview keeps the engine verdict. Only a scrubbed moment projects the readings forward. */
@@ -45,7 +46,7 @@ export function gapCoverage(rows: readonly QuotaRow[], row: QuotaRow, window: Qu
   const covering: QuotaRow[] = [];
   let unknown = false;
   for (const other of rows) {
-    if (other === row || other.consent || other.account?.kind === 'api') continue;
+    if (other === row || other.consent || other.account?.kind === 'api' || usageOnly(other)) continue;
     const windows = other.windows.filter(planWide);
     if (!other.display.readingUsable || windows.length === 0) { unknown = true; continue; }
     const coverage = windows.map(candidate => lastsThrough(candidate, start, window.reset));

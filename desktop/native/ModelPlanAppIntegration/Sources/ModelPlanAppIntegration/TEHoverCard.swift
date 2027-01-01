@@ -34,6 +34,8 @@ extension StaticDockPreviewHost {
         let awaitingConsent = model?.subscriptions.contains { $0.id == input.id && $0.source == .denied } == true
         let tape = !stale && !loading && !failed && input.dataState == .fresh ? teTapePreview.flatMap { $0 > now ? $0 : nil } : nil
         let at = tape ?? now
+        let monthly = !loading && !awaitingConsent && row.cardReadingState != .error && at < (row.monthlyCreditsUntil ?? .distantFuture)
+            ? row.additionalRows.first { $0.id == "monthly-credits" } : nil
         var shown = tape.map { TEWidgetTimeline.preview(input, now: now, at: $0) } ?? input
         let rowLabels = english ? (week: "Week", fiveHour: "5h", month: "Month")
                                 : (week: "周额", fiveHour: "5时额", month: "月额")
@@ -123,7 +125,7 @@ extension StaticDockPreviewHost {
             if let left = reading.remainingPercent {
                 kept = english ? "\(openingName(window)) was \(Int(left.rounded()))%" : "\(quotaName(window))上次剩 \(Int(left.rounded()))%"
             } else {
-                kept = headline?.kept == true ? headline?.text : nil
+                kept = headline?.kept == true ? headline?.text : monthly?.value
             }
             // #3820: a failed read with no quota keeps no observation; its date comes from the failure.
             let lastOK = (observed ?? row.cardFailure?.lastSuccessfulReadAt)
@@ -156,6 +158,8 @@ extension StaticDockPreviewHost {
                 conclusion = english ? "\(openingName(window)) was \(left)%" : "\(quotaName(window))上次剩 \(left)%"
             } else if let headline, headline.kept {
                 conclusion = headline.text
+            } else if let monthly {
+                conclusion = monthly.value
             } else {
                 conclusion = english ? "Last reading" : "上次读数"
             }
@@ -225,8 +229,11 @@ extension StaticDockPreviewHost {
                 unknownReturn = true
             }
         } else {
-            let monthly = row.cardAdditionalRows(at: at, english: english).first { $0.id == "monthly-credits" }
-            conclusion = monthly?.label ?? (english ? "No quota reading" : "还没有额度读数")
+            if let monthly {
+                conclusion = monthly.value
+            } else {
+                conclusion = english ? "No quota reading" : "还没有额度读数"
+            }
             // A call count alone is dated: "Reading available" would deny the line above it (#3278).
             reason = monthly != nil || shown.windows.contains { $0.mcpRemaining != nil }
                 ? observed.flatMap { Self.teReadingAge(observedAt: $0, now: now, english: english) }
@@ -244,7 +251,7 @@ extension StaticDockPreviewHost {
             }
         }
         var footer = row.cardAdditionalRows(at: now, english: english, usesTETime: true).filter {
-            if $0.id == "monthly-credits", at >= (row.monthlyCreditsUntil ?? .distantFuture) { return false }
+            if $0.id == "monthly-credits" { return monthly != nil && conclusion != $0.value }
             // The provider admits public reset events independently of the private quota read.
             return ($0.kind == .notice && $0.id.hasPrefix("reset-event:")) || (!loading && !failed && $0.kind == .reserve)
         }
@@ -284,7 +291,7 @@ extension StaticDockPreviewHost {
             teTimeMarkers: true, usedUpText: english ? "used" : "用完", neverUsedUp: mayRunOver, at: at)
         content.teDimmed = stale || failed
         content.teLastOK = lastOKText
-        content.teDimmedHeadline = stale && showWallet && wallet != nil && !awaitingConsent && !loading
+        content.teDimmedHeadline = stale && (showWallet && wallet != nil || monthly?.value == conclusion) && !awaitingConsent && !loading
         content.teWrapBasis = wrapBasis
         // A kept model headline names the least remaining model. Keep its named row alongside
         // the other models: the large bar would hide that row and its label.

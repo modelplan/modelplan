@@ -255,6 +255,7 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	out := QuotaDisplay{Cells: make([]QuotaCell, 2), Windows: []QuotaWindowDisplay{}}
 
 	windows := make([]judged, 0, len(a.Windows))
+	creditsShown := false
 	for _, w := range a.Windows {
 		j := judged{Window: w, horizon: math.Inf(1), planWide: PlanWide(w) && !(w.Role == RoleMonthly && w.LimitKey == "mcp")}
 		j.shown = !consent && admitted && w.hasValue() && (w.DisplayUntil == nil || at.Before(*w.DisplayUntil))
@@ -289,6 +290,8 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 		// Usage without a cap belongs on the card, outside allowance comparisons.
 		if w.UsedCredits == nil {
 			windows = append(windows, j)
+		} else {
+			creditsShown = creditsShown || j.shown
 		}
 	}
 
@@ -377,12 +380,16 @@ func decideQuotaHeld(row Row, a Account, at time.Time, held *windowHold) QuotaDi
 	expired := plan == 0 && expiredPlan ||
 		(plan > 0 || countOnly) && out.State == QuotaStateStale && !out.ReadingUsable && a.ObservedAt != nil && at.Sub(*a.ObservedAt) > RetainedAvailability
 	out.AvailabilityNotice = quotaAvailabilityNotice(out, expired && !failed)
-	if countOnly {
+	usageOnly := creditsShown && plan == 0 && !countOnly && !api
+	if usageOnly {
+		out.AvailabilityNotice = nil
+	}
+	if countOnly || usageOnly {
 		out.ReadingUsable = false
 	}
 	out.Headline = quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
 	// An unreadable subscription has no conclusion; its reason says why.
-	if !consent && !failed && !api && out.State != QuotaStateNone {
+	if !consent && !failed && !api && !usageOnly && out.State != QuotaStateNone {
 		out.Conclusion = conclude(claims(a, out.Windows), a.ValueState == ValueStateCurrent, unjudgedPlanQuota(a, at), at)
 	}
 	out.Order = quotaOrder(out.PayAsYouGo, api, horizon, strength)

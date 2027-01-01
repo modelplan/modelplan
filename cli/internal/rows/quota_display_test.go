@@ -27,6 +27,21 @@ func q2Base() (Row, Account) {
 			q2Window("s", RoleSession, 18_000, 60, 2*time.Hour), q2Window("w", RoleWeekly, 604_800, 70, 72*time.Hour)}}
 }
 
+func TestMonthlyUsageHasNoAvailabilityVerdict(t *testing.T) {
+	row, account := q2Base()
+	window := q2Window("credits", RoleMonthly, 0, 0, time.Hour)
+	window.LimitKey, window.RemainingPercent, window.UsedCredits = "credits", nil, ptr(0.0)
+	account.Windows = []Window{window}
+	got := decideQuota(row, account, q2Now)
+	if got.Available || got.ReadingUsable || got.AvailabilityNotice != nil || got.Conclusion != nil ||
+		got.Headline != nil || len(got.Windows) != 1 || got.Windows[0].State != QuotaStateNormal {
+		t.Fatalf("unexpected allowance for usage alone: %+v", got)
+	}
+	if next := decideQuota(row, account, *window.DisplayUntil); len(next.Windows) != 0 {
+		t.Fatalf("usage survived reset: %+v", next)
+	}
+}
+
 func q2Forecast(at time.Duration) *WindowForecast {
 	return &WindowForecast{Pace: "over", Basis: "recent-rate", RunsOutAt: q2In(at)}
 }

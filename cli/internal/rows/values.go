@@ -8,6 +8,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 func finite(value *float64, min, max float64) *float64 {
@@ -252,7 +254,7 @@ func durationOf(w Window) int64 {
 // measured leaves out a window that has no value and no period: a money meter or a pool with nothing to measure
 // (Grok Build's "Additional usage" with no amount used) would be an empty row and an empty strip (#2988). A period
 // window stays without a value, as a provider-disabled bucket does (D726).
-var monthlyCreditsLabel = Text{EN: "Monthly credits used", ZH: "本月已用点数"}
+var monthlyCreditsLabel = deliveredText(catalogue.Message{Key: "quota.monthlyCredits"})
 
 func (w Window) hasValue() bool {
 	return w.RemainingPercent != nil || w.UsedCredits != nil

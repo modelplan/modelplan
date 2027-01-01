@@ -30,10 +30,6 @@ export const teEdgeWords = {
     busy: '正在读取额度…', busyNote: 'ModelPlan 会自动重试' },
 } as const;
 
-export function teMonthlyCredits(locale: keyof typeof teCopy, amount: number): string {
-  return locale === 'zh-CN' ? `已用 ${amount} 点数` : `${amount} credits used`;
-}
-
 export function teMCPRemaining(locale: keyof typeof teCopy, count: number): string {
   return locale === 'zh-CN' ? `MCP 剩 ${count} 次` : `MCP: ${count} left`;
 }

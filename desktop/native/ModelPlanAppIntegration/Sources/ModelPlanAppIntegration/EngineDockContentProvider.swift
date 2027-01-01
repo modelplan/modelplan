@@ -107,6 +107,13 @@ enum EngineResetTimestampContract {
 
 /// Reads only already-admitted rows. The consumer must recompute after each
 /// replacement or invalidation and use its own snapshot token to cancel timers.
+private extension RowsWindow {
+    var isMonthlyUsage: Bool {
+        role == .monthly && limitKey == "credits" && remainingPercent == nil &&
+            usedCredits.map { $0.isFinite && $0 >= 0 } == true
+    }
+}
+
 public enum EngineDeadlineFacts {
     public static func evaluate(rows: [RowsRow], events: [EngineResetEvent] = [], eventRows: [RowsRow]? = nil, now: Date) -> EngineRecomputeDeadline {
         guard now.timeIntervalSinceReferenceDate.isFinite else { return .unknown }
@@ -536,20 +543,25 @@ public enum EngineDeadlineFacts {
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
             if let resetCount { reserve.append(resetCount.row) }
-            let monthly = account.windows.first { $0.usedCredits != nil }
+            let monthly = account.windows.first { $0.isMonthlyUsage }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
-               let monthly, let used = monthly.usedCredits, used.isFinite, used >= 0,
-               date(monthly.displayUntil).map({ context.now < $0 }) ?? true {
+               let monthly, let used = monthly.usedCredits,
+               date(monthly.displayUntil ?? monthly.resetsAt).map({ context.now < $0 }) ?? true {
                 let number = M5CreditsDisplayFormat.text(used, unit: .credits, english: english)
                 let amount: String
                 switch number {
-                case .formatted(let text): amount = text
+                case .formatted(let text):
+                    amount = used >= 1 && used < 1000 ? M5CreditsDisplayFormat.moneyText(used, english: english) : text
                 case .fallback(let value, _): amount = String(value)
                 case .missing, .invalid: amount = String(used)
                 }
-                reserve.append(.init(id: "monthly-credits", kind: .reserve, label: text(monthly.label),
-                                     value: amount, hint: "credits"))
+                let locale = (english ? SettingsLanguage.english : .chinese).rawValue
+                let headline = amount == "1"
+                    ? WireCatalogue.sentence("widget.monthlyCredit", locale: locale, params: ["amount": amount])
+                    : WireCatalogue.sentence("widget.monthlyCredits", locale: locale, params: ["amount": amount])
+                reserve.append(.init(id: "monthly-credits", kind: .reserve, label: "",
+                                     value: headline ?? amount, hint: "credits"))
             }
             if (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired),
                account.valueState == .current || account.valueState == .retained,
@@ -660,7 +672,7 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
-            presentation.monthlyCreditsUntil = date(monthly?.displayUntil)
+            presentation.monthlyCreditsUntil = date(monthly?.displayUntil ?? monthly?.resetsAt)
             if readFailed && !hasReading {
                 presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])
             }
@@ -1123,8 +1135,12 @@ public enum EngineDeadlineFacts {
                     (period == .month && ["main", "monthly"].contains(window.limitKey))
                 projected.isGeneral = window.modelScope == nil && window.poolKey == "main" && generalLimit
                 projected.cardOrder = engineOrder
+                if window.isMonthlyUsage {
+                    currentReading = currentReading || current
+                    continue
+                }
                 if current { projected.runOutAt = runOuts[window.id] }
-                if current { currentReading = currentReading || window.remainingPercent != nil || window.usedCredits != nil }
+                if current { currentReading = currentReading || window.remainingPercent != nil }
                 else if let kept = retainedWindow(member, window, now: now) {
                     // DOCK-3.2-50: the earlier reading stays until its window resets; the host re-checks it.
                     projected.remainingPercent = kept.remainingPercent; projected.resetsAt = kept.resetsAt

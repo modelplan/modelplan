@@ -232,6 +232,10 @@
 .te-home-tick { display: none; }
 .te-reading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
 .te-reading.te-quota-home-row { display: grid; align-items: start; }
+.te-home-quota-cell:has(> .te-monthly-credits) { position: relative; }
+.te-home-quota-cell .te-monthly-credits { display: block; font-size: 11px; line-height: 14px; white-space: normal; }
+.te-home-quota-cell > .te-value + .te-monthly-credits { position: absolute; top: 29px; left: 0; right: 0; white-space: nowrap; }
+.te-home-quota-cell:has(> .te-monthly-credits) .te-value > small { display: none; }
 .te-home-window-scroll, .te-usage-rows, .te-where-sessions { height: 192px; overflow: auto; }
 .te-row-rail { display: none; }
 .te-home-line-one, .te-home-line-two { display: block; }

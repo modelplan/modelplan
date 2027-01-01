@@ -1578,7 +1578,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The widget at 2x, as DesignCaptureWidget draws it.
-    private func draw(_ view: NSView) throws -> CGImage {
+    func draw(_ view: NSView) throws -> CGImage {
         let scale: CGFloat = 2
         let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)

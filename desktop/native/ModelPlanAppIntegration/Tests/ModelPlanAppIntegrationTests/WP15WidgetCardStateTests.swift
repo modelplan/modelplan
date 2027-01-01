@@ -56,6 +56,50 @@ enum WP15Rows {
     }
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
+    static func monthly(_ amount: Double, at now: Date, mixed: Bool = false, old: Bool = false,
+                        failure: String? = nil, reset: Bool = false) throws -> WireRowsSnapshot {
+        let base = try snapshot([.tight], base: now, sessionForecastKnown: false)
+        let data = try JSONEncoder().encode(base)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        let windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+        let kept = old || failure != nil
+        let formatter = ISO8601DateFormatter()
+        let observed = formatter.string(from: now.addingTimeInterval(kept ? -3600 : -60))
+        let until = formatter.string(from: now.addingTimeInterval(reset ? -1 : 3600))
+        let state = failure == "not_signed_in" ? "failed" : kept ? "stale" : "normal"
+        let monthly: [String: Any] = [
+            "id": "monthly", "role": "monthly", "limitKey": "credits", "poolKey": "main",
+            "label": ["en": "Monthly", "zh": "每月"], "resetMode": "fixed", "observedAt": observed,
+            "current": !kept && !reset, "validUntil": until, "displayUntil": until, "displayEnds": "reset",
+            "resetsAt": until, "durationSeconds": NSNull(), "remainingPercent": NSNull(), "usedCredits": amount
+        ]
+        account["windows"] = (mixed ? windows : []) + (reset ? [] : [monthly])
+        account["valueState"] = kept ? "retained" : "current"
+        account["observedAt"] = observed
+        account["plan"] = ["id": "pro", "name": ["en": "Pro 200", "zh": "Pro 200"]]
+        account.removeValue(forKey: "today")
+        if !mixed { account.removeValue(forKey: "resetCards") }
+        let cells: [[String: String]] = mixed ? [["windowId": session], ["windowId": weekly]] : [[:], [:]]
+        let shown = (mixed ? [session, weekly] : []) + (reset ? [] : ["monthly"])
+        account["quotaDisplay"] = [[
+            "state": state, "available": mixed, "payAsYouGo": false, "readingUsable": mixed,
+            "order": "000000000000000000.00", "cells": cells, "windows": shown.map { ["id": $0, "state": state] }
+        ] as [String: Any]]
+        if let failure {
+            account["lastFailure"] = ["code": failure, "at": formatter.string(from: now)]
+        }
+        row["id"] = "codex"
+        row["name"] = ["en": "Codex", "zh": "Codex"]
+        row["state"] = kept ? "stale" : "fresh"
+        row["accounts"] = [account]
+        projection["rows"] = [row]
+        root["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
                          weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
@@ -388,6 +432,36 @@ actor WP15Engine: EngineClient {
         try await expect(visible, "previewed")
     }
 
+    func testMonthlyUsageHeadlineAndKeptReadings() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            for (value, formatted) in [(0.0, "0"), (1, "1"), (12.5, "12.5"), (19614.375, "19,614")] {
+                let rows = try WP15Rows.monthly(value, at: base)
+                let (app, _) = try await launch([], language: language, snapshot: rows)
+                let content = try card(app, .tight)
+                let unit = value == 1 ? "credit" : "credits"
+                let expected = english ? "\(formatted) \(unit) used this month" : "本月已用 \(formatted) 点数"
+                XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, expected)
+                XCTAssertEqual(content.rows.filter { $0.value == expected }.count, 1)
+                XCTAssertFalse(content.rows.contains { $0.kind == .quota || $0.kind == .extraQuota || $0.id == "monthly-credits" })
+                XCTAssertNil(content.teLegend)
+            }
+            for failure in ["network", "not_signed_in"] {
+                let rows = try WP15Rows.monthly(12.5, at: base, failure: failure)
+                let (app, _) = try await launch([], language: language, snapshot: rows)
+                let kept = try card(app, .tight)
+                XCTAssertNotNil(kept.teLastOK)
+                XCTAssertTrue(kept.rows.contains { $0.value.contains("12.5") })
+                XCTAssertTrue(kept.teDimmed)
+                if failure == "not_signed_in" {
+                    XCTAssertTrue(kept.rows.first { $0.id == "te.conclusion" }?.value.hasPrefix("? ") == true)
+                }
+                let reset = try XCTUnwrap(app.composition.dock.cardContent(for: WP15Rows.Member.tight.ref, at: base.addingTimeInterval(3600)))
+                XCTAssertFalse(reset.rows.contains { $0.value.contains("12.5") })
+            }
+        }
+    }
+
     func testEveryProviderWithAReadingReachesTheWidgetCard() async throws {
         struct Provider: Decodable {
             let id: String
@@ -683,6 +757,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(week.label, en ? "Week" : "周额")
             XCTAssertEqual(week.secondLine, "")
             XCTAssertNil(content.rows.first { $0.id == "today" })
+            XCTAssertNil(content.rows.first { $0.id == "monthly-credits" }, "a percentage window cannot supply a monthly amount")
             XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
             XCTAssertEqual(reserve.label, en ? "Reserve" : "储备")

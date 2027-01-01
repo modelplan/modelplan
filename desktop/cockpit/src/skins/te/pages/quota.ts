@@ -95,7 +95,12 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
       `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(line.amount)}</b></span><small>${html(line.label)}</small></span>`;
     return `<div class="te-home-quota-cell" role="cell">${balance}</div><div class="te-home-quota-cell" role="cell"><span class="te-missing"></span></div><div class="te-home-usage-value" role="cell" data-role="quota-home-usage"><span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${line.billing}</b></span><small>${line.reset}</small></span></div>`;
   }
-  return line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}</div>`).join('') +
+  const { credits } = line;
+  const style = credits?.muted ? ['te-monthly-credits', 'te-muted'] : ['te-monthly-credits'];
+  const monthly = credits ? nameHTML(credits.amount, 'span', style.join(' ')) : '';
+  const cells = line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}${index === 1 ? monthly : ''}</div>`).join('');
+  if (credits?.noLimit) return cells + usageColumn({ title: '', lines: [credits.noLimit] });
+  return cells +
     (line.usage ? usageColumn(line.usage) : `<div class="te-home-usage-value" role="cell">${readingHTML(line.extra)}</div>`);
 }
 

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { summaryReadersOff } from '../../generated/catalogue.js';
+import { quotaNoLimit } from '../../generated/catalogue.js';
+import { usageOnly } from './quota.js';
 import { teCommonWords, teRangeNames } from '../strings/te/common.js';
 import { teEdgeWords, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReturnWindow, teTapeLegend, teTapeWords, teWindowWord, teQuotaNoun, teSelectedQuotaHeading } from '../strings/te/quota.js';
 import { isTapeEstimate, keptAfterFailure, quotaEvents, tapeConclusion } from './events.js';
@@ -134,7 +136,8 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
     tapeConclusion(list, c.rows, selected, now, c.tapeOffset);
   const words = teQuotaWords[locale], events = teGlanceConclusion[locale];
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(selected ? teSelectedQuotaHeading(notice.heading) : notice.heading));
-  const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
+  const noLimit = (scope ? [scope] : c.rows).every(usageOnly);
+  const fallback = noLimit ? quotaNoLimit(locale) : noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = event && c.local(event.row.row.name);

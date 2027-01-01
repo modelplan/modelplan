@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -99,11 +100,34 @@ func (b *builder) previewed(m member, now time.Time) member {
 	return m
 }
 
+// Match the credits formatter on the card, including a positive fraction below one.
+func creditAmount(used float64) string {
+	const minimum = 1
+	if used > 0 && used < minimum {
+		return catalogueText(catalogue.Message{Key: "quota.lessThanOne", Params: map[string]any{"amount": strconv.Itoa(minimum)}}).EN
+	}
+	if used < 1000 {
+		return strconv.FormatFloat(math.Round(used*100)/100, 'f', -1, 64)
+	}
+	digits := strconv.FormatFloat(math.Round(used), 'f', 0, 64)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
+
 // widgetRow is one tile; twin is the word that tells two subscriptions of one provider apart.
 func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	failed := m.State == rows.QuotaStateFailed
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
-	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
+	var credits *float64
+	for _, w := range m.account.Windows {
+		if w.UsedCredits != nil && m.display(&w) != nil && (w.DisplayUntil == nil || b.in.Now.Before(*w.DisplayUntil)) {
+			credits = w.UsedCredits
+			break
+		}
+	}
+	unreadable := failed && m.left == nil && credits == nil && !(balance && b.balanceKept(m))
 	showBalance := m.api() && (m.balance() || failed && balance)
 	var card *wire.SurfaceCard
 	var speech *wire.SurfaceSpeech
@@ -161,6 +185,20 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 			return old(wire.SurfaceTileKept)
 		}
 		caption(row.Detail)
+		return row
+	}
+	if m.left == nil && credits != nil {
+		amount := creditAmount(*credits)
+		row.Tile, row.Value = wire.SurfaceTileAmount, same(amount)
+		usage := catalogueText(catalogue.Message{Key: "widget.monthlyCredits", Params: map[string]any{"amount": amount}})
+		if amount == "1" {
+			usage = catalogueText(catalogue.Message{Key: "widget.monthlyCredit", Params: map[string]any{"amount": amount}})
+		}
+		row.Spoken = plus(m.name, same(" "), usage)
+		if m.old() {
+			return old(wire.SurfaceTileKept)
+		}
+		caption(catalogueText(catalogue.Message{Key: "widget.monthlyUsed"}))
 		return row
 	}
 	if m.left == nil {

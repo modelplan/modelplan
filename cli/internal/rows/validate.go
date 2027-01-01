@@ -407,7 +407,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 			return fail("MCP remaining")
 		}
 		if w.UsedCredits != nil && (w.Role != RoleMonthly || w.LimitKey != "credits" || w.RemainingPercent != nil || finite(w.UsedCredits, 0, 1e9) == nil) {
-			return fail("monthly credits used")
+			return fail("usedCredits")
 		}
 		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
