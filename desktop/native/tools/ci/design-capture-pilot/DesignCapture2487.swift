@@ -6,6 +6,7 @@ import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanSettings
+import ScreenCaptureKit
 @testable import ModelPlanTEShell
 import WebKit
 import XCTest
@@ -376,7 +377,7 @@ extension G1SettingsJourneys {
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
-    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil) throws -> WireCockpitData {
+    fileprivate func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil) throws -> WireCockpitData {
         let bytes = try edgeOutput(["deck", clock])
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
@@ -554,7 +555,8 @@ extension G1SettingsJourneys {
         }
         else { fixture = try edgeData(dateReset ? "capture-" + first : first, clock: clock) }
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
-        let updater = ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area) ? EdgeCaptureUpdater() : nil
+        let updater = first == "alerts-unread" || ["kiro-format-update", "kiro-kept", "parse-kept"].contains(area)
+            ? EdgeCaptureUpdater() : nil
         let app = try await entry(locale: locale, updateService: updater, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
@@ -2041,7 +2043,9 @@ extension G1SettingsJourneys {
         images.append(try await image(first))
         images.append(try await test.edgeMenuBar(capture, app, scenario: "menu-unread-\(suffix)", locale: locale, dark: dark))
         try await press("key-alert")
-        try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
+        let list = "document.querySelector('[data-role=te-reminder-list]')"
+        try await waitDOM("!!\(list)?.querySelector('li[data-unread=true]') && !!\(list)?.querySelector('.te-alert-note')")
+        images.append(try await image("alerts-quota-rows"))
         try await press("key-alert")
         try await g1Wait("unread acknowledgement") { await client.acknowledged == [String(repeating: "a", count: 32)] }
         fixture = try test.edgeData("alerts-acknowledged", clock: clock)
@@ -2055,6 +2059,64 @@ extension G1SettingsJourneys {
         XCTAssertFalse(EngineDockMenuApplication.teStatusUnread(app.composition.store.snapshot.rows?.projection.unread, hidden: []))
         images.append(try await image("alerts-acknowledged"))
         images.append(try await test.edgeMenuBar(capture, app, scenario: "menu-acknowledged-\(suffix)", locale: locale, dark: dark))
+
+        fixture = try test.edgeData("deck-waiting", clock: clock)
+        coordinator.refresh()
+        try await waitDOM("!document.querySelector('.te-quota-home-row') && \(key)?.dataset.unread === '0'")
+        try await press("key-alert")
+        let empty = try XCTUnwrap(WireCatalogue.sentence("alerts.empty", locale: locale))
+        try await waitDOM("\(list)?.textContent.includes('\(empty)') && !\(list)?.querySelector('li, .te-alert-note')")
+        images.append(try await image("alerts-empty"))
+        try await press("key-alert")
+        try await waitDOM("!\(list) && \(key)?.getAttribute('aria-pressed') === 'false'")
+        images.append(try await captureAlertsKeyHover())
+
+        fixture = try test.quotaFixture("kiro-format-update", clock: clock)
+        coordinator.refresh()
+        try await waitDOM("!!document.querySelector('.te-quota-home-row') && \(key)?.dataset.unread === '0'")
+        try await press("key-alert")
+        try await waitDOM("\(list)?.querySelectorAll('button[data-act=update]').length === 1 && !\(list)?.querySelector('.te-alert-note')")
+        images.append(try await image("alerts-format-check"))
+    }
+
+    // AppKit draws the tooltip in a separate window. Capture that window alone.
+    func captureAlertsKeyHover() async throws -> [String: Any] {
+        let button = try XCTUnwrap(mount.input.parts["key-alert"])
+        let title = try XCTUnwrap(WireCatalogue.sentence("alerts.none", locale: locale))
+        XCTAssertEqual(button.toolTip, title)
+        let screen = try XCTUnwrap(NSScreen.screens.first)
+        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        let point = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
+        let previous = try XCTUnwrap(CGEvent(source: nil)).location
+        defer { CGWarpMouseCursorPosition(previous) }
+        let before = try await SCShareableContent.current
+        let existing = Set(before.windows.filter(\.isOnScreen).map(\.windowID))
+        let move = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                         mouseCursorPosition: point, mouseButton: .left))
+        move.post(tap: .cgSessionEventTap)
+        let deadline = ContinuousClock.now + .seconds(10)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(for: .milliseconds(100))
+            let content = try await SCShareableContent.current
+            guard let tip = content.windows.first(where: {
+                $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier &&
+                    $0.isOnScreen && !existing.contains($0.windowID) &&
+                    $0.frame.insetBy(dx: -32, dy: -48).contains(point) && $0.frame.width > button.bounds.width
+            }) else { continue }
+            let filter = SCContentFilter(desktopIndependentWindow: tip)
+            let config = SCStreamConfiguration()
+            config.width = Int(filter.contentRect.width)
+            config.height = Int(filter.contentRect.height)
+            config.showsCursor = false
+            config.ignoreShadowsSingleWindow = true
+            let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            var result = try capture.record(image, frame: filter.contentRect, scale: 1, appearance: window.effectiveAppearance,
+                                            scenario: "alerts-key-hover-\(suffix)", locale: locale)
+            result["teFinish"] = try await web.evaluateJavaScript("document.querySelector('[data-role=te-deck]').dataset.finish") as? String
+            return result
+        }
+        XCTFail("The Alerts tooltip did not appear")
+        throw HostedDesignCapture.CaptureError.invalidImage
     }
 
     // Check all details together so one missing element costs at most one timeout per picture.

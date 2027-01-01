@@ -212,7 +212,7 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: variant.dark ? .night : .day, locale: variant.chinese ? .zhCN : .en, profile: .full,
-                                 reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver)
+                                 reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver, teCanUpdate: true)
         owner.hasSubscriptions = { true }
         owner.teUpdateAlert = { [weak app] in app?.teUpdateAlert }
 
@@ -290,6 +290,9 @@ extension G1SettingsJourneys {
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let root = "document.querySelector('[data-role=te-deck]')"
         let label = try XCTUnwrap(WireCatalogue.sentence("alerts.updateAvailable", locale: variant.locale))
+        let close = try XCTUnwrap(WireCatalogue.sentence("alerts.close", locale: variant.locale))
+        let hide = try XCTUnwrap(WireCatalogue.sentence("alerts.closeEmpty", locale: variant.locale))
+        let note = try XCTUnwrap(WireCatalogue.sentence("alerts.newUnread", locale: variant.locale))
         let allRead = variant.words("All read", "全部已读")
         func frame(_ state: String) async throws -> [String: Any] {
             var image = try await captureSettled(capture, window, scenario: "te-deck-\(state)-\(variant.suffix)",
@@ -305,6 +308,7 @@ extension G1SettingsJourneys {
         images.append(try captureMenuBar(capture, app, scenario: "menubar-unread-\(variant.suffix)", variant))
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.textContent.includes('\(label)')")
+        try await waitForAlertDOM(web, "\(list)?.querySelector('h2 small')?.textContent === '\(close)' && \(list)?.querySelector('.te-alert-note')?.textContent === '\(note)' && !!\(list)?.querySelector('button[data-act=read-update]')")
         images.append(try await frame("alerts-unread"))
 
         try await toggle()
@@ -315,6 +319,7 @@ extension G1SettingsJourneys {
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
+        try await waitForAlertDOM(web, "\(list)?.querySelector('h2 small')?.textContent === '\(hide)' && !\(list)?.querySelector('.te-alert-note')")
         images.append(try await frame("alerts-read"))
         try await toggle()
         try await waitForAlertDOM(web, "!\(list)")

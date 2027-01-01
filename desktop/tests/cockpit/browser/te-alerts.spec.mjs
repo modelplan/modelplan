@@ -507,6 +507,9 @@ for (const locale of ['en', 'zh-CN']) for (const theme of ['day', 'night']) {
     await row.getByRole('button').click();
     await expect(list).toBeVisible();
     await look({ ...offerFields, teUpdateRead: true });
+    await expect(list.locator('.te-unread-count')).toHaveText(locale === 'en' ? 'All read' : '全部已读');
+    await expect(list.locator('h2 small')).toHaveText(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    await expect(list.locator('.te-alert-note')).toHaveCount(0);
     await expect(row.locator('small')).toHaveText(version);
     await expect(row.getByRole('group')).toHaveAccessibleName(title + (locale === 'en' ? ', ' : '，') + version);
     await expect(row.getByRole('button')).toHaveAccessibleName(button);
@@ -536,6 +539,8 @@ for (const [locale, title, label] of [['en', 'All read', 'ModelPlan update avail
     await expect(key).toHaveAttribute('data-unread', '0');
     await key.press('Enter');
     await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
+    await expect(list.locator('h2 small')).toHaveText(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    await expect(list.locator('.te-alert-note')).toHaveCount(0);
     await expect(update).toHaveAttribute('data-unread', 'false');
     await key.press('Enter');
     expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').length)).toBe(1);

@@ -63,6 +63,12 @@ struct HostedDesignCapture {
             XCTFail("ScreenCaptureKit: \(failure.domain) (\(failure.code)): \(failure.localizedDescription)")
             throw error
         }
+        return try record(image, frame: frame, scale: scale, appearance: window.effectiveAppearance,
+                          scenario: scenario, locale: locale)
+    }
+
+    func record(_ image: CGImage, frame: CGRect, scale: CGFloat, appearance: NSAppearance,
+                scenario: String, locale: String) throws -> [String: Any] {
         let bitmap = NSBitmapImageRep(cgImage: image)
         var colours: [NSColor] = []
         for row in 1...9 {
@@ -93,7 +99,7 @@ struct HostedDesignCapture {
             "headSHA": headSHA,
             "macOSVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "displayScale": Double(scale),
-            "appearance": window.effectiveAppearance.name.rawValue,
+            "appearance": appearance.name.rawValue,
             "locale": locale,
             "windowSizePoints": ["width": Double(frame.width), "height": Double(frame.height)],
             "imageSizePixels": ["width": image.width, "height": image.height],

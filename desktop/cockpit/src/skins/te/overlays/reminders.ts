@@ -87,11 +87,11 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   // Capture the opening list only. A repaint can change the lamp without extending the batch.
   c.openedAlertIDs ??= reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []),
     teUpdateRead ? undefined : teUpdateReminder);
-  const hint = reminderWords.close;
+  const hint = unreadCount ? reminderWords.close : reminderWords.hide;
   return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${html(hint)}</small></h2>
-    <div class="te-alert-note">${html(reminderWords.newUnread)}</div>
+    ${unreadCount ? `<div class="te-alert-note">${html(reminderWords.newUnread)}</div>` : ''}
     <ul class="te-reminders">${update}${reminderRows(c, reminders)}${pendingRows}</ul>` :
     `<h2><span>${reminderWords.noReminders}</span><small>${reminderWords.hide}</small></h2>`}</section>`;
 }

@@ -182,12 +182,12 @@ const expected = {
     // 17:42 is rounded down as a forecast; the announced 20:42 is quoted as announced.
     lines: ['At this pace, Codex weekly runs out ~Fri 17:30', 'Codex: 1 spare reset · expires in 23h',
       'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:42'],
-    low: 'Codex 5-hour quota down to 8% · resets in 2h', hide: 'Press again to close and mark these as read', banked: 'banked reset',
+    low: 'Codex 5-hour quota down to 8% · resets in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
   },
   'zh-CN': {
     lines: ['按当前速度，Codex 每周额度约 周五 17:30 用完', 'Codex 可重置 1 次 · 23时后到期',
       'Claude 登录过期，读不到额度', 'Antigravity 官方公告 周五 20:42 重置'],
-    low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按收起，本次提醒标为已读', banked: '额外重置',
+    low: 'Codex 5时额只剩 8% · 2时后恢复', hide: '再按「提醒」收起', banked: '额外重置',
   },
 };
 
@@ -199,6 +199,7 @@ for (const [locale, want] of Object.entries(expected)) {
     const got = await sentences(list);
     expect.soft([...got].sort()).toEqual([...want.lines, want.low].sort());
     await expect.soft(list.getByRole('heading').locator('small')).toHaveText(want.hide);
+    await expect(list.locator('.te-alert-note')).toHaveCount(0);
     await expect.soft(list).not.toContainText(locale === 'en' ? 'reading from' : '前的读数');
     // The reserve has its own row, so no quota row repeats it under another name.
     await expect.soft(list).not.toContainText(want.banked);

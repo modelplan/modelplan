@@ -175,6 +175,13 @@ test('#4224 the opening list and the update button use the table in both languag
     assert.match(html, /1\.0 · A &amp; B/);
     assert.equal(html.match(/<button/g).length, 1);
     assert.deepEqual(c.openedAlertIDs, [id]);
+    c.appearance.teUpdateRead = true;
+    const read = remindersHTML(c, { ...view, unreadCount: 0 }, 0, []);
+    assert.ok(read.includes(locale === 'en' ? 'All read' : '全部已读'));
+    assert.ok(read.includes(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起'));
+    assert.doesNotMatch(read, /te-alert-note/);
+    assert.ok(!read.includes(words('alerts-open')[0]));
+    c.appearance.teUpdateRead = false;
     c.appearance.teCanUpdate = false;
     assert.doesNotMatch(remindersHTML(c, view, 0, []), /<button/);
     c.appearance.teUpdateReminder = undefined;
