@@ -64,7 +64,7 @@ function detailsHTML(session: Session, words: Words, locale: string) {
   const model = destination(session, 'model', nameHTML(details.model));
   const effort = details.effort ? `<span>${recommended ? '<i class="star">★</i>' : ''}${html(details.effort)}</span>` : '';
   const usage = details.usage.map((line, index) => {
-    const hint = index === 0 && share ? share.spoken : details.costHint;
+    const hint = index === 0 ? share?.spoken : details.costHint;
     return cell(index ? '' : words.usage, hint ? `<span title="${html(hint)}" aria-label="${html(hint)}">${html(line)}</span>` : html(line));
   }).join('');
   return `<section class="te-where-details" data-role="te-where-details" lang="${locale}">
@@ -90,8 +90,10 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     if (pressed) details = detailsHTML(session, words, appearance.locale);
     const model = observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) : nameHTML(words.unknownModel, 'span', 'te-muted');
-    const mark = observed.kind === 'unlisted' ? html(words.unlistedModel) : !session.effort ? '' :
+    const mark = observed.kind === 'unlisted' ? html(words.unlistedModel) : !session.details.effort ? '' :
       (recommended ? '<i class="star">★</i>' : '') + html(session.details.effort);
+    const toolName = session.unknownAccount ?
+      `<span class="te-name" title="${html(session.details.toolSpoken)}" aria-label="${html(session.details.toolSpoken)}">${html(tool)}</span>` : nameHTML(tool);
     const caption = titleParts ? `<span class="te-name">${html(titleParts.name)}</span><span>${html(titleParts.suffix)}</span>` :
       `<span class="te-name">${html(title)}</span>`;
     const rate = speed ? `<span data-short="${html(speed.short)}" title="${html(speed.spoken)}" aria-label="${html(speed.spoken)}">${html(speed.full)}</span>` : '';
@@ -101,9 +103,9 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
       `<strong>${total}</strong><small>${html(words.tokenUnit)}</small>`;
     return `<div class="te-where-session" role="row" data-session="${html(sessionRef)}" tabindex="-1" aria-label="${html(session.spokenTitle)}" aria-selected="${pressed}">
       <span role="rowheader">${selected || !row ? '' : brand(row)}<b><button data-session-title tabindex="-1" aria-pressed="${pressed}" title="${html(title)}" aria-label="${html(session.openSession)}">${caption}</button></b>
-      <small class="te-where-tool">${destination(session, 'tool', nameHTML(tool))}</small></span>
+      <small class="te-where-tool"${session.unknownAccount ? ' data-where-inert' : ''}>${destination(session, 'tool', toolName)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + dot + rate : html(elapsed)}</small>
-      <small class="te-where-model" role="cell">${destination(session, 'model', model)}${mark ? `<span>${mark}</span>` : ''}</small>
+      <small class="te-where-model" role="cell"${observed.kind === 'unlisted' ? ' data-where-inert' : ''}>${destination(session, 'model', model)}${mark ? `<span>${mark}</span>` : ''}</small>
       <span class="te-where-reading" role="cell">${reading}</span></div>`;
   };
   const sessions = listedRows.map(renderSession).join('');
@@ -133,7 +135,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   ].join('');
   return {
     scopeLabel,
-    top: `<div class="te-where-sessions" lang="${appearance.locale}" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
+    top: `<div class="te-where-sessions" lang="${appearance.locale}" data-role="te-where-sessions" role="rowgroup" data-separator="${html(appearance.counterSeparator)}" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listText ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(listText)}</p>` : ''}</div>${floating}`,
     hasDetails: !!details,
     lower: details || `<section class="te-where-projects" data-role="te-where-projects">

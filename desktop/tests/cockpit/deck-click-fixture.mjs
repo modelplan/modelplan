@@ -33,6 +33,10 @@ export function deckClickFixture(state, clock = edgeClock) {
   if (undrawn) Object.assign(models.publishedModels[3], { efforts: [], recommended: '' });
   Object.assign(data.details, { publication: models.publication, publishedModels: models.publishedModels,
     recentSessions: models.recentSessions, subscriptions: models.subscriptions });
+  // Session 1 last used a published model. Its earlier usage stays on the original model.
+  for (const window of Object.values(data.history.usage)) {
+    if (window?.sessions?.length) window.sessions[0].lastModel = { model: models.publishedModels[0].id, effort: 'medium' };
+  }
   withEffortComparisons(data);
   // An announced reset puts its own mark on the tape.
   if (state === 'ready') data.details.resetEvents = [{ version: 1, id: 'deck-click-reset', rowId: 'codex', provider: 'openai', status: 'announced',

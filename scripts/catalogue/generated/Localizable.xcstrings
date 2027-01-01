@@ -18,6 +18,23 @@
         }
       }
     },
+    "where.counterSeparator": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "/"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": " / "
+          }
+        }
+      }
+    },
     "where.days": {
       "extractionState": "manual",
       "localizations": {
@@ -31,6 +48,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "%1$@ 天"
+          }
+        }
+      }
+    },
+    "where.detailFields": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Project · Tool · Model · Status"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "项目 · 工具 · 模型 · 状态"
           }
         }
       }
@@ -69,19 +103,19 @@
         }
       }
     },
-    "where.fast": {
+    "where.fastEffort": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Fast"
+            "value": "%1$@Fast"
           }
         },
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "快速"
+            "value": "%1$@快速"
           }
         }
       }
@@ -222,23 +256,6 @@
         }
       }
     },
-    "where.model": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Model"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "模型"
-          }
-        }
-      }
-    },
     "where.moreProjects": {
       "extractionState": "manual",
       "localizations": {
@@ -252,23 +269,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "还有项目未列出"
-          }
-        }
-      }
-    },
-    "where.moreSessions": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "More not listed"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还有会话未列出"
           }
         }
       }
@@ -307,23 +307,6 @@
         }
       }
     },
-    "where.noProject": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "No project"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "没有项目"
-          }
-        }
-      }
-    },
     "where.noProjects": {
       "extractionState": "manual",
       "localizations": {
@@ -354,23 +337,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "没有会话记录"
-          }
-        }
-      }
-    },
-    "where.noToday": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Nothing recorded today yet"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "还没有今天的记录"
           }
         }
       }
@@ -455,7 +421,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看 %2$@ 的模型，推理档位 %1$@"
+            "value": "模型 · %2$@ · %1$@"
           }
         }
       }
@@ -472,7 +438,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看 %1$@ 的模型"
+            "value": "模型 · %1$@"
           }
         }
       }
@@ -489,7 +455,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看 %1$@ 的会话详情"
+            "value": "会话 · %1$@"
           }
         }
       }
@@ -506,7 +472,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "查看 %1$@ 的去向"
+            "value": "去向 · %1$@"
           }
         }
       }
@@ -558,23 +524,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "已计价部分约 %1$@"
-          }
-        }
-      }
-    },
-    "where.project": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Project"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "项目"
           }
         }
       }
@@ -681,19 +630,53 @@
         }
       }
     },
-    "where.session": {
+    "where.sessionFull": {
       "extractionState": "manual",
       "localizations": {
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "Session"
+            "value": "Session · %1$@, %2$@"
           }
         },
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "会话"
+            "value": "会话 · %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "where.sessionSpoken": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session, first recorded %1$@ at %2$@."
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话 · %1$@ %2$@"
+          }
+        }
+      }
+    },
+    "where.sessionTitle": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Session · %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "会话 · %1$@"
           }
         }
       }
@@ -795,7 +778,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "%2$@ · 占本订阅今天 token 的 %1$@"
+            "value": "%2$@ · token 占比 · %1$@"
           }
         }
       }
@@ -812,7 +795,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "占本订阅今天 token 的 %1$@"
+            "value": "token 占比 · %1$@"
           }
         }
       }
@@ -880,7 +863,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "占今天全部 token 的 %1$@"
+            "value": "token 占比 · %1$@"
           }
         }
       }
@@ -897,41 +880,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "占今天全部 token 的 %1$@"
-          }
-        }
-      }
-    },
-    "where.speed": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Speed"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "速度"
-          }
-        }
-      }
-    },
-    "where.status": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Status"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "状态"
+            "value": "token 占比 · %1$@"
           }
         }
       }
@@ -1021,23 +970,6 @@
         }
       }
     },
-    "where.tool": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Tool"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "工具"
-          }
-        }
-      }
-    },
     "where.unboundHistory": {
       "extractionState": "manual",
       "localizations": {
@@ -1061,13 +993,13 @@
         "en": {
           "stringUnit": {
             "state": "translated",
-            "value": "<1%%"
+            "value": "<%1$@%%"
           }
         },
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "<1%%"
+            "value": "<%1$@%%"
           }
         }
       }
@@ -1118,7 +1050,7 @@
         "zh-CN": {
           "stringUnit": {
             "state": "translated",
-            "value": "无法确认这些会话用的是哪个账号，没算进任何订阅；额度读数不受影响"
+            "value": "无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"
           }
         }
       }
@@ -1221,23 +1153,6 @@
           "stringUnit": {
             "state": "translated",
             "value": "未命名项目"
-          }
-        }
-      }
-    },
-    "where.usage": {
-      "extractionState": "manual",
-      "localizations": {
-        "en": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "Usage"
-          }
-        },
-        "zh-CN": {
-          "stringUnit": {
-            "state": "translated",
-            "value": "用量"
           }
         }
       }

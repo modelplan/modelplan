@@ -1,37 +1,36 @@
 // SPDX-License-Identifier: MIT
 import * as catalogue from '../../../generated/catalogue.js';
 import type { Appearance } from '../../bridge.js';
+import { teCopy, tePageNames } from './common.js';
+import { teUsageWords } from './usage.js';
 
 function sessionWords(locale: Appearance['locale']) {
+  // The left and right columns read from top to bottom in the same order as the detail fields.
+  const [project, tool, model, status] = catalogue.whereDetailFields(locale).split(' · ');
   return {
-    project: catalogue.whereProject(locale), projects: catalogue.whereProjects(locale),
-    tool: catalogue.whereTool(locale), speed: catalogue.whereSpeed(locale),
-    usage: catalogue.whereUsage(locale), records: catalogue.whereRecords(locale),
+    project, tool, model, status, projects: catalogue.whereProjects(locale),
+    speed: teCopy[locale].speed, usage: tePageNames[locale][1], records: catalogue.whereRecords(locale),
+    noToday: teUsageWords[locale].noToday,
     unknownAccount: catalogue.whereUnknownAccount(locale), tokenUnit: catalogue.whereTokenUnit(locale),
     listed: catalogue.whereListed(locale),
     unlistedModel: catalogue.whereUnlistedModel(locale),
     unknownModel: catalogue.whereUnknownModel(locale),
     noLinkedSessions: catalogue.whereNoLinkedSessions(locale),
     localUnattributed: catalogue.whereLocalUnattributed(locale),
-    status: catalogue.whereStatus(locale),
     tokens: catalogue.whereTokens(locale),
-    model: catalogue.whereModel(locale),
     independent: catalogue.whereIndependent(locale),
     home: catalogue.whereHome(locale),
-    noProject: catalogue.whereNoProject(locale),
     unnamed: catalogue.whereUnnamed(locale),
     hidden: catalogue.whereHidden(locale),
     running: catalogue.whereRunning(locale),
     projectTotalsUnavailable: catalogue.whereProjectTotalsUnavailable(locale),
     noSessions: catalogue.whereNoSessions(locale),
-    noToday: catalogue.whereNoToday(locale),
     noProjects: catalogue.whereNoProjects(locale),
     noConfirmedProjects: catalogue.whereNoConfirmedProjects(locale),
     zeroConfirmed: catalogue.whereZeroConfirmed(locale),
     quotaUnboundHistory: catalogue.whereQuotaUnboundHistory(locale),
     unboundHistory: catalogue.whereUnboundHistory(locale),
     mixedReasons: catalogue.whereMixedReasons(locale),
-    moreSessions: catalogue.whereMoreSessions(locale),
     moreProjects: catalogue.whereMoreProjects(locale),
     oneSession: catalogue.whereOneSession(locale),
     oneProject: catalogue.whereOneProject(locale),
@@ -44,6 +43,7 @@ function sessionWords(locale: Appearance['locale']) {
 export const teWhereWords = {
   en: {
     ...sessionWords('en'),
+    moreSessions: 'More not listed', noProject: 'No project',
     allCount: "All {count}",
     last: "{at} ago", count: "{n} sessions", countSeparator: " · ",
     unboundOne: "1 session without an account", unboundCount: "{n} sessions without an account",
@@ -55,6 +55,7 @@ export const teWhereWords = {
   },
   "zh-CN": {
     ...sessionWords('zh-CN'),
+    moreSessions: '还有会话未列出', noProject: '没有项目',
     allCount: "全部 {count} 个",
     last: "{at}前",
     count: "{n} 个会话", countSeparator: " ",

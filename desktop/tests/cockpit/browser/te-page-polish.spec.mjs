@@ -105,7 +105,7 @@ test('#2033: selected Where breaks listed project token ties by newest session',
   await page.locator('[data-act=page2]').click();
   await page.locator('[data-role=te-subscription][data-act="0"]').click();
   const projects = page.locator('[data-role=te-where-projects]');
-  await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'From the listed sessions');
+  await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'Listed sessions');
   await expect(page.locator('.te-where-session b').first()).toHaveText('Split');
   await expect(projects.locator('li b')).toHaveText(['Largest', 'Recent', 'Split']);
   await expect(projects.locator('li strong')).toHaveText(['1.1K', '1K', '1K']);

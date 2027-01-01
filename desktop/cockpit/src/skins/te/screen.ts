@@ -82,7 +82,10 @@ function choose(c: TE) {
   // A change of real tier invalidates a self-comparison on either side of the refresh.
   if (c.preview && previousKey?.current !== key?.current &&
       (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
-  if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
+  // A session link can name a published level even for history with no interactive ladder.
+  const linked = c.screenPage === 3 && c.navigation?.back?.sessionEffort === c.preview &&
+    key?.model.efforts.some(level => level.effort === c.preview);
+  if (c.preview && (!key || !linked && !key.ladder?.efforts.includes(c.preview) ||
       (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
   return { now, selected, pending, focusedTool, detectionList, visible, visiblePending, maxPage, key };
 }

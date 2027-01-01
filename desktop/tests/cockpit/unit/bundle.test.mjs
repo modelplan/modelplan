@@ -56,9 +56,9 @@ test('both editions have reproducible bounded manifests; community excludes rese
     for(const [name,hash]of Object.entries(manifest.files))assert.equal(digest(readFileSync(root+name)),hash,name);
     for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.css'))){
       const css=readFileSync(root+name,'utf8');
-      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {\n    animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;\n  }\n}';
+      const teBreathe='@media (prefers-reduced-motion:no-preference) {\n  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) .te-where-running > i,\n  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {\n    animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;\n  }\n}';
       if(name==='cockpit.css'){
-        assert.equal(css.split(teBreathe).length-1,edition==='official'?1:0,'only active TE Deck working lamps and Glance activity dots breathe');
+        assert.equal(css.split(teBreathe).length-1,edition==='official'?1:0,'only active Deck working lamps, Where running dots and Glance activity dots breathe');
         if(edition==='official')assert.match(css,/--te-lamp-breath-time:\s*4s\s*;/,'the working lamp keeps the signed 4s period');
       }
       assert.doesNotMatch(css.replace(teBreathe,''),/\binfinite\b/i,name);

@@ -13,13 +13,13 @@ const date = { en: new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric
   'zh-CN': new Intl.DateTimeFormat('zh-CN', { month: 'numeric', day: 'numeric' }) };
 const clock = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
 
-export function sessionTitle(session: WireCockpitUsageSession, name: string, appearance: Pick<Appearance, 'locale' | 'showProjectNames'>, now: number) {
+export function sessionTitle(session: WireCockpitUsageSession, name: string | undefined, appearance: Pick<Appearance, 'locale' | 'showProjectNames'>, now: number) {
   const { locale, showProjectNames } = appearance;
   // Older engines carried a title without its origin. Never use a first message or an explicitly unknown title.
   const given = showProjectNames && (!session.titleOrigin || session.titleOrigin === 'named') ? session.title : null;
   const first = new Date(session.firstObservedAt);
   if (given || !Number.isFinite(first.getTime())) {
-    const title = given || name;
+    const title = given || name || teWhereWords[locale].noProject;
     return { title, spokenTitle: title, titleParts: undefined };
   }
   const time = clock.format(first);
@@ -27,11 +27,21 @@ export function sessionTitle(session: WireCockpitUsageSession, name: string, app
   const when = first.toDateString() === new Date(now).toDateString() ? time : day;
   const number = session.sameMinuteNumber ?? 1;
   const numbered = (title: string) => number > 1 ? catalogue.whereDuplicate(locale, { title, number: String(number) }) : title;
+  const suffix = catalogue.whereTitleSuffix(locale, { when });
+  if (!name) {
+    const parts = { date: day, time };
+    const short = catalogue.whereSessionTitle(locale, { when });
+    return {
+      title: numbered(catalogue.whereSessionFull(locale, parts)),
+      spokenTitle: numbered(catalogue.whereSessionSpoken(locale, parts)),
+      titleParts: { name: short.slice(0, -suffix.length), suffix: numbered(suffix) },
+    };
+  }
   const parts = { name, date: day, time };
   return {
     title: numbered(catalogue.whereTitleFull(locale, parts)),
     spokenTitle: numbered(catalogue.whereTitleSpoken(locale, parts)),
-    titleParts: { name, suffix: numbered(catalogue.whereTitleSuffix(locale, { when })) },
+    titleParts: { name, suffix: numbered(suffix) },
   };
 }
 
@@ -39,7 +49,7 @@ export function sessionTitle(session: WireCockpitUsageSession, name: string, app
 export function sessionShare(session: WireCockpitUsageSession, locale: Locale, range: CockpitRange, tool: string, selected: boolean) {
   if (!session.subscriptionRef || session.tokens.complete === false) return;
   const entry = session.tokenShares?.find(item => item.base === (selected ? 'subscription' : 'all'));
-  const figure = entry?.state === 'under-one-percent' ? catalogue.whereUnderOne(locale) :
+  const figure = entry?.state === 'under-one-percent' ? catalogue.whereUnderOne(locale, { percent: '1' }) :
     entry?.state === 'known' && entry.percent ? catalogue.whereSharePercent(locale, { percent: String(entry.percent) }) : '';
   if (!figure) return;
   const [prefix, suffix] = catalogue.whereShareRow(locale, { share: figure }).split(figure);

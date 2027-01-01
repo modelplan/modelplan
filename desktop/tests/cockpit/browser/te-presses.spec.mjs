@@ -51,13 +51,14 @@ function differs(row) {
 }
 
 async function leaveDetails(d, row, target, name) {
-  for (const way of row.back) {
+  for (const [index, way] of row.back.entries()) {
+    if (index) await target.click();
+    await expect(lower(d)).toContainText(name);
     if (way === 'same') await target.click();
     else if (way.startsWith('‹ ')) await lower(d).locator('[data-where-projects]').click();
     else await back(d, way);
     await expect(projects(d)).toBeVisible();
-    await target.click();
-    await expect(lower(d)).toContainText(name);
+    await pressed(pageKey(d, 'where'));
   }
 }
 
@@ -157,27 +158,26 @@ async function entry(d, row) {
 }
 
 async function compare(d, row, from) {
-  if (row.from === 'Details') await title(await where(d, { unknown: true })).click();
+  if (row.from === 'Details') await where(d, { unknown: true });
   else await d.open({ data: modelsData(3), page: from });
   const button = key(d, 'model0');
   await expect(button).toBeEnabled();
-  await button.click();
-  await pressed(pageKey(d, from));
-  await expect(selected(d)).toHaveAttribute('title', 'Alpha');
-  if (row.id !== 'P32') differs(row);
-  await expect(comparison(d)).toContainText('Alpha', { timeout: 1000 });
-  await expect(projects(d)).toHaveCount(0);
   for (const way of row.back) {
+    if (row.id === 'P32') {
+      await title(rows(d).first()).click();
+      await expect(lower(d)).toContainText('Work 0');
+    }
+    await button.click();
+    await pressed(pageKey(d, from));
+    await expect(selected(d)).toHaveAttribute('title', 'Alpha');
+    if (row.id !== 'P32') differs(row);
+    await expect(comparison(d)).toContainText('Alpha', { timeout: 1000 });
+    await expect(projects(d)).toHaveCount(0);
     if (way === 'same') await button.click();
     else await back(d, way);
     await expect(comparison(d)).toHaveCount(0);
     await pressed(pageKey(d, from));
-    if (row.id === 'P32') {
-      await expect(projects(d)).toBeVisible();
-      await title(rows(d).first()).click();
-    }
-    await button.click();
-    await expect(comparison(d)).toBeVisible();
+    if (row.id === 'P32') await expect(projects(d)).toBeVisible();
   }
 }
 

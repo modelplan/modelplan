@@ -20,7 +20,7 @@ export function bindRowRange(top: HTMLElement, list: HTMLElement, prefix: string
   title.append(position);
   top.insertAdjacentHTML('beforeend', rail(prefix + '-rail', rows.length));
   const segments = top.lastElementChild!.children;
-  const separator = prefix === 'te-where' && list.lang === 'en' ? '/' : ' / ';
+  const separator = list.dataset.separator ?? ' / ';
   let previous = list.scrollTop;
   const update = () => {
     const box = list.getBoundingClientRect();

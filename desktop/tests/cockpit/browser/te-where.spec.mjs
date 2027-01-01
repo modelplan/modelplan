@@ -790,6 +790,32 @@ const box = locator => locator.evaluate(node => {
 });
 const scrolled = list => list.evaluate(node => node.scrollTop);
 
+test('#4239 detail links return to the same selection and open Models at the recorded effort', async ({ page }) => {
+  const data = manySessions(8);
+  // Alpha recommends Medium. This session used Low.
+  data.history.usage.today.sessions[7].effort = 'low';
+  const { sessions } = await openWhere(page, data);
+  const row = sessions.getByRole('row').last();
+  const details = page.locator('[data-role=te-where-details]');
+  await page.keyboard.press('End');
+  await page.keyboard.press('Enter');
+  const offset = await scrolled(sessions);
+  await expect(details).toContainText('Work 8');
+  await details.locator('[data-member]').click();
+  await expect(page.locator('[data-act="0"]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(details).toHaveCount(0);
+  await page.keyboard.press('Escape');
+  await expect(row).toBeFocused();
+  await expect(details).toContainText('Work 8');
+  await details.locator('[data-model]').click();
+  await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
+  await expect(page.locator('[data-role=te-detent-key][data-act="effort:low"]')).toHaveAttribute('aria-pressed', 'true');
+  await page.locator('[data-back]').click();
+  await expect(row).toBeFocused();
+  await expect(details).toContainText('Work 8');
+  expect(await scrolled(sessions)).toBe(offset);
+});
+
 for (const locale of ['en', 'zh-CN']) {
   test(`#4239 Where has separate destinations and Usage restores its row in ${locale}`, async ({ page }) => {
     const data = manySessions(8);
@@ -1394,7 +1420,8 @@ for (const [locale, words] of Object.entries({
       const project = projects.locator('li').first();
       await expect(heading).toContainText(words.undated[0]);
       await expect(edge).toHaveText(words.undated[1]);
-      await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true }).map(a => a.finished)));
+      await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations({ subtree: true })
+        .filter(animation => animation.effect?.getTiming().iterations !== Infinity).map(a => a.finished)));
       const height = () => projects.locator('h2').evaluate(h => h.offsetHeight);
       const before = { height: await height(), top: (await project.boundingBox()).y };
       expect(await receive('tick', { nowUnixMs: String(Date.parse('2026-11-05T00:00:00Z')), reason: 'deadline' })).toBe(true);

@@ -3591,14 +3591,14 @@ test.describe('#2087 Deck page details', () => {
       texts.push({ text: node.textContent.trim(), x: box.x - origin.x, right: box.right - origin.x, baseline, type: parseFloat(style.fontSize) + '/' + style.fontWeight,
         lower: !!node.parentElement.closest('.te-lower'), title: !!node.parentElement.closest('.te-screen-title b'),
         badge: !!node.parentElement.closest('.te-badge'), tape: !!node.parentElement.closest('.te-time'),
-        heading: !!node.parentElement.closest('h2'), opens: !node.previousSibling && !node.parentElement.matches('sup') && !node.parentElement.closest('.te-unlisted, .te-home-usage-detail button') });
+        heading: !!node.parentElement.closest('h2'), opens: !node.previousSibling && !node.parentElement.matches('sup, [data-session-title] > span + span') && !node.parentElement.closest('.te-unlisted, .te-home-usage-detail button') });
     }
     return texts;
   });
   const near = (value, wanted) => wanted.some(number => Math.abs(value - number) <= .5);
 
   for (const locale of ['en', 'zh-CN']) {
-    test(`Quota, Usage and Where stand on one grid with four type styles in ${locale}`, async ({ page }) => {
+    test(`Quota, Usage and Where stand on one grid with their approved type styles in ${locale}`, async ({ page }) => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true, showProjectNames: true }, shell: { ...shell, range: '7d' } });
       expect(await receive('display', { data: gridFixture() })).toBe(true);
       const settled = () => page.evaluate(() => Promise.all(document.getAnimations()
@@ -3612,8 +3612,9 @@ test.describe('#2087 Deck page details', () => {
         const texts = await glassText(page);
         const title = texts.find(text => text.title);
         expect.soft([Math.round(title.x), Math.round(title.baseline), title.type], at + ' title').toEqual([30, 24, '11/700']);
-        // Four styles: the title's own, and three for everything else (the "!" and "?" plates are marks).
-        expect.soft([...new Set(texts.filter(text => !text.title && !text.badge).map(text => text.type))].filter(type => !['19/600', '14/700', '11/500'].includes(type)), at + ' type').toEqual([]);
+        // Where uses an 18-point reading and a 12-point date beside a 14-point session title.
+        const styles = id === 2 ? ['18/600', '14/700', '12/500', '11/500'] : ['19/600', '14/700', '11/500'];
+        expect.soft([...new Set(texts.filter(text => !text.title && !text.badge).map(text => text.type))].filter(type => !styles.includes(type)), at + ' type').toEqual([]);
 
         // Rows: 48 high from y 40; text starts on a column and stands on + 20 or + 42; rules run from 30 to 442 under each row.
         const rows = page.locator('.te-screen > .te-top').locator('.te-quota-home-row, .te-home-window-row, .te-usage-row, .te-where-session');
@@ -3671,9 +3672,9 @@ test.describe('#2087 Deck page details', () => {
     await expect(page.locator('[data-role=te-usage-chart] h2')).toHaveText('7天 10M token ≈$10 估算');
     await page.locator('[data-role=te-page-key][data-act=page2]').press('Enter');
     const projects = page.locator('[data-role=te-where-projects]');
-    await expect(projects.locator('h2')).toHaveText('7天 6 个会话 · 6 个项目 运行中的 1 个排在前面');
+    await expect(projects.locator('h2')).toHaveText('7天 6 个会话 · 6 个项目');
     await expect(projects.locator('li')).toHaveCount(5);
-    await expect(projects.locator('li').last()).toHaveText(/^其余 2 个项目2 个会话\s+4K$/);
+    await expect(projects.locator('li').last()).toHaveText(/^其余 2 个项目2 个会话\s+4K token$/);
     // The engine's own count of projects it left out is added; their unread sessions and tokens are not guessed.
     data.history.usage.recent7d.otherProjects = { ...data.history.usage.recent7d.otherProjects, count: 3 };
     expect(await receive('display', { data })).toBe(true);

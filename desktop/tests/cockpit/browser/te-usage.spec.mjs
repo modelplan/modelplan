@@ -1347,12 +1347,16 @@ for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (c
     if (scene.startsWith('where-unconfirmed-full-')) {
       const line = page.locator('[data-role=te-where-account]');
       const list = page.locator('[data-role=te-where-sessions]');
-      await expect(line).toContainText(locale === 'en' ? 'without an account' : '没对上账号');
+      const recordsOnly = scene === 'where-unconfirmed-full-records';
+      await expect(line).toContainText(recordsOnly ?
+        (locale === 'en' ? 'Records without an account' : '没对上账号的记录') :
+        (locale === 'en' ? 'with an unknown account' : '账号不明'));
       expect(await list.evaluate(node => node.scrollTop)).toBe(0);
       const [notice, glass, sessions, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
         list.boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
       expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
-      expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      if (recordsOnly) expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
+      else expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y);
       expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     }

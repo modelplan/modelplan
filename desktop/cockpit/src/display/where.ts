@@ -59,7 +59,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     if (kind === 'independent') return words.independent;
     if (kind === 'home') return words.home;
     if (kind === 'none') return words.noProject;
-    return appearance.showProjectNames && label ? label : hidden || !appearance.showProjectNames ? words.hidden : words.unnamed;
+    if (hidden || !appearance.showProjectNames) return words.hidden;
+    return label || words.unnamed;
   };
   const groupingKey = (session: WireCockpitUsageSession) => session.projectRef ?? 'kind:' + session.projectKind;
   const recent = new Map((data?.details?.sessions ?? []).map(session => [session.sessionRef, session]));
@@ -128,7 +129,10 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const plan = tag ? ' · ' + tag : '';
     const tool = sameTool.length > 1 ? toolName + plan : toolName;
     const project = projectName(session.projectKind, session.projectLabel, session.projectState === 'hidden');
-    const title = sessionTitle(session, project === words.hidden || project === words.noProject ? catalogue.whereSession(locale) : project, appearance, now);
+    const privateProject = session.projectKind === 'none' ||
+      (session.projectKind !== 'independent' && session.projectKind !== 'home' &&
+        (!appearance.showProjectNames || session.projectState === 'hidden'));
+    const title = sessionTitle(session, privateProject ? undefined : project, appearance, now);
     const first = recordAge(session.firstObservedAt, locale, now);
     const last = recordAge(session.lastObservedAt, locale, now);
     const elapsed = !running && last ? words.last.replace('{at}', last) : '';
@@ -143,10 +147,11 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const modelName = observed.kind === 'unknown' ? words.unknownModel : observed.name;
     const model = (session.lastModel?.approx ?? session.modelApprox ? '≈' : '') + modelName +
       (observed.kind === 'unlisted' ? words.unlistedModel : '');
+    const mark = effort ? effortMark(effort) : '';
     const details = {
       project, tool: unknownAccount ? catalogue.whereUnknownTool(locale, { tool: toolName }) : toolName,
       toolSpoken: unknownAccount ? catalogue.whereUnknownSpoken(locale, { tool: toolName }) : toolName + plan,
-      plan, model, effort: [effort && effortMark(effort), session.lastModel?.fast && catalogue.whereFast(locale)].filter(Boolean).join(' · '),
+      plan, model, effort: session.lastModel?.fast ? catalogue.whereFastEffort(locale, { effort: mark ? mark + ' · ' : '' }) : mark,
       status: running ? words.running : catalogue.whereIdle(locale), usage, costHint,
       records: first && last ? catalogue.whereRecordTimes(locale, { first, last }) : '',
     };
@@ -300,7 +305,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
     (waiting ? permission : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday);
   return {
-    words, columnLabel, accountHeading, projectSessionLabel: count,
+    words, columnLabel, counterSeparator: catalogue.whereCounterSeparator(locale), accountHeading, projectSessionLabel: count,
     asOf: showsDate ? { short: asOf({ month: 'short', day: 'numeric' }), full: asOf({ year: 'numeric', month: 'short', day: 'numeric' }) } : undefined,
     offerHistory, shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine,
     overflow, fixedNotice, listText, emptyProjects,

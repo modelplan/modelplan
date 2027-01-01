@@ -7,12 +7,18 @@ const patterns = {
     "summary.readersOff": [
       "Reading is off"
     ],
+    "where.counterSeparator": [
+      "/"
+    ],
     "where.days": [
       {
         "name": "count",
         "type": "text"
       },
       "d"
+    ],
+    "where.detailFields": [
+      "Project · Tool · Model · Status"
     ],
     "where.duplicate": [
       {
@@ -37,7 +43,11 @@ const patterns = {
         "type": "text"
       }
     ],
-    "where.fast": [
+    "where.fastEffort": [
+      {
+        "name": "effort",
+        "type": "text"
+      },
       "Fast"
     ],
     "where.hidden": [
@@ -68,14 +78,8 @@ const patterns = {
     "where.mixedReasons": [
       "The records lack a single verified account."
     ],
-    "where.model": [
-      "Model"
-    ],
     "where.moreProjects": [
       "More projects fall outside this list"
-    ],
-    "where.moreSessions": [
-      "More not listed"
     ],
     "where.noConfirmedProjects": [
       "No confirmed projects"
@@ -83,17 +87,11 @@ const patterns = {
     "where.noLinkedSessions": [
       "No session details recorded"
     ],
-    "where.noProject": [
-      "No project"
-    ],
     "where.noProjects": [
       "No projects recorded"
     ],
     "where.noSessions": [
       "No sessions recorded"
-    ],
-    "where.noToday": [
-      "Nothing recorded today yet"
     ],
     "where.oneOtherProject": [
       "1 other project"
@@ -166,9 +164,6 @@ const patterns = {
       },
       ". The other models in this session have no published price."
     ],
-    "where.project": [
-      "Project"
-    ],
     "where.projectTotalsUnavailable": [
       "Project totals unavailable"
     ],
@@ -197,8 +192,37 @@ const patterns = {
     "where.running": [
       "Running"
     ],
-    "where.session": [
-      "Session"
+    "where.sessionFull": [
+      "Session · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      ", ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.sessionSpoken": [
+      "Session, first recorded ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " at ",
+      {
+        "name": "time",
+        "type": "text"
+      },
+      "."
+    ],
+    "where.sessionTitle": [
+      "Session · ",
+      {
+        "name": "when",
+        "type": "text"
+      }
     ],
     "where.sessionsMayBeUnlisted": [
       "May not be all"
@@ -306,12 +330,6 @@ const patterns = {
       },
       " of all tokens today"
     ],
-    "where.speed": [
-      "Speed"
-    ],
-    "where.status": [
-      "Status"
-    ],
     "where.titleFull": [
       {
         "name": "name",
@@ -358,14 +376,16 @@ const patterns = {
     "where.tokens": [
       "Tokens"
     ],
-    "where.tool": [
-      "Tool"
-    ],
     "where.unboundHistory": [
       "Records without an account"
     ],
     "where.underOne": [
-      "<1%"
+      "<",
+      {
+        "name": "percent",
+        "type": "text"
+      },
+      "%"
     ],
     "where.unknownAccount": [
       "Unknown account"
@@ -406,9 +426,6 @@ const patterns = {
     "where.unnamed": [
       "Unnamed project"
     ],
-    "where.usage": [
-      "Usage"
-    ],
     "where.zeroConfirmed": [
       "0 confirmed sessions"
     ]
@@ -417,12 +434,18 @@ const patterns = {
     "summary.readersOff": [
       "读取已关闭"
     ],
+    "where.counterSeparator": [
+      " / "
+    ],
     "where.days": [
       {
         "name": "count",
         "type": "text"
       },
       " 天"
+    ],
+    "where.detailFields": [
+      "项目 · 工具 · 模型 · 状态"
     ],
     "where.duplicate": [
       {
@@ -447,7 +470,11 @@ const patterns = {
         "type": "text"
       }
     ],
-    "where.fast": [
+    "where.fastEffort": [
+      {
+        "name": "effort",
+        "type": "text"
+      },
       "快速"
     ],
     "where.hidden": [
@@ -478,14 +505,8 @@ const patterns = {
     "where.mixedReasons": [
       "无法确认记录属于同一个已验证的账号。"
     ],
-    "where.model": [
-      "模型"
-    ],
     "where.moreProjects": [
       "还有项目未列出"
-    ],
-    "where.moreSessions": [
-      "还有会话未列出"
     ],
     "where.noConfirmedProjects": [
       "没有已确认的项目"
@@ -493,17 +514,11 @@ const patterns = {
     "where.noLinkedSessions": [
       "没有会话明细"
     ],
-    "where.noProject": [
-      "没有项目"
-    ],
     "where.noProjects": [
       "没有项目记录"
     ],
     "where.noSessions": [
       "没有会话记录"
-    ],
-    "where.noToday": [
-      "还没有今天的记录"
     ],
     "where.oneOtherProject": [
       "其余 1 个项目"
@@ -518,40 +533,37 @@ const patterns = {
       "1 个会话未列出"
     ],
     "where.openEffort": [
-      "查看 ",
+      "模型 · ",
       {
         "name": "model",
         "type": "text"
       },
-      " 的模型，推理档位 ",
+      " · ",
       {
         "name": "effort",
         "type": "text"
       }
     ],
     "where.openModel": [
-      "查看 ",
+      "模型 · ",
       {
         "name": "model",
         "type": "text"
-      },
-      " 的模型"
+      }
     ],
     "where.openSession": [
-      "查看 ",
+      "会话 · ",
       {
         "name": "title",
         "type": "text"
-      },
-      " 的会话详情"
+      }
     ],
     "where.openTool": [
-      "查看 ",
+      "去向 · ",
       {
         "name": "tool",
         "type": "text"
-      },
-      " 的去向"
+      }
     ],
     "where.partial": [
       {
@@ -577,9 +589,6 @@ const patterns = {
         "name": "price",
         "type": "text"
       }
-    ],
-    "where.project": [
-      "项目"
     ],
     "where.projectTotalsUnavailable": [
       "没有项目合计"
@@ -609,8 +618,36 @@ const patterns = {
     "where.running": [
       "运行中"
     ],
-    "where.session": [
-      "会话"
+    "where.sessionFull": [
+      "会话 · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.sessionSpoken": [
+      "会话 · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.sessionTitle": [
+      "会话 · ",
+      {
+        "name": "when",
+        "type": "text"
+      }
     ],
     "where.sessionsMayBeUnlisted": [
       "可能还有会话没列出"
@@ -663,14 +700,14 @@ const patterns = {
         "name": "tool",
         "type": "text"
       },
-      " · 占本订阅今天 token 的 ",
+      " · token 占比 · ",
       {
         "name": "share",
         "type": "text"
       }
     ],
     "where.shareHereToday": [
-      "占本订阅今天 token 的 ",
+      "token 占比 · ",
       {
         "name": "share",
         "type": "text"
@@ -703,24 +740,18 @@ const patterns = {
       }
     ],
     "where.shareSpokenToday": [
-      "占今天全部 token 的 ",
+      "token 占比 · ",
       {
         "name": "share",
         "type": "text"
       }
     ],
     "where.shareToday": [
-      "占今天全部 token 的 ",
+      "token 占比 · ",
       {
         "name": "share",
         "type": "text"
       }
-    ],
-    "where.speed": [
-      "速度"
-    ],
-    "where.status": [
-      "状态"
     ],
     "where.titleFull": [
       {
@@ -767,14 +798,16 @@ const patterns = {
     "where.tokens": [
       "token"
     ],
-    "where.tool": [
-      "工具"
-    ],
     "where.unboundHistory": [
       "没对上账号的记录"
     ],
     "where.underOne": [
-      "<1%"
+      "<",
+      {
+        "name": "percent",
+        "type": "text"
+      },
+      "%"
     ],
     "where.unknownAccount": [
       "账号不明"
@@ -783,7 +816,7 @@ const patterns = {
       "无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"
     ],
     "where.unknownHintMany": [
-      "无法确认这些会话用的是哪个账号，没算进任何订阅；额度读数不受影响"
+      "无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"
     ],
     "where.unknownModel": [
       "未知模型"
@@ -816,9 +849,6 @@ const patterns = {
     "where.unnamed": [
       "未命名项目"
     ],
-    "where.usage": [
-      "用量"
-    ],
     "where.zeroConfirmed": [
       "0 个已确认会话"
     ]
@@ -835,8 +865,16 @@ export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
 }
 
+export function whereCounterSeparator(locale: string): string {
+  return format(patterns, locale, "where.counterSeparator", {});
+}
+
 export function whereDays(locale: string, params: { count: string }): string {
   return format(patterns, locale, "where.days", params);
+}
+
+export function whereDetailFields(locale: string): string {
+  return format(patterns, locale, "where.detailFields", {});
 }
 
 export function whereDuplicate(locale: string, params: { number: string; title: string }): string {
@@ -847,8 +885,8 @@ export function whereEstimate(locale: string, params: { price: string; tokens: s
   return format(patterns, locale, "where.estimate", params);
 }
 
-export function whereFast(locale: string): string {
-  return format(patterns, locale, "where.fast", {});
+export function whereFastEffort(locale: string, params: { effort: string }): string {
+  return format(patterns, locale, "where.fastEffort", params);
 }
 
 export function whereHidden(locale: string): string {
@@ -883,16 +921,8 @@ export function whereMixedReasons(locale: string): string {
   return format(patterns, locale, "where.mixedReasons", {});
 }
 
-export function whereModel(locale: string): string {
-  return format(patterns, locale, "where.model", {});
-}
-
 export function whereMoreProjects(locale: string): string {
   return format(patterns, locale, "where.moreProjects", {});
-}
-
-export function whereMoreSessions(locale: string): string {
-  return format(patterns, locale, "where.moreSessions", {});
 }
 
 export function whereNoConfirmedProjects(locale: string): string {
@@ -903,20 +933,12 @@ export function whereNoLinkedSessions(locale: string): string {
   return format(patterns, locale, "where.noLinkedSessions", {});
 }
 
-export function whereNoProject(locale: string): string {
-  return format(patterns, locale, "where.noProject", {});
-}
-
 export function whereNoProjects(locale: string): string {
   return format(patterns, locale, "where.noProjects", {});
 }
 
 export function whereNoSessions(locale: string): string {
   return format(patterns, locale, "where.noSessions", {});
-}
-
-export function whereNoToday(locale: string): string {
-  return format(patterns, locale, "where.noToday", {});
 }
 
 export function whereOneOtherProject(locale: string): string {
@@ -963,10 +985,6 @@ export function wherePartialHint(locale: string, params: { price: string }): str
   return format(patterns, locale, "where.partialHint", params);
 }
 
-export function whereProject(locale: string): string {
-  return format(patterns, locale, "where.project", {});
-}
-
 export function whereProjectTotalsUnavailable(locale: string): string {
   return format(patterns, locale, "where.projectTotalsUnavailable", {});
 }
@@ -991,8 +1009,16 @@ export function whereRunning(locale: string): string {
   return format(patterns, locale, "where.running", {});
 }
 
-export function whereSession(locale: string): string {
-  return format(patterns, locale, "where.session", {});
+export function whereSessionFull(locale: string, params: { date: string; time: string }): string {
+  return format(patterns, locale, "where.sessionFull", params);
+}
+
+export function whereSessionSpoken(locale: string, params: { date: string; time: string }): string {
+  return format(patterns, locale, "where.sessionSpoken", params);
+}
+
+export function whereSessionTitle(locale: string, params: { when: string }): string {
+  return format(patterns, locale, "where.sessionTitle", params);
 }
 
 export function whereSessionsMayBeUnlisted(locale: string): string {
@@ -1043,14 +1069,6 @@ export function whereShareToday(locale: string, params: { share: string }): stri
   return format(patterns, locale, "where.shareToday", params);
 }
 
-export function whereSpeed(locale: string): string {
-  return format(patterns, locale, "where.speed", {});
-}
-
-export function whereStatus(locale: string): string {
-  return format(patterns, locale, "where.status", {});
-}
-
 export function whereTitleFull(locale: string, params: { date: string; name: string; time: string }): string {
   return format(patterns, locale, "where.titleFull", params);
 }
@@ -1071,16 +1089,12 @@ export function whereTokens(locale: string): string {
   return format(patterns, locale, "where.tokens", {});
 }
 
-export function whereTool(locale: string): string {
-  return format(patterns, locale, "where.tool", {});
-}
-
 export function whereUnboundHistory(locale: string): string {
   return format(patterns, locale, "where.unboundHistory", {});
 }
 
-export function whereUnderOne(locale: string): string {
-  return format(patterns, locale, "where.underOne", {});
+export function whereUnderOne(locale: string, params: { percent: string }): string {
+  return format(patterns, locale, "where.underOne", params);
 }
 
 export function whereUnknownAccount(locale: string): string {
@@ -1117,10 +1131,6 @@ export function whereUnlistedModel(locale: string): string {
 
 export function whereUnnamed(locale: string): string {
   return format(patterns, locale, "where.unnamed", {});
-}
-
-export function whereUsage(locale: string): string {
-  return format(patterns, locale, "where.usage", {});
 }
 
 export function whereZeroConfirmed(locale: string): string {

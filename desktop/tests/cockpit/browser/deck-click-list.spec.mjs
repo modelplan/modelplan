@@ -162,6 +162,7 @@ for (const scene of scenes) {
         await deck.click({ target: 'lcd', element: 'back' });
         const returned = await deck.read();
         const restored = ['page', 'tool', 'bank', 'range', 'lamp:key-alert'];
+        if (scene.page === 'where') restored.push('panel', 'subject');
         expect(returned.back).toBe('');
         expect(returned.focus).toBe(before.leads[row.element]);
         expect(picked(returned.shown, restored)).toEqual(picked(before.shown, restored));

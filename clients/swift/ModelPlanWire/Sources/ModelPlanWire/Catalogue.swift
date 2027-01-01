@@ -8,10 +8,12 @@ public enum WireCatalogue {
     private static let patterns: [String: [String: [String]]] = [
         "en": [
             "summary.readersOff": ["Reading is off"],
+            "where.counterSeparator": ["/"],
             "where.days": ["{count}", "d"],
+            "where.detailFields": ["Project · Tool · Model · Status"],
             "where.duplicate": ["{title}", " (", "{number}", ")"],
             "where.estimate": ["{tokens}", " · est. ", "{price}"],
-            "where.fast": ["Fast"],
+            "where.fastEffort": ["{effort}", "Fast"],
             "where.hidden": ["Project name hidden"],
             "where.home": ["Home folder"],
             "where.hours": ["{count}", "h"],
@@ -20,15 +22,11 @@ public enum WireCatalogue {
             "where.listed": ["Listed sessions"],
             "where.localUnattributed": ["Local counts cannot be linked to an account’s sessions (unattributed)."],
             "where.mixedReasons": ["The records lack a single verified account."],
-            "where.model": ["Model"],
             "where.moreProjects": ["More projects fall outside this list"],
-            "where.moreSessions": ["More not listed"],
             "where.noConfirmedProjects": ["No confirmed projects"],
             "where.noLinkedSessions": ["No session details recorded"],
-            "where.noProject": ["No project"],
             "where.noProjects": ["No projects recorded"],
             "where.noSessions": ["No sessions recorded"],
-            "where.noToday": ["Nothing recorded today yet"],
             "where.oneOtherProject": ["1 other project"],
             "where.oneProject": ["1 project"],
             "where.oneSession": ["1 session"],
@@ -40,14 +38,15 @@ public enum WireCatalogue {
             "where.partial": ["{tokens}", " · partial est. ", "{price}"],
             "where.partialAlone": ["Partial est. ", "{price}"],
             "where.partialHint": ["Estimated cost of the models with a published price: ", "{price}", ". The other models in this session have no published price."],
-            "where.project": ["Project"],
             "where.projectTotalsUnavailable": ["Project totals unavailable"],
             "where.projects": ["‹ Projects"],
             "where.quotaUnboundHistory": ["History can’t be linked to an account"],
             "where.recordTimes": ["First ", "{first}", " ago · last ", "{last}", " ago"],
             "where.records": ["Records"],
             "where.running": ["Running"],
-            "where.session": ["Session"],
+            "where.sessionFull": ["Session · ", "{date}", ", ", "{time}"],
+            "where.sessionSpoken": ["Session, first recorded ", "{date}", " at ", "{time}", "."],
+            "where.sessionTitle": ["Session · ", "{when}"],
             "where.sessionsMayBeUnlisted": ["May not be all"],
             "where.shareDays": ["{share}", " of all tokens, last ", "{days}", " days"],
             "where.shareHeader": ["Token share"],
@@ -60,16 +59,13 @@ public enum WireCatalogue {
             "where.shareSpokenDays": ["{share}", " of all tokens used in the last ", "{days}", " days."],
             "where.shareSpokenToday": ["{share}", " of all tokens used today."],
             "where.shareToday": ["{share}", " of all tokens today"],
-            "where.speed": ["Speed"],
-            "where.status": ["Status"],
             "where.titleFull": ["{name}", " · ", "{date}", ", ", "{time}"],
             "where.titleSpoken": ["{name}", ", first recorded ", "{date}", " at ", "{time}", "."],
             "where.titleSuffix": [" · ", "{when}"],
             "where.tokenUnit": ["tokens"],
             "where.tokens": ["Tokens"],
-            "where.tool": ["Tool"],
             "where.unboundHistory": ["Records without an account"],
-            "where.underOne": ["<1%"],
+            "where.underOne": ["<", "{percent}", "%"],
             "where.unknownAccount": ["Unknown account"],
             "where.unknownHint": ["ModelPlan can't tell which account this session used, so it isn't counted under any subscription. Quota readings aren't affected."],
             "where.unknownHintMany": ["ModelPlan can't tell which account these sessions used, so they aren't counted under any subscription. Quota readings aren't affected."],
@@ -79,15 +75,16 @@ public enum WireCatalogue {
             "where.unknownTool": ["{tool}", " · unknown account"],
             "where.unlistedModel": [" · Unlisted"],
             "where.unnamed": ["Unnamed project"],
-            "where.usage": ["Usage"],
             "where.zeroConfirmed": ["0 confirmed sessions"],
         ],
         "zh-cn": [
             "summary.readersOff": ["读取已关闭"],
+            "where.counterSeparator": [" / "],
             "where.days": ["{count}", " 天"],
+            "where.detailFields": ["项目 · 工具 · 模型 · 状态"],
             "where.duplicate": ["{title}", " (", "{number}", ")"],
             "where.estimate": ["{tokens}", " · 估算 ", "{price}"],
-            "where.fast": ["快速"],
+            "where.fastEffort": ["{effort}", "快速"],
             "where.hidden": ["项目名已隐藏"],
             "where.home": ["主目录"],
             "where.hours": ["{count}", " 小时"],
@@ -96,66 +93,59 @@ public enum WireCatalogue {
             "where.listed": ["按列表中的会话统计"],
             "where.localUnattributed": ["本地计数无法归到账号的会话。"],
             "where.mixedReasons": ["无法确认记录属于同一个已验证的账号。"],
-            "where.model": ["模型"],
             "where.moreProjects": ["还有项目未列出"],
-            "where.moreSessions": ["还有会话未列出"],
             "where.noConfirmedProjects": ["没有已确认的项目"],
             "where.noLinkedSessions": ["没有会话明细"],
-            "where.noProject": ["没有项目"],
             "where.noProjects": ["没有项目记录"],
             "where.noSessions": ["没有会话记录"],
-            "where.noToday": ["还没有今天的记录"],
             "where.oneOtherProject": ["其余 1 个项目"],
             "where.oneProject": ["1 个项目"],
             "where.oneSession": ["1 个会话"],
             "where.oneSessionNotListed": ["1 个会话未列出"],
-            "where.openEffort": ["查看 ", "{model}", " 的模型，推理档位 ", "{effort}"],
-            "where.openModel": ["查看 ", "{model}", " 的模型"],
-            "where.openSession": ["查看 ", "{title}", " 的会话详情"],
-            "where.openTool": ["查看 ", "{tool}", " 的去向"],
+            "where.openEffort": ["模型 · ", "{model}", " · ", "{effort}"],
+            "where.openModel": ["模型 · ", "{model}"],
+            "where.openSession": ["会话 · ", "{title}"],
+            "where.openTool": ["去向 · ", "{tool}"],
             "where.partial": ["{tokens}", " · 已计价部分约 ", "{price}"],
             "where.partialAlone": ["已计价部分约 ", "{price}"],
             "where.partialHint": ["已计价部分约 ", "{price}"],
-            "where.project": ["项目"],
             "where.projectTotalsUnavailable": ["没有项目合计"],
             "where.projects": ["‹ 项目"],
             "where.quotaUnboundHistory": ["分不清历史属于哪个账号"],
             "where.recordTimes": ["首次 ", "{first}", "前 · 最近 ", "{last}", "前"],
             "where.records": ["记录"],
             "where.running": ["运行中"],
-            "where.session": ["会话"],
+            "where.sessionFull": ["会话 · ", "{date}", " ", "{time}"],
+            "where.sessionSpoken": ["会话 · ", "{date}", " ", "{time}"],
+            "where.sessionTitle": ["会话 · ", "{when}"],
             "where.sessionsMayBeUnlisted": ["可能还有会话没列出"],
             "where.shareDays": ["占近 ", "{days}", " 天全部 token 的 ", "{share}"],
             "where.shareHeader": ["token 占比"],
             "where.shareHereDays": ["占本订阅近 ", "{days}", " 天 token 的 ", "{share}"],
             "where.shareHereSpokenDays": ["{tool}", " · 占本订阅近 ", "{days}", " 天 token 的 ", "{share}"],
-            "where.shareHereSpokenToday": ["{tool}", " · 占本订阅今天 token 的 ", "{share}"],
-            "where.shareHereToday": ["占本订阅今天 token 的 ", "{share}"],
+            "where.shareHereSpokenToday": ["{tool}", " · token 占比 · ", "{share}"],
+            "where.shareHereToday": ["token 占比 · ", "{share}"],
             "where.sharePercent": ["{percent}", "%"],
             "where.shareRow": ["占 ", "{share}"],
             "where.shareSpokenDays": ["占近 ", "{days}", " 天全部 token 的 ", "{share}"],
-            "where.shareSpokenToday": ["占今天全部 token 的 ", "{share}"],
-            "where.shareToday": ["占今天全部 token 的 ", "{share}"],
-            "where.speed": ["速度"],
-            "where.status": ["状态"],
+            "where.shareSpokenToday": ["token 占比 · ", "{share}"],
+            "where.shareToday": ["token 占比 · ", "{share}"],
             "where.titleFull": ["{name}", " · ", "{date}", " ", "{time}"],
             "where.titleSpoken": ["{name}", " · ", "{date}", " ", "{time}"],
             "where.titleSuffix": [" · ", "{when}"],
             "where.tokenUnit": ["token"],
             "where.tokens": ["token"],
-            "where.tool": ["工具"],
             "where.unboundHistory": ["没对上账号的记录"],
-            "where.underOne": ["<1%"],
+            "where.underOne": ["<", "{percent}", "%"],
             "where.unknownAccount": ["账号不明"],
             "where.unknownHint": ["无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"],
-            "where.unknownHintMany": ["无法确认这些会话用的是哪个账号，没算进任何订阅；额度读数不受影响"],
+            "where.unknownHintMany": ["无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"],
             "where.unknownModel": ["未知模型"],
             "where.unknownNote": ["另有 ", "{count}", " 个会话账号不明"],
             "where.unknownSpoken": ["{tool}", " · 账号不明"],
             "where.unknownTool": ["{tool}", " · 账号不明"],
             "where.unlistedModel": [" · 未收录"],
             "where.unnamed": ["未命名项目"],
-            "where.usage": ["用量"],
             "where.zeroConfirmed": ["0 个已确认会话"],
         ],
     ]
@@ -179,8 +169,12 @@ public enum WireCatalogue {
         sentence("summary.readersOff", locale: locale)!
     }
 
-    public static func whereFast(locale: String) -> String {
-        sentence("where.fast", locale: locale)!
+    public static func whereCounterSeparator(locale: String) -> String {
+        sentence("where.counterSeparator", locale: locale)!
+    }
+
+    public static func whereDetailFields(locale: String) -> String {
+        sentence("where.detailFields", locale: locale)!
     }
 
     public static func whereHidden(locale: String) -> String {
@@ -211,16 +205,8 @@ public enum WireCatalogue {
         sentence("where.mixedReasons", locale: locale)!
     }
 
-    public static func whereModel(locale: String) -> String {
-        sentence("where.model", locale: locale)!
-    }
-
     public static func whereMoreProjects(locale: String) -> String {
         sentence("where.moreProjects", locale: locale)!
-    }
-
-    public static func whereMoreSessions(locale: String) -> String {
-        sentence("where.moreSessions", locale: locale)!
     }
 
     public static func whereNoConfirmedProjects(locale: String) -> String {
@@ -231,20 +217,12 @@ public enum WireCatalogue {
         sentence("where.noLinkedSessions", locale: locale)!
     }
 
-    public static func whereNoProject(locale: String) -> String {
-        sentence("where.noProject", locale: locale)!
-    }
-
     public static func whereNoProjects(locale: String) -> String {
         sentence("where.noProjects", locale: locale)!
     }
 
     public static func whereNoSessions(locale: String) -> String {
         sentence("where.noSessions", locale: locale)!
-    }
-
-    public static func whereNoToday(locale: String) -> String {
-        sentence("where.noToday", locale: locale)!
     }
 
     public static func whereOneOtherProject(locale: String) -> String {
@@ -261,10 +239,6 @@ public enum WireCatalogue {
 
     public static func whereOneSessionNotListed(locale: String) -> String {
         sentence("where.oneSessionNotListed", locale: locale)!
-    }
-
-    public static func whereProject(locale: String) -> String {
-        sentence("where.project", locale: locale)!
     }
 
     public static func whereProjectTotalsUnavailable(locale: String) -> String {
@@ -287,24 +261,12 @@ public enum WireCatalogue {
         sentence("where.running", locale: locale)!
     }
 
-    public static func whereSession(locale: String) -> String {
-        sentence("where.session", locale: locale)!
-    }
-
     public static func whereSessionsMayBeUnlisted(locale: String) -> String {
         sentence("where.sessionsMayBeUnlisted", locale: locale)!
     }
 
     public static func whereShareHeader(locale: String) -> String {
         sentence("where.shareHeader", locale: locale)!
-    }
-
-    public static func whereSpeed(locale: String) -> String {
-        sentence("where.speed", locale: locale)!
-    }
-
-    public static func whereStatus(locale: String) -> String {
-        sentence("where.status", locale: locale)!
     }
 
     public static func whereTokenUnit(locale: String) -> String {
@@ -315,16 +277,8 @@ public enum WireCatalogue {
         sentence("where.tokens", locale: locale)!
     }
 
-    public static func whereTool(locale: String) -> String {
-        sentence("where.tool", locale: locale)!
-    }
-
     public static func whereUnboundHistory(locale: String) -> String {
         sentence("where.unboundHistory", locale: locale)!
-    }
-
-    public static func whereUnderOne(locale: String) -> String {
-        sentence("where.underOne", locale: locale)!
     }
 
     public static func whereUnknownAccount(locale: String) -> String {
@@ -349,10 +303,6 @@ public enum WireCatalogue {
 
     public static func whereUnnamed(locale: String) -> String {
         sentence("where.unnamed", locale: locale)!
-    }
-
-    public static func whereUsage(locale: String) -> String {
-        sentence("where.usage", locale: locale)!
     }
 
     public static func whereZeroConfirmed(locale: String) -> String {

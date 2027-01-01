@@ -889,7 +889,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
         await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
       };
       await show(listed(8));
-      await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      await expect(page.locator('[data-role=te-where-position]')).toHaveText(locale === 'en' ? '1–4/8' : '1–4 / 8');
       await capture('where-overflow');
       const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
       await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
@@ -2089,11 +2089,11 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(page.locator('[data-role=te-where-sessions]')).toContainText('Session 1');
       await capture('where-eight');
       expect(await receive('display', { data: teEdgeFixture('where-notices') })).toBe(true);
-      // #2501: with four rows listed, the account sentence stands under the projects, not over a row.
+      // #4239: the account note stands beside the project heading.
       await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
       await capture('where-notices');
       expect(await receive('display', { data: teEdgeFixture('where-other-sessions') })).toBe(true);
-      await expect(page.locator('[data-role=te-where-sessions] .te-muted')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
+      await expect(page.locator('[data-role=te-where-more]')).toContainText(locale === 'en' ? 'More not listed' : '还有会话未列出');
       await capture('where-other-sessions');
       expect(await receive('display', { data: teEdgeFixture('usage-unpublished') })).toBe(true);
       await page.locator('[data-role=te-subscription]').first().click();

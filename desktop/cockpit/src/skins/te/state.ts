@@ -19,6 +19,7 @@ import { mountTETour } from './tour.js';
 export interface RowOrigin {
   whereSession?: string;
   previous?: RowOrigin;
+  sessionEffort?: string;
   row: string;
   screenPage: number;
   page: number;

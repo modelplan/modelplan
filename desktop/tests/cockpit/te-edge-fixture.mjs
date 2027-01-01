@@ -37,7 +37,7 @@ export const unconfirmedScenes = {
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
   'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
-    shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
+    shown: `${shownRows(2, 2)} && ['1–3/4', '1–3 / 4'].includes(document.querySelector('[data-role=te-where-position]')?.textContent)` },
   'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
   'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],

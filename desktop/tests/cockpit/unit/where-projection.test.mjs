@@ -47,7 +47,9 @@ test('Where uses the engine share for the chosen scope and the last model for bo
   assert.equal(s.modelID, 'alpha');
   assert.equal(s.effort, 'high');
   assert.equal(s.details.model, 'Alpha');
-  assert.match(s.details.effort, /Fast/);
+  assert.equal(s.details.effort, 'H · Fast');
+  const noEffort = page([session({ lastModel: { model: 'alpha', fast: true } })]).listedRows[0];
+  assert.equal(noEffort.details.effort, 'Fast');
   assert.match(s.openModel, /Models.*Alpha.*high/i);
   assert.match(s.openTool, /Where.*Codex.*Work/);
   const one = page([session()], { selected: row }).listedRows[0];
@@ -115,6 +117,12 @@ test('Where keeps private names out of every title and project, and keeps the di
   assert.doesNotMatch(JSON.stringify(hidden), /Workshop|Private/);
   assert.equal(hidden.listedRows[0].titleParts.name, 'Session');
   assert.equal(hidden.listedRows[0].details.project, 'Project name hidden');
+  const redacted = page([session({ projectState: 'hidden', projectLabel: 'PRIVATE' })]);
+  assert.doesNotMatch(JSON.stringify(redacted), /PRIVATE/);
+  assert.equal(redacted.listedRows[0].titleParts.name, 'Session');
+  // A real project may have the same name as the fallback label.
+  const named = page([session({ projectLabel: 'No project' })]);
+  assert.equal(named.listedRows[0].titleParts.name, 'No project');
   for (const [projectKind, projectState, expected] of [
     ['none', 'none', 'Session'], ['repo', 'hidden', 'Session'], ['repo', 'unnamed', 'Unnamed project'],
     ['independent', 'unnamed', 'Independent chats'], ['home', 'unnamed', 'Home folder'],
