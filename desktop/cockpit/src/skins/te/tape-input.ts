@@ -3,15 +3,17 @@ import { teRangeNames } from '../../strings/te/common.js';
 import { teQuotaWords, teTapeSpoken } from '../../strings/te/quota.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../../range.js';
 import { inputOwner } from './input.js';
-import { quotaEvents, tapeNeighbours } from '../../display/events.js';
-import { monthlyOnly } from './quota.js';
+import { tapeNeighbours } from '../../display/events.js';
+import { quotaClock, roundOffset, tapeEventList as eventsFor } from '../../display/quota-context.js';
+import { pagesFor } from '../../display/pages.js';
+import { monthlyScope, canPreview } from '../../display/quota-page.js';
 import { after, focusElement } from './state.js';
 import type { TE } from './state.js';
-import { HOUR, tapeEventTime, tapePlateTime, tapeSpan, tapeStep, type TapeView } from './tape.js';
-import { TAPE_PUSH, backToNow, choose, drag, grab, leverPosition, release, rest, shownSpan, step } from './tape-push.js';
+import { tapePlateTime, tapeSpan, tapeStep, type TapeView } from './tape.js';
+import { TAPE_PUSH, backToNow, canPush, choose, drag, grab, leverPosition, release, rest, shownSpan, step } from './tape-push.js';
 
 const ZOOM = 220, SPRING = 120, GLIDE = 160, FADE = 150, RETURN = 60_000;
-const still = (c: TE) => c.root.dataset.reduceMotion === 'true';
+const still = (c: TE) => c.root?.dataset.reduceMotion === 'true';
 const progress = (timer: Animation) => timer.effect?.getComputedTiming().progress ?? 1;
 
 function tapeAfter(c: TE, duration: number, finish: () => void) {
@@ -26,6 +28,10 @@ export function tapeView(c: TE): TapeView {
   const to = still(c) ? tapeSpan(c.range) : shownSpan(c), zoom = c.tapeZoom;
   if (!zoom || still(c)) return { span: to };
   return { span: Math.exp(Math.log(zoom.span) + (Math.log(to) - Math.log(zoom.span)) * progress(zoom.timer)), before: zoom.before };
+}
+
+export function quotaScale(c: TE) {
+  return { ...tapeView(c), more: canPush(c) };
 }
 
 function animateTape(c: TE) {
@@ -69,10 +75,6 @@ function updateReadings(c: TE, immediately = true) {
   if (minute === c.widgetTapeMinute || c.root.dataset.tourStep !== undefined) return;
   c.widgetTapeMinute = minute;
   c.actions.action('deckTape', minute === null ? 'now' : String(minute));
-}
-
-export function readingOffset(c: TE, now: number) {
-  return c.tapeReadingAt == null ? 0 : Math.max(0, c.tapeReadingAt - now);
 }
 
 function clearHover(c: TE) {
@@ -154,9 +156,7 @@ export function pickRange(c: TE, range: CockpitRange) {
  *  unless the user moved it there. The host is not told: its range is still the user's own. */
 export function followMonth(c: TE) {
   if (!c.model || c.root.dataset.tourStep !== undefined) return;
-  const selected = c.rows.find(row => row.id === c.scope);
-  const scope = c.screenPage !== 0 ? undefined : selected ? (monthlyOnly(selected) ? selected.id : undefined) :
-    c.scope === 'all' && c.rows.length && c.rows.every(monthlyOnly) ? 'all' : undefined;
+  const scope = monthlyScope(c);
   if (scope === c.monthRange?.scope) return;
   const home = c.monthRange?.home;
   c.monthRange = undefined;
@@ -220,10 +220,6 @@ export function restoreTapeReading(c: TE) {
   updateReadings(c);
   speak(c);
 }
-
-/** Nothing drawn, nothing to preview: the lanes are all unread or waiting for consent. */
-const canPreview = (c: TE) => c.rows.some(row => !row.failed && !row.consent &&
-  (row.windows.some(window => window.remaining !== null) || typeof row.account?.credits?.balance === 'number'));
 
 export function stepTape(c: TE, delta: number, mayWiden = false) {
   if (!c.tapeDrag && canPreview(c)) change(c, () => step(c, delta, mayWiden));
@@ -302,8 +298,7 @@ function previewPosition(c: TE) {
 }
 
 export function tapeEventList(c: TE) {
-  const selected = c.rows.find(row => row.id === c.scope);
-  return quotaEvents(c, selected ? [selected] : c.rows, c.model?.now ?? Date.now()).ordered;
+  return eventsFor(c, pagesFor(c.model), c.model?.now ?? Date.now());
 }
 
 export function eventNeighbours(c: TE, events = tapeEventList(c)) {
@@ -354,36 +349,8 @@ function snapDrag(c: TE) {
   c.tapeOffset = held.snapped ?? held.rawOffset;
 }
 
-const roundOffset = (offset: number, range: CockpitRange) => {
-  const unit = range === 'today' ? HOUR / 4 : range === '7d' ? HOUR : 6 * HOUR;
-  return Math.round(offset / unit) * unit;
-};
-
-/** A row countdown starts at the time the preview shows for a forecast, so that the two add up; the readings stay on its instant. */
-export function countdownOffset(c: TE, now: number) {
-  const quoted = c.tapeOffset ? quotedOffset(c) : 0;
-  return quoted === c.tapeOffset ? readingOffset(c, now) : quoted;
-}
-
-export function plateOffset(c: TE) {
-  const held = c.tapeDrag;
-  return held && held.snapped === undefined && !held.end && !c.tapeZoom ? roundOffset(c.tapeOffset, c.range) : quotedOffset(c);
-}
-
-/** The chosen time as the plate, on the strip and in the line, and the page title write it; empty while none is chosen. */
-export function previewStamp(c: TE, now: number) {
-  if (!c.tapeOffset) return '';
-  const { locale } = c.appearance, { current } = eventNeighbours(c), at = now + plateOffset(c);
-  // #2702: previewing a date-only announcement itself, the plate says its day without a clock.
-  return current?.dateOnly ? tapeEventTime(locale, current.at, now, false, true).text : tapePlateTime(locale, at, now, c.shortTime(at));
-}
-
-/** D759: the preview stays on the forecast's own instant, but reads it rounded down to the quarter hour while that is still ahead. */
 function quotedOffset(c: TE) {
-  if (eventNeighbours(c).current?.kind !== 'forecast') return c.tapeOffset;
-  const now = c.model?.now ?? Date.now(), quarter = HOUR / 4;
-  const rounded = Math.floor((now + c.tapeOffset) / quarter) * quarter - now;
-  return rounded > 0 ? rounded : c.tapeOffset;
+  return quotaClock(c, pagesFor(c.model), c.model?.now ?? Date.now()).quoted;
 }
 
 export function insideTape(c: TE, event: Event) {

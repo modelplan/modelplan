@@ -10,7 +10,7 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 linkCompiledStudy();
 const compiled = '../../../cockpit/.tmp/compiled/src/';
 const { quotaRows } = await import(compiled + 'skins/te/quota.js');
-const { quotaRowsHTML } = await import(compiled + 'skins/te/pages/quota.js');
+const { quotaRowsHTML } = await import('../quota-page-fixture.mjs');
 const { teCopy, teCountdown } = await import(compiled + 'strings/te/common.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000;

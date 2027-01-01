@@ -1,0 +1,14 @@
+{
+  "subscriptionRef": "0123456789abcdef",
+  "kind": "weekly",
+  "windowId": "synthetic",
+  "usedPercent": 42.5,
+  "days": [
+    {
+      "day": "synthetic",
+      "state": "complete",
+      "usedPercent": 42.5,
+      "since": "2026-10-29T12:00:00.123456789Z"
+    }
+  ]
+}

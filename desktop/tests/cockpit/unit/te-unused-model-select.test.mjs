@@ -11,7 +11,7 @@ const { modelKeys } = await import('../../../cockpit/.tmp/compiled/src/skins/te/
 const { compare } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/comparison.js');
 const { dialAngle, paintDial, paintDot } = await import('../../../cockpit/.tmp/compiled/src/skins/te/controls.js');
 const { stepDial } = await import('../../../cockpit/.tmp/compiled/src/skins/te/input.js');
-const { conclusions } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const level = (effort, ability, cost, time, star = false) => ({ effort, label: effort, ability, cost, time, star });
