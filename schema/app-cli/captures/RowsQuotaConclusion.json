@@ -1,0 +1,10 @@
+{
+  "state": "used_up",
+  "windowId": "synthetic",
+  "returnsAt": "2026-10-29T12:00:00.123456789Z",
+  "runsOutAt": "2026-10-29T12:00:00.123456789Z",
+  "span": {
+    "count": 1,
+    "unit": "hours"
+  }
+}
