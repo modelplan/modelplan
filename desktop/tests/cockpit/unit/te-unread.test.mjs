@@ -4,8 +4,10 @@ import test from 'node:test';
 import { createCautionMemory } from '../../../cockpit/.tmp/compiled/src/caution-ack.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { appearance, sampleWithDetails } from '../fixture.mjs';
-import { failed, quotaTimeline } from '../quota-display-fixture.mjs';
+import { failed, quotaTimeline, withQuotaDisplay } from '../quota-display-fixture.mjs';
 import { teEdgeFixture, edgeClock } from '../te-edge-fixture.mjs';
+import { LOCALES, readTable, wordsOf } from '../page-states-fixture.mjs';
+import { after, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 
 linkCompiledStudy();
 globalThis.document ??= { documentElement: {} };
@@ -50,11 +52,16 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
     assert.equal(key.dataset.unread, '1');
     assert.match(key.innerHTML, /class="te-reminder-lamp"/);
     assert.equal(key.title, '1 unread');
-    const item = result.reminders.find(item => item.unreadID === id);
+    const items = cautionItems(data, now, c.redBelow, undefined, true);
+    const item = items.find(item => item.unreadID === id);
     assert.equal(item.quota.remaining, 15);
     assert.equal(item.at, Date.parse(observedAt));
+    const displayed = result.reminders.find(item => item.unreadID === id);
+    assert.equal(displayed.level, 'red');
+    assert.equal(displayed.date.datetime, new Date(observedAt).toISOString());
     const rows = remindersHTML(c, result, now, []).split('</li>');
-    const quota = rows.find(html => html.includes('data-unread="true"'));
+    const quota = rows.find(html => html.includes(`data-unread-id="${id}"`));
+    assert.match(quota, /data-level="red".*data-unread="true"/);
     assert.match(quota, /15%/);
     const time = new Date(observedAt);
     const clock = time.toLocaleTimeString('en', { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
@@ -63,7 +70,7 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
     assert.match(column, /class="te-home-quota-cell" role="cell"><span class="te-value(?: te-secondary)?"/);
     assert.doesNotMatch(column, /(?:red|amber|wash|tint)\b|background(?:-color)?:|data-(?:caution|level|severity)=/);
     if (!weekly.current) {
-      const stale = result.reminders.find(item => item.kind === 'stale' && item.member === account.subscriptionRef);
+      const stale = items.find(item => item.kind === 'stale' && item.member === account.subscriptionRef);
       assert.equal(stale.level, 'grey');
       assert.equal(stale.failure?.lastSuccessfulAt ?? stale.at, Date.parse(observedAt));
       if (account.lastFailure) {
@@ -96,10 +103,38 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   assert.equal(key.dataset.unread, '0');
   assert.equal(quotaRowsHTML(c, undefined, c.rows, now, true), beforeRead,
     'acknowledging the reminder changes the lamp without changing the quota columns');
-  assert.ok(!result.reminders.some(item => item.quota && item.member === account.subscriptionRef));
+  assert.ok(!result.reminders.some(item => item.member === account.subscriptionRef && item.level === 'red'));
   data.projection.unread.records = [record];
   now = Date.parse(expiresAt);
   assert.equal(c.refresh().unreadCount, 0, 'a retained reminder expires at the engine deadline');
+});
+
+test('#4632 the retained forecast shows the weekly reading and last successful time in both languages', () => {
+  const clock = after(5, SEEN_0920);
+  const now = Date.parse(clock);
+  const weekly = win('week', { left: 70 });
+  const tool = sub('codex', { windows: [weekly], observed: SEEN_0920, failure: 'network' });
+  const runOut = after(60, clock);
+  const data = withQuotaDisplay(scene([tool], { now: clock, forecasts: { codex: { week: runOut } } }).data);
+  const id = 'a'.repeat(32);
+  data.projection.unread = { records: [{ id, source: tool.id, subscriptionRef: tool.ref,
+    windowId: weekly.kind, severity: 'warning', expiresAt: runOut }] };
+  const table = readTable('alerts');
+  for (const locale of LOCALES) {
+    const key = { dataset: {}, setAttribute() {}, querySelector: () => null };
+    const c = { root: { dataset: {} }, active: true, alerts: false, appearance: { ...appearance, locale },
+      text: () => 'Alerts', get: () => key, legends: new Map(), rows: quotaRows(data, now), model: { data },
+      redBelow: 25, shortTime: at => new Date(at).toISOString().slice(11, 16) };
+    const result = paintReminderKey(c, now);
+    assert.equal(result.unreadCount, 1);
+    assert.equal(c.rows[0].stale, true);
+    assert.equal(c.rows[0].windows[0].runOut, null);
+    assert.equal(c.rows[0].windows[0].pace, null);
+    const row = remindersHTML(c, result, now, []).split('</li>').find(html => html.includes(`data-unread-id="${id}"`));
+    assert.match(row, /data-level="amber".*data-unread="true" data-forecast="false"/);
+    assert.ok(row.includes(wordsOf(table, 'alerts-kept-reading-forecast', locale)[0]), row);
+    assert.doesNotMatch(row, /<time |<i aria-hidden="true">!/);
+  }
 });
 
 test('#4632 the capture fixtures carry the retained reminder and the running session on a red quota', () => {

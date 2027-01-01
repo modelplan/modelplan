@@ -81,7 +81,7 @@ export interface CautionItem {
  readonly at?:number;
  /** Opaque engine occurrence for the TE Alerts list. */
  readonly unreadID?:string;
- readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null};
+ readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null;keptForecast?:true};
  readonly peak?:{endsAt:number|null;tentative:boolean};
 }
 /** #2704: a banked reset that expires later than 48 hours. It belongs to the alert list alone: a place that shows only
@@ -161,7 +161,9 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
    const runOut=retained?null:trustedRunOut?.(key,w.id)??null;
    const out=retained?null:trustedRunOut?(runOut===null?null:(runOut-now)/60000):runOutMinutes(data,row.id,account,w,now,true);
-   const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes};
+   // Above the warning threshold only the earlier forecast could have raised this warning.
+   const keptForecast=retained&&record?.severity==='warning'&&!unreadBacked(record.severity,w.remainingPercent,false);
+   const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes,...(keptForecast?{keptForecast:true as const}:{})};
    const at=Date.parse(account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
    const unreadID=record?{unreadID:record.id}:{};
