@@ -165,6 +165,12 @@ func displayEvents(tool string, account Account, display QuotaDisplay, notices [
 		}) {
 			continue
 		}
+		// The strip and the conclusion agree: an account's arrived reset is no longer ahead of it.
+		if account.SubscriptionRef != nil && slices.ContainsFunc(event.Arrivals, func(answer ResetArrival) bool {
+			return answer.SubscriptionRef == *account.SubscriptionRef && answer.State == "arrived"
+		}) {
+			continue
+		}
 		at := event.Schedule.Moment(now.Location())
 		add(kind, &at, "", &event.ExpiresAt, event.Schedule.Precision == "date")
 	}

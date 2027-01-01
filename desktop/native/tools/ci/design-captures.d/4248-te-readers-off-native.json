@@ -1,0 +1,32 @@
+{
+  "id": "4248-te-readers-off-native",
+  "surfaces": [
+    "desktop/native/ModelPlanSettings/Sources/",
+    "desktop/native/ModelPlanTEShell/Sources/"
+  ],
+  "filter": "SettingsWindowCaptureTests/testHostedDesignCapture4248",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4248.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "settings-diag-readers-off-silver-en-US.png",
+    "settings-subscriptions-readers-off-silver-en-US.png",
+    "status-menu-readers-off-silver-en-US.png",
+    "settings-diag-readers-off-silver-zh-CN.png",
+    "settings-subscriptions-readers-off-silver-zh-CN.png",
+    "status-menu-readers-off-silver-zh-CN.png",
+    "settings-diag-readers-off-black-en-US.png",
+    "settings-subscriptions-readers-off-black-en-US.png",
+    "status-menu-readers-off-black-en-US.png",
+    "settings-diag-readers-off-black-zh-CN.png",
+    "settings-subscriptions-readers-off-black-zh-CN.png",
+    "status-menu-readers-off-black-zh-CN.png"
+  ],
+  "verifier": null
+}

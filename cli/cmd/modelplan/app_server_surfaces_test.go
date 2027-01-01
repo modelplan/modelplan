@@ -94,13 +94,13 @@ func TestSurfacesQueryCountsUnreadRecords(t *testing.T) {
 		}
 		return envelope.Data.Widget.Sentence
 	}
-	if got := query(); !strings.Contains(got.EN, "1 unread reminder") || !strings.Contains(got.ZH, "有 1 条未读提醒") {
+	if got := query(); got != (rows.Text{EN: "1 unread", ZH: "1 条未读"}) {
 		t.Errorf("widget sentence missing unread count: %+v", got)
 	}
 	if reply := client.call("unread/acknowledge", wire.UnreadAcknowledgeParams{IDs: []string{snapshot.Data.Projection.Unread.Records[0].ID}}); reply["error"] != nil {
 		t.Fatalf("unread acknowledgement: %s", reply["error"])
 	}
-	if got := query(); strings.Contains(got.EN, "unread reminder") || strings.Contains(got.ZH, "未读提醒") {
+	if got := query(); strings.Contains(got.EN, "unread") || strings.Contains(got.ZH, "未读") {
 		t.Errorf("widget sentence still counts acknowledged record: %+v", got)
 	}
 }

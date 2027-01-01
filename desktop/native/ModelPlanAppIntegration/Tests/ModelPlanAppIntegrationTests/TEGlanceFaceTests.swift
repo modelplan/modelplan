@@ -1322,9 +1322,19 @@ import XCTest
         let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes.first?.lane.announced?.first))
         XCTAssertLessThan(at, now, "the mark is the day, which has begun")
         let drawn = try Self.picture(surface, now: now, chinese: false, file: "announced-today")
-        // The first lane. The mark's centre is 8 pt in from the now line at 104, where the Deck has it.
-        for x: CGFloat in [109.5, 112, 114] { XCTAssertLessThan(red(drawn, x, 292.5), 60, "inside the diamond at \(x)") }
-        for x: CGFloat in [106.5, 118] { XCTAssertGreaterThan(red(drawn, x, 292.5), 200, "the lane beside it at \(x)") }
+        let x = TEGlanceFace.laneLeft + 8, y = TEGlanceFace.laneMiddle(0)
+        // At 2x the pixel centres are a quarter point past the sample coordinates. Stay inside the
+        // hollow centre and outside the dark gap that #3337 added around the outline.
+        for offset: CGFloat in [-1.5, 0, 1.5] {
+            XCTAssertLessThan(red(drawn, x + offset, y), 60, "inside the diamond at \(x + offset)")
+        }
+        for offset: CGFloat in [-3.5, 3] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "horizontal tip at \(x + offset)")
+            XCTAssertGreaterThan(red(drawn, x, y + offset), 200, "vertical tip at \(y + offset)")
+        }
+        for offset: CGFloat in [-6.5, 6.5] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "the lane beside it at \(x + offset)")
+        }
     }
 
     func testTheNeedleOfADenseRowStaysClearOfTheTime() throws {

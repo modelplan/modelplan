@@ -140,7 +140,7 @@ private actor RowsEntryClient: EngineClient {
         await app.composition.store.consume(.response(requestID: .string("other"), .pluginInstall(reply)))
         if case .unverified = controller.pluginPhase {} else { XCTFail("An unrelated result cannot complete this request") }
         await app.composition.store.consume(.response(requestID: .string("synthetic-plugin"), .pluginInstall(reply)))
-        if case .result(.planned) = controller.pluginPhase {} else { XCTFail("Only the accepted matching pair sets result") }
+        if case .result(.codex, .planned) = controller.pluginPhase {} else { XCTFail("Only the accepted matching pair sets result") }
         await app.composition.store.consume(.clearPrivateViews(.init(revision: 2, reason: .generationAdvanced, previous: context, nextFloor: nil)))
         if case .idle = controller.pluginPhase {} else { XCTFail("Clear must withdraw the result synchronously") }
     }
