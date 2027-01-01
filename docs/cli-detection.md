@@ -14,21 +14,17 @@ malformed known catalogue fields before switching, keeping the last verified
 publication. An owner-authorised rollback may select an earlier revision.
 
 Entries carry `providerId`, `displayName`, `readerId`, `preferred`
-(`native|codexbar|off`), `codexbar: {audited: bool, accessClass: standard|browser-session|not-read}`, `minCli`, `beta`,
+(`native|off`), `minCli`, `beta`,
 `detectionStatus` and `signals`. Incompatible entries report `update-required`
 before probing. Fixture tests never clear beta. Routing is descriptive here:
-detection enables no reader and never introduces automatic CodexBar fallback.
+detection enables no reader.
 
-The approved wire field is `codexbar.accessClass`; the unrecognised `access`
-key cannot grant a route. An unaudited helper route, a missing/unknown access
-class, or `not-read` is explicitly unsupported, with effective `preferred: off`
-in the report. This does not prevent detection or admission of another provider. `standard` is eligible
-for one-click consent only with an audit. `browser-session` needs separate,
-per-provider advanced consent and never belongs to the one-click grant.
-Detection never inspects browser directories, cookie stores or browser profiles.
-The reader audit may permit a read-only provider CLI launch that consumes no
-quota; detection still never launches that CLI. The `/usr/bin/security` rule
-belongs to ModelPlan's own readers, not the signed CodexBar helper.
+An earlier publication may still carry a helper route (a `codexbar:` reader ID or
+`preferred: codexbar`). The CLI reads it as the `native:` reader ID with `preferred:
+off`, so it grants no access, and keeps its presence signals (#2539).
+Detection never inspects browser directories, cookie stores or browser profiles,
+and never launches a provider CLI. The `/usr/bin/security` rule belongs to
+ModelPlan's own readers.
 
 Signals are OR-ed. Initial evaluator forms and boundaries:
 
@@ -91,5 +87,5 @@ every permission must be given again.
 不读取凭据内容（唯一例外：OpenCode Go 只检查 OpenCode 密钥库里是否存在 `opencode-go` 条目，不读取密钥值，D230）、不启动工具、不联网、不写缓存。使用已核验的本地公开目录；
 尚未发布目录时使用内置回退。未知信号和规则被忽略；不能静默检查的信号保持未知，
 版本不足的条目提示更新。
-CodexBar 使用目录中的 `codexbar.accessClass`；缺失或为假的 `audited`、缺失或未知的
-访问类别以及 `not-read` 均显示不支持，路由为 `off`，不影响其他提供商。
+旧目录里的辅助读取路由（`codexbar:` 读取器 ID 或 `preferred: codexbar`）按 `native:` 读取器、
+`preferred: off` 处理，不授予任何访问，只保留存在信号（#2539）。

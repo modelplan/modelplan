@@ -345,6 +345,12 @@ function macStarts(doc, { action, label, draft = true, labels = [], head = "mode
 
 const macPrText = () => fs.readFileSync(new URL(`../../${MAC_PR_PATH}`, import.meta.url), "utf8");
 
+product.test("the hosted capture step keeps its 23-minute budget", { skip: !HAVE_YAML }, () => {
+  const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("mac-compile-pr.yml", WF_DIR), "utf8"));
+  const capture = doc.jobs.pictures.steps.find(step => step.id === "capture");
+  assert.equal(capture["timeout-minutes"], 23);
+});
+
 test("#3044: a draft starts the capture only with the label pictures and a head of this repository", { skip: !HAVE_YAML }, () => {
   const doc = parseWorkflowYaml(macPrText()).doc;
   assert.deepEqual(doc.on.pull_request.types, ["opened", "synchronize", "reopened", "ready_for_review", "labeled"]);
@@ -2169,9 +2175,9 @@ product.test("#4229: all walkthrough legs require the one verified package of th
   const sha = "${{ needs.resolve.outputs.sha }}";
   assert.equal(build.strategy, undefined);
   assert.equal(build.if, geometry.if);
-  assert.equal(build.if, "${{ needs.resolve.outputs.busy != 'true' }}");
+  assert.equal(build.if, undefined);
   assert.deepEqual(walk.needs, ["resolve", "package"]);
-  assert.equal(walk.if, "${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}");
+  assert.equal(walk.if, "${{ needs.package.result == 'success' }}");
   assert.equal(walk.name, "walkthrough (${{ matrix.leg }})");
   assert.equal(walk.strategy.matrix.include.length, 6);
   const script = fs.readFileSync(new URL("../../desktop/native/verification/walkthrough/build-parts.sh", import.meta.url), "utf8");
@@ -2620,16 +2626,16 @@ test("macos-release requires source tools for both package modes (#4449)", { ski
 
 // #3091: the daily run walks one leg at a time, so it holds two hosted Macs at most (geometry runs beside it). A
 // dispatch on main is release evidence somebody waits for and is not limited. One from another branch walks two (#3163).
-test("test-build-walkthrough: the scheduled run and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
+test("test-build-walkthrough: the daily dispatch and a branch's dispatch are throttled, main's dispatch is not (#3091, #3163)", { skip: !HAVE_YAML && "PyYAML unavailable" }, () => {
   const parsed = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/test-build-walkthrough.yml", import.meta.url), "utf8"));
   assert.ok(parsed.doc, parsed.error ?? "no parsed document");
   const limit = parsed.doc.jobs.walkthrough.strategy["max-parallel"];
-  assert.equal(limit, "${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
+  assert.equal(limit, "${{ inputs.daily && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}");
   // ==, && and || on these strings and numbers mean the same in a workflow expression and in JavaScript.
-  const legs = new Function("github", `return ${limit.slice(3, -2)}`);
-  for (const [event_name, ref, most] of [["schedule", "refs/heads/main", 1], ["workflow_dispatch", "refs/heads/main", 256],
+  const legs = new Function("github", "inputs", `return ${limit.slice(3, -2)}`);
+  for (const [event_name, ref, most, daily] of [["workflow_dispatch", "refs/heads/main", 1, true], ["workflow_dispatch", "refs/heads/main", 256],
     ["workflow_dispatch", "refs/heads/claude/a-branch", 2], ["workflow_dispatch", "refs/heads/main-2", 2]])
-    assert.equal(legs({ event_name, ref }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
+    assert.equal(legs({ event_name, ref }, { daily }), most, `${event_name} on ${ref}; 256 is the most legs a matrix can have`);
   assert.equal(parsed.doc.jobs["notch-geometry"].needs, "resolve", "geometry runs beside the legs");
 });
 
@@ -2731,6 +2737,7 @@ function releaseWorld(t) {
   const candidate = (sha, { head = three.merge, proof = 0, routes = 0, higher = 0, ownerTest = false, walkthrough = "77", channel = "beta" } = {}) => {
     // The workflow pins the boundary on this repository's main; the synthetic history has its own.
     const value = { "7c612a8089397e0e79dd4187a0d972b497943f4d": boundary, "${{ inputs.expected_sha }}": sha, "${{ inputs.version }}": "1.2.3-beta.6", "${{ inputs.channel }}": channel, "${{ inputs.owner_test }}": String(ownerTest), "${{ github.token }}": "synthetic", "${{ vars.MAC_POOL_INVENTORY }}": "on" };
+    value["${{ inputs.daily_proof }}"] = "";
     value["${{ inputs.walkthrough_run }}"] = walkthrough;
     fs.writeFileSync(log, ""); fs.writeFileSync(out, "");
     let result = null, text = "";
@@ -2873,6 +2880,7 @@ exec jq -r "$4" "${dir}/runs.json"
     assert.doesNotMatch(JSON.stringify(steps.slice(0, at)), /secrets\./, id);
     const value = { "${{ github.token }}": "synthetic", "${{ needs.candidate.outputs.sha }}": "a".repeat(40), "${{ needs.candidate.outputs.train }}": accepted };
     value["${{ inputs.owner_test }}"] = String(ownerTest);
+    value["${{ inputs.daily_proof }}"] = "";
     value["${{ needs.candidate.outputs.walkthrough }}"] = walkthrough;
     fs.writeFileSync(path.join(dir, "walk.json"), JSON.stringify({ id: 77, run_attempt: 1, status: "completed", conclusion: "success", ...walk }));
     const bound = Object.fromEntries(Object.entries(step.env).map(([k, v]) => { assert.ok(v in value, v); return [k, value[v]]; }));
@@ -3198,7 +3206,7 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
   assert.deepEqual(macosReleaseProblems(real, MACOS_RELEASE_PATH), []);
   // The owner test package carries the updater (gear lamp, D625) when updater is on; the feed job still never runs for it.
   assert.match(real, /\n {10}MODELPLAN_SPARKLE: \$\{\{ inputs\.updater && '1' \|\| '0' \}\}\n/);
-  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test \}\}\n/);
+  assert.match(real, /\n  feed:\n[^]*?\n    if: \$\{\{[^\n]*&& inputs\.updater && !inputs\.owner_test && inputs\.daily_proof == '' \}\}\n/);
   // Every upload is release-only except the one owner test parts upload, which follows the parts check in the build job.
   const uploads = real.split("\n").filter((l) => /^\s+- uses: actions\/upload-artifact@/.test(l));
   const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
@@ -3277,7 +3285,7 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
     real.replace(signStart, signStart + "      - name: early\n        if: ${{ inputs.owner_test }}\n        env:\n          T: ${{ secrets.OWNER_TEST_RELEASE_TOKEN }}\n        run: true\n"),
   ]) { assert.notEqual(b, real); assert.ok(has(b, /OWNER_TEST_RELEASE_TOKEN only in the env/), b.length); }
   // (5) An owner test receipt cannot reach the feed job: it must not run for owner_test, and it may download no artifact.
-  const feedIf = "&& inputs.updater && !inputs.owner_test }}\n";
+  const feedIf = "&& inputs.updater && !inputs.owner_test && inputs.daily_proof == '' }}\n";
   assert.ok(real.includes(feedIf));
   for (const b of [
     real.replace(feedIf, "&& inputs.updater }}\n"),

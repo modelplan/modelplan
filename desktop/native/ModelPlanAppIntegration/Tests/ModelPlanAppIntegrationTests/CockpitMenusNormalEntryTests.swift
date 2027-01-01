@@ -33,6 +33,12 @@ extension CommunityCockpitEntryTests {
         let queryTicket: CockpitQueryTicket? = nil
         var onReady: (() -> Void)?, onIntent: ((CockpitIntent) -> Void)?, onClosed: (() -> Void)?, onFrozenClose: (() -> Void)?
         private(set) var opens = 0, closeCanBeUndone = false
+        private(set) var reviewed: [String] = []
+        func reviewConsent(_ tool: String) -> Bool {
+            guard !isClosing else { return false }
+            reviewed.append(tool)
+            return true
+        }
         var isClosing: Bool { closeCanBeUndone }
         func open() { opens += 1; closeCanBeUndone = false }
         func requestClose() { closeCanBeUndone = true }
@@ -69,7 +75,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        tearDownOnMain { await entry.composition.stop() }
+        tearDownOnMain { await entry.prepareForTermination() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -145,11 +151,21 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.opens, 1)
         surface.requestClose()
         XCTAssertTrue(surface.isClosing, "fixture: the close runs")
+        surface.reviewGlanceConsent("codex")
+        XCTAssertTrue(page.reviewed.isEmpty)
         surface.show()
         page.endClose()    // nothing has been awaited since the entry
         XCTAssertEqual(page.opens, 2, "the entry re-opened the same page in its own turn")
         XCTAssertTrue(surface.isShowing, "the Deck the user asked for stays")
         XCTAssertFalse(surface.isClosing)
+        XCTAssertEqual(page.reviewed, ["codex"], "the reopened Deck receives the disclosure once")
+        surface.requestClose()
+        page.endClose()
+        surface.reviewGlanceConsent("claude")
+        XCTAssertEqual(page.reviewed, ["codex"], "a frozen page cannot take the next disclosure")
+        surface.show()
+        await surface.showTask?.value
+        XCTAssertEqual(page.reviewed, ["codex", "claude"])
         surface.hide(); await coordinator.shutdown(); await composition.stop()
     }
 
@@ -172,11 +188,11 @@ extension CommunityCockpitEntryTests {
         owner.coordinator = coordinator
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
             verified: try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
+        tearDownOnMain { page.discard(); await coordinator.shutdown() }
         XCTAssertFalse(page.keepClearedPageAfterClose, "fixture: the prewarm has not started")
         owner.startPrewarm(applied: { nil })
         try await waitUntil("the prewarm starts") { coordinator.prewarmEnabled }
         XCTAssertTrue(page.keepClearedPageAfterClose)
-        page.discard(); await coordinator.shutdown()
     }
 
     /// #2624 in the production Deck: a press elsewhere (on the widget, or in another app) never closes it, so a widget
@@ -302,7 +318,7 @@ extension CommunityCockpitEntryTests {
         let previous = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
-        tearDownOnMain { entry.settingsHost.suspend() }
+        tearDownOnMain { await entry.prepareForTermination() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -321,23 +337,15 @@ extension CommunityCockpitEntryTests {
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        do {
-            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-            if !viaQuotaBarHelp {
-                try await waitUntil("the Deck has arrived with a frame and free input") {
-                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
-                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
-                        page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
-                }
+        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
+        if !viaQuotaBarHelp {
+            try await waitUntil("the Deck has arrived with a frame and free input") {
+                let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
+                    page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
             }
-            try await body(entry, page, settings)
-        } catch {
-            entry.settingsHost.suspend()
-            await entry.composition.stop()
-            throw error
         }
-        entry.settingsHost.suspend()
-        await entry.composition.stop()
+        try await body(entry, page, settings)
     }
 
     private func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }

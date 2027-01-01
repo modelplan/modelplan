@@ -40,7 +40,7 @@ func (minimaxAdapter) Detect(context.Context) adapterTarget { return adapterTarg
 func (minimaxAdapter) DiagnosticRoute() string              { return "" }
 func (minimaxAdapter) Read() *nativeReader                  { return minimaxReader }
 
-func (minimaxAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (minimaxAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	entry, _ := parseMiniMax(raw, now)
 	return entry
 }
@@ -56,8 +56,8 @@ func MiniMaxHost(region string) string {
 	return minimaxHosts[region]
 }
 
-func fetchMiniMax(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", Plan: "MiniMax", ObservedAt: now.UTC()}
+func fetchMiniMax(ctx context.Context, c *http.Client, region, key string, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", Plan: "MiniMax", ObservedAt: now.UTC()}
 	host := minimaxHosts[region]
 	if host == "" {
 		e.Error = "unknown MiniMax region"
@@ -122,8 +122,8 @@ func miniMaxJSON(ctx context.Context, c *http.Client, endpoint, key string) ([]b
 
 // The second result allows only a recognized auth rejection to try legacy.
 // No arbitrary server strings, identity fields or raw labels reach the cache.
-func parseMiniMax(b []byte, now time.Time) (codexbarEntry, bool) {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", Error: "unsupported MiniMax quota format", Plan: "MiniMax", ObservedAt: now.UTC()}
+func parseMiniMax(b []byte, now time.Time) (nativeCacheEntry, bool) {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", Error: "unsupported MiniMax quota format", Plan: "MiniMax", ObservedAt: now.UTC()}
 	var top map[string]json.RawMessage
 	if err := json.Unmarshal(b, &top); err != nil {
 		e.ErrorCode = jsonErrorCode(err)
@@ -268,7 +268,7 @@ func miniMaxEpoch(b json.RawMessage) *time.Time {
 	at := time.UnixMilli(int64(ms)).UTC()
 	return &at
 }
-func minimaxCacheMatches(cache string, x Selection, e codexbarEntry) bool {
+func minimaxCacheMatches(cache string, x Selection, e nativeCacheEntry) bool {
 	if e.Region != x.Region || e.KeyEnv != x.KeyEnv {
 		return false
 	}

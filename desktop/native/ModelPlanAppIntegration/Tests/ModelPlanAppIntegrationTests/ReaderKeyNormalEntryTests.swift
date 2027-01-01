@@ -176,6 +176,8 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(first["status"] as? String, "signed-out")
         XCTAssertTrue(try XCTUnwrap(first["actions"] as? [String]).contains("revoke"), "blocked status must not hide revocation for two allowed routes")
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         manager.perform(tool: "zai", action: "revoke", window: window)
         guard case .confirmation(let firstRevoke) = entry.controller.phase else { return XCTFail("expected a whole-tool revocation confirmation") }
         XCTAssertEqual(firstRevoke.intent.denyIDs, [zaiScope, "zai.local_history"])
@@ -200,6 +202,8 @@ private actor KeyEngine: EngineClient {
         XCTAssertTrue(entry.controller.firstRunTools.isEmpty)
         XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("revoke"))
         let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
         manager.perform(tool: "zai", action: "revoke", window: window)
         guard case .confirmation(let revoke) = entry.controller.phase else { return XCTFail("expected revocation") }
         XCTAssertEqual(revoke.intent.denyIDs, [zaiScope, "zai.local_history"])
@@ -782,14 +786,13 @@ private actor KeyEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["en"]), createsNativePanels: false,
             makeClient: { _, store in let value = KeyEngine(store: store, facts: facts, rows: rows, rowsWithZai: rowsWithZai); engine = value; return value }, activateSettings: {})
-        defer { app.composition.dock.close() }
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare(); await app.composition.start()
         let view = app.scopeConsentEntry.view
         view.apply(language: .english) // the oracles below are English; do not depend on the machine's language
         // SET-9-41: open the app's own Settings window (the production rows layout, with the production row actions) and drive
         // the key entry there, not a standalone consent view.
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
-        tearDownOnMain { app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }, "Settings opens")
         let pane = try XCTUnwrap(window.contentView)
@@ -861,6 +864,5 @@ private actor KeyEngine: EngineClient {
         try XCTUnwrap(find(pane, "readerkey.zai.save", as: ConnectionButton.self)).invoke?()
         for _ in 0..<300 { if other()?.isHidden ?? true { break }; try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(other()?.isHidden ?? true, "the same key detected and entered shows no line")
-        await app.composition.stop()
     }
 }

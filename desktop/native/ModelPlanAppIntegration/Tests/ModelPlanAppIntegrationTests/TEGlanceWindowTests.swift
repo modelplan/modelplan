@@ -22,7 +22,9 @@ import XCTest
         let mark = markWindowNumber
         environment.isMarkPress = { $0.windowNumber == mark }
         environment.route = { [weak self] in self?.routed.append($0) }
-        return TEGlanceWindow(environment: environment)
+        let glance = TEGlanceWindow(environment: environment)
+        tearDownOnMain { glance.closeAtOnce() }
+        return glance
     }
     private func wait(_ seconds: Double) { RunLoop.main.run(until: Date().addingTimeInterval(seconds)) }
     private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
@@ -45,6 +47,7 @@ import XCTest
         let glance = glance()
         let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         mark.isReleasedWhenClosed = false
+        tearDownOnMain { mark.close() }
         let screen = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: visibleArea)
         glance.environment.unplacedMarkWindow = { mark }
         glance.environment.anchor = { _, display in
@@ -65,6 +68,7 @@ import XCTest
         defer { glance.closeAtOnce() }
         let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         mark.isReleasedWhenClosed = false
+        tearDownOnMain { mark.close() }
         let screen = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: visibleArea)
         var frame = CGRect(x: 900, y: 970, width: 28, height: 0)
         glance.environment.unplacedMarkWindow = { frame.isEmpty ? mark : nil }
@@ -114,6 +118,7 @@ import XCTest
                                              visibleFrame: CGRect(x: 1512, y: 0, width: 1920, height: 1050))
         let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
         mark.isReleasedWhenClosed = false
+        tearDownOnMain { mark.close() }
         var place = CGRect.zero
         glance.environment.unplacedMarkWindow = { place.isEmpty ? mark : nil }
         glance.environment.anchor = { _, display in
@@ -346,7 +351,7 @@ import XCTest
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, activateSettings: {})
-        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         let close = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "w" })
         XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)), "the app menu carries Close on ⌘W")
@@ -567,6 +572,7 @@ import XCTest
             let area = visibleArea
             environment.visibleFrame = { _ in area }
             let glance = TEGlanceWindow(environment: environment)
+            defer { glance.closeAtOnce() }
             glance.show(origin: .mark, offersDeck: false, display: nil)
             waitFor(.open, glance)
             let view = try XCTUnwrap(glance.panel?.contentView)

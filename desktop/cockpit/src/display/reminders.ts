@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { consentWaiting } from '../../generated/catalogue.js';
 import { announcedDate, effectiveAt } from '../calendar-data.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CautionItem } from '../caution.js';
@@ -125,5 +126,5 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
 export type DisplayReminder = ReturnType<typeof projectReminders>[number];
 
 export function pendingReminder(locale: keyof typeof teCopy, name: string) {
-  return name + ' · ' + teCopy[locale].waiting;
+  return name + ' · ' + consentWaiting(locale);
 }
