@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, displayMessages, type WireCockpitData, type WireText } from '../generated/wire.js';
+import { definitions, type WireCockpitData } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
@@ -19,7 +19,7 @@ export type LiveAppearance = Appearance;
 export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
-export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly glanceOffset?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
+export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly glanceOffset?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOff?:boolean }
 export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
@@ -112,9 +112,8 @@ let why='none';
 function compatibleDisplay(value:unknown):unknown {
   if(!record(value)||!record(value.summaryMessage)) return value;
   const {summaryMessage,...display}=value;
-  const {key}=summaryMessage;
-  if(typeof key!=='string'||!key||Object.hasOwn(displayMessages,key)) return value;
-  const schema=definitions.DisplayMessage;
+  const {key}=summaryMessage,schema=definitions.DisplayMessage!;
+  if(typeof key!=='string'||!key||schema.properties!.key!.enum!.includes(key)) return value;
   const newer={...schema,properties:{...schema.properties,key:{type:'string'}}};
   return conforms(summaryMessage,newer,definitions) ? display : value;
 }
@@ -159,13 +158,12 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   // The hidden list also names a tool by its id: Hide in Settings for an entry with no member key.
   const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
-  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOffText'];
+  const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOff'];
   const validShell = (v:unknown):boolean => record(v) && exact(v, [...shellFields, ...optionalShellFields.filter(key => Object.hasOwn(v,key))]) &&
     (v.range===undefined || isCockpitRange(v.range)) &&
     (v.refreshing===undefined || typeof v.refreshing==='boolean') &&
     (v.busy===undefined || typeof v.busy==='boolean') &&
-    (v.readersOffText===undefined || (record(v.readersOffText) && exact(v.readersOffText,['en','zh']) &&
-      [v.readersOffText.en,v.readersOffText.zh].every(text=>typeof text==='string' && text.length>0 && text.length<=256))) &&
+    (v.readersOff===undefined || typeof v.readersOff==='boolean') &&
     (v.updateAvailable===undefined || typeof v.updateAvailable==='boolean') &&
     (v.scopeRevision===undefined || (typeof v.scopeRevision==='number' && Number.isSafeInteger(v.scopeRevision) && v.scopeRevision>0)) &&
     (v.glanceOffset===undefined || (v.scope==='all' && v.scopeRevision!==undefined && typeof v.glanceOffset==='number' &&
@@ -339,7 +337,7 @@ export class CockpitBridge {
       case 'shell': {
         const shell:ShellState={profile:m.profile,attached:m.attached,forcedClosed:m.forcedClosed,tier:m.tier,scope:m.scope,...(m.range!==undefined?{range:m.range}:{}),...(m.refreshing!==undefined?{refreshing:m.refreshing}:{}),...(m.busy!==undefined?{busy:m.busy}:{}),...(m.updateAvailable!==undefined?{updateAvailable:m.updateAvailable}:{}),
           ...(m.glanceOffset!==undefined?{glanceOffset:m.glanceOffset}:{}),
-          ...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOffText!==undefined?{readersOffText:m.readersOffText}:{})};
+          ...(m.scopeRevision!==undefined?{scopeRevision:m.scopeRevision}:{}),...(m.readersOff!==undefined?{readersOff:m.readersOff}:{})};
         try {this.view.shell(shell);} catch {return this.no('shell.view');}
         this.shellState=shell;this.sequence=BigInt(m.sequence);return true;
       }

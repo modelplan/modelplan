@@ -280,9 +280,9 @@ extension CockpitWindowController {
       delivery.send(try bridge.setShell(shell), coalesce: "shell", dropped: { [weak self] in self?.delivery.backlog.appearance = true })
     } catch { degrade("shell", error: error) }
   }
-  public func setReadersOffText(_ text: [String: String]?) {
-    guard text != readersOffText else { return }
-    readersOffText = text
+  public func setReadersOff(_ value: Bool) {
+    guard value != readersOff else { return }
+    readersOff = value
     if usesTE { publishShellStatus() }
   }
 
@@ -319,15 +319,15 @@ extension CockpitWindowController {
     } catch { degrade("shell", error: error) }
   }
   var currentShell: CockpitShellState? {
-    let readersOffText = usesTE ? self.readersOffText : nil
+    let readersOff = usesTE && self.readersOff
     #if MODELPLAN_TEST_ONLY_SPI
     if let shell = verificationNoWindowShell {
-      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, readersOffText: readersOffText)
+      return CockpitShellState(closed: shell.profile == .closed, attached: shell.attached, forcedClosed: shell.forcedClosed, tier: shell.tier, scope: shell.scope, range: shell.range, refreshing: memberRefreshActive, busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable, readersOff: readersOff)
     }
     #endif
     return layout?.shellState(attached: !shellSession.detached, scope: scope, range: range, refreshing: memberRefreshActive,
                               busy: engineBusy || awaitingFirstReading, updateAvailable: updateAvailable,
-                              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOffText: readersOffText)
+                              scopeRevision: scopeRevision, glanceOffset: glanceOffset, readersOff: readersOff)
   }
   /// `behindPendingDisplay` (glm-959-1): send while a display receipt is still pending, as an uncorrelated change
   /// that derives no deadline, so the pending display's own deadline correlation is untouched.
