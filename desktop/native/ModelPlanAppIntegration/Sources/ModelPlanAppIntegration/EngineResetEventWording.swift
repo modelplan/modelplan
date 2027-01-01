@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanDock
+import ModelPlanWire
 
 /// D166: the words for a public Codex reset event on the Quota Gauges card and in its one notification.
 /// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
@@ -44,7 +45,7 @@ public struct EngineResetEventWording: Sendable {
         }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
-            let at = event.isResetCredit ? event.confirmedAt : confirmationTime(event, now: now)
+            let at = confirmationTime(event, now: now)
             let clock = at.map { time($0, now: now) } ?? ""
             return english ? "Confirmation received" + (clock.isEmpty ? "" : " " + clock)
                            : (clock.isEmpty ? "" : clock + " ") + "收到确认"
@@ -73,9 +74,10 @@ public struct EngineResetEventWording: Sendable {
     /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
     /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
-        guard let date = event.confirmedAt else { return "" }
+        let added = WireCatalogue.resetSpareAdded(locale: english ? "en" : "zh-CN")
+        guard let date = confirmationTime(event, now: now) else { return added }
         let at = pastTime(date, now: now)
-        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 spare reset" : at + " 发放，可用重置次数 +1"
+        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": " + added : at + " 发放，" + added
     }
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.

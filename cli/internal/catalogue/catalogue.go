@@ -21,11 +21,15 @@ var patterns = []struct {
 	{"en", map[string][]string{
 		"reset.confirmed": {"extra reset (confirmed)"},
 		"reset.confirmedAt": {"extra reset ", "{time}", " (confirmed)"},
+		"reset.spareAdded": {"+1 spare reset"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
 		"reset.confirmed": {"额外重置（已确认）"},
 		"reset.confirmedAt": {"{time}", " 额外重置（已确认）"},
+		"reset.spareAdded": {"可用重置次数 +1"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -64,6 +68,16 @@ func ResetConfirmed() Message {
 // ResetConfirmedAt is the message "reset.confirmedAt".
 func ResetConfirmedAt(pTime string) Message {
 	return Message{Key: "reset.confirmedAt", Params: map[string]any{"time": pTime}}
+}
+
+// ResetSpareAdded is the message "reset.spareAdded".
+func ResetSpareAdded() Message {
+	return Message{Key: "reset.spareAdded", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

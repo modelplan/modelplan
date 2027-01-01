@@ -1,5 +1,7 @@
 {
+  "rows.accountQuotaConclusionPreview": "账户额度结论预览",
   "summary.readersOff": "读取已关闭",
   "reset.confirmed": "额外重置（已确认）",
-  "reset.confirmedAt": "{time} 额外重置（已确认）"
+  "reset.confirmedAt": "{time} 额外重置（已确认）",
+  "reset.spareAdded": "可用重置次数 +1"
 }

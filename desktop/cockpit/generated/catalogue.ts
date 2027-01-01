@@ -15,6 +15,12 @@ const patterns = {
       },
       " (confirmed)"
     ],
+    "reset.spareAdded": [
+      "+1 spare reset"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -29,6 +35,12 @@ const patterns = {
         "type": "text"
       },
       " 额外重置（已确认）"
+    ],
+    "reset.spareAdded": [
+      "可用重置次数 +1"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -48,6 +60,14 @@ export function resetConfirmed(locale: string): string {
 
 export function resetConfirmedAt(locale: string, params: { time: string }): string {
   return format(patterns, locale, "reset.confirmedAt", params);
+}
+
+export function resetSpareAdded(locale: string): string {
+  return format(patterns, locale, "reset.spareAdded", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

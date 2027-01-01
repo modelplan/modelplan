@@ -9,11 +9,15 @@ public enum WireCatalogue {
         "en": [
             "reset.confirmed": ["extra reset (confirmed)"],
             "reset.confirmedAt": ["extra reset ", "{time}", " (confirmed)"],
+            "reset.spareAdded": ["+1 spare reset"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
             "reset.confirmed": ["额外重置（已确认）"],
             "reset.confirmedAt": ["{time}", " 额外重置（已确认）"],
+            "reset.spareAdded": ["可用重置次数 +1"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -35,6 +39,14 @@ public enum WireCatalogue {
 
     public static func resetConfirmed(locale: String) -> String {
         sentence("reset.confirmed", locale: locale)!
+    }
+
+    public static func resetSpareAdded(locale: String) -> String {
+        sentence("reset.spareAdded", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
