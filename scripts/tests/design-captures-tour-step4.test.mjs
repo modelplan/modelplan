@@ -18,8 +18,12 @@ test("the Deck tour step 4 capture requests four base pictures and two Chinese f
   ]);
   assert.equal(scene.npmBuild, true);
   const [, method] = scene.filter.split("/");
+  assert.ok(scene.harnessFiles.some(file => file.endsWith("/DesignCapture4422.swift")));
   const harness = scene.harnessFiles
     .map(file => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8"))
     .join("\n");
   assert.ok(harness.includes(`func ${method}()`));
+  assert.match(harness, /tour: true, onFailure:/);
+  assert.match(harness, /page\.waitForDeck\("native Deck tour reopened"/);
+  assert.match(harness, /tourPicture\("tour-step4-next-focus-2x", in: keyWindow\)/);
 });

@@ -89,3 +89,12 @@ test("manual and event runs share one issue key and a job with only issues write
   assert.match(step.run, /\$WORKFLOW_SHA\/scripts\/approved-target\.mjs/);
   assert.doesNotMatch(step.run, /\$\{\{/);
 });
+
+test("#4554: the label uses the same source rule as the start of work", () => {
+  const check = line => needsOrder({ ...complete, number: 5, body: complete.body + "\n" + line }, "on");
+  assert.equal(check("Design: approved"), true);
+  assert.equal(check("Design: none, internal"), false);
+  assert.equal(check("Design: target only"), false);
+  assert.equal(check("Design: desktop/tests/shared/states/widget.json#tile-prepaid"), false);
+  assert.equal(check("Design: desktop/tests/shared/states/widget.json#missing"), true);
+});

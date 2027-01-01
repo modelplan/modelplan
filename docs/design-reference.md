@@ -92,7 +92,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Fact | Place | Gate |
 |---|---|---|
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
-| Look | approved pictures of a switched page in `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
+| Look | where / where-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/where-zh.png`; where / where-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/where-en.png`; quota / quota-one-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-one-zh.png`; quota / quota-one-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-one-en.png`; quota / quota-all-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-all-zh.png`; quota / quota-all-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/quota-all-en.png`; widget / others-1-zh / both `desktop/official-visuals/cockpit-baselines/approved-4241/others-1-zh.png`; widget / others-1-en / both `desktop/official-visuals/cockpit-baselines/approved-4241/others-1-en.png`; models / others-2-zh / glass `desktop/official-visuals/cockpit-baselines/approved-4241/others-2-zh.png`; models / others-2-en / glass `desktop/official-visuals/cockpit-baselines/approved-4241/others-2-en.png`; settings / quota-bar / light `desktop/official-visuals/cockpit-baselines/approved-4058/settings-quota-bar-light.png`; settings / quota-bar / dark `desktop/official-visuals/cockpit-baselines/approved-4058/settings-quota-bar-dark.png`; settings / subscriptions / light `desktop/official-visuals/cockpit-baselines/approved-4058/settings-subscriptions-light.png`; settings / subscriptions / dark `desktop/official-visuals/cockpit-baselines/approved-4058/settings-subscriptions-dark.png`; launch / ignition / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-08-ignition-en.png`; launch / climb / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-11-climb-en.png`; launch / over / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-17-over-en.png`; launch / rest / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-19-rest-en.png`; launch / return / silver `desktop/official-visuals/cockpit-baselines/launch-flight/silver-22-return-en.png`; launch / ignition / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-08-ignition-en.png`; launch / climb / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-11-climb-en.png`; launch / over / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-17-over-en.png`; launch / rest / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-19-rest-en.png`; launch / return / black `desktop/official-visuals/cockpit-baselines/launch-flight/black-22-return-en.png`; What they show, which order each is for and what counts before them: [the picture notes](../desktop/official-visuals/cockpit-baselines/README.md) | Registered pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
 | Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | Generated files and recorded values tied by `desktop/tests/cockpit/unit/te-params.test.mjs`. Choice of values: review only |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
@@ -138,13 +138,56 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
 
+## Registering a look (#4554)
+
+First open a decision issue with `Design: target only`. In its own pull request, add the approved pictures under
+`desktop/official-visuals/cockpit-baselines/` and list each full PNG path in backticks in the **Place** cell of the
+**Look** row. Use one entry per picture, separated by semicolons, in the form `surface / state / finish` followed by the quoted path.
+For example, a registration could read
+
+```text
+models / ignition / silver `desktop/official-visuals/cockpit-baselines/launch/ignition.png`
+```
+
+Someone other than the author reviews the
+pictures against the decision before the registration merges. A folder, a regression capture or an approval in a
+comment alone registers nothing. The same separate review applies when replacing a picture.
+
+Start product work after the registration reaches main. Give the issue one line, with full paths and exact row IDs.
+Use commas between IDs and spaces between references. For example
+
+```text
+Design: desktop/tests/shared/states/widget.json#tile-prepaid,card-prepaid
+```
+
+A unique table stem such as `widget#tile-prepaid` or a unique registered picture name such as `ignition.png` also works.
+For a look, use the registered PNG paths in place of the table and IDs. A change to words and appearance can
+name both. Use `Design: none, <reason>` only for work nobody sees. A visible `Visual-change:` on the pull request
+requires a matching surface among the named issues. An invisible issue can accompany that order. Tables cover the
+area named by the file. Widget includes the hover card, and presses and movements cover the Deck.
+The target-only exception applies to the registration itself.
+
+Fetch main and run `node scripts/approved-target.mjs --issue <number>`. The checks job prints one
+`Design-source: <sha256>` line for the named material in the pull request. Copy that line into the trusted
+design-conformance review alongside the exact-head `DESIGN: pass @ <head>` and `EVIDENCE:` lines. The reviewer
+compares the actual result to the named material. If a selected row or picture changes, repeat the review against
+main, even for an unchanged head. If a queued parent changes the selected material, wait for it to land first.
+After renewal, rerun failed checks with `gh run rerun <run-id> --failed` using the run ID in the refusal.
+
+The repository variable `DESIGN_SOURCE_CHECK` defaults to `report`. It prints what would be refused.
+`off` skips the source check. After correcting the gaps, set it to `on` to enforce the rule at start, in
+`checks` and in the merge queue. Run `node scripts/approved-target.mjs --dry-run 4` with the GitHub CLI
+for the open beta.8 orders and pull requests. The inventory includes issues with an engine or `needs-order` label,
+except those with a reason for no order. A local start reads the variable with `gh` unless it is set in the shell.
+If GitHub denies the read, the command warns and reports. Supply the known mode explicitly in that case.
+
 ## What the cockpit pictures prove
 
 The pictures in `desktop/official-visuals/cockpit-baselines/behaviour/quota/` are of the Deck's Quota page (#3018).
 Comparing them shows whether a WebKit render of the Quota page on Linux arm64
 still draws the same. The comparison is opt-in: no required check reads them,
 and the page is not switched, so they do not replace its design review. All
-images here are implementation regression references, not owner-confirmed
+images under `behaviour/` are implementation regression references, not owner-confirmed
 prototype fidelity, not a WKWebView baseline and not native acceptance.
 See [the folder's README](../desktop/official-visuals/cockpit-baselines/README.md).
 
