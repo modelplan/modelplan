@@ -111,13 +111,14 @@ import ModelPlanTEShell
                               "Off lists your plans’ models. On shows other models dimmed."), controls: [models]),
                 .init(id: "teRunLamp", title: t("运行灯", "Run lamp"),
                       note: t("白灯表示这个工具在最近 10 分钟内运行过；选“常亮”只是不再呼吸，其他动效不变",
-                              "White lamp = a run signal in the last 10 minutes; Steady only stops the breathing"), controls: [lamp]),
+                              "White means the tool ran in the last 10 minutes. Steady stops the breathing. Other motion continues."), controls: [lamp]),
             ]),
             .init(id: "sound", title: t("触感与自检", "HAPTICS AND SELF TEST"), rows: [
                 .init(id: "teHaptics", title: t("触感反馈", "Haptics"),
                       note: t("转旋钮过一档时轻震一下（触控板）", "A light tap on each knob detent (trackpad)"), controls: [haptics]),
                 .init(id: "teSelfTest", title: t("启动自检", "Start-up self test"),
-                      note: t("打开完整面板时，指示灯先全亮 0.3 秒，再显示读数", "All lamps for 0.3 s when you open the Deck, then the readings"), controls: [selfTest]),
+                      note: t("打开完整面板时，指示灯先全亮 0.3 秒，再显示读数。减弱动态效果开启时跳过自检。",
+                              "All lamps light for 0.3 s when you open the Deck, then the readings appear. Reduce motion skips the test."), controls: [selfTest]),
             ]),
         ])
     }

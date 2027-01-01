@@ -170,14 +170,16 @@ import ModelPlanWire
             if blocked { actions.removeAll { $0 != "paths" } }
             if checkForUpdates == nil { actions.removeAll { $0 == "update" } }
             let account = editor.context.subscriptions.first { $0.id == row.id }?.name.value(language)
-            let location = row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
-            let storage = row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
+            let addingHistory = self.pending?.id == row.id && self.pending?.action == "add-history"
+            let location = addingHistory ? nil : row.activeRoute == "key" ? text("API key", "API 密钥") : row.location
+            let storage = !addingHistory && row.routes.contains("key") ? storageDescription(row.savedInKeychain ?? (entry.readerKeys?.savesInKeychain == true)) : nil
             // A second route can still supply a reading while the saved key needs replacing.
             let savedKey = row.keyUnconfirmed && row.reason != "key_save_unconfirmed" ? ReaderKeyStatus.unconfirmedReason.value(language)
                 : row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
-            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, row.reasonLabel, lastRead, history]
+            let reason = row.hidden ? nil : row.reasonLabel
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, lastRead, history]
                 .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
             var request: UUID?
             if case .confirmation(let value) = entry.controller.phase {
@@ -205,7 +207,7 @@ import ModelPlanWire
             let notice = row.permissionNotice ? row.notice :
                 blocked ? SettingsScopeConsentView.cleanupPendingLine.value(language) : nil
             items[row.id] = .init(tool: row.tool, details: details, actions: actions, notice: notice,
-                                  needsInspection: blocked, removed: removed, pending: pending, request: request) { [weak self] action, window in
+                                  needsInspection: blocked, removed: removed && !addingHistory, pending: pending, request: request) { [weak self] action, window in
                 guard let self else { return }
                 if action == "cancel", let request {
                     self.entry.controller.cancelConfirmation(id: request)
@@ -253,17 +255,23 @@ import ModelPlanWire
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
         let name = toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
+        let plain = text("Quota from \(name) on this Mac", "从这台 Mac 上的 \(name) 读取额度")
         switch tool {
         case "codex":
+            if firstRun { return plain }
             return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
         case "kiro":
+            if firstRun { return plain }
             return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
         case "copilot":
+            if firstRun { return plain }
             return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
         case "antigravity":
+            if firstRun { return text("Local service or command-line tool", "本机服务或命令行工具") }
             return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
                         "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
         default:
+            if firstRun { return plain }
             return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
         }
     }
@@ -282,6 +290,7 @@ import ModelPlanWire
         // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
         case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
              (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
+            if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
             return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
@@ -448,7 +457,7 @@ import ModelPlanWire
                            isDeclared: declared, keyRefused: keyRefused, keyUnconfirmed: unconfirmedKey || cause == "key_save_unconfirmed", routes: routes, actions: actions, routeFacts: (controller.facts?.readerRoutes ?? []).filter { $0.scope.hasPrefix(toolID + ".") }.map { SettingsScopeConsentView.routeDiagnosticLine($0).value(language) },
                            savedInKeychain: ReaderKeyProvider(rawValue: toolID).flatMap { entry.readerKeys?.savedInKeychain($0) },
                            notice: notice, keptForPress: keptForPress, permissionNotice: permission != nil, notSaved: firstRun && status == "waiting" && controller.isQuotaNotSaved(toolID),
-                           canAddHistory: !firstRun && controller.canMutate && !attached && !removed && !isDismissed &&
+                           canAddHistory: !firstRun && controller.canMutate && !mayRead && !isDismissed &&
                                tool?.canReadHistoryOnly == true && !controller.savedLoginFollowsTool(toolID))
             }
         }.enumerated().sorted {
@@ -651,7 +660,7 @@ import ModelPlanWire
         let controller = entry.controller
         if action == "confirm" || action.hasPrefix("confirm-") {
             guard let pending, pending.id == id, row.actions.contains(pending.action) else { return }
-            let expected = ["revoke", "remove"].contains(pending.action) ? "confirm" : "confirm-" + pending.action
+            let expected = pending.action == "revoke" ? "confirm" : "confirm-" + pending.action
             guard action == expected else { return }
             self.pending = nil
             Task { [weak window] in
@@ -879,7 +888,9 @@ import ModelPlanWire
     }
 
     /// P2-54: a save ended between the Keychain and the engine's record. The user decides about the key it left.
-    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow) {
+    /// `picked`: the site chosen for the paste that left it (#4269).
+    private func showFoundKey(_ provider: ReaderKeyProvider, backend: any ReaderKeyBackend, window: NSWindow,
+                              picked: ReaderKeyRegion? = nil) {
         guard window.attachedSheet == nil else { return }
         let alert = NSAlert()
         alert.messageText = provider.title.value(language)
@@ -887,6 +898,7 @@ import ModelPlanWire
         let region = NSPopUpButton(frame: NSRect(x: 0, y: 0, width: 280, height: 26), pullsDown: false)
         if provider.hasRegion {
             region.addItems(withTitles: ReaderKeyRegion.allCases.map { $0.title.value(language) })
+            if let picked, let index = ReaderKeyRegion.allCases.firstIndex(of: picked) { region.selectItem(at: index) }
             alert.accessoryView = region
         }
         alert.addButton(withTitle: text("Use this key", "使用这个密钥"))
@@ -973,8 +985,13 @@ import ModelPlanWire
                 if key.canSave { await key.save() }
                 let message = key.message
                 key.dismiss()
-                if let message, let window, window.isVisible {
-                    _ = await Self.keyResultAlert(message, language: self.language).beginSheetModal(for: window)
+                if let window, window.isVisible {
+                    if let message {
+                        _ = await Self.keyResultAlert(message, language: self.language).beginSheetModal(for: window)
+                    } else if key.status.foundInKeychain {
+                        // #4269: the pasted key is there and not in use. Its own step says that and offers both buttons.
+                        self.showFoundKey(provider, backend: backend, window: window, picked: key.region)
+                    }
                 }
                 self.refresh?()
             }

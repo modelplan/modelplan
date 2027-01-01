@@ -75,13 +75,24 @@ import ModelPlanTEShell
         var rows = linkRows.map { id, title, label, target in
             TESettingsRow(id: id, title: title, controls: [link(label, title, target)])
         }
-        let notices = TEWindowLink(t("第三方声明 ↗", "Third-party notices ↗"), finish: finish)
+        let notices = TEWindowLink(c.licenseNotices.isEmpty ? t("第三方声明", "Third-party notices")
+                                   : t("第三方声明 ↗", "Third-party notices ↗"), finish: finish)
         notices.setAccessibilityLabel(t("许可与商标", "Licences and trademarks"))
         notices.target = self
         notices.action = #selector(showNotices)
         notices.isEnabled = !c.licenseNotices.isEmpty
+        if !notices.isEnabled {
+            notices.attributedTitle = NSAttributedString(string: notices.title, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.disabledControlTextColor,
+            ])
+        }
         rows.append(.init(id: "licenses", title: t("许可与商标", "Licences and trademarks"), controls: [notices], enabled: !c.licenseNotices.isEmpty))
         let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("苹果芯片", "Apple silicon")
+        // This footer carries the credits, which need primary ink on both finishes.
+        let credits = TEWindowFooter(
+            Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
+                               " (\(Self.fontLicence)) · Vendor marks belong to their owners"), finish: finish)
+        (credits.subviews.first as? NSTextField)?.textColor = .labelColor
         page.setGroups([
             .init(id: "identity", content: identity),
             .init(id: "machine", title: "", rows: [
@@ -90,9 +101,7 @@ import ModelPlanTEShell
             ]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows),
             // Font and licence names read the same in both languages, so they sit outside the translated pair.
-            .init(id: "credits", content: TEWindowFooter(
-                Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
-                                   " (\(Self.fontLicence)) · Vendor marks belong to their owners"), fine: true, finish: finish)),
+            .init(id: "credits", content: credits),
         ])
     }
 

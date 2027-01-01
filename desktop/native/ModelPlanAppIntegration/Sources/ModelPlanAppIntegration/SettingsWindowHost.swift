@@ -156,14 +156,13 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
         }
         if teObserver == nil {
-            teObserver = application.editor.observeChanges { [weak self] in self?.refreshTE() }
+            teObserver = application.editor.observeChanges { [weak self] in self?.refreshFirstRun() }
         }
     }
 
     private func updateTE(_ intent: TEAuxiliaryPanel.Intent, panel: TEAuxiliaryPanel?, subscriptions: TEManagedSubscriptions?) {
         guard canPresent(), let window = panel?.window else { return }
         switch intent {
-        case .move(let tool, let target): subscriptions?.move(tool: tool, to: target, window: window)
         case .manage(let tool, let action): subscriptions?.perform(tool: tool, action: action, window: window)
         case .subscriptions: Task { await present(paneID: "subscriptions", origin: .userInitiated) }
         case .retryEngine: onFirstRunRetry?()
@@ -188,7 +187,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             self.onFirstRunClosed?()
         }
         let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: focus, firstRun: true)
-        management.refresh = { [weak self] in self?.refreshTE() }
+        management.refresh = { [weak self] in self?.refreshFirstRun() }
         management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
         firstRunSubscriptions = management
         observeTE(entry)

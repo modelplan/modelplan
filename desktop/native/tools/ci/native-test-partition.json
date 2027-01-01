@@ -126,8 +126,7 @@
         "TEWidgetLayoutTests",
         "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
-        "WP15WidgetCardStateTests",
-        "WidgetStateTableTests"
+        "WP15WidgetCardStateTests"
       ],
       "ownerGui": [],
       "ownerGuiReasons": {},

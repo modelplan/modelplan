@@ -42,6 +42,7 @@ import AppKit
         var handlers: Handlers
         /// A row the host wants the user to see (a widget card's reason links here).
         var highlightedID: String?
+        var showsDeckColumns = true
         var management: [String: SettingsScopeConsentView.SubscriptionManagement] = [:]
         /// Row, action and window go to the host that owns the row when the button is pressed.
         var manage: @MainActor (String, String, NSWindow) -> Void = { _, _, _ in }
@@ -148,6 +149,9 @@ import AppKit
         let field = SettingsHostedLabel(wrappingLabelWithString: value)
         field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor; field.setAccessibilityIdentifier(id)
         configuration.look?.dress(field, .note)
+        if id == "subscriptions.keyboardHint", let look = configuration.look {
+            field.textColor = look.color(.name)
+        }
         fullWidth(field); wrappingLabels.append(field)
     }
     func button(_ title: SettingsText, id: String, enabled: Bool, help: SettingsText? = nil,
@@ -166,8 +170,12 @@ import AppKit
         let showAvailable = configuration.look == nil || configuration.availableExpanded || configuration.management.isEmpty
         // In the new window "My subscriptions" is the page group's own title.
         if configuration.look == nil { heading(.init("My subscriptions", "我的订阅"), id: "subscriptions.added.heading") }
-        note(.init("The Quota Bar, Glance and Deck share this order. Aliases only change display names.",
-                   "额度条、速览和完整面板共用此顺序。别名只改变显示名。"), id: "subscriptions.added.note")
+        let orderNote: SettingsText = configuration.showsDeckColumns
+            ? .init("The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.",
+                    "顺序同时决定额度条的圈和完整面板的列。别名只改显示名。")
+            : .init("The order sets the Quota Bar rings. An alias changes only the displayed name.",
+                    "顺序决定额度条的圈。别名只改显示名。")
+        note(orderNote, id: "subscriptions.added.note")
         if model.added.contains(where: { $0.capability != nil }) { fullWidth(capabilityHeader()) }
         if model.added.isEmpty {
             let message: SettingsText = showAvailable && !model.detected.isEmpty
@@ -370,10 +378,23 @@ import AppKit
         return header
     }
 
+    private static let pausedQuota = CapabilityCell(capability: .quota, mark: .none, word: .init("—", "—"),
+                                                    isProblem: false, detail: .hiddenReadingPaused)
+
+    /// The row, expanded details and copied diagnostics share the displayed states.
+    private func shownCapability(_ row: SubscriptionRow, _ capability: CapabilityStatus) -> CapabilityStatus {
+        guard configuration.look != nil, row.position != nil, !row.visible else { return capability }
+        let cells = capability.cells.map { $0.capability == .quota ? Self.pausedQuota : $0 }
+        let quotaProblem = capability.cells.contains { $0.capability == .quota && $0.isProblem }
+        return CapabilityStatus(cells: cells, line: .hiddenReadingPaused, fix: nil,
+                                diagnosis: quotaProblem ? nil : capability.diagnosis)
+    }
+
     /// The three aligned cells of an added row: a dot (filled fine, hollow a problem, half an old reading) and a few words.
     func capabilityCells(_ row: SubscriptionRow) -> [NSView] {
         guard let capability = row.capability else { return [] }
-        return capability.cells.map { cell in
+        return shownCapability(row, capability).cells.map { cell in
+            let paused = cell == Self.pausedQuota
             let word = NSTextField(wrappingLabelWithString: text(cell.tableWord))
             word.font = .systemFont(ofSize: 11)
             wrappingLabels.append(word)
@@ -382,7 +403,7 @@ import AppKit
             var views: [NSView] = []
             let glyph: String
             switch cell.mark { case .filled: glyph = "●"; case .hollow, .half: glyph = "○"; case .none: glyph = "–" }
-            if !glyph.isEmpty {
+            if !paused && !glyph.isEmpty {
                 let dot = NSTextField(labelWithString: glyph)
                 dot.font = .systemFont(ofSize: 9); dot.textColor = cell.mark == .filled ? UIToken.ok : (cell.isProblem ? .labelColor : .secondaryLabelColor)
                 dot.setAccessibilityElement(false); views.append(dot)
@@ -395,7 +416,7 @@ import AppKit
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
             stack.setAccessibilityElement(true)
             stack.setAccessibilityRole(.staticText)
-            stack.setAccessibilityLabel(text(cell.capability.title) + ": " + text(cell.tableWord))
+            stack.setAccessibilityLabel(paused ? text(.hiddenReadingPaused) : text(cell.capability.title) + ": " + text(cell.tableWord))
             word.setAccessibilityElement(false)
             stack.toolTip = text(cell.detail ?? cell.word)
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
@@ -404,7 +425,8 @@ import AppKit
     }
 
     /// Expanded details: each part with its state, the diagnosis code, Copy diagnostics and Report issue (D533).
-    func detailsBlock(_ row: SubscriptionRow, capability: CapabilityStatus, prefix: String) -> NSView {
+    func detailsBlock(_ row: SubscriptionRow, capability original: CapabilityStatus, prefix: String) -> NSView {
+        let capability = shownCapability(row, original)
         let block = NSStackView(); block.orientation = .vertical; block.alignment = .leading; block.spacing = 2
         block.setAccessibilityIdentifier(prefix + "detailsBlock." + row.id)
         for cell in capability.cells {

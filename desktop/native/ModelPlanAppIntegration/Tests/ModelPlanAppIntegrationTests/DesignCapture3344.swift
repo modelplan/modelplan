@@ -157,7 +157,7 @@ private actor RetryPictureEngine: EngineClient {
                 client = value
                 return value
             }, activateSettings: {})
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
             app.settingsHost.suspend()
             await app.stopLifecycle()
             await app.composition.stop()

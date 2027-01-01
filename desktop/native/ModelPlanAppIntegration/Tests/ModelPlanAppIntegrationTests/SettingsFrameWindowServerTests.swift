@@ -26,7 +26,7 @@ import ModelPlanWire
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
                                       scopeConsentEntry: try entry())
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(host.window)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
@@ -209,16 +209,22 @@ import ModelPlanWire
     func testARefusedRowChangeOnSubscriptionsIsSaidInTheSameLine() async throws {
         let (app, _, frame, ids) = try await subscriptions(maximumHeight: 600)
         try refuseWrites()
-        let toggle = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)
+        let id = try XCTUnwrap(ids.last)
+        let toggle = try XCTUnwrap(find("subscriptions.visible." + id, in: frame.bodyView) as? NSSwitch)
+        toggle.scrollToVisible(toggle.bounds)
+        XCTAssertTrue(inSight(toggle, frame))
         XCTAssertTrue(toggle.sendAction(toggle.action, to: toggle.target))
         try await wait("the window says so") {
             frame.statusText == "Could not save this change. The saved settings are retained."
         }
         XCTAssertNil(find("settings.status", in: frame.bodyView), "no second line inside the page")
+        frame.layoutSubtreeIfNeeded()
+        let footer = try XCTUnwrap(find("settings.status", in: frame))
+        XCTAssertTrue(frame.bounds.contains(frame.convert(footer.bounds, from: footer)))
         try await wait("the switch shows the saved value") {
-            (self.find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)?.state == .on
+            (self.find("subscriptions.visible." + id, in: frame.bodyView) as? NSSwitch)?.state == .on
         }
-        XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(ids[0]), false)
+        XCTAssertEqual(app.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id), false)
     }
 
     private func application() throws -> SettingsApplicationCoordinator {
@@ -231,7 +237,7 @@ import ModelPlanWire
         let widget = ProductionDockFactory.community()
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend(); widget.close() }
+        tearDownOnMain { host.suspend(); widget.close() }
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.showDock(true))
         widget.apply(try XCTUnwrap(app.latest))
@@ -287,7 +293,7 @@ import ModelPlanWire
         XCTAssertEqual(stored.preferences.language, storedBefore.preferences.language)
 
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         await host.present(origin: .userInitiated)
         XCTAssertNotNil(app.editor.snapshot, "the window is only shown after the snapshot is loaded")
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
@@ -298,7 +304,7 @@ import ModelPlanWire
     func testP239ReopeningRebuildsTheFrameAfterLanguageOrAppearanceChanges() async throws {
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         // The app loads the editor at launch and `host.present` reloads before it shows anything; a user never
         // edits an unloaded editor. Load it the same way before the first edit.
         await app.reload()
@@ -323,7 +329,7 @@ import ModelPlanWire
     func testRebuiltFrameKeepsThePlaceTheUserMovedItTo() async throws {
         let app = try application()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.chinese))
 
@@ -374,7 +380,7 @@ extension SettingsFrameWindowServerTests {
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true }, language: .english)
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
-        defer { preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "subscriptions")
         let window = preview.hostWindow
         func words(in view: NSView) -> [String] {
@@ -420,7 +426,7 @@ extension SettingsFrameWindowServerTests {
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
-        defer { preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
         preview.show(paneID: "general")
@@ -434,7 +440,7 @@ extension SettingsFrameWindowServerTests {
         let app = try application()
         await app.reload()
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -461,7 +467,7 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry())
-        defer { preview.hide() }
+        tearDownOnMain { preview.hide() }
         preview.show(paneID: "about")
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
@@ -486,7 +492,7 @@ extension SettingsFrameWindowServerTests {
             environment.reduceMotion = true
             return environment
         })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -548,7 +554,7 @@ extension SettingsFrameWindowServerTests {
 
     private func wait(_ what: String, _ condition: () -> Bool) async throws {
         let clock = ContinuousClock()
-        let deadline = clock.now.advanced(by: .seconds(5))
+        let deadline = clock.now.advanced(by: .seconds(10))
         while !condition(), clock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertTrue(condition(), what)
     }
@@ -562,7 +568,7 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: try entry(),
                                                cockpitPlugins: plugins ? CockpitPluginSettingsModel() : nil)
-        addTeardownBlock { @MainActor in preview.hide() }
+        tearDownOnMain { preview.hide() }
         let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
         frame.maximumContentHeight = maximumHeight
         preview.show(paneID: pane)
@@ -714,7 +720,14 @@ extension SettingsFrameWindowServerTests {
                 (view is TEWindowValueText && view.accessibilityLabel() == size) || view.subviews.contains(where: shows)
             }
             try await wait("the size arrives") { shows(frame.bodyView) }
-            try await Task.sleep(for: .milliseconds(300))
+            try await wait("the window fits the privacy page after the size arrives") {
+                frame.layoutSubtreeIfNeeded()
+                guard let page = frame.bodyView.subviews.first as? TESettingsPage else { return false }
+                let window = preview.hostWindow
+                let height = max(window.contentMinSize.height, page.contentHeight)
+                return abs(frame.bounds.height - height) <= 0.5 &&
+                    abs(window.contentRect(forFrameRect: window.frame).height - frame.bounds.height) <= 0.5
+            }
             frame.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
             let context = "\(language.rawValue) \(bytes)"
@@ -751,7 +764,7 @@ extension SettingsFrameWindowServerTests {
         await app.reload()
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() })
-        defer { host.suspend() }
+        tearDownOnMain { host.suspend() }
         let before = Set(NSApplication.shared.windows.map(\.windowNumber))
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
@@ -834,6 +847,13 @@ extension SettingsFrameWindowServerTests {
                 }
                 // Rows that wait for an answer (the cache size, the consent facts) have it before they are read.
                 try await Task.sleep(for: .milliseconds(300))
+                if pane == "privacy" { // the size is measured at utility priority, late on a busy Mac (#4477)
+                    try await wait("the cache size is shown") {
+                        var shown = Offer()
+                        self.collect(frame.bodyView, into: &shown)
+                        return shown.words.contains(TEPrivacySection.sizeLabel(0))
+                    }
+                }
                 frame.layoutSubtreeIfNeeded()
                 var offer = Offer()
                 collect(frame.bodyView, into: &offer)

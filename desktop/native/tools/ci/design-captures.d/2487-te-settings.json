@@ -15,7 +15,6 @@
   "npmBuild": false,
   "outputs": [
     "manifest.json",
-    "contact-sheet.html",
     "general-automatic-off-current-silver-en-US.png",
     "general-automatic-off-current-silver-zh-CN.png",
     "general-automatic-off-current-black-en-US.png",
@@ -24,6 +23,14 @@
     "general-automatic-off-failed-silver-zh-CN.png",
     "general-automatic-off-failed-black-en-US.png",
     "general-automatic-off-failed-black-zh-CN.png",
+    "general-restart-tried-silver-en-US.png",
+    "general-restart-tried-silver-zh-CN.png",
+    "general-restart-tried-black-en-US.png",
+    "general-restart-tried-black-zh-CN.png",
+    "general-automatic-off-offered-silver-en-US.png",
+    "general-automatic-off-offered-silver-zh-CN.png",
+    "general-automatic-off-offered-black-en-US.png",
+    "general-automatic-off-offered-black-zh-CN.png",
     "diagnostics-deck-refresh-all-silver-en-US.png",
     "diagnostics-deck-refresh-all-silver-zh-CN.png",
     "diagnostics-deck-refresh-all-black-en-US.png",
@@ -31,7 +38,11 @@
     "diagnostics-single-refresh-silver-en-US.png",
     "diagnostics-single-refresh-silver-zh-CN.png",
     "diagnostics-single-refresh-black-en-US.png",
-    "diagnostics-single-refresh-black-zh-CN.png"
+    "diagnostics-single-refresh-black-zh-CN.png",
+    "diagnostics-deck-refresh-skipped-silver-en-US.png",
+    "diagnostics-deck-refresh-skipped-silver-zh-CN.png",
+    "diagnostics-deck-refresh-skipped-black-en-US.png",
+    "diagnostics-deck-refresh-skipped-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

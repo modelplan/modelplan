@@ -162,7 +162,7 @@ import ModelPlanWire
             } else {
                 XCTAssertEqual(week.remainingFraction, 0.8, state.name)
                 let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
-                XCTAssertEqual(headline.value, language == .english ? "Quota available" : "现在有额度可用", state.name)
+                XCTAssertEqual(headline.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算", state.name)
                 if state.name != "confirmed-cannot-tell" {
                     XCTAssertEqual(said.detail, language == .english ? "This Mac now reads the new weekly period"
                                                                     : "本机已读到新的每周周期", state.name)
@@ -171,6 +171,11 @@ import ModelPlanWire
                     ($0.value.contains("Can't read") || $0.value.contains("读不到")) }, state.name)
             }
             try presentSyntheticHostCard(host, id: Self.a)
+            if !state.outOfDate {
+                let lines = host.card.teLinesForChecks("te.conclusion")
+                XCTAssertEqual(lines.map(\.text), [language == .english ? "Can't tell yet if it will last" : "暂时无法估算"], state.name)
+                XCTAssertLessThanOrEqual(try XCTUnwrap(lines.first).width, 212, state.name)
+            }
             try write(try draw(card: host.card), to: file)
         } catch { failure = error }
         app.composition.dock.close()
@@ -247,7 +252,7 @@ import ModelPlanWire
         func answer(_ owner: AnyClass, _ getter: Selector, with block: Any) throws {
             let method = try XCTUnwrap(class_getInstanceMethod(owner, getter))
             let original = method_setImplementation(method, imp_implementationWithBlock(block))
-            addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+            tearDownOnMain { _ = method_setImplementation(method, original) }
         }
         let yes: @convention(block) (AnyObject) -> Bool = { _ in true }
         let visible: @convention(block) (AnyObject) -> UInt = { _ in NSWindow.OcclusionState.visible.rawValue }

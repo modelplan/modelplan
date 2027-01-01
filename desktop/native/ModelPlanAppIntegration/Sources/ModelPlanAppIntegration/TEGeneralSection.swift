@@ -108,10 +108,11 @@ import ModelPlanTEShell
         }
         if outsideApplications {
             // G3-69: the former row's "Show how".
-            let how = TEWindowFrame.makeKey(t("显示操作步骤", "Show how"), style: .grey, finish: finish)
+            let label = loginHowShown ? t("收起操作步骤", "Hide steps") : t("显示操作步骤", "Show how")
+            let how = TEWindowFrame.makeKey(label, style: .grey, finish: finish)
             how.target = self
             how.action = #selector(toggleLoginHow)
-            how.setAccessibilityLabel(t("显示操作步骤", "Show how"))
+            how.setAccessibilityLabel(label)
             loginControls.insert(how, at: 0)
             loginKeys = [how]
         }
@@ -135,6 +136,7 @@ import ModelPlanTEShell
         let updates = SettingsSwitch(name: t("自动检查更新", "Check for updates automatically")) { [weak self] on in
             self?.commit(.automaticUpdates(on))
         }
+        let unavailable = t("此版本不能自动更新", "This build cannot update itself")
         updatesRocker = updates
         let channel = TEWindowRocker(labels: [t("正式版", "Stable"), t("测试版", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
         channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
@@ -181,17 +183,19 @@ import ModelPlanTEShell
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
             .init(id: "updates", title: t("更新", "UPDATES"), rows: [
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version"),
+                      note: updatesAvailable ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
                       controls: [updates], enabled: updatesAvailable),
                 .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
-                      note: t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems"),
+                      note: updatesAvailable ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
                       controls: [channel], enabled: updatesAvailable),
                 updateStatus(p),
             ]),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
                       note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
-                .init(id: "firstRun", title: t("首次设置", "First run"), controls: [firstRun], enabled: firstRunAvailable),
+                .init(id: "firstRun", title: t("首次设置", "First run"),
+                      note: firstRunAvailable ? "" : t("此版本无法打开首次设置", "First run is unavailable in this build"),
+                      controls: [firstRun], enabled: firstRunAvailable),
             ]),
         ])
     }
@@ -232,7 +236,9 @@ import ModelPlanTEShell
         case .latest: note = t("已是最新", "Up to date")
         case .notChecked: note = checked.isEmpty ? t("尚未检查", "Not checked") : checked
         }
-        if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
+        let offered: Bool
+        if case .available = update { offered = true } else { offered = false }
+        if !checked.isEmpty && (update == .latest || update == .off || (!p.automaticUpdates && (offered || update == .failed))) {
             note += " · " + checked
         }
         let button = existing ?? TEWindowFrame.makeKey(title, style: .grey, finish: finish)
@@ -254,16 +260,21 @@ import ModelPlanTEShell
                              title: String, note: String) -> TESettingsRow {
         let t = text
         let readout = TEWindowFrame.makeReadout(Self.label(chord, english: t.english), empty: chord.isUnassigned, finish: finish)
-        readout.onClear = chord.isUnassigned ? nil : { [weak self] in self?.commit(.shortcut(action, .unassigned)) }
         readouts[action] = readout
         var controls: [NSView] = [readout]
         if chord.isUnassigned {
             let record = TEWindowFrame.makeKey(t("录制", "Record"), style: .grey, finish: finish)
             record.target = self
             record.action = action == .openCockpit ? #selector(recordOpen) : #selector(recordFind)
-            record.setAccessibilityLabel(title)
+            record.setAccessibilityLabel(t("录制\(title)的快捷键", "Record shortcut for \(title)"))
             recordKeys[action] = record
             controls.append(record)
+        } else {
+            let clear = TEWindowFrame.makeKey(t("清除", "Clear"), style: .grey, finish: finish)
+            clear.target = self
+            clear.action = action == .openCockpit ? #selector(clearOpen) : #selector(clearFind)
+            clear.setAccessibilityLabel(t("清除\(title)的快捷键", "Clear shortcut for \(title)"))
+            controls.append(clear)
         }
         let detail: String
         switch registration {
@@ -296,11 +307,14 @@ import ModelPlanTEShell
     }
 
     /// Saves one edit. The page re-reads the saved snapshot afterwards, so a refused edit puts the control back.
-    private func commit(_ edit: SettingsB21Edit) {
+    private func commit(_ edit: SettingsB21Edit, focusRecorder: ShortcutAction? = nil) {
         Task { @MainActor [weak self] in
             guard let self else { return }
             await status.save { _ = try await self.editor.commit(edit) }
             refresh()
+            if let focusRecorder, let record = recordKeys[focusRecorder] {
+                page.window?.makeFirstResponder(record)
+            }
         }
     }
 
@@ -319,6 +333,8 @@ import ModelPlanTEShell
     @objc private func toggleLoginHow() { loginHowShown.toggle(); refresh() }
     @objc private func recordOpen() { beginRecording(.openCockpit) }
     @objc private func recordFind() { beginRecording(.toggleDock) }
+    @objc private func clearOpen() { commit(.shortcut(.openCockpit, .unassigned), focusRecorder: .openCockpit) }
+    @objc private func clearFind() { commit(.shortcut(.toggleDock, .unassigned), focusRecorder: .toggleDock) }
 
     private func beginRecording(_ action: ShortcutAction) {
         cancelRecording()

@@ -18,20 +18,4 @@ extension EngineDockMenuApplication {
             self.settings.update(context: context)
         }
     }
-
-    func applyNotificationConsent(_ request: SettingsHostRequest, current: SettingsSnapshot) {
-        let effect = notificationConsumer.committedConsent(request, snapshot: current)
-        if case .requestAuthorization(let token) = effect, let service = notificationAuthorizationService {
-            notificationObservation += 1
-            Task { [weak self] in
-                let observed = await service.requestAuthorization()
-                guard let self, !self.terminating else { return }
-                self.notificationConsumer.receivedAuthorization(observed, request: token)
-                self.notificationObservation += 1
-                var context = self.settings.editor.context
-                context.notificationAuthorization = self.notificationConsumer.policy.authorization
-                self.settings.update(context: context)
-            }
-        }
-    }
 }

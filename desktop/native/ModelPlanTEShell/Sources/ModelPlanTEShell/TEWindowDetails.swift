@@ -123,7 +123,7 @@ private typealias P = WindowDesign.Page
         let icon = NSImageView()
         row.mark?.isTemplate = true // A white mark, shown in the label colour.
         icon.image = row.mark
-        icon.imageScaling = .scaleProportionallyDown
+        icon.imageScaling = .scaleProportionallyUpOrDown
         icon.setAccessibilityElement(false)
         time.alignment = .right
         let method = systemLabel(row.method, size: NSFont.smallSystemFontSize, color: .secondaryLabelColor)

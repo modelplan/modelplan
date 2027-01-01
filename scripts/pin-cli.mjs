@@ -10,11 +10,11 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
-import { readFile, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
 import { bumpPlugins, missedBumps, pluginVersions } from "./plugin-versions.mjs";
-import { releaseAssetText } from "./release-asset.mjs";
+import { releaseAssetResponse, releaseAssetText } from "./release-asset.mjs";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const targets = ["claude-code/cli-pin.json", "codex/cli-pin.json", "skills/model-plan/cli-pin.json", "claude-code/skills/model-plan/cli-pin.json", "codex/skills/model-plan/cli-pin.json"];
@@ -30,6 +30,28 @@ async function pinFor(tag) {
     return [k, s];
   }));
   return { version: tag.replace(/^v/, ""), release: `${repo}/${tag}`, sha256 };
+}
+
+// Stage the capture alongside its destination so a failed generator leaves no partial fixture.
+async function generateUpgradeFixture(tag, pin) {
+  const upgrade = path.join(root, "cli/cmd/modelplan/testdata/upgrade");
+  const name = "modelplan_linux_amd64";
+  const response = await releaseAssetResponse("modelplan/modelplan", tag, name + ".tar.gz");
+  const archive = Buffer.from(await response.arrayBuffer());
+  if (createHash("sha256").update(archive).digest("hex") !== pin.sha256.linux_amd64) {
+    throw Error(`${tag}: Linux amd64 archive checksum mismatch`);
+  }
+  const temp = await mkdtemp(path.join(upgrade, ".capture-"));
+  try {
+    const binary = path.join(temp, "modelplan");
+    const output = path.join(temp, "fixture");
+    const helper = execFileSync("tar", ["-xzOf", "-", `${name}/modelplan`], { input: archive, maxBuffer: 128 << 20 });
+    await writeFile(binary, helper, { mode: 0o700 });
+    execFileSync("sh", [path.join(upgrade, "generate.sh"), binary, output], { stdio: "inherit" });
+    await rename(output, path.join(upgrade, tag));
+  } finally {
+    await rm(temp, { recursive: true, force: true });
+  }
 }
 
 // One asset per line, so the hooks' POSIX sh can read it with sed.
@@ -109,6 +131,7 @@ if (arg === "--check" && option === undefined) {
     })),
   } : null;
   const moved = JSON.parse(await readFile(path.join(root, targets[0]), "utf8")).version !== arg.slice(1);
+  if (moved) await generateUpgradeFixture(arg, pin);
   for (const t of targets) await writeFile(path.join(root, t), text);
   if (moved) await bumpPlugins(root);
   if (native) {

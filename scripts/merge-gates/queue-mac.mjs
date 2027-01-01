@@ -26,7 +26,7 @@
 //  4. A run whose job list cannot be read is pending, never green; a required workflow whose whole run was skipped fails.
 import resultNames from "../ci-ok/results.json" with { type: "json" };
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
-import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryStop, isSharedRun, SHARED_SCOPE_JOB,
+import { calledFamily, canHaveCapacityMiss, DESKTOP_FAMILY as DESKTOP, familyName as family, familyRetry, HOSTED_WAIT, hostedRetryFailure, isSharedRun, SHARED_SCOPE_JOB,
   SHARED_SCOPE_WORKFLOW } from "./hosted-retry.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, HOSTED_WORKFLOWS, unassignedGroup } from "./hosted.mjs";
 
@@ -199,8 +199,8 @@ export const smokeRun = (runs) => runs.find((run) => isSharedRun(run))
   ?? runs.find((run) => String(run.path).split("@")[0] === DESKTOP);
 
 // An earlier entry's run list with its cockpit evidence in view, wherever that ran. `latest`: its current queue runs. An unproven
-// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither: a required visual report then
-// stays missing. An unfinished shared run stands for an unfinished cockpit run.
+// shared run adds no cockpit run, and evidence in both layouts on one commit counts in neither. An
+// unfinished shared run stands for an unfinished cockpit run.
 export async function memberVisualRuns(runs, { latest, workflow, runJobs }) {
   const pathOf = (run) => String(run.path).split("@")[0];
   const ci = latest.find((run) => pathOf(run) === SHARED_SCOPE_WORKFLOW);
@@ -314,8 +314,8 @@ export function queueSmokeLayout(runs, sha, now = Date.now()) {
     ...run, conclusion: null, jobs: run.jobs.map((job) => job.name === name
       ? { ...job, conclusion: "success" } : job),
   } : run), sha);
-  const stop = hostedRetryStop(shared ? familyRetry(shared, DESKTOP) : retry, now);
-  return { ...layout, smokeRetry: stop ? { state: "failure", why: `native-smoke hosted Mac infrastructure: ${stop}` }
+  const stop = hostedRetryFailure(shared ? familyRetry(shared, DESKTOP) : retry, now);
+  return { ...layout, smokeRetry: stop ? { state: "failure", ...stop, why: `native-smoke hosted Mac infrastructure: ${stop.why}` }
     : { state: "pending", why: `${HOSTED_WAIT}: native-smoke` } };
 }
 

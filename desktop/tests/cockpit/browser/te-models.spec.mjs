@@ -2263,7 +2263,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
 }
 
 // #2118 (D541): two unpublished names (one of them long), a long published name and a long subscription name.
-function unlistedScreens() {
+const longUnlisted = 'Aurora Frontier Research Preview Extended 2026';
+
+function unlistedScreens(longHome = false) {
   const { data, models } = ownerModels();
   models[0].name = 'GLM-5.3-Flash';
   delete data.details.effortComparisons;
@@ -2274,7 +2276,8 @@ function unlistedScreens() {
   const { history } = mutators.rich(scenes.default().data);
   const used = (model, modelDisplay, tokens) =>
     ({ model, ...modelDisplay && { modelDisplay }, effort: null, lastObservedAt: '2026-11-04T12:20:00Z', tokens });
-  const ranked = [used('unknown', 'Aurora', 5000), used(models[0].id, null, 4000), used(models[1].id, null, 3000),
+  const first = longHome ? { ...used('unknown', longUnlisted, 5000), effort: 'high' } : used('unknown', 'Aurora', 5000);
+  const ranked = [first, used(models[0].id, null, 4000), used(models[1].id, null, 3000),
     used('unknown', 'Aurora Frontier', 2000)];
   const tokens = { total: 14_000, input: 14_000, output: 0, cacheRead: 0, cacheWrite: 0, complete: true };
   const window = base => ({ ...base, sessions: [], sessionCount: 0, projects: [], projectCount: 0, tokens,
@@ -2350,6 +2353,44 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
   }
 });
 
+test('#2490 only the long unlisted name truncates on Home and the dot, and Usage keeps its level', async ({ page }) => {
+  await openOwnerModels(page, unlistedScreens(true));
+  await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
+  const deck = page.locator('[data-role=te-deck]');
+  const pages = deck.locator('[data-role=te-page-key]');
+  await pages.nth(0).click();
+  await page.evaluate(() => document.fonts.ready);
+  const home = deck.locator('.te-home-usage-detail');
+  await expect(home).toHaveCount(2);
+  for (const detail of await home.all()) {
+    const line = detail.locator('.te-home-line-one');
+    await expect(line).toHaveAttribute('title', longUnlisted + ' · Unlisted');
+    const name = line.locator('.te-name');
+    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+    expect(await name.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
+    await expect(line.locator('.te-unlisted')).toHaveText('· Unlisted');
+    expect(await line.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+    for (const row of [line, detail.locator('.te-home-line-two')])
+      expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+  }
+  await pages.nth(1).click();
+  const header = deck.getByRole('rowheader').filter({ hasText: longUnlisted });
+  await expect(header.locator('.te-unlisted')).toHaveText('H · Unlisted');
+  expect(await header.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
+  await pages.nth(3).click();
+  const keys = deck.locator('[data-role=te-model-key]');
+  const glm = keys.and(page.getByTitle('GLM-5.3-Flash', { exact: true }));
+  // The recommended effort leaves room for Flash beside it, with the complete version above.
+  await expect(glm.locator('.te-model-window > span').first()).toHaveText('GLM-5.3');
+  await expect(glm.locator('.te-model-bottom > span')).toHaveText('Flash');
+  await keys.and(page.getByTitle(longUnlisted, { exact: true })).click();
+  const dot = deck.locator('[data-role=te-dot]');
+  const caption = dot.locator('text.name').first();
+  await expect(caption).toHaveText(/^.+…$/);
+  expect(await caption.evaluate(node => node.getComputedTextLength())).toBeLessThanOrEqual(58);
+  await expect(dot).toHaveAttribute('aria-label', longUnlisted + ' · Unlisted');
+});
+
 test('TE display visual evidence: unlisted models and long names', async ({ page }) => {
   const out = process.env.COCKPIT_TE_VISUAL_OUT;
   test.skip(!out, 'Run in the visual job to collect TE captures.');
@@ -2384,6 +2425,14 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       await deck.getByRole('button', { name: /^(More|更多)/ }).click();
       await shoot(`more-${finish}-${locale}`);
       await deck.getByRole('button', { name: /^(More|更多)/ }).click();
+      expect(await receive('display', { data: unlistedScreens(true) })).toBe(true);
+      await pageKeys.nth(0).click();
+      await expect(deck.locator('.te-home-usage-detail .te-name').first()).toContainText(longUnlisted);
+      await shoot(`home-long-${finish}-${locale}`);
+      await pageKeys.nth(1).click();
+      await expect(deck.locator('[data-role=te-usage-rows] .te-unlisted').first()).toContainText('H ·');
+      await shoot(`usage-high-${finish}-${locale}`);
+      expect(await receive('display', { data: unlistedScreens() })).toBe(true);
     }
   }
 });

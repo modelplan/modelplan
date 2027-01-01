@@ -96,7 +96,7 @@ import ModelPlanWire
 
     static func state(_ sub: SettingsSubscription, hidden: Bool, language: SettingsLanguage) -> String {
         let t = TESettingsText(english: language == .english)
-        if hidden { return t("隐藏 · 不读", "Hidden · reading paused") }
+        if hidden { return t(SettingsText.hiddenReadingPaused.chinese, "Hidden · quota paused") }
         switch sub.source {
         case .fresh: return sub.payAsYouGo ? t("正常 · 按量付费", "OK · pay as you go") : t("正常", "OK")
         case .stale: return t("读数已过期", "Reading is out of date")
@@ -137,6 +137,33 @@ import ModelPlanWire
             }
             return .init(short(provider.en), short(provider.zh))
         case .some: return SettingsScopeConsentView.toolName(tool)
+        }
+    }
+
+    /// A Deck press can stop before the engine receives a request. These are local outcomes only.
+    enum DeckRefreshSkip {
+        case noMembers, paused, hiddenOrUnavailable, inFlight, engineUnavailable, unavailable, deferred, changed, failed
+
+        static func summary(_ reasons: [Self]) -> SettingsText {
+            guard let first = reasons.first else { return noMembers.message }
+            let message = first.message
+            let others = reasons.count - 1
+            guard others > 0 else { return message }
+            return .init("\(message.english) · \(others) more", "\(message.chinese) · 另有 \(others) 个原因")
+        }
+
+        var message: SettingsText {
+            switch self {
+            case .noMembers: return .init("No confirmed subscriptions to refresh", "没有可刷新的已确认订阅")
+            case .paused: return .init("Refresh paused", "刷新已暂停")
+            case .hiddenOrUnavailable: return .init("Hidden or unavailable", "已隐藏或暂不可用")
+            case .inFlight: return .init("Already refreshing", "正在刷新")
+            case .engineUnavailable: return .init("Subscription or engine unavailable", "订阅或引擎暂不可用")
+            case .unavailable: return .init("Refresh unavailable", "暂不能刷新")
+            case .deferred: return .init("Refresh deferred", "稍后再刷新")
+            case .changed: return .init("Refresh no longer available", "刷新已不可用")
+            case .failed: return .init("Refresh request failed", "刷新请求失败")
+            }
         }
     }
 
