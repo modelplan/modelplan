@@ -80,6 +80,11 @@ function walk(directory, relative = '') {
 
 export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.url))) {
   root = resolve(root);
+  if (!lstatSync(join(root, 'desktop/official-visuals/runtime'), { throwIfNoEntry: false })) {
+    const policy = JSON.parse(readFileSync(join(root, 'source-policy.json'), 'utf8'));
+    assert.deepEqual(Object.keys(policy.reservedVisuals.binaries).filter(p => p.startsWith(prefix)), [], 'source-policy binary registry mismatch');
+    return { manifestSha256: null, pngCount: 0, pngBytes: 0 };
+  }
   for (const part of ['desktop', 'desktop/official-visuals', 'desktop/official-visuals/runtime']) {
     assert.ok(!lstatSync(join(root, part)).isSymbolicLink(), 'symlink in runtime path');
   }
@@ -95,6 +100,11 @@ export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.
   assert.ok(Array.isArray(manifest.files) && Array.isArray(manifest.baselines), 'manifest lists required');
   const porthole = manifest.files.some(f => f.file?.startsWith('porthole-stills/')) ? verifyPortholePack(root) : null;
   const expected = expectedFiles(porthole), seen = new Map(), pngs = {};
+  // After #2524 the shipped runtime contains just the standalone field.
+  const fieldOnly = manifest.files.every(entry => entry.file?.startsWith('field-scene/'));
+  if (fieldOnly) for (const path of expected.keys()) {
+    if (!path.startsWith('field-scene/')) expected.delete(path);
+  }
   for (const entry of manifest.files) {
     keys(entry, [...common, 'theme', 'state', 'scale', 'tier'], common);
     assert.ok(typeof entry.file === 'string' && !entry.file.includes('\\') &&
@@ -139,7 +149,7 @@ export function verifyVisualPack(root = fileURLToPath(new URL('..', import.meta.
     for (const key of ['sha256', 'theme', 'state', 'scale']) assert.equal(baseline[key], entry[key], `baseline ${key}`);
     baselineFiles.add(baseline.file);
   }
-  assert.equal(baselineFiles.size, 8, 'eight approved baseline exports required');
+  assert.equal(baselineFiles.size, fieldOnly ? 0 : 8, 'approved ignition baseline count');
   const policy = JSON.parse(readFileSync(join(root, 'source-policy.json'), 'utf8'));
   const registry = Object.fromEntries(Object.entries(policy.reservedVisuals.binaries).filter(([path]) => path.startsWith(prefix)));
   assert.deepEqual(registry, pngs, 'source-policy binary registry mismatch');

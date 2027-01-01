@@ -99,7 +99,7 @@ private actor D41Engine: EngineClient {
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil || (rowState == "fresh" && app.composition.accountMembers.members.isEmpty) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(controller.facts)
-        addTeardownBlock { @MainActor in await app.composition.stop(); app.composition.dock.close() }
+        tearDownOnMain { await app.composition.stop(); app.composition.dock.close() }
         return (app, try XCTUnwrap(holder.engine))
     }
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
