@@ -1335,7 +1335,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			case tool == "copilot":
 				rows, err = decodeCopilotEvent(data, &cursor.Decode, historySession(tool, rel))
 			case agent:
-				rows, err = decodeGrokAgent(data, path, a, &s.BytesRead)
+				rows, err = decodeGrokAgent(data, path, a, &s.BytesRead, &retrySource)
 			default:
 				rows, err = decodeHistory(tool, data, isJSONL, &cursor.Decode)
 			}

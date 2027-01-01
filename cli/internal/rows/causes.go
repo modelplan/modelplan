@@ -114,7 +114,7 @@ var causeSteps = map[Code]Text{
 	CodeFileUnreadable:                 {EN: "System Settings › Privacy & Security › Full Disk Access › ModelPlan", ZH: "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"},
 	CodeFileLinked:                     {EN: "The sign-in file is behind a link; not read, for safety", ZH: "登录文件的位置是链接，出于安全没有读取"},
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
-	CodeSavedKeyWaits:                  deliveredText(catalogue.RowsSavedKeyStep()),
+	CodeSavedKeyWaits:                  deliveredText(catalogue.Message{Key: "rows.savedKeyStep"}),
 	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
 	CodeKeychainUnset:                  KeychainStep,
 	CodeKeychainUnavailable:            KeychainStep,

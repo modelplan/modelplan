@@ -283,7 +283,7 @@ import ModelPlanWire
             guard catalogue.scopes.contains(where: { $0.owner == tool && $0.route == "saved_login_api" && $0.externalKeyStore != true })
             else { break }
             if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
-            return WireCatalogue.sentence("subscriptions.savedSignInPermission", locale: text("en", "zh-CN")) ?? ""
+            return WireCatalogue.sentence("subscriptions.savedSignInPermission", locale: text("en", "zh-CN"))!
         case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
         case .statusLine: return quotaSourceLabel("status", for: tool)
         case .apiKeyApi:
@@ -307,16 +307,16 @@ import ModelPlanWire
     /// #4291: nobody has looked yet whether the older file holds this tool's key, and allowing the path also allows the key
     /// that is used without it. Only for OpenCode Go does the engine say now whether its variable is set.
     private func waitingKeyLocation(_ scope: WireConsentScope, tool: String) -> String {
-        let saved = WireCatalogue.settingsSavedKeyLocation(locale: language.rawValue)
+        let saved = WireCatalogue.sentence("settings.savedKeyLocation", locale: language.rawValue)!
         switch ReaderKeyProvider(rawValue: tool) {
         case .opencodego:
             let route = entry.controller.facts?.readerRoutes?.first { $0.scope == scope.scope }
             guard route?.presence == "present" else { return saved }
-            return saved + WireCatalogue.settingsOpenCodeKeyLocation(locale: language.rawValue)
+            return saved + WireCatalogue.sentence("settings.openCodeKeyLocation", locale: language.rawValue)!
         case .deepseek:
-            return saved + WireCatalogue.settingsDeepSeekKeyLocation(locale: language.rawValue)
+            return saved + WireCatalogue.sentence("settings.deepSeekKeyLocation", locale: language.rawValue)!
         case .zai:
-            return saved + WireCatalogue.settingsZaiKeyLocation(locale: language.rawValue)
+            return saved + WireCatalogue.sentence("settings.zaiKeyLocation", locale: language.rawValue)!
         case nil: return saved
         }
     }

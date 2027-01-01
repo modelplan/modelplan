@@ -78,7 +78,7 @@ extension G1SettingsJourneys {
             XCTAssertTrue(host.showFirstRun(focus: tool))
             let window = try XCTUnwrap(host.firstRunWindow)
             let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-            let place = WireCatalogue.settingsSavedKeyLocation(locale: locale)
+            let place = WireCatalogue.sentence("settings.savedKeyLocation", locale: locale)!
             let words = [place] + (name == "variable-set" ? ["OPENCODE_API_KEY"] : [])
             let script = """
             const part = document.querySelector(scope);

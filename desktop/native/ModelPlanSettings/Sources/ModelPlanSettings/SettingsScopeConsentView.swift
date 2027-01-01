@@ -266,7 +266,7 @@ import ModelPlanWire
     }
     /// #4291: beside a box that can be ticked. The engine may already have looked whether the file holds a key of this tool,
     /// so the line says what is withheld: the quota.
-    public static let savedKeyPathLine = SettingsText(catalogue: WireCatalogue.settingsSavedKeyPath)
+    public static let savedKeyPathLine = SettingsText(catalogue: { WireCatalogue.sentence("settings.savedKeyPath", locale: $0)! })
     public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
         let title: SettingsText
         switch fact.route {
@@ -300,7 +300,7 @@ import ModelPlanWire
         case "privacy_off", "privacy_passive": reason = .init("Privacy mode blocks this path", "隐私模式禁用此路径")
         case "history_off": reason = .init("History reading off", "历史读取已关闭")
         case "cleanup_pending": reason = .init("Cleanup pending", "等待清理")
-        case "not_verified": reason = .init(catalogue: WireCatalogue.settingsNotVerified)
+        case "not_verified": reason = .init(catalogue: { WireCatalogue.sentence("settings.notVerified", locale: $0)! })
         default: reason = .init("Unavailable", "不可用")
         }
         return .init("\(title.english) · \(presence.english) · \(grant.english) · \(admission.english) · \(reason.english)",

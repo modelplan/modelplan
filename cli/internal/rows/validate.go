@@ -122,7 +122,7 @@ func Validate(in Input, out Projection) error {
 				return fail("account quota display")
 			}
 			if !reflect.DeepEqual(a.QuotaConclusionPreview, quotaPreview(a, timeline[0], in.Now)) {
-				return fail(deliveredText(catalogue.RowsAccountQuotaConclusionPreview()).EN)
+				return fail(deliveredText(catalogue.Message{Key: "rows.accountQuotaConclusionPreview"}).EN)
 			}
 			if a.ValueState == ValueStateCurrent {
 				expiry = earlier(expiry, a.FreshUntil)

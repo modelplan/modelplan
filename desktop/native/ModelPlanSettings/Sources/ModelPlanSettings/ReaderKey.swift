@@ -148,7 +148,7 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// #4291: the same place for an entry that was never sent to a provider.
-    public static let unusableLine = SettingsText(catalogue: WireCatalogue.settingsUnusableKey)
+    public static let unusableLine = SettingsText(catalogue: { WireCatalogue.sentence("settings.unusableKey", locale: $0)! })
     /// Why the saved key has to be replaced or removed.
     public static func problemLine(unusable: Bool) -> SettingsText { unusable ? unusableLine : refusedLine }
     /// The standing line about where the key is, when the user has something to know or decide.

@@ -42,7 +42,7 @@ extension SubscriptionRowsView {
             "remove": .init("Remove…", "移除…"), "dismiss": .init("Hide", "隐藏"), "restore": .init("Restore", "恢复"),
             "paths": .init("Reading paths", "读取路径"), "revoke": .init("Stop reading…", "停止读取…"),
             "history": .init("Allow local history…", "授权本机用量记录…"),
-            "key-consent": .init(catalogue: WireCatalogue.settingsAllowKey),
+            "key-consent": .init(catalogue: { WireCatalogue.sentence("settings.allowKey", locale: $0)! }),
             "store-consent": .init("Use saved key…", "使用已保存的密钥…"),
             "store-decline": .init("Decline", "拒绝"), "confirm": .init("Confirm", "确认"), "cancel": .init("Cancel", "取消"),
             "permissions": .init("Full Disk Access", "完全磁盘访问权限"), "update": .init("Check for Updates", "检查更新"),
