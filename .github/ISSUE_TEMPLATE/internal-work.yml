@@ -1,0 +1,20 @@
+name: Internal work
+description: Order process, engine or data work that nobody sees.
+body:
+  - type: textarea
+    id: change
+    attributes:
+      label: What changes
+    validations: { required: true }
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Done when
+    validations: { required: true }
+  - type: textarea
+    id: design
+    attributes:
+      label: Design
+      description: Replace the reason with the specific work, or name the registered source for a visible change.
+      value: "Design: none, internal process, engine or data work."
+    validations: { required: true }

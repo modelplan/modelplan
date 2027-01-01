@@ -12,7 +12,8 @@ a number, `{day, date}` for Unix milliseconds and `{elapsed, duration}`
 for whole seconds. One cardinal plural per message takes an integer.
 For example, `{count, plural, one {# item} other {# items}}` requires
 `other` and accepts the CLDR categories. The branches can contain
-other parameters. Spaces inside a branch belong to its text. Braces are
+other parameters. A parameter used only inside the plural must occur in
+every branch. Spaces inside a branch belong to its text. Braces are
 reserved for this syntax.
 
 Each generated file stands with its reader:
@@ -43,6 +44,13 @@ The native caller supplies locale-formatted strings for non-plural values.
 
 The i18n test checks generated output, matching keys and parameter types, and
 that no surface keeps its own copy of a sentence that is here.
+
+It also compares visible literal counts with the Git base independently
+for Go rows and surfaces, native and client Swift, and Deck source and
+shared runtime. Moves within an area are allowed. A reduction in one area
+cannot offset growth in another. The scanner uses source context to distinguish
+labels from protocol values. It cannot detect one-for-one replacements or
+resolve every string passed through a variable.
 
 ## Glossary
 

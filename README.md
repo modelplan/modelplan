@@ -74,11 +74,22 @@ Switch between today, 7 days and 30 days. See usage by day, model, project and s
 </tr>
 </table>
 
+### Four keys, four answers
+
+- **Quota**: how much is left, whether it will last until the reset, and how much you used today.
+- **Usage**: tokens by day and model, for today, 7 days or 30 days.
+- **Where**: which session, project and tool the tokens went to.
+- **Models**: your models side by side at their ★ recommended effort, by ability, cost and speed, also in 3D.
+
+### One time tape for what comes next
+
+Drag it forward to see which subscriptions will still have quota at that moment, when each one runs out and when it resets. Announced resets are marked on it. During a plan's peak hours, its bar is hatched on the Quota Bar and in Glance, and the hover card says when the peak ends.
+
 ### Three views
 
 - **Quota Bar**: a small widget at the edge of your screen, with up to eight tiles.
 - **Glance**: opens from the menu bar and shows up to eight subscriptions at once.
-- **Deck**: the full panel, with four pages: Quota, Usage, Where and Models.
+- **Deck**: the full panel, with all four pages, the time tape and the knob.
 
 Choose silver or black, or match your Mac's appearance.
 
