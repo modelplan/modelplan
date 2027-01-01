@@ -138,6 +138,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
           "kind": "subscription",
           "memberId": "zai#unknown",
           "rowId": "zai",
@@ -261,7 +265,75 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "guidance": {
+              "en": "Paste it again, or remove it",
+              "zh": "重新粘贴或移除"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 密钥移除未完成 · 重新粘贴或移除"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Key removal did not finish",
+              "zh": "? 密钥移除未完成"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 密钥移除未完成 · 重新粘贴或移除"
+            },
             "name": {
               "en": "ZCode / GLM",
               "zh": "ZCode / GLM"

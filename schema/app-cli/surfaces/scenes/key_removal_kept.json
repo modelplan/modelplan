@@ -201,6 +201,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "zai",
@@ -382,7 +386,76 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "guidance": {
+              "en": "Paste it again, or remove it",
+              "zh": "重新粘贴或移除"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 26h ago · cause: Key removal did not finish",
+              "zh": "上次成功读取：26 小时前 · 原因：密钥移除未完成"
+            },
+            "legendQuota": {
+              "en": "quota left 40%",
+              "zh": "额度剩 40%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading · Remaining 40%",
+              "zh": "ZCode / GLM · 上次读数 · 剩余 40%"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Used 60% · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 已用 60% · 密钥移除未完成 · 重新粘贴或移除"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading · Used 60%",
+              "zh": "ZCode / GLM · 上次读数 · 已用 60%"
+            },
+            "conclusion": {
+              "en": "? Key removal did not finish · last ok yesterday",
+              "zh": "? 密钥移除未完成 · 上次成功 昨天"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Remaining 40% · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 剩余 40% · 密钥移除未完成 · 重新粘贴或移除"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "ZCode / GLM",
               "zh": "ZCode / GLM"
@@ -393,6 +466,26 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "last yesterday",
+                    "zh": "上次 昨天"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "40%",
+                    "zh": "40%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.4,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -433,8 +526,8 @@
               }
             ],
             "lastOk": {
-              "en": "last ok 12/14",
-              "zh": "上次成功 12/14"
+              "en": "last ok yesterday",
+              "zh": "上次成功 昨天"
             },
             "cause": {
               "en": "Key removal did not finish",
