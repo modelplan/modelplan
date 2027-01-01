@@ -12,6 +12,8 @@ import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
+private let claudeCode = SettingsConnectionTool.claude.rawValue
+
 private actor ClaudeKeychainPictureEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, rows: WireRowsSnapshot, facts: WireConsentFacts
@@ -57,10 +59,11 @@ private actor ClaudeKeychainPictureEngine: EngineClient {
         for finish in TEWindowFrame.Finish.allCases {
             application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
             for language in [SettingsLanguage.english, .chinese] {
-                for (state, choice, code) in [("unset", "unset", "keychain_unset"), ("denied", "deny", "keychain_denied")] {
+                for variant in ["unset", "denied"] {
                     let suffix = (language == .english ? "en-" : "zh-") + finish.rawValue
-                    try await picture(finish, language, choice: choice, code: code,
-                                      file: "subscriptions-claude-\(state)-\(suffix).png", to: out)
+                    try await picture(finish, language, choice: variant == "denied" ? "deny" : "unset",
+                                      code: "keychain_" + variant,
+                                      file: "subscriptions-claude-\(variant)-\(suffix).png", to: out)
                 }
             }
         }
@@ -68,7 +71,7 @@ private actor ClaudeKeychainPictureEngine: EngineClient {
 
     private func picture(_ finish: TEWindowFrame.Finish, _ language: SettingsLanguage, choice: String, code: String,
                          file: String, to out: URL) async throws {
-        let words = try XCTUnwrap(CauseWords.of("claude").first { $0.code == code }, code)
+        let words = try XCTUnwrap(CauseWords.of(claudeCode).first { $0.code == code }, code)
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("keychain-capture-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile,
@@ -136,8 +139,8 @@ private actor ClaudeKeychainPictureEngine: EngineClient {
         var root = try source("WireRowsSnapshot.json")
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
-        row["id"] = "claude"
-        row["vendorKey"] = "claude"
+        row["id"] = claudeCode
+        row["vendorKey"] = claudeCode
         row["name"] = ["en": "Claude Code", "zh": "Claude Code"]
         row["surfaces"] = ["menu", "settings"]
         row["state"] = "needs_keychain"
@@ -154,7 +157,7 @@ private actor ClaudeKeychainPictureEngine: EngineClient {
     private func pictureFacts(_ choice: String) throws -> WireConsentFacts {
         var root = try source("WireConsentFacts.json")
         var scope = try XCTUnwrap((root["scopes"] as? [[String: Any]])?.first)
-        scope["scope"] = "claude.account_usage.saved_login"; scope["tool"] = "claude"; scope["route"] = "saved_login_api"
+        scope["scope"] = "claude.account_usage.saved_login"; scope["tool"] = claudeCode; scope["route"] = "saved_login_api"
         scope["state"] = "unset"; scope["detected"] = true; scope["retired"] = false
         scope["defaultCheck"] = true; scope["cleanupPending"] = false
         scope["keychain"] = choice; scope.removeValue(forKey: "disabledReason")
