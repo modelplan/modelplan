@@ -144,7 +144,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     func testReadingOffComesFromTheCatalogue() {
         let model = build([sub("zai", vendor: "zai", source: .readerDisabled)], order: ["zai"], tools: [], facts: [:], keys: true)
         for language in SettingsLanguage.allCases {
-            XCTAssertEqual(model.added[0].status.value(language), WireCatalogue.summaryReadersOff(locale: language.rawValue))
+            XCTAssertEqual(model.added[0].status.value(language), WireCatalogue.sentence("summary.readersOff", locale: language.rawValue)!)
         }
     }
 

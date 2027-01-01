@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: MIT
-import { readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, existsSync } from 'node:fs';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const folder = fileURLToPath(new URL('.', import.meta.url));
-/** Each generated file stands with its reader, so there is one copy of it. Paths are relative to the repository. */
-export const destinations = {
-  'catalogue.go': 'cli/internal/catalogue/catalogue.go',
-  'catalogue.ts': 'desktop/cockpit/generated/catalogue.ts',
-  'Catalogue.swift': 'clients/swift/ModelPlanWire/Sources/ModelPlanWire/Catalogue.swift',
-  'Localizable.xcstrings': 'scripts/catalogue/generated/Localizable.xcstrings',
-};
+const root = join(folder, '../..');
+export const messages = 'cli/internal/catalogue/i18n/messages';
+const wire = 'clients/swift/ModelPlanWire/Sources/ModelPlanWire';
+export const copies = wire + '/messages';
+export const cockpit = 'desktop/cockpit/generated/catalogue.ts';
 const json = value => JSON.stringify(value, null, 2) + '\n';
 function read(dir, name) {
   const source = readFileSync(join(dir, name), 'utf8');
@@ -31,15 +29,27 @@ const reserved = new Set([
   'format', 'patterns', 'message', 'constructor', 'sentence', 'text',
 ]);
 /** A dotted key is the key on the wire; its functions are named in lower camel case. */
-const identifier = key => key.replace(/\.([a-z])/g, (_, letter) => letter.toUpperCase());
-const capitalize = name => name[0].toUpperCase() + name.slice(1);
-const types = {
-  text: ['string', 'string'],
-  number: ['float64', 'number'],
-  date: ['int64', 'number'],
-  duration: ['int64', 'number'],
-  plural: ['int64', 'number'],
-};
+export const identifier = key => key.replace(/\.([a-z])/g, (_, letter) => letter.toUpperCase());
+const types = new Set(['text', 'number', 'date', 'duration', 'plural']);
+
+export function messageFiles(dir) {
+  const files = new Map();
+  function walk(folder) {
+    for (const entry of readdirSync(join(dir, folder), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        walk(path);
+      } else {
+        if (!entry.isFile() || !path.endsWith('.json')) throw Error('Unexpected file ' + path);
+        const key = basename(path, '.json');
+        if (files.has(key)) throw Error('Duplicate key ' + key + ' in ' + files.get(key) + ' and ' + path);
+        files.set(key, path);
+      }
+    }
+  }
+  if (existsSync(dir)) walk('');
+  return files;
+}
 
 // A flat ICU subset maps to one native plural substitution per message.
 // Keep the parameter signature independent of the order used by translators.
@@ -66,7 +76,7 @@ function parse(message, label) {
       take(/^\{\s*/);
       const name = take(/^[a-z][A-Za-z0-9]*\s*/);
       const type = message[cursor] === ',' ? take(/^,\s*[a-z]+\s*/).slice(1).trim() : 'text';
-      if (!Object.hasOwn(types, type) || (params.has(name) && params.get(name) !== type)) fail();
+      if (!types.has(type) || (params.has(name) && params.get(name) !== type)) fail();
       if (name === 'constructor') fail();
       params.set(name, type);
       const part = { name, type };
@@ -108,8 +118,8 @@ function parse(message, label) {
   return { tokens, params: [...params].sort() };
 }
 
-export function load(dir = folder) {
-  const locales = read(dir, 'locales.json');
+export function load(dir = join(root, messages), localesDir = folder) {
+  const locales = read(localesDir, 'locales.json');
   if (!Array.isArray(locales) || !locales.includes('en') || new Set(locales).size !== locales.length) {
     throw Error('Expected unique locales including en');
   }
@@ -118,136 +128,38 @@ export function load(dir = folder) {
     if (typeof locale !== 'string' || Intl.getCanonicalLocales(locale)[0] !== locale) {
       throw Error('Expected a canonical locale tag');
     }
-    const table = read(dir, locale + '.json');
-    if (!table || typeof table !== 'object' || Array.isArray(table)) throw Error(locale + ': expected an object');
-    const messages = new Map();
-    const names = new Set();
-    for (const key of Object.keys(table).sort()) {
-      const name = identifier(key);
-      if (!/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/.test(key) || reserved.has(name) || names.has(name)) throw Error('Invalid key ' + key);
-      names.add(name);
-      messages.set(key, parse(table[key], locale + '/' + key));
+    tables.set(locale, new Map());
+  }
+  const names = new Set();
+  for (const [key, file] of messageFiles(dir)) {
+    const name = identifier(key);
+    if (!file.endsWith('.json') || !/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/.test(key) ||
+        reserved.has(name) || names.has(name.toLowerCase())) throw Error('Invalid key ' + file);
+    names.add(name.toLowerCase());
+    const pair = read(dir, file);
+    if (!pair || typeof pair !== 'object' || Array.isArray(pair)) throw Error(file + ': expected an object');
+    for (const locale of Object.keys(pair)) {
+      if (!tables.has(locale)) throw Error(file + ': unknown locale ' + locale);
     }
-    tables.set(locale, messages);
+    for (const [locale, table] of tables) {
+      if (!Object.hasOwn(pair, locale)) throw Error(file + ': missing ' + locale);
+      table.set(key, parse(pair[locale], locale + '/' + key));
+    }
   }
   const source = tables.get('en');
-  for (const [locale, messages] of tables) {
-    for (const key of messages.keys()) {
-      if (!source.has(key)) throw Error(locale + ': unknown key ' + key);
-    }
+  if (!source.size) throw Error('Empty message catalogue in ' + dir);
+  for (const [locale, table] of tables) {
     for (const [key, original] of source) {
-      const translated = messages.get(key);
-      if (!translated) throw Error(locale + ': missing key ' + key);
-      if (json(original.params) !== json(translated.params)) throw Error(locale + ': parameters differ for ' + key);
+      if (json(original.params) !== json(table.get(key).params)) throw Error(locale + ': parameters differ for ' + key);
     }
   }
   return tables;
 }
 
-function apple({ tokens, params }) {
-  const position = name => params.findIndex(([id]) => id === name) + 1;
-  const plural = tokens.find(item => item.type === 'plural');
-  const literal = text => text.replaceAll('%', '%%');
-  const format = (parts, count) => parts.map(item => {
-    if (typeof item === 'string') return count ? literal(item).replaceAll('#', count) : literal(item);
-    if (item.type === 'plural') return '%#@' + item.name + '@';
-    return '%' + position(item.name) + '$@';
-  }).join('');
-  const unit = value => ({ stringUnit: { state: 'translated', value } });
-  if (!plural) return unit(format(tokens));
-  const variations = {};
-  for (const [category, parts] of Object.entries(plural.forms)) {
-    variations[category] = unit(format(parts, '%' + position(plural.name) + '$lld'));
-  }
-  return {
-    ...unit(format(tokens)),
-    substitutions: {
-      [plural.name]: {
-        argNum: position(plural.name),
-        formatSpecifier: 'lld',
-        variations: { plural: variations },
-      },
-    },
-  };
-}
-
-const quoted = text => JSON.stringify(text);
-// Go and Swift fill in text only; every other type needs the plural and number rules of the language.
-const textOnly = message => message.params.every(([, type]) => type === 'text');
-const segments = message => message.tokens.map(part => typeof part === 'string' ? part : '{' + part.name + '}');
-
-function goText(tables) {
-  const lines = ['// Locales with the text of each message, cut at its parameters ("{name}").',
-    '// A message with a plural, number, date or duration is not here: its surface formats it.',
-    'var patterns = []struct {', '\tlocale   string', '\tmessages map[string][]string', '}{'];
-  for (const [locale, table] of tables) {
-    lines.push('\t{' + quoted(locale) + ', map[string][]string{');
-    for (const [key, message] of table) {
-      if (textOnly(message)) lines.push('\t\t' + quoted(key) + ': {' + segments(message).map(quoted).join(', ') + '},');
-    }
-    lines.push('\t}},');
-  }
-  return [...lines, '}', '',
-    '// Text formats the message in the requested locale, else its base language, else English.',
-    '// It is false for a message that Go cannot format or that lacks a parameter.',
-    'func (m Message) Text(locale string) (string, bool) {',
-    '\tbase, _, _ := strings.Cut(locale, "-")',
-    '\tfor _, tag := range []string{locale, base, "en"} {',
-    '\t\tfor _, table := range patterns {',
-    '\t\t\tif !strings.EqualFold(table.locale, tag) {', '\t\t\t\tcontinue', '\t\t\t}',
-    '\t\t\tvar out strings.Builder',
-    '\t\t\tfor _, part := range table.messages[m.Key] {',
-    '\t\t\t\tif strings.HasPrefix(part, "{") {',
-    '\t\t\t\t\tvalue, ok := m.Params[strings.Trim(part, "{}")].(string)',
-    '\t\t\t\t\tif !ok {', '\t\t\t\t\t\treturn "", false', '\t\t\t\t\t}',
-    '\t\t\t\t\tpart = value', '\t\t\t\t}',
-    '\t\t\t\tout.WriteString(part)', '\t\t\t}',
-    '\t\t\treturn out.String(), strings.TrimSpace(out.String()) != ""',
-    '\t\t}', '\t}', '\treturn "", false', '}'];
-}
-
-// The app is built with `swift build`, which copies a string catalogue without compiling it.
-function swift(tables) {
-  const lines = ['// SPDX-License-Identifier: MIT', '// Generated by scripts/catalogue/generate.mjs. DO NOT EDIT.', 'import Foundation', '',
-    '/// The sentences of scripts/catalogue. A message with a plural, number, date or duration is not here yet.',
-    'public enum WireCatalogue {',
-    '    /// The text of each message by locale, cut at its parameters ("{name}").',
-    '    private static let patterns: [String: [String: [String]]] = ['];
-  for (const [locale, table] of tables) {
-    const entries = [...table].filter(([, message]) => textOnly(message));
-    lines.push('        ' + quoted(locale.toLowerCase()) + ': [' + (entries.length ? '' : ':],'));
-    for (const [key, message] of entries) lines.push('            ' + quoted(key) + ': [' + segments(message).map(quoted).join(', ') + '],');
-    if (entries.length) lines.push('        ],');
-  }
-  lines.push('    ]', '',
-    '    /// The requested locale, else its base language, else English. Nil for a key this build does not know',
-    '    /// or a missing parameter: the caller then shows the delivered text, never the key.',
-    '    public static func sentence(_ key: String, locale: String, params: [String: String] = [:]) -> String? {',
-    '        let tag = locale.lowercased()',
-    '        let base = String(tag.prefix { $0 != "-" })',
-    '        guard let parts = [tag, base, "en"].lazy.compactMap({ patterns[$0] }).first?[key] else { return nil }',
-    '        var text = ""',
-    '        for part in parts {',
-    '            guard part.hasPrefix("{") else { text += part; continue }',
-    '            guard let value = params[String(part.dropFirst().dropLast())] else { return nil }',
-    '            text += value',
-    '        }',
-    '        return text.contains { !$0.isWhitespace } ? text : nil',
-    '    }');
-  for (const [key, message] of tables.get('en')) {
-    // With a parameter, blank values could leave no sentence; the general function above says so with nil.
-    if (message.params.length) continue;
-    lines.push('', '    public static func ' + identifier(key) + '(locale: String) -> String {',
-      '        sentence(' + quoted(key) + ', locale: locale)!', '    }');
-  }
-  return [...lines, '}'].join('\n') + '\n';
-}
-
+const header = '// SPDX-License-Identifier: MIT\n// Generated by scripts/catalogue/generate.mjs. DO NOT EDIT.';
 export function generate(tables) {
-  const strings = {};
-  const go = ['// SPDX-License-Identifier: MIT', '// Code generated by scripts/catalogue/generate.mjs. DO NOT EDIT.', '',
-    '// Package catalogue holds the sentences of scripts/catalogue for the engine.', 'package catalogue'];
-  const ts = ['// SPDX-License-Identifier: MIT', '// Generated by scripts/catalogue/generate.mjs. DO NOT EDIT.'];
+  const files = {};
+  const ts = [header];
   const patterns = {};
   for (const [locale, table] of tables) {
     patterns[locale] = Object.fromEntries([...table].map(([key, message]) => [key, message.tokens]));
@@ -255,8 +167,6 @@ export function generate(tables) {
   const source = tables.get('en');
   if (!source.size) ts.push('export {};');
   if (source.size) {
-    go.push('', 'import "strings"', '', '// Message is a sentence by its key and typed parameters.', 'type Message struct {',
-      '\tKey    string         `json:"key"`', '\tParams map[string]any `json:"params"`', '}', '', ...goText(tables));
     ts.push('import { format } from "../src/catalogue-format.js";', '', 'const patterns = ' + json(patterns).trimEnd() + ';', '',
       '/** Undefined for a key this build does not know or a wrong parameter: the caller then shows the delivered text, never the key. */',
       'export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {',
@@ -264,29 +174,60 @@ export function generate(tables) {
       '  try { return format(patterns, locale, key, params); } catch { return undefined; }', '}');
   }
   for (const [key, { params }] of source) {
-    const localizations = {};
-    for (const [locale, table] of tables) localizations[locale] = apple(table.get(key));
-    strings[key] = { extractionState: 'manual', localizations };
-
-    const args = params.map(([name, type]) => 'p' + capitalize(name) + ' ' + types[type][0]);
-    const fields = params.map(([name]) => '"' + name + '": p' + capitalize(name));
     const name = identifier(key);
-    go.push('', '// ' + capitalize(name) + ' is the message ' + quoted(key) + '.', 'func ' + capitalize(name) + '(' + args.join(', ') + ') Message {',
-      '\treturn Message{Key: "' + key + '", Params: map[string]any{' + fields.join(', ') + '}}', '}');
-    const fieldsTS = params.map(([name, type]) => name + ': ' + types[type][1]);
+    const fieldsTS = params.map(([name, type]) => name + ': ' + (type === 'text' ? 'string' : 'number'));
     const input = fieldsTS.length ? ', params: { ' + fieldsTS.join('; ') + ' }' : '';
     ts.push('', 'export function ' + name + '(locale: string' + input + '): string {',
       '  return format(patterns, locale, "' + key + '", ' + (input ? 'params' : '{}') + ');', '}');
   }
-  return {
-    'catalogue.go': go.join('\n') + '\n',
-    'catalogue.ts': ts.join('\n') + '\n',
-    'Catalogue.swift': swift(tables),
-    'Localizable.xcstrings': json({ sourceLanguage: 'en', strings, version: '1.0' }),
-  };
+  files[cockpit] = ts.join('\n') + '\n';
+  return files;
+}
+
+export function sync(base = root, check = false, cockpitOnly = false) {
+  for (const old of ['scripts/catalogue/en.json', 'scripts/catalogue/zh-CN.json']) {
+    if (check && existsSync(join(base, old))) throw Error(old + ' is no longer read: run node scripts/catalogue/split.mjs, then commit the new files');
+  }
+  const dir = join(base, messages);
+  const files = generate(load(dir));
+  if (cockpitOnly) {
+    mkdirSync(dirname(join(base, cockpit)), { recursive: true });
+    writeFileSync(join(base, cockpit), files[cockpit]);
+    return;
+  }
+  const source = messageFiles(dir);
+  const target = join(base, copies);
+  for (const path of source.values()) {
+    if (dirname(path) === '.') throw Error('Choose a surface folder for ' + path);
+    files[join(copies, path)] = readFileSync(join(dir, path));
+  }
+  for (const path of messageFiles(target).values()) {
+    if (Object.hasOwn(files, join(copies, path))) continue;
+    if (check) throw Error('Orphan ' + path);
+    rmSync(join(target, path));
+  }
+  for (const [path, contents] of Object.entries(files)) {
+    const target = join(base, path);
+    if (check) {
+      if (path !== cockpit && !readFileSync(target).equals(Buffer.from(contents))) throw Error('Stale ' + path);
+    } else {
+      mkdirSync(dirname(target), { recursive: true });
+      writeFileSync(target, contents);
+    }
+  }
+}
+
+export function overview(dir = join(root, messages)) {
+  const locales = [...load(dir).keys()];
+  const lines = [['Folder', 'Key', ...locales].join('\t')];
+  for (const [key, path] of messageFiles(dir)) {
+    const pair = read(dir, path);
+    lines.push([dirname(path), key, ...locales.map(locale => pair[locale])].join('\t'));
+  }
+  return lines.join('\n');
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const files = generate(load());
-  for (const [name, contents] of Object.entries(files)) writeFileSync(join(folder, '../..', destinations[name]), contents);
+  if (process.argv.includes('--overview')) console.log(overview());
+  else sync(root, process.argv.includes('--check'), process.argv.includes('--cockpit'));
 }

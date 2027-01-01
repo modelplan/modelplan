@@ -17,7 +17,7 @@ func (s Style) ratePoint(p advise.RatePoint) string {
 		if s.T.Pts == "pts" {
 			locale = "en"
 		}
-		unknown, _ := catalogue.CommonUnknown().Text(locale)
+		unknown, _ := (catalogue.Message{Key: "common.unknown"}).Text(locale)
 		return unknown
 	}
 	out := fmt.Sprintf("×%g", *p.Multiplier)
