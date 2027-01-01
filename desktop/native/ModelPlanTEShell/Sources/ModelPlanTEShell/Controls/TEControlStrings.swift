@@ -39,12 +39,12 @@ public enum TEControlStrings {
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
     "key.moreModels": Entry(en: "More models", zh: "更多模型"),
-    "launch.label": localized(WireCatalogue.launchControl),
-    "launch.preparing": localized(WireCatalogue.launchPreparing),
-    "launch.waiting": localized(WireCatalogue.launchReady),
-    "launch.skip": localized(WireCatalogue.launchSkipFlight),
-    "launch.return": localized(WireCatalogue.launchReturnToDeck),
-    "launch.cancel": localized(WireCatalogue.launchCancel),
+    "launch.label": localized({ WireCatalogue.sentence("launch.control", locale: $0)! }),
+    "launch.preparing": localized({ WireCatalogue.sentence("launch.preparing", locale: $0)! }),
+    "launch.waiting": localized({ WireCatalogue.sentence("launch.ready", locale: $0)! }),
+    "launch.skip": localized({ WireCatalogue.sentence("launch.skipFlight", locale: $0)! }),
+    "launch.return": localized({ WireCatalogue.sentence("launch.returnToDeck", locale: $0)! }),
+    "launch.cancel": localized({ WireCatalogue.sentence("launch.cancel", locale: $0)! }),
   ]
 
   public static func text(_ key: String, _ lang: Language) -> String {

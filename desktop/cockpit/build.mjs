@@ -16,6 +16,7 @@ execFileSync(process.execPath,[resolve(here,'generate-wire.mjs'),'--check'],{std
 // MODELPLAN_COCKPIT_COMPILED redirects the compile (a test builds in a private directory so the shared .tmp/compiled
 // that parallel unit tests import is never rewritten under them).
 const compiled=resolve(here,process.env.MODELPLAN_COCKPIT_COMPILED||'.tmp/compiled');
+execFileSync(process.execPath,[resolve(repo,'scripts/catalogue/generate.mjs'),'--cockpit'],{stdio:'inherit'});
 const emitted=execFileSync(resolve(here,'node_modules/.bin/tsc'),['-p',here,'--outDir',compiled,'--listEmittedFiles'],{encoding:'utf8'})
   .split(/\r?\n/).filter(line=>line.startsWith('TSFILE: ')).map(line=>line.slice(8));
 if(!emitted.includes(resolve(compiled,'src/main.js'))||!emitted.includes(resolve(compiled,'generated/wire.js')))throw Error('Missing emitted bundle entry');

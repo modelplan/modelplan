@@ -386,7 +386,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.reading:
 		row.Plan = text("读取中", "reading")
 	case m.waiting:
-		row.Plan = catalogueText(catalogue.GlanceWaitingForConsent())
+		row.Plan = catalogueText(catalogue.Message{Key: "glance.waitingForConsent"})
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
@@ -422,7 +422,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan, _ = b.readAt(m)
 		if at := m.readTime(); m.keptAfterFailure() && at != nil && b.daysSince(*at) > 0 {
 			// failed-reading-earlier-day: the date fits beside the reset, the tooltip keeps the clock.
-			row.Plan = catalogueText(catalogue.GlanceFailedReadingDate(b.timeOrDate(*at).EN))
+			row.Plan = catalogueText(catalogue.Message{Key: "glance.failedReadingDate", Params: map[string]any{"date": b.timeOrDate(*at).EN}})
 		}
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}
@@ -679,8 +679,8 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 			step := text(strings.TrimSuffix(speech.NextStep.ZH, "。"), strings.TrimSuffix(speech.NextStep.EN, "."))
 			failure := cause(m)
 			return plus(out, spokenText(
-				catalogue.WidgetSpokenFailure(failure.EN, speech.State.EN, step.EN),
-				catalogue.WidgetSpokenFailure(failure.ZH, speech.State.ZH, step.ZH),
+				catalogue.Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": failure.EN, "state": speech.State.EN, "step": step.EN}},
+				catalogue.Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": failure.ZH, "state": speech.State.ZH, "step": step.ZH}},
 			))
 		}
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
@@ -713,8 +713,8 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 			switch {
 			case speech != nil && m.risk():
 				out = plus(out, spokenText(
-					catalogue.WidgetSpokenForecast(speech.Timing.EN),
-					catalogue.WidgetSpokenForecast(speech.Timing.ZH),
+					catalogue.Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": speech.Timing.EN}},
+					catalogue.Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": speech.Timing.ZH}},
 				))
 			case m.risk() && m.forecast != m.window:
 				_, forecast := m.words(*m.forecast)
@@ -734,8 +734,8 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 	if m.old() {
 		if speech != nil {
 			return plus(out, spokenText(
-				catalogue.WidgetSpokenLastRead(speech.LastRead.EN),
-				catalogue.WidgetSpokenLastRead(speech.LastRead.ZH),
+				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.EN}},
+				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.ZH}},
 			))
 		}
 		_, long := b.readAt(m)

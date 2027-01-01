@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { DisplayContext, DisplayPages } from '../../display/pages.js';
-import { tePageNames } from '../../strings/te/common.js';
-import { providerMarkFile } from '../../provider-marks.js';
+import { memberBrand, memberName, pageTitle } from '../../display/messages.js';
 import { brand } from './brand.js';
 import { observation, readTime } from '../../display/observation.js';
 import type { QuotaRow } from './quota.js';
@@ -62,7 +61,7 @@ export interface ModelsPage extends TEPage {
 
 /** "<page> · <scope>": the open page's name and the selected subscription (or All). */
 export const pageHeading = (c: TE, v: PageContext, scope?: string) =>
-  tePageNames[v.appearance.locale][c.screenPage] + ' · ' + (scope ?? (v.selected ? c.local(v.selected.row.name) : c.text('all')));
+  pageTitle(v.appearance.locale, c.screenPage, v.selected, scope);
 
 export const percent = (number: number) => Math.max(0, Math.min(100, number));
 
@@ -70,8 +69,8 @@ export const bar = (value: number, count = 12, needle?: number) =>
   `<span class="te-bar" aria-hidden="true">${Array.from({length: count}, (_, index) =>
     `<i class="${index < Math.round(percent(value) * count / 100) ? 'lit' : ''}${needle === index ? ' needle' : ''}"></i>`).join('')}</span>`;
 
-export const brandID = (row: QuotaRow) => row.row.vendorKey && providerMarkFile(row.row.vendorKey) ? row.row.vendorKey : row.row.id;
-export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), c.local(row.row.name));
+export const brandID = memberBrand;
+export const rowBrand = (c: TE, row: QuotaRow) => brand(brandID(row), memberName(row, c.appearance.locale));
 
 /** Q2: when the number on screen was read. Today a time, yesterday the word, earlier the month and day (12/13). */
 export function readAt(c: TE, observed: number, now: number): string {

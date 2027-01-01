@@ -49,7 +49,8 @@ RUNNING_EXECUTABLES = (EXECUTABLE, 'ModelPlanCommunity')
 BUNDLE_ID = 'ai.modelplan.app'
 RESOURCE_BUNDLES = ('ModelPlanAppIntegration_ModelPlanAppIntegration.bundle',
                     'ModelPlanOfficialDock_ModelPlanOfficialDock.bundle',
-                    'ModelPlanDockResources_ModelPlanDockResources.bundle')
+                    'ModelPlanDockResources_ModelPlanDockResources.bundle',
+                    'ModelPlanWire_ModelPlanWire.bundle')
 COCKPIT_BUNDLE = 'Cockpit'  # the verified page CockpitConsoleOwner loads; package-neutral.sh --owner-test copies it
 VF_MARKER = 'ModelPlanVerificationFlavour'
 OWNER_TEST_KEY = 'ModelPlanOwnerTestBuild'
@@ -415,7 +416,7 @@ def candidate_checks(results, host, flavour, entry, expected_sha, artifacts_dir,
           f'archs={archs} bundleID={info.get("CFBundleIdentifier")!r}', **tag)
     names = set(inner.namelist())
     resources = contents + 'Resources/'
-    # D57/D321: a neutral package carries no reserved Dock bundle; every other package needs all three.
+    # D57/D321: a neutral package carries no reserved Dock bundle; every other package needs all four.
     bundles = [b for b in RESOURCE_BUNDLES if not (info.get('ModelPlanEdition') == 'neutral' and b == RESOURCE_BUNDLES[1])]
     wanted = bundles + ([COCKPIT_BUNDLE] if flavour in ('test', 'verify') else [])
     missing = [b for b in wanted if not any(n.startswith(resources + b + '/') for n in names)]

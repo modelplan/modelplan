@@ -11,6 +11,7 @@ globalThis.document ??= { documentElement: {}, createElement: () => ({ getContex
 const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
 const { observe } = await import('../../../cockpit/.tmp/compiled/src/skins/te/page.js');
 const { unread } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
+const { projectReminders } = await import('../../../cockpit/.tmp/compiled/src/display/reminders.js');
 const { remindersHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
 
 const now = new Date(2026, 11, 17, 12).getTime();
@@ -188,7 +189,9 @@ for (const [locale, stale, success, last, labels] of [
       assert.ok(unread(context(locale), selected, now).includes(`<small>${last}${labels[day]}</small>`), day);
       const item = { level: 'grey', kind: 'read', text: { en: 'Codex', zh: 'Codex' },
         readFailure: { cause: 'causeNetwork', lastSuccessfulAt: observed } };
-      const list = remindersHTML(context(locale), { reminders: [item], unreadCount: 0, unreadLabel: '' }, now, []);
+      const c = context(locale);
+      const reminders = projectReminders([item], c.rows, now, locale, c.shortTime);
+      const list = remindersHTML(c, { reminders, unreadCount: 0, unreadLabel: '' }, now, []);
       assert.ok(list.includes(`<small>${success}${labels[day]}</small>`), list);
     }
   });

@@ -52,6 +52,24 @@ test("a hosted deadline samples the group's live XCTest before termination, with
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
+test("owner GUI timeout keeps selected frames from the live process without the raw sample", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gui-owner-"));
+  try {
+    writeFileSync(join(dir, "sample"), `#!/bin/bash
+      kill -0 "$1" || exit 1
+      echo 'Path: private-data'
+      echo '  + 12 waitForWindow (in XCTestCore) + 5 (private-data:7)'
+      echo '  + 12 private-data (in OtherApp)'
+    `, { mode: 0o755 });
+    const result = run(`export RUNNER_TEMP='${dir}' PATH='${dir}':"$PATH" RUNNER_ENVIRONMENT=self-hosted LEG=gui
+      perl ${WD} 1 bash -c 'echo $$ > "$RUNNER_TEMP/group"; sleep 120'`);
+    assert.equal(result.status, 142, result.out);
+    const group = readFileSync(join(dir, "group"), "utf8").trim();
+    const sample = readFileSync(join(dir, `app-integration-sample-${group}.log`), "utf8");
+    assert.equal(sample, `Sample of PID ${group}\n12 XCTestCore waitForWindow\n`);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("controls: a real test failure and a pass keep their own status, never 142", () => {
   assert.equal(run(`perl ${WD} 20 bash -c 'echo Test Case failed; exit 3'`).status, 3);
   assert.equal(run(`perl ${WD} 20 bash -c 'exit 0'`).status, 0);
@@ -90,6 +108,16 @@ test("a test process that ended by a signal on a hosted Mac leaves its crash rep
     assert.equal(existsSync(kept), false, "an ordinary failure keeps nothing");
     assert.doesNotMatch(crash("error: Exited with unexpected signal code 5", "self-hosted").out, /Crash report/);
     assert.equal(existsSync(kept), false, "nothing leaves an owner Mac");
+    writeFileSync(join(dir, "swift"), `#!/bin/bash
+      cp "$HOME/ours" "$HOME/Library/Logs/DiagnosticReports/xctest-1.ips"
+      exit 1
+    `, { mode: 0o755 });
+    const silent = run(`export HOME='${dir}' RUNNER_TEMP='${dir}' PATH='${dir}':"$PATH" RUNNER_ENVIRONMENT=self-hosted LEG=owner-gui GUI_CRASH_WAIT_S=3
+      perl ${WD} 20 swift test`);
+    assert.equal(silent.status, 1);
+    assert.equal(readFileSync(kept, "utf8"),
+      "XCTest crash: EXC_BREAKPOINT SIGTRAP\n  ModelPlanAppIntegrationPackageTests Window.deinit\n");
+    assert.doesNotMatch(silent.out, /Window.swift|SomeoneElse/);
     const direct = run(`export HOME='${dir}' RUNNER_TEMP='${dir}' RUNNER_ENVIRONMENT=github-hosted GUI_CRASH_WAIT_S=3
       perl ${WD} 20 bash -c 'cp "$HOME/ours" "$HOME/Library/Logs/DiagnosticReports/xctest-1.ips"; kill -9 $$'`);
     assert.equal(direct.status, 137);
