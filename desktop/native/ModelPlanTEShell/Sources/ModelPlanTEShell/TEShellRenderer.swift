@@ -62,7 +62,7 @@ public final class TEShellRenderer {
     d.colorAttachments[0].pixelFormat = .rgba16Float
     tilePipeline = try device.makeRenderPipelineState(descriptor: d)
     let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
-    guard let transparent = device.makeTexture(descriptor: empty) else { throw TEShellError.encode("empty ink") }
+    guard let transparent = device.makeTexture(descriptor: empty) else { throw TEShellError.encode("empty-ink") }
     var zero: UInt32 = 0
     transparent.replace(region: MTLRegionMake2D(0, 0, 1, 1), mipmapLevel: 0, withBytes: &zero, bytesPerRow: 4)
     self.transparent = transparent
@@ -156,7 +156,7 @@ public final class TEShellRenderer {
             let space = CGColorSpace(name: CGColorSpace.sRGB),
             let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
                                 space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-            let pixels = ctx.data else { throw TEShellError.encode("key print") }
+            let pixels = ctx.data else { throw TEShellError.encode("key-print") }
       ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
       ctx.translateBy(x: 0, y: CGFloat(height))
       ctx.scaleBy(x: dpr, y: -dpr)
@@ -168,12 +168,12 @@ public final class TEShellRenderer {
     let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba16Float, width: width * 3, height: height, mipmapped: false)
     descriptor.usage = [.renderTarget, .shaderRead]
     descriptor.storageMode = .private
-    guard let texture = device.makeTexture(descriptor: descriptor) else { throw TEShellError.encode("key tile") }
+    guard let texture = device.makeTexture(descriptor: descriptor) else { throw TEShellError.encode("key-tile") }
     let pass = MTLRenderPassDescriptor()
     pass.colorAttachments[0].texture = texture
     pass.colorAttachments[0].loadAction = .dontCare
     pass.colorAttachments[0].storeAction = .store
-    guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("key tile encoder") }
+    guard let enc = commandBuffer.makeRenderCommandEncoder(descriptor: pass) else { throw TEShellError.encode("key-tile-encoder") }
     var stop = SIMD4<Float>(Float(index), 1, Float(TEKeyTravel.travel - TEKeyTravel.restHeight), 0)
     enc.setRenderPipelineState(tilePipeline)
     enc.setFragmentBytes(uniforms, length: uniforms.count * 4, index: 0)
