@@ -152,6 +152,35 @@ export function modelsData(count, { waiting = [] } = {}) {
   return withEffortComparisons(data);
 }
 
+/** P20 and P21 on each page, with P32 when a session's details are already open. */
+export async function modelKeyComparison(d, page, expect, openDetails) {
+  const data = modelsData(3);
+  if (openDetails) data.history = whereData(ref => [session('a', 3_600_000, { ref })]).history;
+  await openPage(d.page, { data, page }, d.locale, { expect });
+  if (openDetails) await openDetails(d, '3.6');
+  const pageKey = name => d.page.locator('[data-role=te-page-key]').nth(PAGES[name]);
+  const key = d.page.locator('[data-act=model0]');
+  const lower = d.page.locator('.te-lower');
+  const comparison = lower.locator('.te-compare-head');
+  const name = comparison.locator('.te-compare-name');
+  const model = data.details.publication.models[0].name;
+  for (const close of [() => key.click(), () => d.page.keyboard.press('Escape')]) {
+    await key.click();
+    await expect(pageKey(page)).toHaveAttribute('aria-pressed', 'true');
+    await expect(comparison).toHaveCount(1, { timeout: 1000 });
+    await expect(name).toContainText(model);
+    await expect(lower).toContainText('›');
+    await expect(lower.locator('.te-where-projects, .te-usage-chart, .te-quota-conclusion')).toHaveCount(0);
+    await close();
+    await expect(comparison).toHaveCount(0);
+    await expect(pageKey(page)).toHaveAttribute('aria-pressed', 'true');
+  }
+  await key.click();
+  await name.click();
+  await expect(pageKey('models')).toHaveAttribute('aria-pressed', 'true');
+  await expect(d.page.locator('[data-role=te-model-key][aria-pressed=true]')).toHaveAttribute('title', model);
+}
+
 /* ---------- the Deck ---------- */
 
 /**

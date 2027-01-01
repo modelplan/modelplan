@@ -66,7 +66,10 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', ch
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const captions = comparisonCaptions(c.appearance.locale, baseEffort, recommended, provisional);
-  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
+  const name = modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name');
+  const title = c.screenPage === 2 && c.whereComparison ?
+    `<button role="link" data-lead="where-comparison" data-model="${html(key.model.id)}">${name}<span aria-hidden="true">›</span></button>` : name;
+  return `<h2 class="te-compare-head">${badge}${title}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>

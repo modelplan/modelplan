@@ -606,6 +606,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-compare-head { align-items:baseline; gap:10px; margin:3px 0 0; height:15px; line-height:15px }
 .te-deck .te-compare-head .te-badge { flex:none; white-space:nowrap; box-sizing:border-box; align-self:flex-start; height:15px; padding:2.5px 5px 0; line-height:10.8px; font-size:11px }
 .te-deck .te-compare-head .te-compare-name { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.te-deck .te-screen .te-compare-head button[data-lead] { display:flex; align-items:baseline; gap:3px; min-width:0; min-height:0; padding:0; font:inherit; color:inherit }
+.te-deck .te-compare-head button[data-lead]:hover { text-decoration:underline }
 .te-deck .te-compare-head small { position:relative; top:1px; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-size:10px }
 .te-deck .te-comparison { --te-comparison-width:131px; display:grid; grid-template-columns:repeat(3,140px); margin-top:11px }
 /* Quota has 4px more top padding than Models. Align the rows so the caption clears the glass edge. */

@@ -63,10 +63,10 @@ test('Where uses the engine share for the chosen scope and the last model for bo
 
 test('Today details and spoken shares identify the same scope in both languages', () => {
   for (const [locale, selected, detail, spoken] of [
-    ['en', undefined, '18% of all tokens today', '18% of all tokens used today.'],
-    ['en', row, '45% of tokens used here today', '45% of all tokens used with this Codex subscription today.'],
+    ['en', undefined, '18% of all tokens today', '18% of all tokens today'],
+    ['en', row, '45% of tokens used here today', '45% of tokens used here today'],
     ['zh-CN', undefined, '占全部订阅今天 token 的 18%', '占全部订阅今天 token 的 18%'],
-    ['zh-CN', row, '占本订阅今天 token 的 45%', 'Codex · 占本订阅今天 token 的 45%'],
+    ['zh-CN', row, '占本订阅今天 token 的 45%', '占本订阅今天 token 的 45%'],
   ]) {
     const result = page([session()], { locale, selected, range: 'today' }).listedRows[0];
     assert.equal(result.details.usage[0], detail);
@@ -109,8 +109,8 @@ test('Where never guesses a share from the listed tokens or the legacy fraction'
 
 test('Both spoken fallback titles name the first record in both languages', () => {
   for (const [locale, project, unnamed] of [
-    ['en', 'Workshop, first recorded Dec 28 at 09:10.', 'Session, first recorded Dec 28 at 09:10.'],
-    ['zh-CN', 'Workshop，首次记录于 12/28 09:10', '会话，首次记录于 12/28 09:10'],
+    ['en', 'Workshop, first recorded 2026-12-28 at 09:10', 'Session, first recorded 2026-12-28 at 09:10'],
+    ['zh-CN', 'Workshop，首次记录于 2026-12-28 09:10', '会话，首次记录于 2026-12-28 09:10'],
   ]) {
     assert.equal(page([session()], { locale }).listedRows[0].spokenTitle, project);
     assert.equal(page([session()], { locale, showProjectNames: false }).listedRows[0].spokenTitle, unnamed);
@@ -123,7 +123,7 @@ test('Where uses the first record for dates, detail, speech and stable minute nu
     session({ sessionRef: '00000000000000a3', firstObservedAt: today })]).listedRows;
   assert.equal(a.title, 'Workshop · Dec 28, 09:10');
   assert.equal(a.titleParts.suffix, ' · Dec 28');
-  assert.equal(a.spokenTitle, 'Workshop, first recorded Dec 28 at 09:10.');
+  assert.equal(a.spokenTitle, 'Workshop, first recorded 2026-12-28 at 09:10');
   assert.equal(b.title, 'Workshop · Dec 28, 09:10 (2)');
   assert.equal(b.titleParts.suffix, ' · Dec 28 (2)');
   assert.match(b.spokenTitle, /\(2\)/);

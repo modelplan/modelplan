@@ -71,7 +71,7 @@ export function followRow(c: TE, row: HTMLElement) {
   const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
-    whereSession: c.whereSession, previous: screenPage === 2 ? c.navigation?.back : undefined,
+    whereSession: c.whereSession, whereComparison: c.whereComparison, previous: screenPage === 2 ? c.navigation?.back : undefined,
     sessionEffort: screenPage === 2 ? row.dataset.effort : undefined,
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
@@ -84,7 +84,8 @@ export function restoreRowPosition(c: TE, saved: RowOrigin) {
   const list = scrollingList(c);
   if (list) list.scrollTop = saved.listOffset;
   const row = visibleRows(c).find(item => rowID(item) === saved.row);
-  focusElement(c, row ?? c.screen);
+  const comparison = c.whereComparison && c.lower.querySelector<HTMLElement>('button[data-lead="where-comparison"]');
+  focusElement(c, comparison || row || c.screen);
 }
 
 export function rowKey(c: TE, event: TEKey, target: Element) {

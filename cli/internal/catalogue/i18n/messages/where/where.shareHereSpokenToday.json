@@ -1,4 +1,4 @@
 {
-  "en": "{share} of all tokens used with this {tool} subscription today.",
-  "zh-CN": "{tool} · 占本订阅今天 token 的 {share}"
+  "en": "{share} of tokens used here today",
+  "zh-CN": "占本订阅今天 token 的 {share}"
 }

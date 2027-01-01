@@ -39,7 +39,7 @@ test("the confirmed extra reset with an unchanged count has four card pictures (
   assert.equal(result.error, undefined);
   const [scenario] = result.scenarios;
   const tests = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/";
-  assert.deepEqual(scenario.harnessFiles, [file, tests + "DesignCapture3051.swift", tests + "HostCardHoverTestSupport.swift"]);
+  assert.deepEqual(scenario.harnessFiles, [file, tests + "DesignCapture3051.swift", tests + "HostCardHoverTestSupport.swift", "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"]);
   assert.equal(scenario.filter, "DesignCapture3515/testHostedDesignCapture3515ConfirmedNotSeen");
   assert.deepEqual(scenario.swiftFlags, ["-DCAPTURE_CONFIRMED_NOT_SEEN"]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");

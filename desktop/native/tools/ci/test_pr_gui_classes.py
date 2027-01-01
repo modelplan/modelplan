@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 import gui_test_selection as selection
 import native_test_partition as partition
@@ -249,6 +250,15 @@ class StateRowTests(Repo):
         self.write(selection.SCENES, json.dumps({"version": 1, "scenes": [{"name": "normal", "n": 1}, {"name": "used_up", "n": 2}]}))
         self.assertEqual(self.pick(), "AlphaTests,GammaTests")
 
+    def test_a_split_scene_stands_for_the_rows_it_shows(self):
+        self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }')
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = "schema/app-cli/surfaces/scenes" }')
+        path = f"{selection.SCENE_DIRECTORY}/used_up.json"
+        self.write(path, json.dumps({"name": "used_up", "n": 1}))
+        self.base = self.commit()
+        self.write(path, json.dumps({"name": "used_up", "n": 2}))
+        self.assertEqual(self.pick(), "AlphaTests,GammaTests")
+
     def test_a_changed_scene_picks_a_class_that_reads_only_the_row_table(self):
         self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }\n')
         self.write(f"{TESTS}/BetaTests.swift", 'final class BetaTests: XCTestCase { func testB() { _ = CardRow.named("calm") } }\n')
@@ -266,6 +276,59 @@ class StateRowTests(Repo):
     def test_a_table_that_cannot_be_read_is_the_whole_share(self):
         self.write(self.TABLE, "not json")
         self.assertEqual(self.pick(), "full")
+
+
+class SurfaceSceneTests(unittest.TestCase):
+    # Both edits selected these five GUI classes on main, including the two that iterate over every scene.
+    legacy = {"SettingsWindowCaptureTests", "TEGlanceFaceTests", "TEGlanceNativeContentTests",
+              "TENotificationsSectionTests", "TEWidgetTileFaceTests"}
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.manifest = partition.load_manifest()
+        sources = partition.package(self.manifest, selection.PACKAGE_KEY)["testSources"]
+        (self.root / sources).parent.mkdir(parents=True)
+        (self.root / sources).symlink_to(selection.ROOT / sources, target_is_directory=True)
+        (self.root / "desktop/tests").mkdir(parents=True, exist_ok=True)
+        (self.root / "desktop/tests/shared").symlink_to(selection.ROOT / "desktop/tests/shared", target_is_directory=True)
+
+    def pick(self, path, before, after):
+        target = self.root / path
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(after)
+        # Only the fixture changed. Supply the diff, Swift tree, fixture lookup and old contents.
+        with patch.object(selection, "package_graph", return_value=[]), \
+                patch.object(selection, "git", side_effect=[path + "\0", "", path, before]):
+            mode, classes = selection.select_types("base", "head", self.root, self.manifest)
+        self.assertIn(mode, ("classes", "none"))
+        return set(classes)
+
+    def test_bundle_and_split_edits_keep_the_main_selection(self):
+        for name, group in [("glance_used_four", "scenes"), ("noticeScenes", "noticeScenes")]:
+            path = f"{selection.SCENE_DIRECTORY}/{name}.json"
+            before = (selection.ROOT / path).read_text()
+            edited = json.loads(before)
+            if group == "scenes":
+                edited["projection"]["rows"][0]["name"]["en"] = "Edited"
+            else:
+                edited[0]["permission"] = "denied"
+            after = json.dumps(edited)
+
+            def bundle(text):
+                value = json.loads(text)
+                return json.dumps({group: [value] if group == "scenes" else value})
+
+            with self.subTest(name=name):
+                bundled = self.pick(selection.SCENES, bundle(before), bundle(after))
+                split = self.pick(path, before, after)
+                self.assertGreaterEqual(bundled, self.legacy)
+                self.assertGreaterEqual(split, bundled)
+
+    def test_new_unknown_file_selects_scene_users(self):
+        path = f"{selection.SCENE_DIRECTORY}/new-file.txt"
+        self.assertGreaterEqual(self.pick(path, "", "new"), self.legacy)
 
 
 def refused_if_selected(root, ref):

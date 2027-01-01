@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #4249, #4239: every Where state in both languages with synthetic sessions and a fixed clock.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { deck, LOCALES, readTable, session, wordsOf, whereData } from '../page-states-fixture.mjs';
+import { deck, LOCALES, modelKeyComparison, readTable, session, wordsOf, whereData } from '../page-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -48,12 +48,40 @@ function todayShare(id, subscription) {
     await open(d, data, { range: 'today', subscription });
     await details(d, '3.6');
     const line = d.page.locator('.te-where-details dd span:has(strong)');
-    await expect(line).toHaveText(words(id, d.locale)[0]);
-    const hint = ROW.get(id)[d.locale === 'en' ? 'tooltip_en' : 'tooltip_zh'];
+    const figure = subscription ? '45%' : '18%';
+    await expect(line).toHaveText(words(id, d.locale)[0].replace('{share}', figure));
+    const hint = words(id + '-spoken', d.locale)[0].replace('{share}', figure);
     for (const target of [line, d.session('3.6').locator('.te-where-reading > span[title]')]) {
       await expect(target).toHaveAttribute('title', hint);
       await expect(target).toHaveAttribute('aria-label', hint);
     }
+  });
+}
+
+function detailShare(id, subscription, spoken) {
+  return check('the chosen session’s share today', async d => {
+    const data = share();
+    data.history.usage.today.sessions[0].tokenShares.push({ base: 'subscription', state: 'known', percent: 18 });
+    await open(d, data, { range: 'today', subscription });
+    await details(d, '3.6');
+    const text = words(id, d.locale)[0].replace('{share}', '18%');
+    if (spoken) {
+      const line = d.page.locator('.te-where-details');
+      await expect(line.getByTitle(text, { exact: true })).toBeVisible();
+      await expect(line.getByLabel(text, { exact: true })).toBeAttached();
+    } else {
+      await d.says(text);
+    }
+  });
+}
+
+function spokenTitle(id, name) {
+  return check('the spoken title and first record', async d => {
+    const data = whereData(ref => [session('a', 3_600_000, { ref, title: name, state: 'hidden' })]);
+    await open(d, data, { range: 'today' });
+    await details(d, '3.6');
+    const title = words(id, d.locale)[0].replace('{name}', name).replace('{date}', '2026-12-30').replace('{time}', '09:10');
+    await expect(d.page.getByLabel(title, { exact: true })).toBeAttached();
   });
 }
 
@@ -77,20 +105,6 @@ const STATES = {
     check('the token total under the share', async d => {
       await open(d, share());
       await d.rowSays(d.session('3.6'), words('where-share', d.locale)[2]);
-    }),
-  ],
-  'where-share-today-all': [todayShare('where-share-today-all')],
-  'where-share-today-one': [todayShare('where-share-today-one', 1)],
-  'where-partial-price': [
-    check('the price hover and speech explain the missing prices', async d => {
-      const data = share();
-      Object.assign(data.history.usage.today.sessions[0], { costState: 'partial', costUsd: 4.2 });
-      await open(d, data);
-      await details(d, '3.6');
-      const price = d.page.locator('.te-where-details dd span[title]').filter({ hasText: '$4.20' });
-      const hint = words('where-partial-price', d.locale)[0];
-      await expect(price).toHaveAttribute('title', hint);
-      await expect(price).toHaveAttribute('aria-label', hint);
     }),
   ],
   'where-share-under-one': [
@@ -161,17 +175,6 @@ const STATES = {
       await d.rowSays(d.session('2.4'), words('where-title-no-project', d.locale)[0]);
     }),
   ],
-  'where-spoken-title': [
-    check('both fallback titles name the first record', async d => {
-      const data = titles();
-      const [first, second] = data.history.usage.today.sessions;
-      Object.assign(first, { firstObservedAt: second.firstObservedAt, projectLabel: null, projectState: 'hidden' });
-      await open(d, data);
-      const [project, unnamed] = words('where-spoken-title', d.locale);
-      await expect(d.session('2.4')).toHaveAttribute('aria-label', project);
-      await expect(d.session('3.6')).toHaveAttribute('aria-label', unnamed);
-    }),
-  ],
   'where-project-hidden': [
     check('the projects list says the name is hidden', async d => {
       await open(d, hiddenNames());
@@ -232,13 +235,55 @@ const STATES = {
       expect(await d.glass()).not.toMatch(/\d+\s*(sessions?|个会话)/);
     }),
   ],
+  'where-details-share-all': [detailShare('where-details-share-all'), todayShare('where-details-share-all')],
+  'where-details-share-one': [detailShare('where-details-share-one', 1), todayShare('where-details-share-one', 1)],
+  'where-details-share-all-spoken': [detailShare('where-details-share-all-spoken', undefined, true)],
+  'where-details-share-one-spoken': [detailShare('where-details-share-one-spoken', 1, true)],
+  'where-details-title-spoken': [spokenTitle('where-details-title-spoken', 'Fix the login')],
+  'where-details-session-spoken': [spokenTitle('where-details-session-spoken', null)],
+  'where-model-key-comparison': [
+    check('the model comparison on Where', d => modelKeyComparison(d, 'where', expect)),
+    check('the comparison replaces details', d => modelKeyComparison(d, 'where', expect, details)),
+  ],
 };
 
-test('every state of the table has checks', () => {
+test('the visible, hover and spoken shares use the same sentence', () => {
+  for (const locale of LOCALES) for (const scope of ['all', 'one']) {
+    const id = 'where-details-share-' + scope;
+    expect(words(id + '-spoken', locale)).toEqual(words(id, locale));
+  }
+});
+
+test('every state of the table has its checks, and every expected failure its note', () => {
   expect(Object.keys(STATES)).toEqual(table.map(row => row.id));
+  expect(table.filter(row => row.code_differs)).toEqual([]);
 });
 
 for (const locale of LOCALES) {
+  test(`The partial price hover and speech explain missing prices (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = share();
+    Object.assign(data.history.usage.today.sessions[0], { costState: 'partial', costUsd: 4.2 });
+    await open(d, data);
+    await details(d, '3.6');
+    const price = page.locator('.te-where-details dd span[title]').filter({ hasText: '$4.20' });
+    const hint = locale === 'en' ? 'Estimated cost of the models with a published price: $4.20. The other models in this session have no published price.' :
+      '已计价部分约 $4.20，其余模型没有公开价格';
+    await expect(price).toHaveAttribute('title', hint);
+    await expect(price).toHaveAttribute('aria-label', hint);
+  });
+
+  test(`Both fallback titles name the first record (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = titles();
+    const [first, second] = data.history.usage.today.sessions;
+    Object.assign(first, { firstObservedAt: second.firstObservedAt, projectLabel: null, projectState: 'hidden' });
+    await open(d, data);
+    const spoken = id => words(id, locale)[0].replace('{name}', 'Workshop').replace('{date}', '2026-12-28').replace('{time}', '09:10');
+    await expect(d.session('2.4')).toHaveAttribute('aria-label', spoken('where-details-title-spoken'));
+    await expect(d.session('3.6')).toHaveAttribute('aria-label', spoken('where-details-session-spoken'));
+  });
+
   test(`Where retains the delivery day and emphasizes the share through comparison (${locale})`, async ({ page }) => {
     const d = deck(page, locale, { expect });
     const data = share();
@@ -263,6 +308,16 @@ for (const locale of LOCALES) {
     await expect(date).toBeVisible();
     await expect(date).toHaveText(short);
     await expect(date).toHaveAttribute('title', full);
+    const link = page.locator('.te-compare-head [role=link]');
+    await expect(link).toContainText('›');
+    await link.click();
+    await expect(page.locator('[data-role=te-page-key]').nth(3)).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('[data-back]').click();
+    await expect(link).toBeFocused();
+    await expect(date).toHaveText(short);
+    await page.keyboard.press('Escape');
+    await expect(page.locator('.te-where-projects')).toBeVisible();
+    await expect(date).toHaveText(short);
   });
 
   test(`Where names an unknown account once in the selected scope (${locale})`, async ({ page }) => {

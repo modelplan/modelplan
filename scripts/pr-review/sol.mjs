@@ -268,11 +268,15 @@ export const GENERATED_DIFF_OMITTED = Object.freeze({
 // patterns (never a user-supplied list): a change in this list is a change to what the reviewer sees.
 export const BINARY_DIFF_RE = /\.(png|jpe?g|gif|webp|ico|icns|pdf|zip|gz|tgz|woff2?|ttf|otf|mp4|mov|wasm)$/i;
 export const GENERATED_DIFF_RE = /(^|\/)(wire\.ts|Generated\.swift|[A-Za-z0-9_]+\.generated\.swift)$|^schema\/app-cli\/captures\/|(^|\/)(RegressionBaselines|cockpit-baselines|__snapshots__)\//;
-export const diffOmitReason = (path, listed = GENERATED_DIFF_OMITTED) =>
-  Object.hasOwn(listed, path) ? `generated file; reproducible with ${listed[path]}`
+const generatedKey = path => /^schema\/app-cli\/surfaces\/scenes\/[^/]+\.json$/.test(path)
+  ? "schema/app-cli/surfaces/scenes.json" : path;
+export const diffOmitReason = (path, listed = GENERATED_DIFF_OMITTED) => {
+  const key = generatedKey(path);
+  return Object.hasOwn(listed, key) ? `generated file; reproducible with ${listed[key]}`
     : BINARY_DIFF_RE.test(path) ? "binary file"
     : GENERATED_DIFF_RE.test(path) ? "generated or capture file"
     : null;
+};
 
 // Replaces the per-file section of each omitted file in a `git diff` text with a one-line note. Omitted: the explicit
 // generated list, binary and generated paths (diffOmitReason), and `same` paths (the PR's change to them is already what
@@ -288,7 +292,8 @@ export function omitGeneratedDiffs(diff, listed = GENERATED_DIFF_OMITTED, { same
     if (!why) return part;
     const lines = part.split("\n").filter((l) => /^[+-]/.test(l) && !/^(\+\+\+|---) /.test(l)).length;
     report?.push(`${m[2]} (${why})`);
-    return Object.hasOwn(listed, m[2]) ? `${m[2]}: generated file, ${lines} lines changed, omitted from review; reproducible with ${listed[m[2]]}\n` : `${m[2]}: ${why}, ${lines} lines changed, omitted from review\n`;
+    const key = generatedKey(m[2]);
+    return Object.hasOwn(listed, key) ? `${m[2]}: generated file, ${lines} lines changed, omitted from review; reproducible with ${listed[key]}\n` : `${m[2]}: ${why}, ${lines} lines changed, omitted from review\n`;
   }).join("");
 }
 

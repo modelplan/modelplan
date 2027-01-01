@@ -24,6 +24,8 @@ for (const locale of LOCALES) for (const theme of ['day', 'night']) {
     await expect(rows).toHaveCount(5);
     await expect(rows.nth(1)).toContainText('1%');
     await expect(rows.nth(1)).toContainText('38 t/s');
+    await expect(rows.first()).toHaveAttribute('aria-label', locale === 'en' ? /Session 1, first recorded 2026-12-30 at/ : /Session 1，首次记录于 2026-12-30/);
+    await expect(rows.nth(1)).toHaveAttribute('aria-label', locale === 'en' ? /Session, first recorded 2026-12-30 at/ : /会话，首次记录于 2026-12-30/);
     await expect(rows.nth(2)).toContainText('123 t/s');
     await expect(rows.nth(4).locator('.te-where-model .te-lead-mark')).toHaveCount(1);
     await expect(rows.nth(4).locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
@@ -66,6 +68,7 @@ for (const locale of LOCALES) for (const theme of ['day', 'night']) {
     await page.locator('[data-session-title]').first().click();
     await page.locator('[data-role=te-model-key]').first().click();
     await expect(page.locator('.te-compare-head [data-role=te-where-retained]')).toBeVisible();
+    await expect(page.locator('.te-compare-head [role=link]')).toContainText('›');
   });
 }
 
