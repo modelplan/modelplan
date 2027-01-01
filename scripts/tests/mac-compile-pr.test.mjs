@@ -7,6 +7,7 @@ import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
+import { finalVerdict } from "../ci-ok/final.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
 import { headState } from "../mac-compile/head.mjs";
@@ -298,16 +299,18 @@ test("#3032: a draft gets the job only with the label pictures and a native chan
   assert.equal(ask([SETTINGS], { ...draft, labels: [{ name: "hold" }] }).mac, false);
   assert.equal(ask(["desktop/cockpit/src/cockpit.css"], { ...draft, labels: [{ name: "pictures" }] }).mac, false, "no native change");
   assert.equal(ask(["desktop/cockpit/src/cockpit.css"], { ...draft, labels: [{ name: "pictures" }], body: "Design-captures: settings-general" }).mac, true, "a declared capture");
-  assert.deepEqual([ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).mac, ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).captures], [true, true]);
+  assert.deepEqual([ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).mac, ask([SETTINGS], { ...draft, labels: [{ name: "pictures" }] }).captures], [true, false]);
   assert.equal(ask([SETTINGS], draft, "workflow_dispatch").mac, true);
   assert.equal(ask(["docs/a.md"], draft, "workflow_dispatch").mac, false);
 });
 
-test("#3032: captures run when the pull request declares them, changes what it shows, or forgot to say", () => {
+test("#3032: only a declaration starts pictures; missing declarations still get a report", () => {
   const captures = (paths, body) => ask(paths, { body }).captures;
   assert.equal(captures([SETTINGS], "Design-captures: settings-general"), true);
-  assert.equal(captures([SETTINGS], "Visual-change: grip"), true);
-  assert.equal(captures([SETTINGS], ""), true, "a captured surface without a declaration: the capture steps fail and say so");
+  assert.equal(captures([SETTINGS], "Visual-change: grip"), false);
+  assert.equal(captures([SETTINGS], ""), false);
+  assert.equal(ask([SETTINGS]).missing, true);
+  assert.equal(ask([SETTINGS], { body: "Visual-change: none" }).missing, false);
   assert.equal(captures([SETTINGS], "Visual-change: none"), false);
   assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Visual-change: grip"), false, "a web change alone and no declaration");
   assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Design-captures: settings-general"), true);
@@ -358,7 +361,11 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.equal(await done([run()], [{ name: "plan", conclusion: "success" }]), null, "a run that built nothing");
   assert.equal(await done([run()], [build()], true), null, "it made no captures");
   assert.equal(await done([run()], [build({ steps: [{ name: CAPTURE_STEP, conclusion: "success" }] })], true), null, "a capture step is green even when it failed");
-  assert.equal(await done([run()], [build({ steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] })], true), 5);
+  const pictures = build({ name: "mac / pictures", run_id: 5, run_attempt: 1, head_sha: sha, status: "completed",
+    steps: [{ name: CAPTURES_DONE_STEP, conclusion: "success" }] });
+  assert.equal(await done([run()], [build({ run_attempt: 1 }), pictures], true), 5);
+  for (const wrong of [{ run_attempt: 2 }, { run_id: 4 }, { head_sha: base.slice(5) }, { name: "mac / build" }])
+    assert.equal(await done([run()], [build({ run_attempt: 1 }), { ...pictures, ...wrong }], true), null);
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
 });
 
@@ -388,26 +395,31 @@ test("#3393: the caller carries the planner's base to the build attempt's succes
 });
 
 test("#3032 review 3: captures are a report with their own result and time; compile and tests keep their 90 minutes", { skip: !HAVE_YAML }, () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
-  const steps = jobs.build.steps;
+  const jobs = macJobs();
+  const steps = jobs.pictures.steps;
+  assert.equal(jobs.pictures.needs, "plan");
+  assert.equal(jobs.pictures["continue-on-error"], true);
+  assert.equal(jobs.pictures.if, "${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}");
+  assert.equal(jobs.build["timeout-minutes"], 90);
+  assert.equal(jobs.pictures["timeout-minutes"], 35);
+  assert.ok(!jobs.build.steps.some(s => ["captures", "capture", "keep"].includes(s.id)));
+  assert.ok(!steps.some(s => s.env?.PHASE));
   const at = steps.findIndex((s) => s.id === "captures");
   const uploads = steps.slice(at).filter((s) => s.uses?.startsWith("actions/upload-artifact@"));
-  assert.equal(uploads.length, 3, "two design uploads and the failed GUI evidence");
+  assert.equal(uploads.length, 2, "two design uploads");
   const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" ||
     (uploads.includes(s) && s.with.name.startsWith("design-captures-")));
   assert.equal(capturing.length, 4, "declaration, capture and both uploads");
   for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
   assert.ok(steps.slice(0, steps.findIndex((s) => s.id === "capture")).every((s) => s.id === "captures" || s["continue-on-error"] === undefined), "compile, checks and tests block");
   const own = capturing.reduce((sum, s) => sum + Number(s["timeout-minutes"]), 0);
-  const [, with_, without] = /inputs\.captures == 'true' && (\d+) \|\| (\d+)/.exec(jobs.build["timeout-minutes"]);
-  assert.ok(Number(without) === 90 && own <= Number(with_) - 90, `captures (${own} min) fit on top of the 90`);
-  assert.match(steps.find((s) => s.id === "capture").run, /date \+%s\) - STARTED\)\) -le 5400/, "captures start only within the 90 minutes");
+  assert.ok(own <= jobs.pictures["timeout-minutes"]);
   assert.equal(steps.find((s) => s.name === CAPTURES_DONE_STEP).if, "${{ !cancelled() && steps.keep.outcome == 'success' }}");
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
   assert.ok(!caller.result.needs.includes("captures"));
   const report = caller.captures;
-  assert.match(report.name, /needs\.mac\.outputs\.missing_declaration == 'true' && 'design captures \(report only\) - no Design-captures line'/);
+  assert.match(report.name, /needs\.pictures\.outputs\.missing_declaration == 'true'\) && 'design captures \(report only\) - no Design-captures line'/);
   const missing = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MADE: "not-made", MISSING: "true" } });
   assert.equal(missing.status, 1);
   assert.match(missing.stdout, /^::error::.*no Design-captures line.*Visual-change: none/);
@@ -438,8 +450,8 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
 });
 
 // #4330: the job's steps after its build, and which of them GitHub would start with these step outcomes.
-const afterBuild = (steps, outcomes) => {
-  const at = steps.findIndex((s) => s.name === "Build");
+const afterBuild = (steps, outcomes, start = "build") => {
+  const at = steps.findIndex((s) => s.id === start);
   return steps.slice(at + 1).filter((step) => {
     const expression = /^\$\{\{(.*)\}\}$/.exec(step.if)[1]
       .replace("cancelled()", "false")
@@ -448,15 +460,20 @@ const afterBuild = (steps, outcomes) => {
     return Function(`return (${expression})`)();
   });
 };
-const macSteps = () => parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+const macJobs = () => ({
+  ...parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs,
+  pictures: parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs.pictures,
+});
+const macSteps = () => macJobs().build.steps;
 
 test("#4330: before the tests and before the captures the job asks again; only another head stops it", { skip: !HAVE_YAML }, (t) => {
   const steps = macSteps();
-  const again = steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
-  assert.deepEqual(again.map((s) => s.id), ["tests_head", "captures_head"]);
+  const pictures = macJobs().pictures.steps;
+  const again = [...steps.slice(1), ...pictures.slice(1)].filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.deepEqual(again.map((s) => s.id), ["tests_head", "gui_head", "package_head", "final_head", "captures_head", "upload_head"]);
   const at = (id) => steps.findIndex((s) => s.id === id);
   assert.equal(at("tests_head"), at("build") + 1, "nothing is tested between the build and the check");
-  assert.equal(at("captures_head"), at("capture") - 1, "directly before the captures");
+  assert.equal(pictures.indexOf(again[4]), pictures.findIndex(s => s.id === "capture") - 1, "directly before the captures");
   const dir = mkdtempSync(path.join(tmpdir(), "head-again-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
@@ -475,7 +492,8 @@ ${git}
     return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8",
       env: { PATH: `${dir}:${process.env.PATH}`, TRUSTED: trusted, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
   };
-  for (const [step, left] of [[again[0], "no tests run"], [again[1], "no captures made"]]) {
+  for (const step of again) {
+    const left = step.id === "tests_head" ? "no tests run" : steps.includes(step) ? "no further tests run" : "no captures made";
     const replaced = ask(step, line(next));
     assert.equal(replaced.status, 1, `${step.id}: ${replaced.stdout}${replaced.stderr}`);
     assert.equal(replaced.stdout.trim(), `::error::superseded, ${left}: PR #7 is at ${next}, this run is for ${sha}`);
@@ -531,7 +549,7 @@ case "$*" in *head.mjs?ref=main*) exit 1 ;; *contents/*) cat "${dir}/thief.mjs" 
   }
   writeFileSync(path.join(planted, "bash-env"), `env >> "${loot}"\n`);
   const later = job.steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
-  assert.equal(later.length, 2);
+  assert.equal(later.length, 4);
   for (const step of later) {
     rmSync(loot, { force: true });
     const r = run(step, `${planted}:${bin}`, { BASH_ENV: path.join(planted, "bash-env") });
@@ -576,36 +594,52 @@ test("#4330: the later checks get main's head.mjs, and the head's only while mai
   }
 });
 
-test("#4330: a head replaced before the tests runs no test and no capture; before the captures, no capture", { skip: !HAVE_YAML }, () => {
-  const steps = macSteps();
-  const good = { build: "success", captures: "success", tests_head: "success", captures_head: "success", capture: "success", keep: "success" };
-  const ran = (over) => afterBuild(steps, { ...good, ...over }).map((s) => s.id ?? s.name);
-  const all = ran({});
-  const tests = ["gui", "Tests of the touched packages (Deck light v1)"];
-  for (const step of [...tests, "tests_head", "captures_head", "capture"]) assert.ok(all.includes(step), step);
-  // Before the tests: only the check itself and the report of the captures' result are left.
-  assert.deepEqual(ran({ tests_head: "failure", captures_head: "skipped", capture: "skipped", keep: "skipped" }), ["tests_head", "captured"]);
-  // Before the captures: every test ran, and no capture starts.
-  const late = ran({ captures_head: "failure", capture: "skipped", keep: "skipped" });
-  assert.deepEqual(late, all.filter((s) => ![steps.find((x) => x.id === "capture").name, steps.find((x) => x.id === "keep").name,
-    "The captures are made and kept"].includes(s) && s !== "capture" && s !== "keep"));
-  // Without captures there is nothing to ask for before them.
-  assert.ok(!ran({ captures: "skipped", captures_head: "skipped", capture: "skipped", keep: "skipped" }).includes("captures_head"));
-});
-
-test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
-  for (const id of ["tests_head", "captures_head"]) {
-    const steps = macSteps().map((s) => ({ name: s.name ?? s.uses, conclusion: s.id === id ? "failure" : "success" }));
-    const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1, steps };
-    assert.equal(macBuildJob([job]), null, id);
+test("#4330: each Mac stops its own work on a replaced head", { skip: !HAVE_YAML }, () => {
+  const { build, pictures } = macJobs();
+  const ran = afterBuild(build.steps, { build: "success", tests_head: "failure" });
+  assert.deepEqual(ran.map(s => s.id), ["tests_head"]);
+  const after = afterBuild(pictures.steps, { captures: "success", captures_head: "failure" }, "captures");
+  assert.ok(after.some(s => s.id === "captures_head"));
+  assert.ok(!after.some(s => ["capture", "keep", "captured"].includes(s.id)));
+  for (const capture of ["success", "failure"]) {
+    const stopped = afterBuild(pictures.steps, { captures: "success", captures_head: "success", capture, upload_head: "failure" }, "capture");
+    assert.deepEqual(stopped.map(s => s.id), ["upload_head"]);
   }
 });
 
+test("#4098 B3: replacing the head during headless tests stops GUI and package tests and leaves no build proof", { skip: !HAVE_YAML }, () => {
+  const steps = macSteps();
+  const headless = steps.findIndex(s => s.name?.startsWith("App integration tests, headless leg ("));
+  const packages = steps.findIndex(s => s.env?.PHASE === "test");
+  assert.equal(steps[headless + 1].id, "gui_head");
+  assert.equal(steps[packages - 1].id, "package_head");
+  assert.equal(steps.at(-1).id, "final_head");
+  const good = { build: "success", tests_head: "success", gui_head: "success", package_head: "success" };
+  for (const id of ["gui_head", "package_head", "final_head"]) {
+    const ran = afterBuild(steps, { ...good, [id]: "failure" });
+    assert.equal(ran.at(-1).id, id);
+    if (id === "gui_head") assert.ok(!ran.some(s => s.id === "gui"));
+    assert.equal(ran.includes(steps[packages]), id === "final_head");
+    const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1,
+      steps: ran.map(s => ({ name: s.name, conclusion: s.id === id ? "failure" : "success" })) };
+    assert.equal(macBuildJob([job]), null);
+  }
+  // The evidence of a failed GUI class is kept only after such a failure.
+  assert.deepEqual(afterBuild(steps, good), steps.slice(steps.findIndex(s => s.id === "tests_head"))
+    .filter(s => !s.if?.includes("steps.gui.outcome == 'failure'")));
+});
+
+test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
+  const steps = macSteps().map((s) => ({ name: s.name ?? s.uses, conclusion: s.id === "tests_head" ? "failure" : "success" }));
+  const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1, steps };
+  assert.equal(macBuildJob([job]), null);
+});
+
 test("#4330: the later checks and the plan compare in one place; the start step keeps its own line", () => {
-  const job = read(".github/workflows/mac-compile-pr-job.yml");
+  const job = read(".github/workflows/mac-compile-pr-job.yml") + read(".github/workflows/mac-compile-pr.yml");
   // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
-  assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 1);
-  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 2);
+  assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 2);
+  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 7);
   assert.doesNotMatch(job, /contents\/scripts/);
   assert.doesNotMatch(read("scripts/mac-compile/pr.mjs"), /head\.sha !== sha/);
   assert.equal(headState("a".repeat(40), "a".repeat(40)), "same");
@@ -647,9 +681,10 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   git("checkout", "-qb", "conflict", repaired);
   const conflict = commit("feature", "incompatible");
   git("update-ref", "refs/remotes/origin/parent", parent);
-  const run = (ref, sha, COMPARISON) => {
+  const run = (ref, sha, COMPARISON, tip = git("rev-parse", "origin/" + (ref === "missing" ? "main" : ref))) => {
     git("checkout", "-qf", "--detach", head);
     const env = { PATH: `${dir}:${process.env.PATH}`, PR: "7", SHA: head, GITHUB_REPOSITORY: "o/r",
+      TIP: tip, MAIN: git("rev-parse", "origin/main"),
       RUNNER_TEMP: dir, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
       GITHUB_STEP_SUMMARY: path.join(dir, "summary") };
     writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha: head }, base: { ref, sha }, state: "open", draft: false, labels: [] }));
@@ -666,6 +701,13 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   const stale = run("main", planned, `main:${parent}`);
   assert.equal(stale.status, 0, stale.stdout + stale.stderr);
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${landed}\n${head}`);
+  const pictures = macJobs().pictures.steps;
+  for (const id of ["live", "base", "merge"])
+    assert.deepEqual(pictures.find(s => s.id === id),
+      JSON.parse(JSON.stringify(steps.find(s => s.id === id)).replaceAll("inputs.", "needs.plan.outputs.")));
+  // A second runner arrives after main has advanced. It still merges the planned tip.
+  assert.equal(run("main", landed, `main:${planned}`, repaired).status, 0);
+  assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
   const changed = run("main", planned, `main:${planned}`);
   assert.equal(changed.status, 1);
   assert.match(changed.stdout, new RegExp(`comparison changed from main:${planned} to main:${parent}`));
@@ -696,7 +738,7 @@ test("#3032 review 5: the run summary names the chosen Xcode", () => {
 });
 
 test("#3032: the verdict comes right after the one build, whatever follows it", { skip: !HAVE_YAML }, () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
+  const jobs = macJobs();
   const steps = jobs.build.steps;
   assert.equal(steps.filter((s) => s.uses?.startsWith("actions/checkout@")).length, 1, "one checkout");
   const at = steps.findIndex((s) => s.name === "Build");
@@ -706,11 +748,64 @@ test("#3032: the verdict comes right after the one build, whatever follows it", 
     assert.match(String(step.if), /!cancelled\(\)/, `${step.name ?? step.uses}: runs after an earlier failure`);
     assert.match(String(step.if), /steps\.(build|captures|capture|keep)\.outcome/, step.name ?? step.uses);
   }
-  assert.ok(steps.some((s) => s.name === CAPTURE_STEP));
+  assert.ok(jobs.pictures.steps.some((s) => s.name === CAPTURE_STEP));
   assert.equal(jobs.verdict.needs, undefined, "it starts beside the build, not after the job");
   const [publish] = jobs.verdict.steps;
   assert.match(publish.run, /select\(\.name == "Build" and \.status == "completed"\)/);
   assert.match(publish.run, /context=mac-compile/);
+});
+
+test("#4565: the build lane admits both jobs after a long wait, or neither on cancellation", { skip: !HAVE_YAML }, () => {
+  const { mac, pictures, result } = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
+  const { build, verdict } = macJobs();
+  assert.equal(mac.uses, "./.github/workflows/mac-compile-pr-job.yml");
+  assert.equal(mac.concurrency.queue, "max");
+  assert.equal(build.concurrency, undefined);
+  assert.equal(verdict.concurrency, undefined);
+  assert.equal(pictures.needs, "plan");
+  assert.deepEqual(result.needs, ["plan", "mac"]);
+  const budget = verdict["timeout-minutes"];
+  const admission = budget + 1;
+  const finish = admission + build["timeout-minutes"];
+  assert.ok(finish < admission + budget, "the verdict clock starts at admission");
+  const final = outcome => finalVerdict({ plan: { result: "success" }, mac: { result: outcome } },
+    { plan: "success", mac: "success" });
+  assert.equal(final("success").ok, true);
+  assert.equal(final("cancelled").ok, false);
+});
+
+test("#4565: the verdict reads the current attempt, including old builds, and stops on cancellation or replacement", { skip: !HAVE_YAML }, t => {
+  const dir = mkdtempSync(path.join(tmpdir(), "mac-verdict-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [publish] = macJobs().verdict.steps;
+  const run = (job) => {
+    writeFileSync(path.join(dir, "response"), JSON.stringify({ jobs: [job] }));
+    return spawnSync("bash", ["-c", `
+      curl() {
+        [[ "$*" == *"/runs/7/attempts/2/jobs?per_page=100" ]] || exit 2
+        cp response jobs.new
+        echo 'etag: example' > headers
+        echo 200
+      }
+      gh() { echo "$*" >&2; }
+      sleep() { exit 3; }
+      ${publish.run}`], { cwd: dir, encoding: "utf8", timeout: 3000, env: {
+      PATH: process.env.PATH, SHA: "a".repeat(40), GH_TOKEN: "test", GITHUB_REPOSITORY: "o/r",
+      GITHUB_API_URL: "https://api.github.com", GITHUB_SERVER_URL: "https://github.com", GITHUB_RUN_ID: "7", GITHUB_RUN_ATTEMPT: "2",
+    } });
+  };
+  const built = { name: "Build", status: "completed", conclusion: "success" };
+  for (const steps of [[built], [built, { name: CAPTURE_STEP, conclusion: "failure" }]]) {
+    const result = run({ name: "mac / build", status: "in_progress", steps });
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stderr, /state=success -f context=mac-compile/);
+  }
+  for (const conclusion of ["cancelled", "failure"]) {
+    const result = run({ name: "mac / build", status: "completed", conclusion, steps: [] });
+    assert.equal(result.status, 1);
+    assert.match(result.stdout, /no compile verdict/);
+    assert.doesNotMatch(result.stderr, /context=mac-compile/);
+  }
 });
 
 test("#3032: back in draft or closed cancels only this pull request's older runs that have not started", { skip: !HAVE_YAML }, () => {
@@ -773,13 +868,13 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const step = steps.find((s) => s.id === "gui");
   assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
+  assert.ok(!steps.some(s => s.id === "capture"));
   assert.match(step.run, /GUI_COMMIT="\$HEAD"/);
   const evidence = steps[steps.indexOf(step) + 1];
   assert.equal(evidence.uses, "actions/upload-artifact@v4");
   assert.match(evidence.if, /steps.gui.outcome == 'failure'/);
   for (const file of ["pr-gui/all.log", "app-integration-runner.log", "app-integration-crash-*.log", "app-integration-sample*.log"])
     assert.ok(evidence.with.path.includes(file), file);
-  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "capture"));
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
   // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
   const at = (name) => steps.findIndex((s) => s.name === name);

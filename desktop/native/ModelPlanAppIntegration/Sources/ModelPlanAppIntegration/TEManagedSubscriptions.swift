@@ -283,8 +283,7 @@ import ModelPlanWire
             guard catalogue.scopes.contains(where: { $0.owner == tool && $0.route == "saved_login_api" && $0.externalKeyStore != true })
             else { break }
             if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
-            return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
-                        "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
+            return WireCatalogue.sentence("subscriptions.savedSignInPermission", locale: text("en", "zh-CN")) ?? ""
         case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
         case .statusLine: return quotaSourceLabel("status", for: tool)
         case .apiKeyApi:
@@ -464,12 +463,6 @@ import ModelPlanWire
         let catalogue = editor.context.subscriptions.filter { !stableOnly || !$0.isUnstable }.map(\.id)
         guard let preferences = editor.snapshot?.preferences else { return catalogue }
         return (try? preferences.presentedSubscriptionIDs(catalogue, includingHidden: true)) ?? catalogue
-    }
-
-    func move(tool id: String, to target: String, window: NSWindow) {
-        guard window.attachedSheet == nil, let edit = moveEdit(tool: id, to: target) else { return }
-        notices[id] = nil
-        commitPresentation(edit, window: window)
     }
 
     /// The editor orders stable subscriptions only, so the index and the expected order leave unstable ones out.

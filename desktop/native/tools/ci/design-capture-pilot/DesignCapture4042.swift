@@ -1,11 +1,56 @@
 // SPDX-License-Identifier: MIT
-import AppKit
 import XCTest
+@testable import ModelPlanAppIntegration
+
+#if CAPTURE_DECK_CONSENT_SIGN_IN
+@testable import ModelPlanAppIntegration
+@testable import ModelPlanCockpitWeb
+
+private struct SignInFixture: Decodable {
+    struct Tool: Decodable {
+        let id: String, name: String, detected: Bool, quotaSources: [String], quotaLocations: [String]
+    }
+    let signIn: Tool
+    let signInFile: String
+}
+
+extension G1SettingsJourneys {
+    func testHostedDesignCapture4042() async throws {
+        let tools = try JSONDecoder().decode(SignInFixture.self, from: edgeOutput(["deck-tools"]))
+        let tool = tools.signIn
+        try await edgeCaptures("consent-sign-in") { capture, suffix, locale, dark in
+            try await edgeDeck(capture, area: "deck-waiting", suffix: suffix, locale: locale, dark: dark) { page in
+                page.coordinator.detectedTools = [.init(id: tool.id, name: tool.name, detected: tool.detected,
+                                                   quotaSources: tool.quotaSources, quotaLocations: tool.quotaLocations)]
+                try await page.press("key-page-usage")
+                try await page.press("key-sub-1")
+                try await page.waitDOM("document.querySelector('[data-role=consent-title]')?.textContent.includes('\(tool.name)')")
+                let picture = try await page.image("deck-consent-sign-in")
+                // Every line is whole and on the glass, and the file is named once.
+                try await page.waitDOM("""
+                    (() => {
+                      const glass = document.querySelector('[data-role=te-screen]').getBoundingClientRect();
+                      const lines = Array.from(document.querySelectorAll(
+                        '.te-screen-title, .te-focused-consent, [data-role=consent-title], .te-consent dt, .te-consent dd, .te-lower button'));
+                      // One pixel of height is the rounding of a line box; a cut line differs by much more.
+                      const whole = line => { const box = line.getBoundingClientRect();
+                        return line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight + 1 && box.height > 0 &&
+                          box.left >= glass.left && box.top >= glass.top && box.right <= glass.right && box.bottom <= glass.bottom; };
+                      return lines.length === 13 && lines.every(whole) &&
+                        document.querySelector('[data-role=te-screen]').textContent.split('\(tools.signInFile)').length === 2;
+                    })()
+                    """)
+                return [picture]
+            }
+        }
+    }
+}
+#else
+import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanWire
 import ModelPlanShell
-@testable import ModelPlanAppIntegration
 
 @MainActor final class DesignCapture4042: XCTestCase {
     func testLightEnglish() async throws { try await capture(.english, dark: false) }
@@ -262,3 +307,4 @@ import ModelPlanShell
         try png.write(to: URL(fileURLWithPath: out).appendingPathComponent(name))
     }
 }
+#endif

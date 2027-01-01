@@ -5,7 +5,7 @@ import test from 'node:test';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 
 const { modelKeys, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { renderHomeUsage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-home-usage.js');
+const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
 
 const now = Date.parse('2026-12-13T12:00:00Z');
 const at = '2026-12-13T10:00:00Z';

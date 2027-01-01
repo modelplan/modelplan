@@ -1,15 +1,15 @@
 # Design captures
 
-The last steps of the [pull request Mac job](mac-ci.md#pull-request-mac-job-3032) (`mac-compile-pr.yml`) render the
-production windows of a pull request head on hosted macOS and upload the images as the artifact
-`design-captures-pr-<pr>-<full head sha>` (14 days). They reuse the job's one build; a scenario with its own compile
-flags builds apart. Captures are a report: a failed declaration, capture or upload fails neither the `mac / build` job
-nor the run, and no capture changes the `mac-compile` verdict. The job `design captures (report only)` of the run turns
-red instead. Captures have their own time limit, 35 minutes on top of the 90 of compile and tests.
+The [pull request Mac workflow](mac-ci.md#pull-request-mac-job-3032) starts `mac / pictures` on its own hosted
+Mac when the body declares `Design-captures:`. It builds the integration test target with the requested harnesses
+and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 35 minutes.
+It uploads `design-captures-pr-<pr>-<full head sha>` (14 days) as soon as the scenes pass. The reviewer can read
+the artifact while `mac / build` runs its tests.
 
-The job captures a head when its body has a `Design-captures:` line, or when it changes `desktop/native` and has a
-`Visual-change:` line other than `none`, carries the label `pictures`, or has a [missing
-declaration](#missing-declaration). The hold label does not stop a capture.
+A failed declaration, capture or upload turns `design captures (report only)` red. The compile verdict and required
+tests come from `mac / build`. The Linux plan reports a [missing declaration](#missing-declaration) without starting
+a second Mac, including when it reuses a build after a body edit. The hold label does not stop a capture.
+For earlier runs, the readers use the successful build's capture steps only when that attempt has no pictures job.
 
 ## Pictures of a draft
 
@@ -29,8 +29,8 @@ request; a running one finishes. Other labels start and replace nothing. No pers
 
 ## Design review
 
-Nothing in Actions starts the design review (`Design-conformance review`, the comment `modelplan-gates` reads) after a
-capture. It is written outside Actions, so somebody still starts it for each head. To start it from the end of a
+The external reviewer can start the design review (`Design-conformance review`, the comment `modelplan-gates` reads)
+as soon as the complete artifact appears. To start it inside Actions from the end of a
 successful capture, these are missing:
 
 - A review to run: a workflow and script on `main` with the reviewer's instructions. It would start on `workflow_run` of
@@ -90,7 +90,7 @@ Design-captures: <id>[, <id>...]
 Ids are case-insensitive and are registered in
 [`desktop/native/tools/ci/design-captures.d/`](../desktop/native/tools/ci/design-captures.d/).
 Without the line the default scenario (`settings-general`) runs, unless the PR changes a registered surface (next
-section). An unknown id fails the job and the message lists the
+section). An unknown id fails the capture report and the message lists the
 registered ids. An empty line fails too.
 
 | id | runs | verifier |
@@ -102,6 +102,7 @@ registered ids. An empty line fails too.
 | `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
+| `4042-te-deck-consent-sign-in` | `deck-consent-sign-in-*`, the Deck's consent for a tool read with its saved sign-in (Cursor), before reading is allowed (#4042) | same |
 | `te-comparison-end` | Quota after turning from H to XH and back, at release and after a cover longer than four seconds. Alerts closes after the same interval on H and on XH. On XH the Deck is also pictured with Alerts still open. The five pictures show the LCD, needle, tier lamps and selected model key in silver and black, en-US and zh-CN, 1x. | none |
 | `4207-te-deck-range` | Quota overview in silver and black, English and zh-CN, at 1x and 2x. The whole Deck shows each range, a halfway drag, keyboard focus and focus with increased contrast. The preview mark sits on the field for Today and on the floor for 30d. | same |
 | `2083-te-deck-light` | the TE Deck (Quota overview) with the experimental light that follows it switched on and the Deck a full display away from its opening place: `deck-light-far-left-*`, `deck-light-far-right-*`, `deck-light-low-*`; silver and black, en, 1x. The harness puts the menu-bar icon at the other side for each side. Only for a PR that contains #2083; without it the light never moves and the scenario fails | same |
@@ -136,28 +137,33 @@ The `2404-*` scenarios run capture tests that live in the PR. The workflow sets 
 and builds the TE shell package for the second one.
 `design-capture-pilot/DesignCapture3151.swift` starts the capture test of `3151-te-settings-window` the same way.
 `design-capture-pilot/DesignCapture2976.swift` does so for `2976-te-first-run`.
+Both also draw a saved sign-in: `settings-subs-sign-in-*.png` is the opened Cursor row with the open list of reading
+paths below it; `first-run-list-sign-in-*.png` and `first-run-consent-sign-in-*.png` are the first-run list and consent for
+Cursor, and `first-run-consent-grok-sign-in-*.png` and `first-run-consent-kimi-sign-in-*.png` the consent for Grok Build and
+Kimi Code.
 
 ### Missing declaration
 
 Each scene lists the source directories it shows in `surfaces`. A PR that changes a file there needs a
 `Design-captures:` line, or a `Visual-change: none` line when nothing
 visible changes. With neither, `node scripts/preflight.mjs` fails on the body draft, and in the `mac pr` run the
-declaration step reports the directories and ids before the build. The PR's capture report shows
+Linux plan checks for a missing declaration. The PR's capture report shows
 “no Design-captures line” in the check name and explains how to fix it. No capture is a required
 check, so this does not block a merge. Cockpit web sources, the Dock, and the menu-bar and other
 `ModelPlanAppIntegration` sources are not listed.
 
 ## When a run fails
 
-The `mac / build` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage (complete, partial with a count, or none)
+The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
+with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage
+(complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
 `design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
 The job stages each passed scene before starting the next one, so the partial upload can recover it after a step timeout.
 Each run starts with empty capture directories for the requested head. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
-The job checks the declaration before the build. If a named scene exists on `main` and is missing at the head, the
+The pictures job checks the declaration before building the integration target. If a named scene exists on `main` and is missing at the head, the
 capture plan reports `merge main: scene <name> came after this branch`. The compile and test verdict is independent.
 
 `lamps not settled after 10.0 s` comes from a `2487-*`, `2525-*` or `2400-*` Deck scenario. Before each image the harness compares the

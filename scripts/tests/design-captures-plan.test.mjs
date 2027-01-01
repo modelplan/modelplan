@@ -621,10 +621,10 @@ import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
-const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
+const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr.yml", import.meta.url), "utf8")).doc.jobs.pictures.steps;
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
   GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
-  HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
+});
 
 test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
   const step = jobSteps().find(s => s.name === "Take the scripts from main");
@@ -708,6 +708,8 @@ function stagedRun(t, { realVerifier = false, basePilot = false } = {}) {
     }
     const bin = path.join(dir, "bin");
     fs.mkdirSync(bin);
+    fs.mkdirSync(path.join(dir, "trusted/scripts/mac-compile"), { recursive: true });
+    fs.writeFileSync(path.join(dir, "trusted/scripts/mac-compile/head.mjs"), "");
     const stub = (name, body) => fs.writeFileSync(path.join(bin, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
     for (const name of ["sw_vers", "xcodebuild", "launchctl", "npm"]) stub(name, "true");
     stub("swift", String.raw`
@@ -736,6 +738,37 @@ for f in settings-general.png manifest.json; do echo x > "$MODELPLAN_DESIGN_CAPT
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     return { dir, head, bin, tests, step, stub };
 }
+
+test("#4098: a scene changing its environment cannot change the package tests", { skip: !HAVE_YAML || !HAVE_JQ }, t => {
+  const jobs = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs;
+  const { dir, head, bin, step, stub } = stagedRun(t);
+  const build = path.join(dir, "build");
+  const pictures = path.join(dir, "capture-subject");
+  fs.cpSync(pictures, build, { recursive: true });
+  const run = (cwd, script, extra) => spawnSync("bash", ["-eo", "pipefail", "-c", script], {
+    cwd, encoding: "utf8", env: { ...process.env, RUNNER_TEMP: cwd, GITHUB_ENV: path.join(cwd, "env"), ...extra },
+  });
+  stub("swift", `echo "PHASE=changed" >> "$GITHUB_ENV"
+    echo changed > desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/PRTest.swift
+    echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"
+    echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"`);
+  const captured = run(pictures, step.run, {
+    ...stepEnv(pictures), TRUSTED: stepEnv(dir).TRUSTED, SCENES: stepEnv(dir).SCENES, PATH: bin + ":" + process.env.PATH,
+    MERGED: head, PLAN: JSON.stringify(plan("Design-captures: settings-general", registry)),
+  });
+  assert.equal(captured.status, 0, captured.stdout + captured.stderr);
+  assert.match(fs.readFileSync(path.join(pictures, "env"), "utf8"), /PHASE=changed/);
+  const testStep = jobs.build.steps.find(s => s.env?.PHASE === "test");
+  const trusted = path.join(build, "trusted");
+  const runner = path.join(trusted, "scripts/mac-compile/run.sh");
+  fs.mkdirSync(path.dirname(runner), { recursive: true });
+  fs.writeFileSync(runner, `echo "$PHASE"
+    cat desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/PRTest.swift`);
+  const tested = run(build, testStep.run, { TRUSTED: trusted, PHASE: testStep.env.PHASE, SHA: head });
+  assert.equal(tested.status, 0, tested.stderr);
+  assert.equal(tested.stdout, "test\npr");
+  assert.ok(!fs.existsSync(path.join(build, "env")));
+});
 
 test("prepare uses the merged harness when the PR trails main", { skip: !HAVE_YAML || !HAVE_JQ }, t => {
   const { dir, tests, step } = stagedRun(t);
@@ -848,7 +881,7 @@ for (const empty of [false, true]) {
     assert.equal(result.status, 0, out);
     assert.match(out, /::warning title=Design capture settings-general::.*missing or empty output manifest.json/);
     const upload = jobSteps().find((step) => step.id === "keep");
-    assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
+    assert.equal(upload.if, "${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'success' }}");
     const scene = path.join(upload.with.path.replace("${{ runner.temp }}", dir), "settings-general");
     assert.deepEqual(fs.readdirSync(scene), ["settings-general.png"]);
     assert.equal(fs.readFileSync(path.join(scene, "settings-general.png"), "utf8"), "picture\n");
@@ -902,9 +935,9 @@ function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false
   assert.equal(result.status, 1, out);
   assert.ok(out.includes(`::error title=Design capture ${id}::${id}: verifier: ${reason}`), out);
   const steps = jobSteps();
-  assert.equal(steps.find((step) => step.id === "keep").if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
+  assert.equal(steps.find((step) => step.id === "keep").if, "${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome == 'success' }}");
   const partial = steps.at(-1);
-  assert.equal(partial.if, "${{ !cancelled() && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
+  assert.equal(partial.if, "${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
   const scene = path.join(partial.with.path.replace("${{ runner.temp }}", dir), id);
   assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
   assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
@@ -1030,7 +1063,7 @@ test("the images of scenarios that passed survive a later failure with no finish
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
   assert.ok(fs.existsSync(path.join(dir, "design-captures-passed/2417-settings-alerts/manifest.json")));
   const upload = jobSteps().at(-1);
-  assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
+  assert.equal(upload.if, "${{ !cancelled() && steps.upload_head.outcome == 'success' && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
 });
@@ -1106,13 +1139,6 @@ test("a registry entry cannot name another scenario's id", () => {
   assert.equal(plan("", own).scenarios[0].id, own.default);
 });
 
-test("the capture step refuses to start after the 90-minute deadline", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const { step } = stagedRun(t);
-  const r = spawnSync("bash", ["-e", "-c", step.run], { encoding: "utf8", env: { STARTED: String(Math.floor(Date.now() / 1000) - 5460) } });
-  assert.equal(r.status, 1);
-  assert.match(r.stdout, /^::error::no time left for captures/m);
-});
-
 test("the job's declaration step fails before any capture on a missing declaration", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const step = jobSteps().find((item) => item.id === "captures");
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-plan-"));
@@ -1142,7 +1168,7 @@ test("the job's declaration step fails before any capture on a missing declarati
 test("the declaration step refuses a scene added on main after the head, before the build", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const steps = jobSteps();
   const step = steps.find((s) => s.id === "captures");
-  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "build"));
+  assert.ok(steps.indexOf(step) < steps.findIndex((s) => s.id === "capture"));
   const { dir, bin, stub } = stagedRun(t);
   const file = SCENE_DIR + "/2417-settings-alerts.json";
   const subject = path.join(dir, "capture-subject");
@@ -1227,6 +1253,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-diag-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
+  assert.ok(source.includes("settings-subs-sign-in-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -1235,7 +1262,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
   // #4058 removes the standalone Models page. Its old entry opens Appearance.
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "privacy", "diag", "diag-unconfirmed", "about",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
@@ -1259,7 +1286,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "list-sign-in", "consent-sign-in", "consent-grok-sign-in", "consent-kimi-sign-in", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
