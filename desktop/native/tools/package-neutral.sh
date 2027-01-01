@@ -178,6 +178,7 @@ if [ "$cockpit_entry" = true ]; then
 fi
 # The native factory uses the reserved-licence outline tray template from this SwiftPM resource bundle.
 cp -R "$bin_path/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/Contents/Resources/"
+cp -R "$bin_path/ModelPlanWire_ModelPlanWire.bundle" "$app/Contents/Resources/"
 # D57/D321: the reserved Dock artwork (T2 skin, flames) and the reserved menu-bar template ship only in the
 # official edition; a neutral app renders the plain community Dock and a system status symbol instead.
 if [ "$edition" = official ]; then

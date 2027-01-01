@@ -3,7 +3,6 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { destinations } from './generate.mjs';
 
 const root = fileURLToPath(new URL('../../', import.meta.url));
 const areas = {
@@ -112,7 +111,7 @@ export function literalCount(source, area, words = false) {
 }
 
 function areaFor(path) {
-  if (Object.values(destinations).includes(path)) return;
+  if (path.startsWith('clients/swift/ModelPlanWire/Sources/ModelPlanWire/CatalogueCalls/')) return;
   if (/(^|\/)(\w*Tests|ContractChecks|LogicChecks|InstrumentProof|WindowInputProof|verification|tools|rocket|\.build|node_modules|testdata)\//.test(path)) return;
   if (/(?:Package\.swift|_test\.go|Tests?\.swift|\.test\.[jt]s|\.d\.ts)$/.test(path)) return;
   for (const [area, dirs] of Object.entries(areas)) {

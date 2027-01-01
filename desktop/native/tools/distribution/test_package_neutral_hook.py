@@ -91,6 +91,9 @@ elif name == 'swift':
         raise SystemExit(0)
     build.mkdir(parents=True)
     (build / 'ModelPlanCommunityApp').write_bytes(b'synthetic App executable ' + arch.encode())
+    messages = build / 'ModelPlanWire_ModelPlanWire.bundle' / 'Contents/Resources/messages'
+    messages.mkdir(parents=True)
+    (messages / 'fixture.json').write_text('{}')
     resources = build / 'ModelPlanAppIntegration_ModelPlanAppIntegration.bundle'
     resources.mkdir()
     (resources / 'fixture.txt').write_text('synthetic resource')
