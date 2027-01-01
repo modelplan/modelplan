@@ -77,6 +77,7 @@
   const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
     text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
   const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
+    tapeRange: lower.querySelector('[data-role=quota-tape]')?.dataset.range ?? '',
     subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
   const back = top.querySelector('[data-back]')?.title ?? '';
