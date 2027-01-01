@@ -36,7 +36,6 @@ ALLOWED = {
     'MODELPLAN_READERS': ('off', 'passive'),
     'MODELPLAN_CODEX_ACCOUNT': ('off',),
     'MODELPLAN_HISTORY': ('off',),
-    'MODELPLAN_CODEXBAR': ('off',),
 }
 BACKUPS = ('product',)
 

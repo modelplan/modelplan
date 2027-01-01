@@ -167,7 +167,7 @@ func (p Paths) openCodeGoStorePresent() bool {
 
 // A hidden account keeps its cached route until it is shown. Even a presence probe
 // would open the store, so selection and diagnostics use the same member id as the app.
-func hiddenOpenCodeGoEntry(p Paths, e codexbarEntry) bool {
+func hiddenOpenCodeGoEntry(p Paths, e nativeCacheEntry) bool {
 	if p.ProjectionHidden == nil {
 		return false
 	}
@@ -178,7 +178,7 @@ func hiddenOpenCodeGoEntry(p Paths, e codexbarEntry) bool {
 	return p.ProjectionHidden(id)
 }
 
-func hiddenOpenCodeGoProjection(p Paths) *codexbarEntry {
+func hiddenOpenCodeGoProjection(p Paths) *nativeCacheEntry {
 	if p.ProjectionHidden == nil {
 		return nil
 	}
@@ -320,9 +320,9 @@ var readOpenCodeGoStoredKey = openCodeGoStoredKey
 // fetchOpenCodeGoFromStore (D529): the stored key, read only while the store scope is live, held in memory for the
 // one pinned request, which is dispatched only while the scope is still live. It returns the key for the keyed
 // reference only (never stored).
-func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time, checkedKey *string) (codexbarEntry, string) {
+func fetchOpenCodeGoFromStore(ctx context.Context, c *http.Client, fence consent.Fence, region string, now time.Time, checkedKey *string) (nativeCacheEntry, string) {
 	live := openCodeGoStoreLive(fence)
-	withdrawn := codexbarEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
+	withdrawn := nativeCacheEntry{Status: "error", ErrorCode: "consent_required", Error: "consent_required", ObservedAt: now.UTC()}
 	if !live() {
 		return withdrawn, ""
 	}
@@ -357,7 +357,7 @@ func newNativeKeyCheck(basis, key string) *nativeKeyCheck {
 	return &nativeKeyCheck{Salt: salt, Digest: keyedReaderHash(salt, basis, strings.TrimSpace(key))}
 }
 
-func (check *nativeKeyCheck) matchesReading(e codexbarEntry, basis, key string) bool {
+func (check *nativeKeyCheck) matchesReading(e nativeCacheEntry, basis, key string) bool {
 	return e.Status == "ok" && e.SubscriptionRef == "" && e.ManualKeyGeneration == 0 &&
 		strings.TrimSpace(key) != "" && check != nil && len(check.Salt) == 32 &&
 		check.Digest == keyedReaderHash(check.Salt, basis, strings.TrimSpace(key))
@@ -365,7 +365,7 @@ func (check *nativeKeyCheck) matchesReading(e codexbarEntry, basis, key string) 
 
 // Only the store route may open the store. Compare existing references without
 // allocating one, including when a reading survives a restart.
-func openCodeGoCacheMatches(p Paths, x Selection, e codexbarEntry, check *nativeKeyCheck) bool {
+func openCodeGoCacheMatches(p Paths, x Selection, e nativeCacheEntry, check *nativeKeyCheck) bool {
 	if hiddenOpenCodeGoEntry(p, e) {
 		return true
 	}
