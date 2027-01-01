@@ -20,6 +20,9 @@ extension StaticDockPreviewHost {
         // A late timer must never redraw a finished line past its own window's proof.
         guard card.windows.allSatisfy({ window in
             guard let fact = row.input.windows.first(where: { $0.id == window.windowId }) else { return false }
+            if window.remainingFraction == nil {
+                return row.missingWindowDeadlines[fact.id].map { now < $0 } == true
+            }
             return DockInstrumentProjection.admittedRemaining(fact, in: row.input, now: now) != nil
         }) else { return nil }
         return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links())
@@ -62,9 +65,13 @@ extension StaticDockPreviewHost {
             lines.append(.init(id: "te.peak", kind: .reserve, label: language == .english ? "Peak" : "高峰",
                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: language == .chinese)))
         }
+        let age = isLegacySnapshot && words(card.headerAge).isEmpty
+            ? CommunityObservationAge.cardHeaderText(observedAt: row.originalObservedAt, now: now, english: language == .english)
+            : words(card.headerAge)
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
-            plan: words(card.plan), sourceAndAge: words(card.headerAge), stateLabel: words(card.stateLabel), rows: lines, links: links,
-            enterLabel: EngineRowsText.cockpitAction.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
+            plan: words(card.plan), sourceAndAge: age, stateLabel: words(card.stateLabel), rows: lines, links: links,
+            enterLabel: (isLegacySnapshot && cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language),
+            dismissLabel: EngineRowsText.contextClose.value(language),
             actionLabel: words(card.actionLabel))
         if failureID != nil, !lastOK.isEmpty {
             content.teLastOK = lastOK

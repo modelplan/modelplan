@@ -19,6 +19,17 @@ import XCTest
     static var requestWait: Duration? { HostedRunnerTiming.isHosted ? nil : .seconds(4) }
     /// How long a test waits for a concrete state to appear before its assertions check it.
     static var stateWait: Duration { HostedRunnerTiming.isHosted ? .seconds(30) : .seconds(10) }
+    /// rows/changed precedes the independent surfaces/query reply. Hover only
+    /// once the host has admitted that member's card for the observed reading.
+    private func waitForCard(_ dock: StaticDockPreviewHost, member: String, remaining: Int) async throws {
+        let end = ContinuousClock.now + Self.stateWait
+        let expected = "quota left \(remaining)%"
+        while ContinuousClock.now < end {
+            if try dock.cardContent(for: member)?.teLegend?.quota == expected { return }
+            try await Task.sleep(for: .milliseconds(20))
+        }
+        XCTAssertEqual(try dock.cardContent(for: member)?.teLegend?.quota, expected, member)
+    }
     private func quote(_ path: String) -> String { "'" + path.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
     private func script(_ name: String, in root: URL, _ text: String) throws -> URL {
@@ -208,6 +219,7 @@ import XCTest
             interaction.refresh()
             return try XCTUnwrap(dock.detachedCardForChecks)
         }
+        try await waitForCard(dock, member: ref, remaining: 20)
         let card = try openCard()
         let window = try XCTUnwrap(account(in: app)?.windows.first)
         XCTAssertEqual(window.remainingPercent, 20)
@@ -227,6 +239,7 @@ import XCTest
         XCTAssertEqual(recovered.source, .runtime)
         XCTAssertNotEqual(recovered.observedAt?.rawValue, old)
         XCTAssertEqual(account(in: app)?.valueState, .current)
+        try await waitForCard(dock, member: ref, remaining: 70)
         XCTAssertTrue(dock.detachedCardForChecks === card, "The still-hovered card must update without closing")
         // If continuity fails, a fresh hover still distinguishes projection from the close.
         let currentCard: DockCardView
@@ -341,6 +354,7 @@ import XCTest
             return try XCTUnwrap(dock.detachedCardForChecks)
         }
         if initialState == .current {
+            try await waitForCard(dock, member: member, remaining: initialRemaining)
             let initialCard = try openLocalCard()
             XCTAssertEqual(dockCardText("legend.quota", in: initialCard), "quota left \(initialRemaining)%")
             XCTAssertEqual(try dock.cardContent(for: member)?.sourceAndAge, "Updated 2 min ago")
@@ -374,6 +388,7 @@ import XCTest
         XCTAssertEqual(currentWindow.source, .localHistory)
         XCTAssertEqual(currentWindow.observedAt?.rawValue, iso.string(from: fresh))
         XCTAssertNil(current.subscriptionRef, "Local history must not be linked to a runtime account")
+        try await waitForCard(dock, member: member, remaining: updatedRemaining)
         let card = try openLocalCard()
         XCTAssertEqual(dockCardText("legend.quota", in: card), "quota left \(updatedRemaining)%")
         XCTAssertEqual(try dock.cardContent(for: member)?.sourceAndAge, "Updated just now")

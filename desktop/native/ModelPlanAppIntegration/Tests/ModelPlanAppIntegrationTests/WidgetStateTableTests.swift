@@ -86,6 +86,7 @@ import ModelPlanWire
         var checked = 0
         for name in names {
             let (rows, finished) = try WidgetTableRow.live(name, at: read)
+            XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
             let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
             let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
             await store.consume(.connection(.ready(context))); await store.consume(.context(context))
@@ -332,7 +333,10 @@ import ModelPlanWire
         let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
         let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
         for language in languages {
-            let scene = try await launch(name, rows: rows, finished: finished, language: language, autoHide: false)
+            let seen = DockSeenSubscriptionsStore()
+            seen.adopt(.init(storeEpoch: "wp15", generation: 1))
+            seen.record([(key: account.memberId, durable: true)])
+            let scene = try await launch(name, rows: rows, finished: finished, language: language, autoHide: false, seen: seen)
             let composition = scene.app.composition
             let until = now.addingTimeInterval(3600)
             // The engine's scene prices each account; the separately delivered cockpit reply brings the peak.
@@ -340,6 +344,8 @@ import ModelPlanWire
             let card = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
             let english = language == .english
             XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.40" : "今天 ≈$3.40")
+            XCTAssertTrue(card.rows.allSatisfy { $0.remainingFraction == nil })
+            XCTAssertFalse(text(card).contains("$18.46"))
             XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
                            english ? "7 days ≈$21 · pay as you go" : "7天 ≈$21 · 按量付费，没有额度")
             let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" })
@@ -350,6 +356,10 @@ import ModelPlanWire
             let balance = try XCTUnwrap(composition.dock.cardContent(for: wallet.memberId, at: now))
             XCTAssertTrue(text(balance).contains("$18.46"))
             XCTAssertFalse(text(balance).contains("≈$"))
+            let proof = try XCTUnwrap(composition.presentedContent.snapshot.presentationRows[account.memberId])
+            XCTAssertTrue(proof.surfaceCard?.balance.en.isEmpty == true)
+            XCTAssertEqual(proof.surfaceCard?.today.en, "≈$3.40")
+            XCTAssertEqual(proof.surfaceCard?.sevenDays.en, "≈$21")
         }
     }
 

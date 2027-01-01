@@ -9404,6 +9404,53 @@
             "en": "last ok 10:39",
             "zh": "上次成功 10:39"
            }
+          },
+          {
+           "hover": {
+            "name": {
+             "en": "5h",
+             "zh": "5时额"
+            },
+            "value": {
+             "en": "--",
+             "zh": "--"
+            },
+            "detail": {
+             "en": "",
+             "zh": ""
+            }
+           },
+           "windowId": "session:18000:main:main",
+           "name": {
+            "en": "5h",
+            "zh": "5时额"
+           },
+           "value": {
+            "en": "--",
+            "zh": "--"
+           },
+           "unit": {
+            "en": "",
+            "zh": ""
+           },
+           "detail": {
+            "en": "",
+            "zh": ""
+           },
+           "period": {
+            "en": "",
+            "zh": ""
+           },
+           "pace": {
+            "en": "",
+            "zh": ""
+           },
+           "paceBasis": {
+            "en": "",
+            "zh": ""
+           },
+           "mark": "none",
+           "emphasis": "none"
           }
          ],
          "lastOk": {
@@ -9930,6 +9977,53 @@
             "en": "last ok 10:39",
             "zh": "上次成功 10:39"
            }
+          },
+          {
+           "hover": {
+            "name": {
+             "en": "5h",
+             "zh": "5时额"
+            },
+            "value": {
+             "en": "--",
+             "zh": "--"
+            },
+            "detail": {
+             "en": "",
+             "zh": ""
+            }
+           },
+           "windowId": "session:18000:main:main",
+           "name": {
+            "en": "5h",
+            "zh": "5时额"
+           },
+           "value": {
+            "en": "--",
+            "zh": "--"
+           },
+           "unit": {
+            "en": "",
+            "zh": ""
+           },
+           "detail": {
+            "en": "",
+            "zh": ""
+           },
+           "period": {
+            "en": "",
+            "zh": ""
+           },
+           "pace": {
+            "en": "",
+            "zh": ""
+           },
+           "paceBasis": {
+            "en": "",
+            "zh": ""
+           },
+           "mark": "none",
+           "emphasis": "none"
           }
          ],
          "lastOk": {

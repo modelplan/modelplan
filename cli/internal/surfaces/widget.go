@@ -464,6 +464,23 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		b.hoverWindow(m, w, &line)
 		c.Windows = append(c.Windows, line)
 	}
+	// A reported window with no figure still has a place beside the measured
+	// one. It has no bar, reset, or share and can never be the main window.
+	if len(c.Windows) != 0 && m.account.ValueState == rows.ValueStateCurrent && m.row.State == rows.StateFresh {
+		for i := range m.account.Windows {
+			w := &m.account.Windows[i]
+			if w.RemainingPercent != nil || w.MCPRemaining != nil || !planWindow(*w) ||
+				w.ObservedAt == nil || w.ObservedAt.After(b.in.Now) || w.ValidUntil == nil || !w.ValidUntil.After(b.in.Now) ||
+				w.ResetsAt != nil && !w.ResetsAt.After(b.in.Now) {
+				continue
+			}
+			name := hoverWindowName(m, w, m.windowName(*w))
+			c.Windows = append(c.Windows, wire.SurfaceWindow{
+				WindowID: w.ID, Name: name, Value: same("--"), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone,
+				Hover: &wire.SurfaceHoverLine{Name: name, Value: same("--")},
+			})
+		}
+	}
 	for _, peak := range b.peaksOf(m) {
 		if peak.Status == "confirmed" && !peak.StartsAt.After(b.in.Now) && peak.EndsAt != nil && peak.EndsAt.After(b.in.Now) {
 			c.PeakUntil = peak.EndsAt

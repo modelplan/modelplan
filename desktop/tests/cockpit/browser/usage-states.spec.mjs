@@ -138,7 +138,7 @@ const STATES = {
       const sentence = text.replace('{n}', '1').replace('sessions', 'session');
       await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
       expect((await d.glass()).split(sentence)).toHaveLength(2);
-    }, both('#4398')),
+    }),
   ],
   'usage-sessions-left-out-key': [
     check('one unverified session left out of the API key', async d => {
@@ -149,7 +149,7 @@ const STATES = {
       const sentence = text.replace('{n}', '1').replace('sessions', 'session');
       await d.rowSays(d.page.locator('[data-role=te-usage-unbound]'), sentence);
       expect((await d.glass()).split(sentence)).toHaveLength(2);
-    }, both('#4398')),
+    }),
   ],
   'usage-sessions-app-not-running': [
     check('records from while the app was not running', async d => {

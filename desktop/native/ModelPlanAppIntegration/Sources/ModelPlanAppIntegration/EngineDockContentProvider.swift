@@ -634,6 +634,22 @@ public enum EngineDeadlineFacts {
                 presentation.walletObservedAt = date(credits.observedAt)
             }
             if let card {
+                // Only an explicit absence in the live account can support a placeholder.
+                // A value stripped by the proof pass must never be mistaken for one.
+                let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+                if member.isStable, authorized, row.state == .fresh, date(row.expiresAt).map({ context.now < $0 }) ?? true {
+                    if account.valueState == .current, let accountEnd = date(account.freshUntil),
+                       let rowEnd = date(row.expiresAt), let observed = date(account.observedAt), observed <= context.now {
+                        for window in account.windows where window.remainingPercent == nil && window.mcpRemaining == nil {
+                            guard let end = date(window.validUntil), let read = date(window.observedAt), read <= context.now else { continue }
+                            let until = min(end, date(window.resetsAt) ?? end, accountEnd, rowEnd)
+                            if until > context.now { presentation.missingWindowDeadlines[window.id] = until }
+                        }
+                    }
+                    presentation.admitsSpendOnly = member.subscriptionRef == member.id && account.kind == .api &&
+                        account.route == .apiKeyApi && account.valueState == .none && account.lastFailure == nil &&
+                        account.credits == nil && account.windows.isEmpty
+                }
                 presentation.surfaceCard = card
                 presentation.actionLabel = text(card.actionLabel)
                 if let matches = previews[member.id], matches.count == 1, let preview = matches.first,

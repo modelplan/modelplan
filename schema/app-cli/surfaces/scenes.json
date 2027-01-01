@@ -37137,8 +37137,22 @@
     },
     "expiredReserve": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
+      },
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "1",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "expired",
+          "zh": "已到期"
+        }
       },
       "heldNote": {
         "en": "",
@@ -37262,8 +37276,8 @@
             "needle": 0.3452
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         },
         {
@@ -37325,14 +37339,28 @@
             "needle": 0.4
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         }
       ],
+      "reserve": {
+        "name": {
+          "en": "Spare resets",
+          "zh": "可重置"
+        },
+        "value": {
+          "en": "1×",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "",
+          "zh": ""
+        }
+      },
       "lastOk": {
-        "en": "last ok 10:29",
-        "zh": "上次成功 10:29"
+        "en": "last ok 10:28",
+        "zh": "上次成功 10:28"
       },
       "cause": {
         "en": "",
@@ -39073,8 +39101,8 @@
         "zh": "额度剩 20%"
       },
       "legendTime": {
-        "en": "time left 43%",
-        "zh": "本周期时间剩 43%"
+        "en": "time left 35%",
+        "zh": "本周期时间剩 35%"
       },
       "stateLabel": {
         "en": "",
@@ -39100,8 +39128,8 @@
         "zh": "Pro够用到下次重置"
       },
       "basis": {
-        "en": "resets in 3d · Fri 10:30",
-        "zh": "3天后恢复 · 五 10:30"
+        "en": "resets in 2d 10h · Thu 20:30",
+        "zh": "2天10时后恢复 · 四 20:30"
       },
       "menuLine": {
         "en": "Antigravity · Remaining 20% · Reading available",
@@ -39128,8 +39156,8 @@
               "zh": "20%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.2,
@@ -39147,8 +39175,8 @@
             "zh": "%"
           },
           "detail": {
-            "en": "in 3d",
-            "zh": "3天后"
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
           },
           "period": {
             "en": "every 7d",
@@ -39166,7 +39194,7 @@
           "emphasis": "none",
           "bar": {
             "lit": 3,
-            "needle": 0.4286
+            "needle": 0.3452
           },
           "tooltip": {
             "en": "last ok 10:29",
@@ -39184,8 +39212,8 @@
               "zh": "80%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.8,
@@ -39203,8 +39231,8 @@
             "zh": "%"
           },
           "detail": {
-            "en": "in 3d",
-            "zh": "3天后"
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
           },
           "period": {
             "en": "every 7d",
@@ -39222,7 +39250,7 @@
           "emphasis": "none",
           "bar": {
             "lit": 10,
-            "needle": 0.4286
+            "needle": 0.3452
           },
           "tooltip": {
             "en": "last ok 10:29",
@@ -39897,8 +39925,8 @@
               "zh": "20%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.2,
@@ -39956,8 +39984,8 @@
               "zh": "80%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.8,
@@ -54260,6 +54288,1040 @@
         "zh": ""
       }
     },
+    "native:amp:reader_error": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "guidance": {
+        "en": "Refresh later",
+        "zh": "稍后再刷新"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Amp · Last reading",
+        "zh": "Amp · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Amp · The reading could not be completed · Refresh later",
+        "zh": "Amp · 这次没读到 · 稍后再刷新"
+      },
+      "heldUsedMenuLine": {
+        "en": "Amp · Last reading",
+        "zh": "Amp · 上次读数"
+      },
+      "conclusion": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Amp · The reading could not be completed · Refresh later",
+        "zh": "Amp · 这次没读到 · 稍后再刷新"
+      },
+      "name": {
+        "en": "Amp",
+        "zh": "Amp"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:antigravity:pending": {
+      "headerAge": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "loading",
+      "reason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "guidance": {
+        "en": "Wait for the next reading",
+        "zh": "等下一次读取"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Antigravity · Last reading",
+        "zh": "Antigravity · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Antigravity · Waiting for the first reading",
+        "zh": "Antigravity · 还没读过"
+      },
+      "heldUsedMenuLine": {
+        "en": "Antigravity · Last reading",
+        "zh": "Antigravity · 上次读数"
+      },
+      "conclusion": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Antigravity · Waiting for the first reading",
+        "zh": "Antigravity · 还没读过"
+      },
+      "name": {
+        "en": "Antigravity",
+        "zh": "Antigravity"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:claude:consent_required": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "guidance": {
+        "en": "Review this tool’s Keychain access in Subscriptions.",
+        "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "actionLabel": {
+        "en": "Allow reading",
+        "zh": "允许读取"
+      },
+      "keptReason": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Claude Code · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+        "zh": "Claude Code · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "heldUsedMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "conclusion": {
+        "en": "? Keychain access needed",
+        "zh": "? 需要钥匙串访问权限"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Claude Code · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+        "zh": "Claude Code · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "name": {
+        "en": "Claude Code",
+        "zh": "Claude Code"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "nextStep": {
+        "en": "Review this tool’s Keychain access in Subscriptions.",
+        "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:claude:parse_error": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "The reader could not parse the response",
+        "zh": "返回的数据读不懂"
+      },
+      "guidance": {
+        "en": "Check for updates",
+        "zh": "检查更新"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "The reader could not parse the response",
+        "zh": "返回的数据读不懂"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Claude Code · The reader could not parse the response · Check for updates",
+        "zh": "Claude Code · 返回的数据读不懂 · 检查更新"
+      },
+      "heldUsedMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "conclusion": {
+        "en": "The reader could not parse the response",
+        "zh": "返回的数据读不懂"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Claude Code · The reader could not parse the response · Check for updates",
+        "zh": "Claude Code · 返回的数据读不懂 · 检查更新"
+      },
+      "name": {
+        "en": "Claude Code",
+        "zh": "Claude Code"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "The reader could not parse the response",
+        "zh": "返回的数据读不懂"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:claude:timeout": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "guidance": {
+        "en": "No action needed; it retries on its own",
+        "zh": "会自动重试，不用处理"
+      },
+      "cooldownGuidance": {
+        "en": "No action needed",
+        "zh": "不用处理"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Claude Code · Can't reach the service · No action needed; it retries on its own",
+        "zh": "Claude Code · 连不上服务 · 会自动重试，不用处理"
+      },
+      "heldUsedMenuLine": {
+        "en": "Claude Code · Last reading",
+        "zh": "Claude Code · 上次读数"
+      },
+      "conclusion": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Claude Code · Can't reach the service · No action needed; it retries on its own",
+        "zh": "Claude Code · 连不上服务 · 会自动重试，不用处理"
+      },
+      "name": {
+        "en": "Claude Code",
+        "zh": "Claude Code"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Can't reach the service",
+        "zh": "连不上服务"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:grok:reader_error": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "guidance": {
+        "en": "Refresh later",
+        "zh": "稍后再刷新"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Grok Build · The reading could not be completed · Refresh later",
+        "zh": "Grok Build · 这次没读到 · 稍后再刷新"
+      },
+      "heldUsedMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "conclusion": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Grok Build · The reading could not be completed · Refresh later",
+        "zh": "Grok Build · 这次没读到 · 稍后再刷新"
+      },
+      "name": {
+        "en": "Grok Build",
+        "zh": "Grok Build"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "The reading could not be completed",
+        "zh": "这次没读到"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:grok:stale": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "guidance": {
+        "en": "Refresh later",
+        "zh": "稍后再刷新"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Grok Build · Showing the last reading · Refresh later",
+        "zh": "Grok Build · 显示的是上次读到的数 · 稍后再刷新"
+      },
+      "heldUsedMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "conclusion": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Grok Build · Showing the last reading · Refresh later",
+        "zh": "Grok Build · 显示的是上次读到的数 · 稍后再刷新"
+      },
+      "name": {
+        "en": "Grok Build",
+        "zh": "Grok Build"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:grok:unsupported_schema": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "The vendor changed its format",
+        "zh": "这家的接口变了"
+      },
+      "guidance": {
+        "en": "Refresh later",
+        "zh": "稍后再刷新"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "The vendor changed its format",
+        "zh": "这家的接口变了"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Grok Build · The vendor changed its format · Refresh later",
+        "zh": "Grok Build · 这家的接口变了 · 稍后再刷新"
+      },
+      "heldUsedMenuLine": {
+        "en": "Grok Build · Last reading",
+        "zh": "Grok Build · 上次读数"
+      },
+      "conclusion": {
+        "en": "The vendor changed its format",
+        "zh": "这家的接口变了"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Grok Build · The vendor changed its format · Refresh later",
+        "zh": "Grok Build · 这家的接口变了 · 稍后再刷新"
+      },
+      "name": {
+        "en": "Grok Build",
+        "zh": "Grok Build"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "The vendor changed its format",
+        "zh": "这家的接口变了"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:minimax:pending": {
+      "headerAge": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "loading",
+      "reason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "guidance": {
+        "en": "Wait for the next reading",
+        "zh": "等下一次读取"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "MiniMax · Last reading",
+        "zh": "MiniMax · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "MiniMax · Waiting for the first reading",
+        "zh": "MiniMax · 还没读过"
+      },
+      "heldUsedMenuLine": {
+        "en": "MiniMax · Last reading",
+        "zh": "MiniMax · 上次读数"
+      },
+      "conclusion": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "MiniMax · Waiting for the first reading",
+        "zh": "MiniMax · 还没读过"
+      },
+      "name": {
+        "en": "MiniMax",
+        "zh": "MiniMax"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "native:qwen:pending": {
+      "headerAge": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "loading",
+      "reason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "guidance": {
+        "en": "Wait for the next reading",
+        "zh": "等下一次读取"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Waiting for the first reading",
+        "zh": "还没读过"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Qwen · Last reading",
+        "zh": "Qwen · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Qwen · Waiting for the first reading",
+        "zh": "Qwen · 还没读过"
+      },
+      "heldUsedMenuLine": {
+        "en": "Qwen · Last reading",
+        "zh": "Qwen · 上次读数"
+      },
+      "conclusion": {
+        "en": "Reading…",
+        "zh": "正在读取…"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Qwen · Waiting for the first reading",
+        "zh": "Qwen · 还没读过"
+      },
+      "name": {
+        "en": "Qwen",
+        "zh": "Qwen"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "noReset": {
       "headerAge": {
         "en": "",
@@ -55074,6 +56136,251 @@
           "emphasis": "value",
           "bar": {
             "lit": 12,
+            "needle": 0.3452
+          },
+          "tooltip": {
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
+          }
+        },
+        {
+          "hover": {
+            "name": {
+              "en": "5h",
+              "zh": "5时额"
+            },
+            "value": {
+              "en": "0%",
+              "zh": "0%"
+            },
+            "detail": {
+              "en": "Overage · resets in 1h",
+              "zh": "超额按量 · 1时后恢复"
+            }
+          },
+          "remainingFraction": 0,
+          "windowId": "session:18000:main:main",
+          "name": {
+            "en": "5h",
+            "zh": "5时"
+          },
+          "value": {
+            "en": "0",
+            "zh": "0"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "Overage · 1h",
+            "zh": "超额 · 1时后"
+          },
+          "period": {
+            "en": "every 5h",
+            "zh": "每 5 小时"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 0,
+            "needle": 0.2
+          },
+          "tooltip": {
+            "en": "Overage · resets in 1h",
+            "zh": "超额按量 · 1时后恢复"
+          }
+        }
+      ],
+      "reserve": {
+        "name": {
+          "en": "Spare resets",
+          "zh": "可重置"
+        },
+        "value": {
+          "en": "1×",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "exp. Dec 16",
+          "zh": "12月16日到期"
+        }
+      },
+      "lastOk": {
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "overageCapture": {
+      "headerAge": {
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
+      },
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "1",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "expires in 1d 6h",
+          "zh": "1天6时后到期"
+        }
+      },
+      "heldNote": {
+        "en": "",
+        "zh": ""
+      },
+      "readingState": "ok",
+      "reason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Reading available",
+        "zh": "已读到用量"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": false,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Tight · Last reading · Remaining 0%",
+        "zh": "Tight · 上次读数 · 剩余 0%"
+      },
+      "usedMenuLine": {
+        "en": "Tight · Used 100% · Reading available",
+        "zh": "Tight · 已用 100% · 已读到用量"
+      },
+      "heldUsedMenuLine": {
+        "en": "Tight · Last reading · Used 100%",
+        "zh": "Tight · 上次读数 · 已用 100%"
+      },
+      "conclusion": {
+        "en": "Overage · resets in 1h",
+        "zh": "超额按量 · 1时后恢复"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Tight · Remaining 0% · Reading available",
+        "zh": "Tight · 剩余 0% · 已读到用量"
+      },
+      "mainWindowId": "session:18000:main:main",
+      "name": {
+        "en": "Tight",
+        "zh": "Tight"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "42%",
+              "zh": "42%"
+            },
+            "detail": {
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
+            }
+          },
+          "remainingFraction": 0.42,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "42",
+            "zh": "42"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "under pace",
+            "zh": "用得比时间慢"
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 6,
             "needle": 0.3452
           },
           "tooltip": {
@@ -57108,6 +58415,212 @@
         "zh": ""
       }
     },
+    "saved:codex": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "No permission to read",
+        "zh": "没有读取权限"
+      },
+      "guidance": {
+        "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+        "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "No permission to read",
+        "zh": "没有读取权限"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+        "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+      },
+      "heldUsedMenuLine": {
+        "en": "Codex · Last reading",
+        "zh": "Codex · 上次读数"
+      },
+      "conclusion": {
+        "en": "? No permission to read · last ok 12/18",
+        "zh": "? 没有读取权限 · 上次成功 12/18"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+        "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 12/18",
+        "zh": "上次成功 12/18"
+      },
+      "cause": {
+        "en": "No permission to read",
+        "zh": "没有读取权限"
+      },
+      "nextStep": {
+        "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+        "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "saved:cursor": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "guidance": {
+        "en": "Review this tool’s Keychain access in Subscriptions.",
+        "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Cursor · Last reading",
+        "zh": "Cursor · 上次读数"
+      },
+      "usedMenuLine": {
+        "en": "Cursor · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+        "zh": "Cursor · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "heldUsedMenuLine": {
+        "en": "Cursor · Last reading",
+        "zh": "Cursor · 上次读数"
+      },
+      "conclusion": {
+        "en": "? Keychain access needed · last ok 12/18",
+        "zh": "? 需要钥匙串访问权限 · 上次成功 12/18"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Cursor · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+        "zh": "Cursor · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "name": {
+        "en": "Cursor",
+        "zh": "Cursor"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "last ok 12/18",
+        "zh": "上次成功 12/18"
+      },
+      "cause": {
+        "en": "Keychain access needed",
+        "zh": "需要钥匙串访问权限"
+      },
+      "nextStep": {
+        "en": "Review this tool’s Keychain access in Subscriptions.",
+        "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "sessionEarly": {
       "headerAge": {
         "en": "Updated 1 min ago",
@@ -58466,12 +59979,12 @@
         "zh": ""
       },
       "today": {
-        "en": "",
-        "zh": ""
+        "en": "≈$3.40",
+        "zh": "≈$3.40"
       },
       "sevenDays": {
-        "en": "",
-        "zh": ""
+        "en": "≈$1.2k",
+        "zh": "≈$1.2k"
       },
       "balance": {
         "en": "",
@@ -58672,12 +60185,12 @@
         "zh": ""
       },
       "today": {
-        "en": "",
-        "zh": ""
+        "en": "≈$3.40",
+        "zh": "≈$3.40"
       },
       "sevenDays": {
-        "en": "",
-        "zh": ""
+        "en": "≈$3.40",
+        "zh": "≈$3.40"
       },
       "balance": {
         "en": "",
@@ -58775,12 +60288,12 @@
         "zh": ""
       },
       "today": {
-        "en": "",
-        "zh": ""
+        "en": "≈$3.40",
+        "zh": "≈$3.40"
       },
       "sevenDays": {
-        "en": "",
-        "zh": ""
+        "en": "≈$21",
+        "zh": "≈$21"
       },
       "balance": {
         "en": "",
@@ -59286,8 +60799,8 @@
         "zh": "DeepSeek API · 上次读数"
       },
       "conclusion": {
-        "en": "$12.50 Wallet balance",
-        "zh": "$12.50 钱包余额"
+        "en": "¥12.50 Wallet balance",
+        "zh": "¥12.50 钱包余额"
       },
       "basis": {
         "en": "Pay as you go · No reset",
@@ -59327,8 +60840,8 @@
         "zh": ""
       },
       "balance": {
-        "en": "$12.50",
-        "zh": "$12.50"
+        "en": "¥12.50",
+        "zh": "¥12.50"
       },
       "resetEvent": {
         "en": "",
@@ -59498,8 +61011,8 @@
     },
     "tight": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
       },
       "hoverReserve": {
         "name": {
@@ -59637,8 +61150,8 @@
             "needle": 0.3452
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         },
         {
@@ -59700,8 +61213,8 @@
             "needle": 0.4
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         }
       ],
@@ -59720,8 +61233,8 @@
         }
       },
       "lastOk": {
-        "en": "last ok 10:29",
-        "zh": "上次成功 10:29"
+        "en": "last ok 10:28",
+        "zh": "上次成功 10:28"
       },
       "cause": {
         "en": "",
@@ -60377,6 +61890,184 @@
       "balance": {
         "en": "$12.50",
         "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "weeklyAfterSession": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "Credits 13",
+          "zh": "点数 13"
+        },
+        "expiry": {
+          "en": "Last known reading",
+          "zh": "上次读数"
+        }
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "stale",
+      "reason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "legendQuota": {
+        "en": "quota left 75%",
+        "zh": "额度剩 75%"
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · Remaining 75%",
+        "zh": "Codex · 上次读数 · 剩余 75%"
+      },
+      "usedMenuLine": {
+        "en": "Codex · Used 25% · Showing the last reading",
+        "zh": "Codex · 已用 25% · 显示的是上次读到的数"
+      },
+      "heldUsedMenuLine": {
+        "en": "Codex · Last reading · Used 25%",
+        "zh": "Codex · 上次读数 · 已用 25%"
+      },
+      "conclusion": {
+        "en": "Weekly was 75%",
+        "zh": "周额度上次剩 75%"
+      },
+      "basis": {
+        "en": "last 08:30",
+        "zh": "上次 08:30"
+      },
+      "menuLine": {
+        "en": "Codex · Remaining 75% · Showing the last reading",
+        "zh": "Codex · 剩余 75% · 显示的是上次读到的数"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "age": {
+              "en": "last 08:30",
+              "zh": "上次 08:30"
+            },
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "75%",
+              "zh": "75%"
+            },
+            "detail": {
+              "en": "in 1d",
+              "zh": "1天后"
+            }
+          },
+          "remainingFraction": 0.75,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "75",
+            "zh": "75"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 9
+          },
+          "tooltip": {
+            "en": "last ok 08:30",
+            "zh": "上次成功 08:30"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 08:30",
+        "zh": "上次成功 08:30"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
       },
       "resetEvent": {
         "en": "",
@@ -100948,12 +102639,12 @@
                   "zh": ""
                 },
                 "today": {
-                  "en": "",
-                  "zh": ""
+                  "en": "≈$3.40",
+                  "zh": "≈$3.40"
                 },
                 "sevenDays": {
-                  "en": "",
-                  "zh": ""
+                  "en": "≈$21",
+                  "zh": "≈$21"
                 },
                 "balance": {
                   "en": "",
@@ -104666,7 +106357,7 @@
         {
           "version": 1,
           "id": "announced-codex",
-          "provider": "",
+          "provider": "openai",
           "rowId": "codex",
           "status": "announced",
           "kind": "direct_reset",
@@ -104678,8 +106369,8 @@
           },
           "expiresAt": "2026-12-16T02:30:00Z",
           "source": {
-            "kind": "",
-            "publicationId": ""
+            "kind": "publication",
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -176126,8 +177817,8 @@
           },
           "expiresAt": "2026-12-16T22:30:00Z",
           "source": {
-            "kind": "",
-            "publicationId": ""
+            "kind": "publication",
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -177754,7 +179445,7 @@
         {
           "version": 1,
           "id": "announced",
-          "provider": "",
+          "provider": "openai",
           "rowId": "codex",
           "status": "announced",
           "publishedAt": "2026-12-15T01:30:00Z",
@@ -177766,7 +179457,7 @@
           "expiresAt": "2026-12-19T12:42:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -179418,7 +181109,7 @@
         {
           "version": 1,
           "id": "announced",
-          "provider": "",
+          "provider": "anthropic",
           "rowId": "claude",
           "status": "announced",
           "publishedAt": "2026-12-15T01:30:00Z",
@@ -179430,7 +181121,7 @@
           "expiresAt": "2026-12-17T07:30:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -183633,7 +185324,7 @@
         {
           "version": 1,
           "id": "confirmed",
-          "provider": "",
+          "provider": "openai",
           "rowId": "codex",
           "status": "confirmed",
           "confirmedAt": "2026-12-15T01:30:00Z",
@@ -183647,13 +185338,13 @@
           "expiresAt": "2026-12-16T02:30:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         },
         {
           "version": 1,
           "id": "older",
-          "provider": "",
+          "provider": "anthropic",
           "rowId": "claude",
           "status": "confirmed",
           "confirmedAt": "2026-12-15T00:30:00Z",
@@ -183667,7 +185358,7 @@
           "expiresAt": "2026-12-16T00:30:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -185312,7 +187003,7 @@
         {
           "version": 1,
           "id": "confirmed",
-          "provider": "",
+          "provider": "openai",
           "rowId": "codex",
           "status": "confirmed",
           "publishedAt": "2026-12-15T01:30:00Z",
@@ -185324,7 +187015,7 @@
           "expiresAt": "2026-12-16T02:30:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         }
       ],
@@ -186969,7 +188660,7 @@
         {
           "version": 1,
           "id": "confirmed",
-          "provider": "",
+          "provider": "openai",
           "rowId": "codex",
           "status": "confirmed",
           "confirmedAt": "2026-12-14T13:30:00Z",
@@ -186983,7 +188674,7 @@
           "expiresAt": "2026-12-15T13:30:00Z",
           "source": {
             "kind": "publication",
-            "publicationId": ""
+            "publicationId": "surface-scenes"
           }
         }
       ],

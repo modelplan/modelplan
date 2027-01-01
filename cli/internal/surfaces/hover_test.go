@@ -37,8 +37,9 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	session, weekly := five(9, 2*hour), week(42, 58*hour)
 	early := runsOut(session, 40*time.Minute)
-	pair("tight", early, weekly)
+	add("tight", sub{age: 2 * time.Minute, windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(30 * hour)})
 	pair("overage", full(five(0, hour)), week(100, 58*hour))
+	pair("overageCapture", full(five(0, hour)), weekly)
 	previewHour := project(sub{tool: "codex", windows: []rows.WindowInput{early, weekly}})
 	cards["previewHour"] = provedAt(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
 	pair("current", session, weekly)
@@ -69,7 +70,18 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	add("keptOld", sub{age: 3 * hour, windows: []rows.WindowInput{week(63, 125*hour)}})
 	add("expired", sub{age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}})
 	add("noReset", sub{age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}})
-	add("expiredReserve", sub{windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(-hour)})
+	// The producer drops an already expired item at collection. Replay a complete list
+	// that was received before expiry and is still on the wire when the card is drawn.
+	expired := project(sub{tool: "codex", age: 2 * time.Minute, windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(hour)})
+	expired.Rows[0].Name = rows.Name{EN: "Tight", ZH: "Tight"}
+	expiredAccount := &expired.Rows[0].Accounts[0]
+	expiredAccount.Plan.Name = &rows.Name{EN: "Pro", ZH: "Pro"}
+	expiredAccount.ResetCards.EarliestExpiresAt = in(-time.Minute)
+	expiredAccount.ResetCards.Items[0].ExpiresAt = in(-time.Minute)
+	cards["expiredReserve"] = provedAt(expired, now).Widget.Rows[0].Card
+	// ReserveTruthNoWindowTests: the session has ended but the weekly value and credits remain.
+	add("weeklyAfterSession", sub{age: 2 * hour, windows: []rows.WindowInput{five(42.5, -hour), week(75, day)},
+		credits: credits(12.5, "credits", "")})
 	add("reset-on-account", sub{windows: []rows.WindowInput{week(80, 100*hour)}})
 	add("tableWeekly", sub{windows: []rows.WindowInput{judged(week(34, 102*hour))}})
 	long := project(sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(30, 96*hour), 12*hour), five(62, 3*hour)}})
@@ -83,6 +95,10 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	add("tableSeveral", sub{windows: []rows.WindowInput{five(0, 2*hour), week(40, 102*hour), month(50, 289*hour)}})
 	for name, age := range map[string]time.Duration{"tableWallet": time.Minute, "walletTen": 10 * time.Minute, "walletOld": 25 * time.Minute, "walletFailed": 80 * time.Minute} {
 		s := sub{tool: "deepseek", age: age, balance: ptr(12.50), keepUntil: in(day)}
+		if name == "tableWallet" {
+			s.balance = nil
+			s.credits = credits(12.50, "money", "CNY")
+		}
 		if name == "walletFailed" {
 			s.failed = "network"
 		}
@@ -123,6 +139,24 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	for _, scene := range scenes() {
 		switch scene.Name {
+		case "system_permission", "causes":
+			// #3820: the reader has lost the observation. Only the saved date
+			// supplied for this member in the query can restore it.
+			wall := time.Date(2039, 12, 21, 10, 40, 0, 0, time.UTC)
+			for _, row := range scene.Projection.Rows {
+				if scene.Name == "causes" && row.ID != "cursor" {
+					continue
+				}
+				a := &row.Accounts[0]
+				a.ObservedAt = nil
+				ref := *a.SubscriptionRef
+				result := provedAt(rows.Projection{Rows: []rows.Row{row}}, wall, func(q *Input) {
+					q.Zone = time.UTC
+					q.Params.Seen = &[]string{ref}
+					q.Params.LastReads = []wire.SurfaceLastRead{{MemberID: ref, At: wall.Add(-3 * day)}}
+				})
+				cards["saved:"+row.ID] = result.Widget.Rows[0].Card
+			}
 		case "waiting":
 			b := &builder{in: Input{Projection: scene.Projection, Now: now, Params: params(), Zone: time.UTC}}
 			cards[scene.Name] = b.card(b.members()[0])
@@ -146,8 +180,10 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	cards["spent_none"] = provedAt(paid, now).Widget.Rows[0].Card
 	cards["kept-balance"] = provedAt(wallet, now, func(q *Input) { q.Zone = time.FixedZone("wallet capture", 7*60) }).Widget.Rows[0].Card
-	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{model("Flash", 80), judged(model("Pro", 20))}})
-	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
+	flash, pro := model("Flash", 80), model("Pro", 20)
+	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{flash, judged(pro)}})
+	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{flash, pro}})
 	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
 	cards["modelsNone"] = empty.card(member{name: same("Models")})
 	// The menu-withdrawal fixture gives its card a distinctive sentence
@@ -187,12 +223,52 @@ func hoverCards() map[string]*wire.SurfaceCard {
 			cards["previewUnknown"] = b.card(b.previewed(m, now))
 		}
 	}
-	flash, pro := model("Flash", 80), model("Pro", 0)
-	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	pro.RemainingPercent = ptr(0.0)
 	p := project(sub{tool: "antigravity", windows: []rows.WindowInput{flash, pro}})
 	cards["modelsSpent"] = provedAt(p, now).Widget.Rows[0].Card
 	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {
 		cards[name] = provedAt(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
+	}
+	// The legacy presenter tests supply the engine's words for each source.
+	// A first failure has no subscription or quota, even when the legacy
+	// snapshot has a connection locator. Never pass its diagnostic prose on.
+	for _, source := range []rows.SourceState{
+		{ToolID: "claude", Status: "unavailable", Reason: "parse_error"},
+		{ToolID: "claude", Status: "unavailable", Reason: "timeout"},
+		{ToolID: "claude", Status: "consent_required"},
+		{ToolID: "grok", Status: "error", Reason: "reader_error"},
+		{ToolID: "amp", Status: "unavailable", Reason: "reader_error"},
+		{ToolID: "grok", Status: "stale"},
+		{ToolID: "grok", Status: "unsupported_schema"},
+		{ToolID: "antigravity", Status: "pending"},
+		{ToolID: "minimax", Status: "pending"},
+		{ToolID: "qwen", Status: "pending"},
+	} {
+		tool := source.ToolID
+		source.Source = "native:" + tool
+		in := rows.Input{Now: now, Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true}},
+			Consents: []rows.ConsentRecord{{ToolID: tool, State: rows.ConsentAllowed}}, Sources: []rows.SourceState{source}}
+		if tool == "claude" && source.Status == "consent_required" {
+			in.KeychainBlocks = []rows.KeychainBlock{{ToolID: tool, Blocked: true, Status: "consent_required"}}
+		}
+		row := rows.Build(in).Rows[0]
+		switch source.Status {
+		case "pending":
+			row = project(sub{tool: tool, unread: true}).Rows[0]
+		case "stale":
+			row = project(sub{tool: tool, age: 2 * hour, windows: []rows.WindowInput{week(70, day)}}).Rows[0]
+		}
+		m := member{row: row, name: text(row.Name.ZH, row.Name.EN), account: rows.Account{ValueState: rows.ValueStateNone}}
+		m.State = rows.QuotaStateFailed
+		if row.State == rows.StatePending {
+			m.State = rows.QuotaStateNone
+		}
+		b := &builder{in: Input{Now: now, Zone: time.UTC}}
+		key := source.Reason
+		if key == "" {
+			key = source.Status
+		}
+		cards["native:"+tool+":"+key] = b.card(m)
 	}
 	// A full set of failure cards accompanies the shared bilingual cause list.
 	// These synthetic rows have one weekly reading, just like CauseWordsTests.

@@ -17,6 +17,10 @@ public struct DockWindowObservation: Sendable {
 public struct DockContentRow: Sendable {
     var surfaceCard: WireSurfaceCard?
     var previewCard: WireSurfaceCard?
+    /// The provider reported these windows without a value, before the host removed any unproved figures.
+    var missingWindowDeadlines: [String: Date] = [:]
+    /// A stable, consented API account can have priced history without a balance or a reading.
+    var admitsSpendOnly = false
     var admittedMenuLine: String?
     var heldMenuLine: String?
     var heldUsedMenuLine: String?
@@ -217,7 +221,9 @@ enum CommunityUnboundDockRows {
         func display(_ id: String, provider: String, windows: [DockQuotaWindowInput], observed: Date?) -> DockContentRow {
             let matches = projected[id] ?? []
             let answer = matches.count == 1 && matches.first?.rowId == provider ? matches.first : nil
-            let name = answer.map { words($0.name) } ?? SettingsConnectionTool(rawValue: provider)?.title ?? provider
+            let title = SettingsConnectionTool(rawValue: provider)?.title ??
+                CommunityReaderStatusPresentation.toolName(provider, english: language != .chinese)
+            let name = answer.map { $0.name.en == $0.name.zh ? $0.name.en : words($0.name) } ?? title
             var input = DockInstrumentInput(id: id, name: name, windows: windows)
             input.vendorResourceKey = ProviderMarks.vendorKey(provider)
             input.dataState = windows.contains { $0.remainingPercent != nil } ? .fresh : .unavailable

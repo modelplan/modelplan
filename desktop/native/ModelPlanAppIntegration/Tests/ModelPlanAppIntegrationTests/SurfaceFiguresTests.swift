@@ -138,7 +138,14 @@ import ModelPlanTEShell
             XCTAssertTrue(sentence.contains(chinese ? "用完" : "used up"), "card: \(place): \(all)")
         }
         if entry.state == "old" { XCTAssertTrue(sentence.contains(left), "card: \(place): \(all)") }
-        if entry.missing != nil { XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)") }
+        if entry.missing != nil {
+            let missing = try XCTUnwrap(content?.rows.first { $0.id == "quota:session:18000:main:main" })
+            XCTAssertNil(missing.remainingFraction)
+            XCTAssertNil(missing.timeLeftFraction)
+            XCTAssertEqual(missing.value, "--")
+            XCTAssertEqual(field("row." + missing.id + ".value"), "--", "card: \(place): \(all)")
+            XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)")
+        }
     }
 
     private func checkMenu(_ entry: Case, title: String, tooltip: String, _ language: SettingsLanguage,

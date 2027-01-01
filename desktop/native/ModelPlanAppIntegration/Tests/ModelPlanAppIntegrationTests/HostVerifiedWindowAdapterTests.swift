@@ -9,10 +9,10 @@ import ModelPlanWire
 
 @MainActor final class HostVerifiedWindowAdapterTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private func fixture(source: SubscriptionSourceState = .stale) -> DockContent {
+    private func fixture(source: SubscriptionSourceState = .stale, state: DockDataState = .unavailable) -> DockContent {
         let session = DockQuotaWindowInput(id: "session", period: .fiveHour, label: "5h", remainingPercent: nil, resetsAt: nil, durationSeconds: 100)
         let weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Weekly", remainingPercent: nil, resetsAt: nil, durationSeconds: 1_000)
-        var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [session, weekly]); input.dataState = .unavailable
+        var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [session, weekly]); input.dataState = state
         let sub = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: source)
         let row = DockContentRow(input: input, reason: "Some readings are stale", nextStep: "Check Settings")
         return .init(snapshot: .init(inputs: [input], subscriptions: [sub], presentationRows: [input.id: row]))
@@ -105,7 +105,7 @@ import ModelPlanWire
     }
 
     func testFinishedCardAndMenuShareTheWindowProof() throws {
-        let base = fixture(source: .fresh)
+        let base = fixture(source: .fresh, state: .fresh)
         var row = try XCTUnwrap(base.snapshot.presentationRows["member"])
         let empty = try RowsText(en: "", zh: "")
         let menu = try RowsText(en: "Synthetic · Remaining 75% · Reading available", zh: "合成 · 剩余 75% · 已读到用量")
@@ -127,14 +127,22 @@ import ModelPlanWire
         let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false, usesTEWidget: true)
         defer { host.close() }
         let verified = try XCTUnwrap(admitted.snapshot.presentationRows["member"])
-        XCTAssertNotNil(try host.teCardContent(for: verified, previewing: false, now: now, language: .chinese,
-                                               revision: 1, links: { [] }))
+        let card = try XCTUnwrap(host.teCardContent(for: verified, previewing: false, now: now, language: .chinese,
+                                                    revision: 1, links: { [] }))
+        XCTAssertEqual(card.rows.first?.value, menu.zh)
         XCTAssertNil(try host.teCardContent(for: verified, previewing: false, now: now.addingTimeInterval(200),
                                             language: .chinese, revision: 1, links: { [] }))
         let denied = try HostVerifiedWindowAdapter.apply(input, proofs: [], now: now, sourceToken: 1,
                                                          sourceIsCurrent: { $0 == 1 })
         XCTAssertTrue(denied.menuStatusLines?.isEmpty == true)
         XCTAssertNil(denied.snapshot.presentationRows["member"]?.surfaceCard)
+        let unavailable = fixture(source: .fresh)
+        let raw = DockContent(snapshot: .init(inputs: unavailable.snapshot.inputs, subscriptions: base.snapshot.subscriptions,
+                                              presentationRows: [row.input.id: row]))
+        let withheld = try HostVerifiedWindowAdapter.apply(raw, proofs: [proof()], now: now, sourceToken: 1,
+                                                          sourceIsCurrent: { $0 == 1 })
+        XCTAssertTrue(withheld.menuStatusLines?.isEmpty == true)
+        XCTAssertNil(withheld.snapshot.presentationRows["member"]?.surfaceCard)
     }
 
     // The proof is supplied by the producer; malformed versus genuinely absent reset

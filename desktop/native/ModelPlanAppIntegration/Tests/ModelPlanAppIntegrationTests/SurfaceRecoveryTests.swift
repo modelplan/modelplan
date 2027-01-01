@@ -19,6 +19,7 @@ private actor RestartingEngine: EngineClient {
     private var publishesAtStart = true
     private(set) var starts = 0
     private(set) var surfaceQueries = 0
+    private(set) var glanceOpenings = 0
     private let stated: (member: String, number: String)?
     init(store: EngineStore, rows: WireRowsSnapshot, stating stated: (member: String, number: String)?) {
         self.store = store; self.rows = rows; self.stated = stated
@@ -83,6 +84,7 @@ private actor RestartingEngine: EngineClient {
     func surfaces(_ query: WireSurfacesQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         guard let value = current else { throw EngineClientError.notReady }
         surfaceQueries += 1
+        if query.glanceOpened == true { glanceOpenings += 1 }
         let id = WireRequestID.string("restart-surfaces-\(surfaceQueries)")
         let page = try answer("session \(sessions)")
         await store.consume(.response(requestID: id, .surfaces(.init(envelope: try .init(sessionId: value.sessionID,
@@ -230,23 +232,32 @@ private actor RestartingEngine: EngineClient {
 
     /// #2969: the app's own sleep and wake reach the Glance and widget rows. Before, only the resume call existed.
     func testSleepAndWakeReachTheSurfaceRows() async throws {
-        // The widget asks at every size (#3272), so it is off here: no face wants rows until the Glance opens.
+        // With the widget hidden the status menu still needs its engine lines. Opening Glance
+        // asks for its own layout, and sleep must withdraw both answers immediately.
         let r = try await start(try twoAccounts(), showDock: false), feed = r.app.composition.teSurfaces
         func title() -> String { feed.display.surfaces.glance.title.en }
-        try await Task.sleep(for: .milliseconds(50))
+        try await until("the menu receives the first answer") { title() == "session 1" }
         var asked = await r.engine.surfaceQueries
-        XCTAssertEqual(asked, 0, "no face wants rows, so the app asks nothing")
+        XCTAssertEqual(asked, 1)
         feed.setGlance(on: CGRect(x: 0, y: 0, width: 1440, height: 875))
-        try await until("the first session answers") { title() == "session 1" }
+        for _ in 0..<500 {
+            if await r.engine.surfaceQueries >= 2 { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(title(), "session 1")
+        let openings = await r.engine.glanceOpenings
+        XCTAssertEqual(openings, 1, "the second query is the Glance opening")
 
         r.workspace.post(name: NSWorkspace.willSleepNotification, object: nil)
         // In the same turn, before the engine stops: only the suspension can have dropped them.
         XCTAssertNotEqual(title(), "session 1", "sleep drops the rows at once")
+        XCTAssertNotEqual(feed.widget.title.en, "session 1", "sleep withdraws the widget and menu answer too")
+        XCTAssertTrue(feed.dockRows.isEmpty)
         asked = await r.engine.surfaceQueries
-        XCTAssertEqual(asked, 1)
+        XCTAssertEqual(asked, 2)
 
         r.workspace.post(name: NSWorkspace.didWakeNotification, object: nil)
-        try await until("the woken session answers") { title() == "session 2" }
+        try await until("the woken session answers") { title() == "session 2" && feed.widget.title.en == "session 2" }
     }
 
     /// #2777: fails before, the held widget kept the ended number until the drag ended.

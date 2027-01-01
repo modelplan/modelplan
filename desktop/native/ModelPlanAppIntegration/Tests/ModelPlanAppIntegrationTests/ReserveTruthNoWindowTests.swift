@@ -271,6 +271,9 @@ private actor ReserveJourneyClient: EngineClient {
             XCTAssertEqual(input?.windows.first { $0.period == .fiveHour }?.remainingPercent, 42.5)
             XCTAssertEqual(input?.windows.first { $0.period == .week }?.remainingPercent, 75.0)
             XCTAssertEqual(EngineDeadlineFacts.evaluate(rows: rows.projection.rows, now: now), .scheduled(firstDeadline, hasUnknownDeadline: false))
+            // The next surfaces/query answer has only the weekly window and the held credits.
+            let answer = try teCardRow(teHoverCard("weeklyAfterSession"), id: "aaaaaaaaaaaaaaaa", tool: "codex")
+            provider.surfaceRows = { [answer] }
             let heldPair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: firstDeadline))
             let held = heldPair.content
             XCTAssertEqual(held.snapshot.inputs.count, 1)
@@ -291,7 +294,19 @@ private actor ReserveJourneyClient: EngineClient {
             XCTAssertEqual(heldInput.windows.first { $0.period == .week }?.remainingPercent, 75.0)
             XCTAssertEqual(heldPair.retainedWindows.isEmpty, true, "the weekly window still has its current proof")
             XCTAssertEqual(try DockInstrumentProjection.evaluate(heldInput, now: firstDeadline).readout, "75%")
-            XCTAssertEqual(held.snapshot.presentationRows["aaaaaaaaaaaaaaaa"]?.reason, "A retained reading is shown")
+            let checked = try HostVerifiedWindowAdapter.apply(held, proofs: heldPair.verifiedWindows.map {
+                HostVerifiedWindowFact(memberID: $0.memberID, windowID: $0.windowID, remainingPercent: $0.remainingPercent,
+                    resetsAt: $0.resetsAt, issuedAt: $0.issuedAt, until: $0.until)
+            }, now: firstDeadline, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
+            let presentation = try XCTUnwrap(checked.snapshot.presentationRows["aaaaaaaaaaaaaaaa"])
+            XCTAssertEqual(presentation.reason, "Showing the last reading")
+            let projected = try XCTUnwrap(presentation.surfaceCard)
+            XCTAssertEqual(projected.conclusion.en, "Weekly was 75%")
+            XCTAssertEqual(projected.windows.compactMap(\.windowId), ["weekly:604800:main:main"])
+            XCTAssertEqual(projected.hoverReserve?.value.en, "Credits 13")
+            XCTAssertEqual(projected.hoverReserve?.expiry.en, "Last known reading")
+            XCTAssertEqual(checked.menuStatusLines, ["Codex · Remaining 75% · Showing the last reading"])
+            provider.surfaceRows = { [] }
             XCTAssertEqual(held.snapshot.subscriptions.first?.source, .stale)
             let heldReserve = held.snapshot.presentationRows["aaaaaaaaaaaaaaaa"]?.additionalRows.first { $0.id == "credits" && $0.kind == .reserve }
             XCTAssertEqual(heldReserve?.value, "13 credits"); XCTAssertEqual(heldReserve?.detail, "Last known reading")

@@ -523,6 +523,10 @@ import ModelPlanWire
                 await coordinator.reload()
                 _ = try await coordinator.editor.commit(.language(.chinese))  // explicit: the default now follows the macOS list
                 var ready = StoreDiagnostics(); ready.personal = nil
+                if !accountRow {
+                    let answer = try keychainRow(id)
+                    host.teDockRows = { [answer] }
+                }
                 host.updateDockConsent(readback)
                 host.render(snapshot: joined, diagnostics: ready); host.setPresentationAllowed(true)
                 if official { XCTAssertEqual(supplied.map(\.subscriptionID), [id]) }
@@ -533,7 +537,12 @@ import ModelPlanWire
                 // WP-15 DOCK-3.8-50 uses WidgetCardText's updated/unknown card-header copy.
                 XCTAssertEqual(source.stringValue, accountRow ? "刚刚更新" : "还没读取")
                 XCTAssertEqual(source.accessibilityLabel(), source.stringValue)
-                if !accountRow { XCTAssertFalse(labels.contains { $0.stringValue.contains("consent_required") }) }
+                if !accountRow {
+                    let answer = try XCTUnwrap(host.teDockRows().first?.card)
+                    XCTAssertTrue(labels.contains { $0.stringValue.contains(answer.cause.zh) })
+                    XCTAssertTrue(labels.contains { $0.stringValue.contains(answer.guidance.zh) })
+                    XCTAssertFalse(labels.contains { $0.stringValue.contains("consent_required") })
+                }
                 let button = try XCTUnwrap(descendants(host.card).compactMap { $0 as? NSButton }.first { $0.accessibilityIdentifier() == "dock.card.enter" })
                 XCTAssertEqual(button.title, "设置")
                 let target = try XCTUnwrap(button.target as? NSObject), action = try XCTUnwrap(button.action)
@@ -584,7 +593,9 @@ import ModelPlanWire
             try presentSyntheticHostCard(host, id: status.input.id)
             func labels(_ v: NSView) -> [NSTextField] { (v as? NSTextField).map { [$0] } ?? v.subviews.flatMap(labels) }
             let cause = try XCTUnwrap(answer.card?.cause)
+            let step = try XCTUnwrap(answer.card?.guidance)
             XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains(cause.en) || $0.stringValue.contains(cause.zh) })
+            XCTAssertTrue(labels(host.card).contains { $0.stringValue.contains(step.en) || $0.stringValue.contains(step.zh) })
             XCTAssertNil(host.nativePanel)
         }
     }

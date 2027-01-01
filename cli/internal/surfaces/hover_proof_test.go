@@ -56,6 +56,13 @@ func unproven(p rows.Projection, s wire.Surfaces, now time.Time) (out []string) 
 				}
 				ids := []string{}
 				for _, line := range tile.Card.Windows {
+					if line.RemainingFraction == nil {
+						if line.Hover == nil || line.Hover.Value != same("--") || line.Bar != nil ||
+							!slices.ContainsFunc(a.Windows, func(w rows.Window) bool { return w.ID == line.WindowID && w.RemainingPercent == nil }) {
+							out = append(out, fmt.Sprintf("%s %s: invalid missing window %s", row.ID, tile.MemberID, line.WindowID))
+						}
+						continue
+					}
 					ids = append(ids, line.WindowID)
 				}
 				if main := tile.Card.MainWindowID; main != "" && !slices.Contains(ids, main) {

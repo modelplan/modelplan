@@ -30,7 +30,7 @@ public struct EngineMenuRefreshResult {
     var contentProvider: EngineDockContentProvider { adapter }
     /// The rows of the native Glance and widget. It asks only while a face wants them: the widget does at every size (#3272).
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
-        seen: { [weak self] in self?.seenSubscriptions?.ids },
+        seen: { [weak self] in self?.adapter.seenSubscriptions?.ids },
         lastReads: { [weak self] now in self?.adapter.savedReadsForSurface(now: now) ?? [:] },
         now: { [clock] in clock.now() })
     private var teWidgetKey: Data?
@@ -314,12 +314,14 @@ public struct EngineMenuRefreshResult {
         }
         teSurfaces.onChange = { [weak self] in self?.teSurfacesChanged() }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
-        dock.emptyStationReason = { [weak self] in
+        let emptyStation = { [weak self] () -> (reason: String, step: String?)? in
             guard let self else { return nil }
             let value = self.provider.dockContent
-            return WidgetEmptyReason.text(status: value.status, rows: value.settingsRows.isEmpty ? value.dockRows : value.settingsRows,
-                                          language: self.adapter.language == "en" ? .english : .chinese)
+            return WidgetEmptyReason.explanation(status: value.status, rows: value.settingsRows.isEmpty ? value.dockRows : value.settingsRows,
+                                                 language: self.adapter.language == "en" ? .english : .chinese)
         }
+        dock.emptyStationReason = { emptyStation()?.reason }
+        dock.emptyStationStep = { emptyStation()?.step }
         dock.onWillRetire = { [weak self] in
             guard let self else { return }
             self.pairedProjection.invalidate()
@@ -366,6 +368,9 @@ public struct EngineMenuRefreshResult {
                 self.menuDidChange?()
                 return
             }
+            // A new sequence withdraws the previous answer even when the next
+            // surfaces/query returns identical bytes. Rebind it to the new proofs.
+            if self.replacedInputs?.rowsSequence != inputs.rowsSequence { self.teWidgetKey = nil }
             self.replacedInputs = nil
             self.adapter.scrubInvalidatedMenus()
             let previous = self.pairedProjection.acceptedDelivery

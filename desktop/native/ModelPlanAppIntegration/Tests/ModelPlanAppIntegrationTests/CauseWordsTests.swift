@@ -95,7 +95,9 @@ import ModelPlanEngineStore
         for entry in CauseWords.entries {
             for language in [SettingsLanguage.english, .chinese] {
                 let (rows, refs) = try Self.rows(entry)
-                let content = try await content(rows, language: language)
+                let provider = try await providerFor(rows, language: language)
+                let pair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: now))
+                let content = pair.content
                 let words = entry.text.text.value(language), menu = (content.menuStatusLines ?? []).joined(separator: "\n")
                 XCTAssertEqual(content.snapshot.presentationRows.count, refs.count, entry.code)
                 for (tool, ref) in zip(entry.tools, refs) {
@@ -110,7 +112,16 @@ import ModelPlanEngineStore
                     XCTAssertEqual(row.cause, entry.cause, "\(tool) \(entry.code): the class travels with the row")
                 }
                 XCTAssertTrue(menu.contains(words), "\(entry.code): \(menu)")
-                let checked = try HostVerifiedWindowAdapter.apply(content, proofs: [], now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
+                let retained = pair.retainedWindows.map {
+                    HostRetainedWindowFact(memberID: $0.memberID, windowID: $0.windowID,
+                        remainingPercent: $0.remainingPercent, resetsAt: $0.resetsAt, observedAt: $0.observedAt, until: $0.until)
+                }
+                XCTAssertEqual(Set(retained.map(\.memberID)), Set(refs), entry.code)
+                let checked = try HostVerifiedWindowAdapter.apply(content, proofs: [], retained: retained, now: now,
+                    sourceToken: 1, language: provider.language, sourceIsCurrent: { $0 == 1 })
+                for ref in refs {
+                    XCTAssertEqual(checked.snapshot.presentationRows[ref]?.surfaceCard?.windows.first?.remainingFraction, 0.34, entry.code)
+                }
                 let step = try XCTUnwrap(entry.cause.stepBesideReason?.value(language))
                 for projection in [content, checked] {
                     let lines = try XCTUnwrap(projection.menuStatusLines)
