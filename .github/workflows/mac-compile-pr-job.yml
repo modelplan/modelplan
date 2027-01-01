@@ -293,11 +293,11 @@ jobs:
           # Exactly this leg's share ran, nothing else, and every skip is one that gui-left-out.json on main allows (#3053).
           python3 "$partition" verify ${rule[@]+"${rule[@]}"} --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
-      # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
-      - name: App integration tests, GUI classes that name a changed type
+      # #4477: the whole hosted leg has the train's 30-minute budget. Ordinary selections keep the five-minute cap.
+      - name: App integration tests, selected GUI classes or whole hosted leg
         id: gui
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
-        timeout-minutes: 7
+        timeout-minutes: 30
         env:
           BASE: ${{ steps.base.outputs.base }}
           HEAD: ${{ steps.merge.outputs.merged }}
@@ -308,7 +308,23 @@ jobs:
           export BASE SCRATCH="$HEADLESS_SCRATCH"
           [ "$LEFT_OUT_RULE" != true ] || export MODELPLAN_U11_TEST_CLI="$RUNNER_TEMP/u11-cli"
           unset GH_TOKEN
+          export GUI_COMMIT="$HEAD"
           bash desktop/native/tools/ci/pr-gui-classes.sh
+      - name: Keep failed GUI class evidence
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.gui.outcome == 'failure' }}
+        uses: actions/upload-artifact@v4
+        timeout-minutes: 4
+        with:
+          name: gui-classes-log-${{ inputs.sha }}
+          path: |
+            ${{ runner.temp }}/pr-gui/all.log
+            ${{ runner.temp }}/pr-gui/batch.log
+            ${{ runner.temp }}/app-integration-runner.log
+            ${{ runner.temp }}/app-integration-crash-*.log
+            ${{ runner.temp }}/app-integration-sample*.log
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 3
       - name: Field bridge protocol checks (synthetic page adapter)
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
         run: node --test desktop/native/ModelPlanField/WebTests/field-bridge.test.mjs
@@ -362,7 +378,7 @@ jobs:
           rm -rf "${RUNNER_TEMP:?}/design-captures" "$RUNNER_TEMP/design-captures-passed"
           failed=0
           report() {
-            echo "- $id: $1" >> "${GITHUB_STEP_SUMMARY:?}"
+            echo "- $id: $1 ($((SECONDS - started))s, including build)" >> "${GITHUB_STEP_SUMMARY:?}"
             echo "::endgroup::"
           }
           fail() {
@@ -384,6 +400,7 @@ jobs:
           built=
           ids=$(jq -r '.scenarios[].id' <<< "$PLAN")
           for id in $ids; do
+            started=$SECONDS
             s=$(jq -c --arg id "$id" '.scenarios[] | select(.id == $id)' <<< "$PLAN")
             echo "::group::$id"
             log="$RUNNER_TEMP/design-capture-$id.log"
@@ -515,7 +532,7 @@ jobs:
           echo "Design captures: $result (a report; compile and tests do not depend on it)." >> "$GITHUB_STEP_SUMMARY"
       # Keep passed scenarios and finished pictures from every failed scene.
       - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && steps.capture.outcome == 'failure' }}
+        if: ${{ !cancelled() && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}
         continue-on-error: true
         timeout-minutes: 4
         with:

@@ -83,6 +83,86 @@ func TestHistoryAdaptersPreserveNativeCounters(t *testing.T) {
 		})
 	}
 }
+func TestDroidRejectsUnrepresentableSnapshots(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	// ccusage@d6816a58 rust/adapters/droid/src/loader.rs:226, with u64::MAX in decimal.
+	fixtureFile(t, filepath.Join(root, "project/overflow.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-01T01:02:03.000Z","tokenUsage":{"inputTokens":18446744073709551615,"outputTokens":1}}`)
+	fixtureFile(t, filepath.Join(root, "project/thinking-overflow.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-01T01:02:03.000Z","tokenUsage":{"inputTokens":18446744073709551615,"thinkingTokens":1}}`)
+	fixtureFile(t, filepath.Join(root, "project/healthy.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-02T01:02:03.000Z","tokenUsage":{"inputTokens":100,"outputTokens":50}}`)
+	// This count fits int64 but exceeds the local history limit.
+	fixtureFile(t, filepath.Join(root, "project/oversized.settings.json"),
+		`{"tokenUsage":{"cacheCreationTokens":1000000000000001,"outputTokens":1}}`)
+	r := RefreshHistory(context.Background(), "droid", root, cache, a, testNow)
+	if r.Availability != "partial" || len(r.Rows) != 0 || len(r.Unallocated) != 1 {
+		t.Fatal(r)
+	}
+	row := r.Unallocated[0]
+	if row.Input == nil || *row.Input != 100 || row.Output == nil || *row.Output != 50 ||
+		row.Model != "" || row.Day != "" || row.Total != nil || row.RecordedCostUSD != nil {
+		t.Fatal(row)
+	}
+}
+
+func TestDroidSkipsZeroUsage(t *testing.T) {
+	// ccusage@d6816a58 rust/adapters/droid/src/loader.rs:163.
+	rows, err := decodeHistory("droid", []byte(`{"model":"gpt-5","tokenUsage":{"inputTokens":0}}`), false, &historyDecodeState{})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("zero usage: %v, %v", rows, err)
+	}
+}
+
+func TestDroidUpgradesCachedSnapshotsOnce(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	const invalid = `{"tokenUsage":{"inputTokens":1000000000000001,"outputTokens":1}}`
+	const zero = `{"model":"gpt-5","tokenUsage":{"inputTokens":0}}`
+	const healthy = `{"tokenUsage":{"inputTokens":100,"outputTokens":50}}`
+	missing := filepath.Join(root, "project/missing.settings.json")
+	fixtureFile(t, missing, `{"tokenUsage":{"inputTokens":7,"outputTokens":3}}`)
+	fixtureFile(t, filepath.Join(root, "project/healthy.settings.json"), healthy)
+	fixtureFile(t, filepath.Join(root, "project/invalid.settings.json"), invalid)
+	fixtureFile(t, filepath.Join(root, "project/zero.settings.json"), zero)
+
+	// Keep the real file metadata and restore the rows the old decoder saved.
+	RefreshHistory(context.Background(), "droid", root, cache, a, testNow)
+	s := historyReadState(cache, "droid", a)
+	s.DroidDecoder = 0
+	one := int64(1)
+	for name, counts := range map[string]HistoryCounts{
+		"invalid": {Output: &one},
+		"zero":    {Input: new(int64)},
+	} {
+		rel := "project/" + name + ".settings.json"
+		file := historyHash(a.Key, "history/path/"+a.ProfileRef+"/droid", rel)
+		id := historyHash(a.Key, "history/entry/"+a.ProfileRef+"/droid", name+"\x00own-session-total")
+		s.Entries[id] = historyStored{File: file, CapturedAt: testNow, Reason: "historical_model_and_day_unavailable", HistoryCounts: counts}
+		cursor := s.Files[file]
+		cursor.Status, cursor.Refusal = "ok", nil
+		s.Files[file] = cursor
+	}
+	if !historySave(historyPath(cache, "droid", a), s) {
+		t.Fatal("seed legacy cache")
+	}
+	if err := os.Remove(missing); err != nil {
+		t.Fatal(err)
+	}
+	r := RefreshHistory(context.Background(), "droid", root, cache, a, testNow.Add(time.Hour))
+	if r.BytesRead != int64(len(invalid)+len(zero)+len(healthy)) || r.Availability != "partial" {
+		t.Fatalf("unchanged snapshots were not revalidated: %+v", r)
+	}
+	if len(r.Unallocated) != 1 || r.Unallocated[0].Input == nil || *r.Unallocated[0].Input != 107 ||
+		r.Unallocated[0].Output == nil || *r.Unallocated[0].Output != 53 {
+		t.Fatalf("expected only healthy and missing usage: %+v", r.Unallocated)
+	}
+	if next := RefreshHistory(context.Background(), "droid", root, cache, a, testNow.Add(2*time.Hour)); next.BytesRead != 0 {
+		t.Fatalf("unchanged snapshots replayed twice: %+v", next)
+	}
+}
+
 func TestHistoryJSONLIncrementalTruncationAndRotation(t *testing.T) {
 	a := historyTestAccess(t)
 	root, cache := t.TempDir(), t.TempDir()

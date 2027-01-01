@@ -628,18 +628,6 @@ func nullCount(n sql.NullInt64) *int64 {
 type dbSession struct {
 	id, cwd string
 	np      nativeProject
-	name    string // the tool's own session title when it keeps one apart from np.Title (OpenCode)
-}
-
-// title: the session's own title, "" for none or a placeholder the tool gives an unnamed session.
-func (s dbSession) title() string {
-	if s.np.Title != "" {
-		return s.np.Title
-	}
-	if openCodePlaceholder(s.name) {
-		return ""
-	}
-	return s.name
 }
 
 // reattributeDB recomputes, once, the project of this source's sessions recorded under an older project rule,
@@ -683,7 +671,7 @@ func (l *PerfLedger) reattributeDB(path, source string, sessions func(db *sql.DB
 			l.attribute(s, key, source, r.cwd, r.np, s.GrantEpoch)
 		}
 		for _, s := range lacking[key] {
-			changed = l.backfillSession(s, sessionHint{cwd: r.cwd, np: r.np, title: r.title()}) || changed
+			changed = l.backfillSession(s, sessionHint{cwd: r.cwd, np: r.np, origin: titleOriginOf(source)}) || changed
 		}
 	}
 	for key, ss := range stale {

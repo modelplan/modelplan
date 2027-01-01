@@ -26,6 +26,32 @@ test("a hung child that keeps the logging pipe open is stopped at the deadline w
   assert.equal(left.stdout.trim(), "", "no process of the group survives");
 });
 
+test("a hosted deadline samples the group's live XCTest before termination, with a bound on a stuck sampler", () => {
+  const dir = mkdtempSync(join(tmpdir(), "gui-sample-"));
+  try {
+    writeFileSync(join(dir, "ps"), `#!/bin/bash
+      echo "999 999 xctest"
+      echo "$(cat "$RUNNER_TEMP/child") $(cat "$RUNNER_TEMP/group") /bin/xctest"
+    `, { mode: 0o755 });
+    writeFileSync(join(dir, "sample"), `#!/bin/bash
+      kill -0 "$1" && echo "$1" > "$4"
+      if [ "$STALL" = yes ]; then sleep 120; fi
+    `, { mode: 0o755 });
+    for (const stall of ["no", "yes"]) {
+      const result = run(`export RUNNER_TEMP='${dir}' PATH='${dir}':"$PATH" RUNNER_ENVIRONMENT=github-hosted STALL=${stall}
+        export GITHUB_SHA=train GUI_COMMIT=merged ImageOS=macos15 ImageVersion=123
+        perl ${WD} 1 bash -c 'echo $$ > "$RUNNER_TEMP/group"; sleep 120 & echo $! > "$RUNNER_TEMP/child"; wait'`);
+      assert.equal(result.status, 142, result.out);
+      assert.match(readFileSync(join(dir, "app-integration-runner.log"), "utf8"),
+        /Commit: merged\nRunner: github-hosted macos15 123/);
+      assert.ok(result.seconds < 15);
+      const group = readFileSync(join(dir, "group"), "utf8").trim();
+      assert.equal(readFileSync(join(dir, `app-integration-sample-${group}.log`), "utf8"),
+        readFileSync(join(dir, "child"), "utf8"));
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
 test("controls: a real test failure and a pass keep their own status, never 142", () => {
   assert.equal(run(`perl ${WD} 20 bash -c 'echo Test Case failed; exit 3'`).status, 3);
   assert.equal(run(`perl ${WD} 20 bash -c 'exit 0'`).status, 0);
@@ -64,5 +90,9 @@ test("a test process that ended by a signal on a hosted Mac leaves its crash rep
     assert.equal(existsSync(kept), false, "an ordinary failure keeps nothing");
     assert.doesNotMatch(crash("error: Exited with unexpected signal code 5", "self-hosted").out, /Crash report/);
     assert.equal(existsSync(kept), false, "nothing leaves an owner Mac");
+    const direct = run(`export HOME='${dir}' RUNNER_TEMP='${dir}' RUNNER_ENVIRONMENT=github-hosted GUI_CRASH_WAIT_S=3
+      perl ${WD} 20 bash -c 'cp "$HOME/ours" "$HOME/Library/Logs/DiagnosticReports/xctest-1.ips"; kill -9 $$'`);
+    assert.equal(direct.status, 137);
+    assert.equal(readFileSync(kept, "utf8"), report("ModelPlanAppIntegrationPackageTests"));
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });

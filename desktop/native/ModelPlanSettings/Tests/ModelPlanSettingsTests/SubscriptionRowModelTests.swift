@@ -140,6 +140,14 @@ final class SubscriptionRowModelTests: XCTestCase {
         XCTAssertEqual(own.added[0].fix?.target, .retry)
     }
 
+    /// #4248: the row takes the sentence of the text catalogue, in both languages the view still holds.
+    func testReadingOffComesFromTheCatalogue() {
+        let model = build([sub("zai", vendor: "zai", source: .readerDisabled)], order: ["zai"], tools: [], facts: [:], keys: true)
+        for language in SettingsLanguage.allCases {
+            XCTAssertEqual(model.added[0].status.value(language), WireCatalogue.summaryReadersOff(locale: language.rawValue))
+        }
+    }
+
     /// SET-9-41 (DESIGN 95a7e3b8): a third-party relay cause still offers Add key on a key-only provider's row.
     func testRelayCauseOffersAddKeyWhenTheKeyEntryExists() {
         let withKeys = build([sub("zai", vendor: "zai", source: .unavailable, cause: "region_refused")], order: ["zai"], tools: [], keys: true)

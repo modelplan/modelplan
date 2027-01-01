@@ -10,7 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
-import { generatedRevert } from "../approved-target.mjs";
+import { blob, designSource, generatedRevert, ownIssues, targetOnly } from "../approved-target.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, SERVE_LIMITS, SERVE_MIN_REMAINING, SERVE_START_MS, serveBudget, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
@@ -538,7 +538,32 @@ async function currentReviewEvidence(number, head) {
   return { ...fresh, codex };
 }
 
-async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
+// A queue evaluation re-reads the issue and main even with an unchanged PR head.
+async function currentDesign(pr, files, comments, parent) {
+  const mode = env.DESIGN_SOURCE_CHECK;
+  if (mode === "off" || targetOnly(prPaths(files), pr.body)) return {};
+  const named = ownIssues(pr.body, repo);
+  if (!named.length) return {};
+  try {
+    if (mode !== "on" && named.length > 10) throw new Error("report limit");
+    const issues = await Promise.all(named.map(n => gh.get(`/issues/${n}`)));
+    if (!mainFresh) refreshMain();
+    const main = G.git(cwd, ["rev-parse", MAIN]).trim();
+    const { problems, digest } = designSource(issues, main, repo, pr.body, (rev, path) => blob(rev, path, cwd), parent);
+    if (digest) console.log(digest);
+    if (mode === "on") return { digest, problem: problems[0] };
+    if (digest && designVerdict(feed(comments, []), pr.head.sha, digest) === "stale") {
+      problems.push(`Renew the design pass with ${digest}.`);
+    }
+    for (const problem of problems) log({ pr: pr.number, wouldRefuse: problem });
+  } catch (error) {
+    if (mode === "on") throw error;
+    log({ pr: pr.number, designReport: "unavailable", reason: error.message });
+  }
+  return {};
+}
+
+async function prResult(number, { strictGui = false, expectedHead, pulls, parent } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
   if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
@@ -598,7 +623,9 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
   const generated = env.RELEASE_NOTES_MODE === "on" && await generatedRevert(pr, (n) => gh.get(`/issues/${n}`));
-  let result = evaluatePr({ generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  const source = await currentDesign(pr, files, comments, parent);
+  let result = evaluatePr({ designSource: source.digest, generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  if (source.problem) result = { ...result, state: FAILURE, why: source.problem };
   if (carryUnreadable) {
     invalidateEvidence?.();
     if (result.state !== FAILURE) result = { ...result, state: PENDING, why: "carry proof temporarily unavailable", carryUnreadable };
@@ -1128,9 +1155,10 @@ async function groupResultOnce(groupSha, reads) {
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
     if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr, release, reviewEvidence } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
+    const parent = env.DESIGN_SOURCE_CHECK === "off" ? undefined : p[0];
+    const { result, pr, release, reviewEvidence } = await reads.once(prKey(pulls[0].number, p[1], parent), async () => {
       const release = await readRelease(pulls[0].number);
-      return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }), release };
+      return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen, parent }), release };
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };
@@ -1313,7 +1341,10 @@ async function voidUnapprovedDesign(number) {
   const files = comparison?.files;
   if (!designTouch(files, conf).touching) return;
   const comments = await gh.pages(`/issues/${number}/comments`, null, 3000);
-  if (comments.complete && designVerdict(feed(comments.items, []), pr.head.sha) === "pass") return;
+  if (comments.complete) {
+    const source = env.DESIGN_SOURCE_CHECK === "on" && files ? await currentDesign(pr, files, comments.items) : {};
+    if (!source.problem && designVerdict(feed(comments.items, []), pr.head.sha, source.digest) === "pass") return;
+  }
   const combined = await gh.get(`/commits/${pr.head.sha}/status`);
   if (!Array.isArray(combined?.statuses)) throw new Error("PR status evidence unreadable");
   const gate = gateStatus(combined.statuses);
@@ -1543,7 +1574,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
   }
   const policy = revision
     ? JSON.stringify([repo, revision, env.GATE_TOKEN_SOURCE, env.CODEX_AUTO_REVIEW, env.CODEX_REVIEW_MODE,
-      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode, env.RELEASE_NOTES_MODE]) : null;
+      env.LOCAL_REVIEW_SCOPE, env.CODEX_LOOP_MODE, env.REVIEW_GLM_TIERS, env.AUTO_REVIEW_PROVIDER, designMode, env.DESIGN_SOURCE_CHECK, env.RELEASE_NOTES_MODE]) : null;
   const candidates = [];
   const withdrawals = !number && !prHead && pulls.some((pr) => !ready(pr)) ? await withdrawalState(snapshot) : undefined;
   let invalidated = false;
@@ -1586,7 +1617,7 @@ async function evaluatePrHeads(record, { pr: number, head: prHead, lifecycle, op
     const key = `${pr.number}@${head}`;
     if (seen.has(key)) continue;
     try {
-      if (ready(pr) && policy && prior?.release != null && withinEventWindow(name, prior?.at) && await readRelease(pr.number) === prior.release && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
+      if (env.DESIGN_SOURCE_CHECK !== "on" && ready(pr) && policy && prior?.release != null && withinEventWindow(name, prior?.at) && await readRelease(pr.number) === prior.release && await canSkipPr(batchGh, githubOptions, pr, prior?.reads)) {
         log({ pr: pr.number, head, skipped: "validated unchanged PR evidence inside event window" });
         if (lifecycle) await refreshGroupsForPrHead(head);
         seen.add(key);

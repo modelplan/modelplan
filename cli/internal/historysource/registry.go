@@ -134,7 +134,7 @@ var sources = []HistorySourceSpec{
 		BindingEvidence: []string{"fresh verified source account; observed provider and session binding; mixed or changed accounts invalidate ownership"},
 		ActivitySignals: []ActivitySignal{{Kind: "log", Implemented: true, Reference: PulseActivity + ":478", Root: "cli/log"}},
 		MappingVersion:  1,
-		Capabilities:    Capabilities{Session: "supported", Title: "supported", Speed: "supported", Counts: "supported", Project: "supported"},
+		Capabilities:    Capabilities{Session: "supported", Title: "unsupported", Speed: "supported", Counts: "supported", Project: "supported"},
 	},
 	{
 		ID:              "opencode",

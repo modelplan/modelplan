@@ -42,7 +42,7 @@ async function openDeck(page, state) {
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload));
   const { data, detected } = deckClickFixture(state);
   const update = state === 'update' ? { teUpdateReminder: '00000000-0000-4000-8000-000000000123', teUpdateRead: false } : {};
-  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true, teCanUpdate: true, ...update }, shell: { ...shell, range: 'today' } })).toBe(true);
+  expect(await receive('load', { appearance: { ...appearance, theme: 'day', reduceMotion: true, teCanUpdate: true, ...update }, shell: { ...shell, range: '7d' } })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   expect(await receive('display', { data })).toBe(true);
   expect(await receive('detected', { tools: detected })).toBe(true);
@@ -134,6 +134,9 @@ for (const scene of scenes) {
     test.slow();
     const deck = await openDeck(page, scene.state);
     const start = await deck.enter(scene);
+    if (scene.id === 'quota/all/ready') {
+      expect(start.shown).toMatchObject({ range: '0', tapeRange: 'today' });
+    }
     const listed = rowsOf(scene);
     // Both ways: a clickable part or glass element without a row fails, and so does a row without its element.
     // A clipped row still needs a listed click and a real hit point after scrolling.

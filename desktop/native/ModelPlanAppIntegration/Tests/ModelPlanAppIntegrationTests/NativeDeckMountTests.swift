@@ -880,8 +880,12 @@ extension NativeDeckMountTests {
             @MainActor func wait(_ what: String, seconds: Double = 10, _ done: @MainActor (Glass) -> Bool) async throws -> Glass {
                 let end = ContinuousClock.now.advanced(by: .seconds(seconds))
                 while true {
+                    // Quota and All may already be lit. Read the glass after the input's frame arrives,
+                    // and sample again if the frame changed while WebKit answered.
+                    let pending = page.delivery.hardware.verificationAwaitingFrame
+                    let frame = deck.lastFrame
                     let glass = try await read()
-                    if let glass, done(glass) { return glass }
+                    if let glass, !pending, frame == deck.lastFrame, done(glass) { return glass }
                     guard ContinuousClock.now < end else {
                         let last = try XCTUnwrap(glass, "\(state): no page for \(what)")
                         XCTFail("\(state): no \(what); the Deck shows \(last.shown.filter { !$0.value.isEmpty })")
@@ -943,7 +947,9 @@ extension NativeDeckMountTests {
                 }
                 if all.shown["range"] != "0" {
                     try await pressPart("range-lever-0")
-                    _ = try await wait("Today for \(scene.id)") { $0.shown["range"] == "0" }
+                    _ = try await wait("Today for \(scene.id)") {
+                        $0.shown["range"] == "0" && ($0.shown["panel"] != "tape" || $0.shown["tapeRange"] == "today")
+                    }
                 }
                 if !["quota", "alerts"].contains(scene.page) {
                     try await pressPart("key-page-" + scene.page)
