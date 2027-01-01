@@ -3495,15 +3495,15 @@ test("D857: only the pinned, protected-main fallback job can select the non-GUI 
     Object.values(FALLBACK_LEGS).filter((leg) => leg !== "u11-native").sort());
 });
 
-test("main train checks fallback evidence for any non-successful hosted dependency", { skip: !HAVE_YAML }, () => {
+test("#4593: the main train calls only hosted tasks and leaves recovery to hosted retries", { skip: !HAVE_YAML }, () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
-  const selector = parseWorkflowYaml(text).doc.jobs["select-fallback"];
-  assert.ok(selector.needs.includes("plan"));
-  assert.ok(selector.needs.includes("release-inputs"));
-  const hostedResults = selector.needs.filter((job) => !["plan", "release-inputs", "fallback-inventory"].includes(job))
-    .map((job) => `needs.${job}.result != 'success'`).join(" || ");
-  assert.equal(selector.if.replace(/\s+/g, " "),
-    "${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' && (" + hostedResults + ") }}");
+  const { jobs } = parseWorkflowYaml(text).doc;
+  for (const job of Object.values(jobs)) {
+    assert.ok(!["train-fallback", "native", "native-owner-gui", "probe", "gui-probe"].includes(job.with?.task));
+    assert.equal(job.with?.fallback_attempt, undefined);
+    assert.equal(job.with?.fallback_leg, undefined);
+  }
+  assert.doesNotMatch(text, /nongui-pool|runner-inventory|select-fallback/);
 });
 
 test("D857: the pinned fallback preserves each hosted workload and admits its source before checkout", { skip: !HAVE_YAML }, () => {
@@ -3523,18 +3523,11 @@ test("D857: the pinned fallback preserves each hosted workload and admits its so
     { GITHUB_EVENT_NAME: "pull_request" }, { GITHUB_EVENT_NAME: "merge_group" },
     { GITHUB_REPOSITORY: "fork/modelplan" }, { RUNNER_ENVIRONMENT: "github-hosted" }]) assert.equal(run(over), 1);
 
-  const plan = read("train.yml").jobs;
-  const caller = plan.fallback;
-  assert.equal(caller.with.fallback_attempt, "${{ needs.select-fallback.outputs.attempt }}");
-  assert.equal(caller.with.fallback_leg, "${{ matrix.leg }}");
-  assert.deepEqual(caller.needs, "select-fallback");
   for (const [key, task] of Object.entries(FALLBACK_LEGS)) {
     const [workflow, job] = key.split(":");
-    assert.ok(plan["select-fallback"].needs.includes(SHARED_MAC_LEGS[key]?.job ?? "hosted-" + workflow));
     const hosted = read(workflow + ".yml").jobs[job];
     if (task === "u11-native") {
       assert.equal(hosted.with.os, "macos-15");
-      assert.match(caller.with.task, /matrix\.leg == 'u11-native' && 'u11-native'/);
       continue;
     }
     const originals = hosted.steps.filter((step) => !step.uses?.startsWith("actions/checkout@"));

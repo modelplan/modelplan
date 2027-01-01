@@ -25,12 +25,8 @@ const TRAIN_WHY = "D587 WP2: the main train runs the Mac and GUI suites after th
 export const ALLOW = Object.freeze({
   "mac-pr-moved-base.yml:start": "#4305: no check and nothing gates on it; it acts on a landing (a moved base of another pull request), and a merge group has landed nothing",
   "train.yml:plan": TRAIN_WHY,
-  "train.yml:fallback-inventory": "Reads the live runner list before a post-merge owner fallback; no merge-queue gate depends on it",
-  "train.yml:select-fallback": TRAIN_WHY,
-  "train.yml:fallback": TRAIN_WHY,
   "train.yml:native": TRAIN_WHY,
   "train.yml:native-headless": TRAIN_WHY,
-  "train.yml:nongui-pool": "Selects the non-GUI runner for the post-merge train; the merge queue stays hosted",
   "train.yml:perf": TRAIN_WHY,
   "train.yml:hosted-mac-cockpit": TRAIN_WHY,
   "train.yml:hosted-mac-dock": TRAIN_WHY,

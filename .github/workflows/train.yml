@@ -1,24 +1,18 @@
 # SPDX-License-Identifier: MIT
 # D587 WP2 (merge-pipeline-v3.md "Main train and build proof"): the Mac and GUI suites run here, after merge, on one main
-# commit at a time, after the merge queue. The pinned trusted-mac.yml admits exactly this workflow on main (TRAIN_MAC_CLAUSE in
-# scripts/workflow-policy.mjs) to the owner Macs. Native-headless restores the mac-compile seed there when the non-GUI
-# pool is available and falls back to GitHub-hosted macOS. Every train runs the hosted GUI share after U11 and
-# train-ok keeps missing release evidence outstanding (#2507). Only a train dispatched with owner_gui also runs the performance
-# measurement, on a hosted Mac too, again in a rerun: for a commit that is to be released (#3250, #4336). No train asks for the
-# owner GUI Mac.
+# commit at a time. The pinned trusted-mac.yml runs the hosted GUI share and native-headless.
+# train-ok records outstanding release evidence. The owner_gui input adds the hosted performance measurement.
 # Two hosted jobs share runners across the short checks and U10/U14 evidence. The remaining hosted jobs run separately. No pull
 # request or merge-group code reaches this workflow: it runs on a main dispatch only.
 #
 # One train at a time (concurrency main-train for main's protected ref only). Retain pending runs up to
 # GitHub's maximum queue size so a newer dispatch does not replace an earlier pending train (#2199).
 # Every called workflow's own group is keyed by run_id outside pull requests, so a newer train never cancels a running
-# train's legs. D648 requeues hosted legs GitHub never started when there is space. After two recorded misses on a
-# commit, D857 allows one attempt of the same non-GUI workload on the owner pool. With MAC_POOL_INVENTORY on, one miss is enough
-# and the pool must have an idle Mac (#2507).
+# train's legs. D648 requeues hosted legs GitHub never started when there is space.
 #
 # The last job, start-train-ok, starts train-ok.yml for this attempt (#2756). It is no leg and no evidence.
 # This workflow decides nothing. train-ok.yml reads the jobs of each finished run (scripts/train/train.mjs, policy.json:
-# exact commit, current attempt, owner runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
+# exact commit, current attempt, hosted runner per leg) and posts train-ok and moves green. Switch: vars.MAIN_TRAIN == 'on'
 # (unset = every job skips: no runner is taken and nothing is published).
 name: main train
 run-name: "main train ${{ inputs.expected_sha || github.sha }}"
@@ -97,26 +91,14 @@ jobs:
       os: macos-15
       gui_classes: full
 
-  nongui-pool:
-    needs: [plan, release-inputs]
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    uses: ./.github/workflows/nongui-pool.yml
-    secrets:
-      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}
-
   native-headless:
     name: train-native-headless
-    needs: [plan, release-inputs, nongui-pool]
+    needs: [plan, release-inputs]
     if: ${{ !cancelled() && needs.plan.result == 'success' && needs.release-inputs.result == 'success' }}
     uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
     with:
       task: native-headless
       os: macos-latest
-      # A retry uses hosted macOS even if a full rerun refreshed the pool selection.
-      fallback_attempt: ${{ github.run_attempt == 1 && needs.nongui-pool.result == 'success' && needs.nongui-pool.outputs.pool == 'owner' && needs.nongui-pool.outputs.attempt || '' }}
 
   perf:
     name: train-perf
@@ -327,72 +309,12 @@ jobs:
           U14_CASE: coexistence
           U14_SCENARIOS: all
 
-  # The live runner list, read after a hosted miss: a fallback never queues on an owner pool that is not online (#2430).
-  fallback-inventory:
-    needs: [plan, release-inputs, hosted-mac-cockpit, hosted-mac-dock, hosted-mac-evidence-v3, hosted-u11-native]
-    if: >-
-      ${{ always() && vars.MAC_POOL_INVENTORY == 'on' && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' &&
-      (needs.hosted-mac-cockpit.result != 'success' || needs.hosted-mac-dock.result != 'success' ||
-      needs.hosted-mac-evidence-v3.result != 'success' ||
-      needs.hosted-u11-native.result != 'success') }}
-    uses: ./.github/workflows/runner-inventory.yml
-
-  # vars.MAC_POOL_INVENTORY not 'on': D857 as before #2507, two misses and no inventory.
-  select-fallback:
-    needs: [plan, release-inputs, fallback-inventory, hosted-mac-cockpit, hosted-mac-dock, hosted-mac-evidence-v3, hosted-u11-native]
-    # Any non-successful hosted dependency warrants checking the evidence. The selector verifies the exact job and annotation.
-    # App smoke stays on hosted runners; only eligible named checks have owner fallbacks.
-    if: >-
-      ${{ always() && github.ref_protected && needs.plan.result == 'success' && needs.release-inputs.result == 'success' &&
-      (needs.hosted-mac-cockpit.result != 'success' || needs.hosted-mac-dock.result != 'success' ||
-      needs.hosted-mac-evidence-v3.result != 'success' ||
-      needs.hosted-u11-native.result != 'success') }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      contents: read
-      actions: read
-      checks: read
-    outputs:
-      legs: ${{ steps.select.outputs.legs }}
-      attempt: ${{ steps.select.outputs.attempt }}
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@v4
-        with:
-          node-version: '24'
-      - name: Read hosted runner acquisition evidence
-        id: select
-        env:
-          GITHUB_TOKEN: ${{ github.token }}
-          INVENTORY_SWITCH: ${{ vars.MAC_POOL_INVENTORY }}
-          RUNNER_INVENTORY: ${{ needs.fallback-inventory.outputs.inventory }}
-        run: node scripts/train/fallback.mjs
-
-  fallback:
-    name: train-fallback (${{ matrix.leg }})
-    needs: select-fallback
-    if: ${{ always() && needs.select-fallback.result == 'success' && needs.select-fallback.outputs.attempt == github.run_attempt && needs.select-fallback.outputs.legs != '[]' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        leg: ${{ fromJSON(needs.select-fallback.outputs.legs) }}
-    uses: modelplan/modelplan/.github/workflows/trusted-mac.yml@166ab3a817fcfd373c8c3564893a8f7fdfac1d98
-    with:
-      task: ${{ matrix.leg == 'u11-native' && 'u11-native' || 'train-fallback' }}
-      os: macos-latest
-      fallback_leg: ${{ matrix.leg }}
-      fallback_attempt: ${{ needs.select-fallback.outputs.attempt }}
-
   # #2756: GitHub raises no workflow_run for a train started with the workflow token, so the train starts its publisher
   # itself. Needs every job that no other job needs, hence it runs last, also in a rerun of failed jobs. The run is still in
   # progress here: train-ok.yml waits for this attempt to complete. No checkout and no repository code: the only job of
   # this workflow with actions: write. If it fails, the sweep (mac-compile-sweep.yml) starts the publisher later.
   start-train-ok:
-    needs: [native, native-headless, perf, hosted-ci, hosted-desktop, hosted-repo-checks, hosted-u14-engine-drive, hosted-u4-swift-wire, fallback]
+    needs: [native, native-headless, perf, hosted-ci, hosted-desktop, hosted-repo-checks, hosted-u14-engine-drive, hosted-u4-swift-wire, hosted-mac-cockpit, hosted-mac-dock, hosted-mac-evidence-v3]
     if: ${{ always() && github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && github.ref_protected && vars.MAIN_TRAIN == 'on' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5

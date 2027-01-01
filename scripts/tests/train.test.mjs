@@ -201,10 +201,7 @@ test("#1952: shared Mac jobs report the first failed check and run all later che
   for (const name of halves) {
     assert.deepEqual(plan[name].needs, ["plan", "release-inputs"]);
     assert.deepEqual(plan[name].steps[0].with, { ref: "${{ github.sha }}", "persist-credentials": false });
-    for (const selector of [plan["fallback-inventory"], plan["select-fallback"]]) {
-      assert.ok(selector.needs.includes(name));
-      assert.ok(selector.if.includes("needs." + name + ".result != 'success'"));
-    }
+    assert.ok(plan["start-train-ok"].needs.includes(name));
   }
   const actionDoc = (step) => parseWorkflowYaml(fs.readFileSync(new URL("../../" + step.uses.slice(2) + "/action.yml", import.meta.url), "utf8")).doc;
   for (const job of groups) {
@@ -292,11 +289,6 @@ test("#4449: a failed release input check stops every train leg", t => {
   assert.equal(result.stdout.trim(), "desktop/native/tools/distribution/source_cli.py");
   for (const [name, job] of Object.entries(doc.jobs)) {
     if (name === "plan" || name === "release-inputs" || name === "start-train-ok") continue;
-    if (name === "fallback") {
-      assert.equal(job.needs, "select-fallback");
-      assert.match(job.if, /needs\.select-fallback\.result == 'success'/);
-      continue;
-    }
     assert.ok([job.needs].flat().includes("plan"), name);
     assert.ok([job.needs].flat().includes("release-inputs"), name);
     if (job.if) {
@@ -306,10 +298,6 @@ test("#4449: a failed release input check stops every train leg", t => {
       const enabled = new Function("needs", "github", "vars", "inputs", "cancelled", "always", "return " + expression);
       const needs = Object.fromEntries(job.needs.map(id => [id, { result: "success" }]));
       needs["release-inputs"].result = malformed.status === 0 ? "success" : "failure";
-      // Exercise the fallback guards with a real reason to request a fallback.
-      if (name === "fallback-inventory" || name === "select-fallback") {
-        needs[SHARED_MAC_DOCK].result = "failure";
-      }
       assert.equal(enabled(needs, { ref_protected: true }, { MAC_POOL_INVENTORY: "on" }, { owner_gui: true }, () => false, () => true), false, name);
     }
   }
@@ -465,7 +453,6 @@ function trainMacSteps({ train, trusted, actions, pin, workflows }) {
       }
     }
   }
-  assert.equal(train.fallback.uses.split("@")[1], pin);
   visit("fallback", trusted["train-fallback"].steps);
   for (const [id, job] of Object.entries(train)) {
     if (job["runs-on"]?.startsWith("macos-")) assert.ok(jobs.has(id), "unknown Mac job " + id);
@@ -779,7 +766,7 @@ test("D857: hosted-u11-native (macos-15) is the required initial U11 leg", () =>
 test("policy legs are exactly train.yml's trusted-mac calls, by the job names GitHub reports", () => {
   const text = fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8");
   const plan = parseWorkflowYaml(text).doc.jobs;
-  const calls = Object.entries(plan).filter(([id, job]) => id !== "fallback" && job.uses?.includes("/trusted-mac.yml@"));
+  const calls = Object.entries(plan).filter(([id, job]) => job.uses?.includes("/trusted-mac.yml@"));
   const named = { "native-headless": "native-headless (macos-latest)", perf: "perf (macos-15)", transport: "transport", sequences: "sequences" };
   const owner = calls.filter(([id]) => id !== "native");
   assert.deepEqual(owner.map(([, job]) => job.name + " / " + named[job.with.task]).sort(), POLICY.legs.filter((l) => l.key !== "native" && !SHARED_MAC_LEGS[l.key]).map((l) => l.key === "perf" ? l.hostedFallback.job : l.job).sort());
@@ -792,13 +779,12 @@ test("policy legs are exactly train.yml's trusted-mac calls, by the job names Gi
   const expectedCalls = new Set(HOSTED_MAC_LEGS.filter((l) => l.trainLinux || !SHARED_MAC_LEGS[stem(l.workflow) + ":" + l.key]).map((l) => l.workflow));
   assert.deepEqual(hostedCalls.map((m) => m[2]).sort(), [...expectedCalls].sort(), "train.yml calls each workflow with a separate hosted leg or remaining Linux checks");
   for (const m of hostedCalls) assert.equal(m[1], "hosted-" + m[2].split("/").pop().replace(/\.yml$/, ""));
-  assert.equal(calls.length + hostedCalls.length + 3, (text.match(/\n    uses: /g) || []).length, "one pinned fallback call, one pool selector, and one inventory read");
+  assert.equal(calls.length + hostedCalls.length, (text.match(/\n    uses: /g) || []).length);
   for (const w of HOSTED_WORKFLOWS) assert.match(fs.readFileSync(new URL("../../" + w, import.meta.url), "utf8"), /\non:\n(?:  #.*\n)*  workflow_call:\n/, w + " can be called");
   assert.match(text, /\n  plan:\n    if: \$\{\{ github\.repository == 'modelplan\/modelplan' && github\.ref == 'refs\/heads\/main' && github\.ref_protected && vars\.MAIN_TRAIN == 'on' \}\}\n/);
   const live = text.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
   assert.doesNotMatch(live, /pull_request|merge_group|schedule/);
-  assert.deepEqual(plan["nongui-pool"].secrets, { RUNNER_INVENTORY_TOKEN: "${{ secrets.RUNNER_INVENTORY_TOKEN }}" });
-  assert.deepEqual(live.match(/^.*secrets\..*$/gm), ["      RUNNER_INVENTORY_TOKEN: ${{ secrets.RUNNER_INVENTORY_TOKEN }}"]);
+  assert.doesNotMatch(live, /secrets\.|fallback_attempt|fallback_leg|nongui-pool/);
   assert.match(text, /\npermissions:\n  contents: read\n/);
   // GUI share is never narrowed for the train.
   assert.equal(plan.native.with.gui_classes, "full");

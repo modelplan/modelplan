@@ -805,16 +805,12 @@ test("#2507: with the switch off a train recovers from hosted misses exactly as 
   }
 });
 
-test("#2507: the owner pool is read after the miss, on the selector's condition, only with the switch on", () => {
-  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc, pick = jobs["select-fallback"];
-  assert.equal(jobs["fallback-inventory"].uses, "./.github/workflows/runner-inventory.yml");
-  assert.equal(jobs["fallback-inventory"].if.replace("vars.MAC_POOL_INVENTORY == 'on' && ", ""), pick.if);
-  assert.notEqual(jobs["fallback-inventory"].if, pick.if);
-  assert.deepEqual(pick.needs.filter((n) => n !== "fallback-inventory"), jobs["fallback-inventory"].needs);
-  assert.equal(pick.steps.at(-1).env.RUNNER_INVENTORY, "${{ needs.fallback-inventory.outputs.inventory }}");
-  assert.equal(pick.steps.at(-1).env.INVENTORY_SWITCH, "${{ vars.MAC_POOL_INVENTORY }}");
+test("#4593: the train has no inventory or owner retry jobs", () => {
+  const { jobs } = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
+  for (const name of ["fallback-inventory", "select-fallback", "fallback", "nongui-pool"]) {
+    assert.equal(jobs[name], undefined);
+  }
 });
-
 // --- obligation and recovery -------------------------------------------------------------------------------------------
 const ago = (ms) => {
   const time = new Date(NOW - ms).toISOString();
@@ -1014,13 +1010,7 @@ test("#2751: a refused headless leg is retried as well", async () => {
 
 test("#4149: a lost headless runner gets one hosted retry before publication", async () => {
   const key = "native-headless";
-  const input = parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt;
-  const selection = new Function("github", "needs", "return " + input.slice(3, -2).replaceAll("needs.nongui-pool", 'needs["nongui-pool"]'));
-  const route = (run_attempt) => selection({ run_attempt }, {
-    "nongui-pool": { result: "success", outputs: { pool: "owner", attempt: String(run_attempt) } },
-  });
-  assert.equal(route(1), "1");
-  assert.equal(route(2), "", "even a refreshed selection cannot send the retry to the owner");
+  assert.equal(parseWorkflowYaml(read(".github/workflows/train.yml")).doc.jobs[key].with.fallback_attempt, undefined);
   const lost = firstAttempt({ [key]: { conclusion: "cancelled", steps: steps([["Set up runner", "success"], ["Run actions/checkout@v4", "skipped"]]) } });
   const plan = (train) => redPlan({ green: G, records: [{ sha: A, train }], open: [] });
   const first = judge(lost.run, lost.jobs[0]);
