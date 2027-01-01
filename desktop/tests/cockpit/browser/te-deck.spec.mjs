@@ -3253,10 +3253,13 @@ test.describe('#2087 Deck page details', () => {
       node.before(probe);
       const baseline = probe.getBoundingClientRect().bottom - origin.y;
       probe.remove();
+      // A Quota figure and its prefix or suffix share one column, in either language.
+      const reading = node.parentElement.closest('.te-home-window-row .te-reading-clip');
+      const opens = reading ? reading.firstElementChild.contains(node) : !node.previousSibling;
       texts.push({ text: node.textContent.trim(), x: box.x - origin.x, right: box.right - origin.x, baseline, type: parseFloat(style.fontSize) + '/' + style.fontWeight,
         lower: !!node.parentElement.closest('.te-lower'), title: !!node.parentElement.closest('.te-screen-title b'),
         badge: !!node.parentElement.closest('.te-badge'), tape: !!node.parentElement.closest('.te-time'),
-        heading: !!node.parentElement.closest('h2'), opens: !node.previousSibling && !node.parentElement.matches('sup') && !node.parentElement.closest('.te-unlisted, .te-home-usage-detail button') });
+        heading: !!node.parentElement.closest('h2'), opens: opens && !node.parentElement.matches('sup') && !node.parentElement.closest('.te-unlisted, .te-home-usage-detail button') });
     }
     return texts;
   });
