@@ -80,9 +80,12 @@
   // The quota page's empty block (P2-44) is drawn in the upper glass and leaves the lower one blank.
   const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
     text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
+  // Learning retires the hint between clicks. The answer itself still identifies the same scene.
+  const heading = lower.querySelector('[data-role=consent-title], .te-compare-head');
+  const subject = text(heading).replace(text(heading?.querySelector('[data-role=te-entry-hint]')), '').trim();
   const shown = { page, tool, view: levels ? 'levels' : view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     tapeRange: lower.querySelector('[data-role=quota-tape]')?.dataset.range ?? '',
-    subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
+    subject,
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
   const back = top.querySelector('[data-back]')?.title ?? '';
   const focus = document.activeElement?.dataset.lead ?? '';
