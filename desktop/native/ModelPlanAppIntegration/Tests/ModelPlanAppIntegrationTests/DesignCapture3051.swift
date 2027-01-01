@@ -702,8 +702,9 @@ struct WidgetTableRow: Decodable {
                                 let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
                                     .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
                                     .map(\.stringValue).joined(separator: "\n")
-                                let words = english ? ["?", "Sign-in expired", "last ok 12/18", "Sign in to Gemini again"]
-                                    : ["?", "登录过期", "上次成功 12/18", "重新登录 Gemini 后再读"]
+                                // The engine dates the scene's own last read, 12/12. 12/18 in the state row is an example.
+                                let words = english ? ["?", "Sign-in expired", "last ok 12/12", "Sign in to Gemini again"]
+                                    : ["?", "登录过期", "上次成功 12/12", "重新登录 Gemini 后再读"]
                                 for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
                                 XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
                             }
