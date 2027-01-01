@@ -1,6 +1,7 @@
 package speed
 
 import (
+	"bytes"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -60,11 +61,12 @@ type PerfLedger struct {
 	titles            bool                                                   // while observing: project labels are on, so session titles are kept
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
-	endpoint          ClaudeEndpoint                                         // while observing: where the caller sees Claude Code run
-	zcodeAllows       func(time.Time, string) bool                           // current ZCode attribution gate
-	cleared           Cleared                                                // while observing: the clear boundaries (cleared.go)
-	zsplit            bool                                                   // saved ZCode /1 usage was normalised on load: the next write keeps it
-	titlesDropped     bool                                                   // stored titles of unstated origin were dropped on load: the next write erases them (#4252)
+	codexHold         *CodexHold
+	endpoint          ClaudeEndpoint               // while observing: where the caller sees Claude Code run
+	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
+	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
+	zsplit            bool                         // saved ZCode /1 usage was normalised on load: the next write keeps it
+	titlesDropped     bool                         // stored titles of unstated origin were dropped on load: the next write erases them (#4252)
 
 	recordedDeferredLink bool    // this scan must commit its omission proofs together with its cursor
 	removedDays          []Daily // proven removals for this write only
@@ -102,6 +104,8 @@ type Ingest struct {
 	// SubscriptionSince (ZCode, b11-owner-7 ZC-1): only a request that started at or after it takes
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
+	CodexHold         *CodexHold
+	CodexVerification CodexVerification
 	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
 	ZCodeAllows func(time.Time, string) bool
 	// Endpoint: where the caller sees the Claude Code session run. It stands for the turns read now
@@ -135,9 +139,10 @@ type PerfSession struct {
 	// SubscriptionRef: the account the harness was signed in to when the session's first turn
 	// with a known one was read; "" when unknown.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
-	// Unbound: the session's totals may mix accounts, so it is filed under
-	// no account for good; no later request binds it again.
+	// Unbound prevents older engines from assigning a held session. Only
+	// settlement of an explicit hold can reverse this mark.
 	Unbound       bool          `json:"unbound,omitempty"`
+	Held          *CodexHold    `json:"held,omitempty"`
 	BindingReason BindingReason `json:"bindingReason,omitempty"`
 	// Endpoint says why a Claude Code session is unbound: "other", it did not all run on Claude's own
 	// endpoint; "unrecorded", nothing says where it ran.
@@ -230,17 +235,49 @@ func LoadPerf(cache string) (PerfLedger, bool) {
 	}
 	return l, ok
 }
-func loadPerf(cache string) (l PerfLedger, ok bool) { return loadPerfUpTo(cache, maxFile) }
+func loadPerf(cache string) (l PerfLedger, ok bool) {
+	return loadPerfUpTo(cache, maxFile, false)
+}
+
+func loadPerfForWrite(cache string) (PerfLedger, bool) {
+	return loadPerfUpTo(cache, recoverMax, true)
+}
+
+// A schema 1 watermark contains only database cursors. Decode the narrow
+// format strictly so a writer cannot discard unknown data as an empty ledger.
+func legacyWatermarks(data []byte, l PerfLedger) bool {
+	if l.SchemaVersion != 1 || l.Stores == nil {
+		return false
+	}
+	var legacy struct {
+		SchemaVersion int                  `json:"schemaVersion"`
+		Stores        map[string]*DBCursor `json:"stores"`
+	}
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&legacy) != nil {
+		return false
+	}
+	for _, cursor := range legacy.Stores {
+		if cursor == nil || cursor.RowID < 0 {
+			return false
+		}
+	}
+	return true
+}
 
 // loadPerfUpTo reads perf.json up to limit bytes. Readers use maxFile; the writer uses recoverMax, so a file that grew past the
 // reader limit is read whole and shrunk by the next write instead of staying unreadable for good.
-func loadPerfUpTo(cache string, limit int) (l PerfLedger, ok bool) {
-	missing, err := readLedger(PerfPath(cache), limit, &l)
+func loadPerfUpTo(cache string, limit int, allowWatermarks bool) (l PerfLedger, ok bool) {
+	data, missing, err := readLedgerBytes(PerfPath(cache), limit)
 	if missing {
 		return PerfLedger{SchemaVersion: LedgerSchema}, true
 	}
-	if err != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema || l.Since.IsZero() {
+	if err != nil || json.Unmarshal(data, &l) != nil || l.SchemaVersion < 1 || l.SchemaVersion > LedgerSchema {
 		return PerfLedger{}, false // another schema (a newer build's) is not ours to read or overwrite
+	}
+	if l.Since.IsZero() && (!allowWatermarks || !legacyWatermarks(data, l)) {
+		return PerfLedger{}, false
 	}
 	// The ZCode split of saved /1 usage runs only for a schema 1 file (a later one is never split again). The next
 	// write keeps it and stamps LedgerSchema.
@@ -271,7 +308,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 		return nil
 	}
 	defer unlock()
-	l, ok := loadPerfUpTo(cache, recoverMax)
+	l, ok := loadPerfForWrite(cache)
 	if !ok {
 		return nil // not ours to overwrite
 	}
@@ -288,6 +325,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	}
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
+	l.codexHold = in.CodexHold
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	if l.cleared.Newer {
@@ -300,7 +338,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if len(l.Shed) > 0 {
 		previous = rollup(l.Rows, "")
 	}
-	changed := false
+	// A verification can be published while this ledger is unreadable. Settle every hold it
+	// covers, also of idle sessions. Without a verification the holds wait for the next one.
+	changed := in.CodexHold == nil && in.CodexVerification.Ref != "" && l.settleCodexSessions(in.CodexVerification)
 	for i := range l.Sessions {
 		if s := &l.Sessions[i]; !labels {
 			changed = s.clearTitle() || s.ProjectLabel != "" || changed
