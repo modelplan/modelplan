@@ -29,5 +29,6 @@ export function summaryText(data: WireCockpitData): WireText {
 /** The summary by its key, in the requested locale. Undefined when the text catalogue does not hold that key: an older
  *  engine sent none, or a newer one sent a key this build does not know. The caller then shows `summaryText`. */
 export function summarySentence(data: WireCockpitData, locale: string): string | undefined {
-  return data.summaryMessage && sentence(locale, data.summaryMessage.key);
+  if (data.summaryMessage?.key === 'summary.readersOff') return sentence(locale, 'summary.readersOff');
+  return undefined;
 }

@@ -6,6 +6,8 @@ package catalogue
 import (
 	"embed"
 	"encoding/json"
+	"io/fs"
+	"path"
 	"regexp"
 	"strings"
 	"sync"
@@ -17,8 +19,19 @@ type Message struct {
 	Params map[string]any `json:"params"`
 }
 
-//go:embed i18n/messages/*.json
+//go:embed i18n/messages
 var messages embed.FS
+
+var paths = sync.OnceValue(func() map[string]string {
+	index := make(map[string]string)
+	_ = fs.WalkDir(messages, "i18n/messages", func(file string, entry fs.DirEntry, err error) error {
+		if err == nil && !entry.IsDir() && strings.HasSuffix(file, ".json") {
+			index[strings.TrimSuffix(path.Base(file), ".json")] = file
+		}
+		return err
+	})
+	return index
+})
 
 var cache sync.Map // key -> map[locale]sentence
 var slot = regexp.MustCompile(`\{\s*([a-z][A-Za-z0-9]*)\s*\}`)
@@ -27,7 +40,7 @@ func translations(key string) map[string]string {
 	if cached, ok := cache.Load(key); ok {
 		return cached.(map[string]string)
 	}
-	data, err := messages.ReadFile("i18n/messages/" + key + ".json")
+	data, err := messages.ReadFile(paths()[key])
 	if err != nil {
 		return nil
 	}

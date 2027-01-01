@@ -1683,7 +1683,7 @@ extension G1SettingsJourneys {
             let notice = "document.querySelector('.te-top .te-where-empty')"
             let action = "document.querySelector('.te-lower [data-act=subscriptions]')"
             let today = locale == "en-US" ? "Nothing recorded today yet" : "还没有今天的记录"
-            let disabled = WireCatalogue.summaryReadersOff(locale: locale)
+            let disabled = WireCatalogue.sentence("summary.readersOff", locale: locale)!
             try await press("key-page-usage")
             try await waitDOM("\(count)?.textContent === '412.6K'")
             images.append(try await image("deck-unsubscribed-usage-today"))

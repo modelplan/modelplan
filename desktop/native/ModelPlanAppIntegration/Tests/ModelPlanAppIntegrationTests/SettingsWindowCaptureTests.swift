@@ -830,7 +830,7 @@ private actor SettingsSceneEngine: EngineClient {
                                                           vendor: "openai", source: .readerDisabled, tool: "codex")]
             editor.update(context: context)
             if pane == "diagnostics" {
-                let text = WireCatalogue.summaryReadersOff(locale: locale)
+                let text = WireCatalogue.sentence("summary.readersOff", locale: locale)!
                 try await self.wait(file) { self.says(text, in: frame) }
             } else {
                 try await self.wait(file) { self.control("subscriptions.status.codex", in: frame) != nil }

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { readFileSync, writeFileSync, readdirSync, mkdirSync, rmSync, existsSync } from 'node:fs';
-import { join, dirname } from 'node:path';
+import { join, dirname, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const folder = fileURLToPath(new URL('.', import.meta.url));
@@ -9,8 +9,6 @@ export const messages = 'cli/internal/catalogue/i18n/messages';
 const wire = 'clients/swift/ModelPlanWire/Sources/ModelPlanWire';
 export const copies = wire + '/messages';
 export const cockpit = 'desktop/cockpit/generated/catalogue.ts';
-const goCalls = 'cli/internal/catalogue';
-const swiftCalls = wire + '/CatalogueCalls';
 const json = value => JSON.stringify(value, null, 2) + '\n';
 function read(dir, name) {
   const source = readFileSync(join(dir, name), 'utf8');
@@ -32,14 +30,26 @@ const reserved = new Set([
 ]);
 /** A dotted key is the key on the wire; its functions are named in lower camel case. */
 export const identifier = key => key.replace(/\.([a-z])/g, (_, letter) => letter.toUpperCase());
-const capitalize = name => name[0].toUpperCase() + name.slice(1);
-const types = {
-  text: 'string',
-  number: 'float64',
-  date: 'int64',
-  duration: 'int64',
-  plural: 'int64',
-};
+const types = new Set(['text', 'number', 'date', 'duration', 'plural']);
+
+export function messageFiles(dir) {
+  const files = new Map();
+  function walk(folder) {
+    for (const entry of readdirSync(join(dir, folder), { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+      const path = join(folder, entry.name);
+      if (entry.isDirectory()) {
+        walk(path);
+      } else {
+        if (!entry.isFile() || !path.endsWith('.json')) throw Error('Unexpected file ' + path);
+        const key = basename(path, '.json');
+        if (files.has(key)) throw Error('Duplicate key ' + key + ' in ' + files.get(key) + ' and ' + path);
+        files.set(key, path);
+      }
+    }
+  }
+  if (existsSync(dir)) walk('');
+  return files;
+}
 
 // A flat ICU subset maps to one native plural substitution per message.
 // Keep the parameter signature independent of the order used by translators.
@@ -66,7 +76,7 @@ function parse(message, label) {
       take(/^\{\s*/);
       const name = take(/^[a-z][A-Za-z0-9]*\s*/);
       const type = message[cursor] === ',' ? take(/^,\s*[a-z]+\s*/).slice(1).trim() : 'text';
-      if (!Object.hasOwn(types, type) || (params.has(name) && params.get(name) !== type)) fail();
+      if (!types.has(type) || (params.has(name) && params.get(name) !== type)) fail();
       if (name === 'constructor') fail();
       params.set(name, type);
       const part = { name, type };
@@ -121,8 +131,7 @@ export function load(dir = join(root, messages), localesDir = folder) {
     tables.set(locale, new Map());
   }
   const names = new Set();
-  for (const file of readdirSync(dir).sort()) {
-    const key = file.slice(0, -5);
+  for (const [key, file] of messageFiles(dir)) {
     const name = identifier(key);
     if (!file.endsWith('.json') || !/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/.test(key) ||
         reserved.has(name) || names.has(name.toLowerCase())) throw Error('Invalid key ' + file);
@@ -164,19 +173,7 @@ export function generate(tables) {
       '  try { return format(patterns, locale, key, params); } catch { return undefined; }', '}');
   }
   for (const [key, { params }] of source) {
-    const args = params.map(([name, type]) => 'p' + capitalize(name) + ' ' + types[type]);
-    const fields = params.map(([name]) => '"' + name + '": p' + capitalize(name));
     const name = identifier(key);
-    const fn = capitalize(name);
-    files[goCalls + '/' + key + '.generated.go'] = [header, 'package catalogue', '',
-      '// ' + fn + ' is the message "' + key + '".',
-      'func ' + fn + '(' + args.join(', ') + ') Message {',
-      '\treturn Message{Key: "' + key + '", Params: map[string]any{' + fields.join(', ') + '}}', '}', ''].join('\n');
-    if (!params.length) {
-      files[swiftCalls + '/' + key + '.swift'] = [header, 'extension WireCatalogue {',
-        '    public static func ' + name + '(locale: String) -> String {',
-        '        sentence("' + key + '", locale: locale)!', '    }', '}', ''].join('\n');
-    }
     const fieldsTS = params.map(([name, type]) => name + ': ' + (type === 'text' ? 'string' : 'number'));
     const input = fieldsTS.length ? ', params: { ' + fieldsTS.join('; ') + ' }' : '';
     ts.push('', 'export function ' + name + '(locale: string' + input + '): string {',
@@ -194,17 +191,16 @@ export function sync(base = root, check = false, cockpitOnly = false) {
     writeFileSync(join(base, cockpit), files[cockpit]);
     return;
   }
-  for (const file of readdirSync(dir)) files[copies + '/' + file] = readFileSync(join(dir, file));
-  for (const folder of [copies, swiftCalls, goCalls]) {
-    const target = join(base, folder);
-    if (!existsSync(target)) continue;
-    for (const file of readdirSync(target)) {
-      if (folder === goCalls && !file.endsWith('.generated.go')) continue;
-      const path = folder + '/' + file;
-      if (Object.hasOwn(files, path)) continue;
-      if (check) throw Error('Orphan ' + path);
-      rmSync(join(base, path));
-    }
+  const source = messageFiles(dir);
+  const target = join(base, copies);
+  for (const path of source.values()) {
+    if (dirname(path) === '.') throw Error('Choose a surface folder for ' + path);
+    files[join(copies, path)] = readFileSync(join(dir, path));
+  }
+  for (const path of messageFiles(target).values()) {
+    if (Object.hasOwn(files, join(copies, path))) continue;
+    if (check) throw Error('Orphan ' + path);
+    rmSync(join(target, path));
   }
   for (const [path, contents] of Object.entries(files)) {
     const target = join(base, path);
@@ -217,6 +213,17 @@ export function sync(base = root, check = false, cockpitOnly = false) {
   }
 }
 
+export function overview(dir = join(root, messages)) {
+  const locales = [...load(dir).keys()];
+  const lines = [['Folder', 'Key', ...locales].join('\t')];
+  for (const [key, path] of messageFiles(dir)) {
+    const pair = read(dir, path);
+    lines.push([dirname(path), key, ...locales.map(locale => pair[locale])].join('\t'));
+  }
+  return lines.join('\n');
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  sync(root, process.argv.includes('--check'), process.argv.includes('--cockpit'));
+  if (process.argv.includes('--overview')) console.log(overview());
+  else sync(root, process.argv.includes('--check'), process.argv.includes('--cockpit'));
 }

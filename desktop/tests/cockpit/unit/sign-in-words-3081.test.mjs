@@ -17,7 +17,7 @@ const swift=readFileSync(new URL('../../../native/ModelPlanAppIntegration/Source
 const [,shortEn,shortZh]=swift.match(/case \.savedLoginApi:[\s\S]*?if firstRun \{ return text\("([^"]*)",\s*"([^"]*)"\) \}\s*return WireCatalogue\.sentence\("subscriptions\.savedSignInPermission", locale: text\("en", "zh-CN"\)\)/);
 const short={en:shortEn,'zh-CN':shortZh};
 const host=JSON.parse(readFileSync(new URL(
-  '../../../../cli/internal/catalogue/i18n/messages/subscriptions.savedSignInPermission.json',import.meta.url),'utf8'));
+  '../../../../cli/internal/catalogue/i18n/messages/subscriptions/subscriptions.savedSignInPermission.json',import.meta.url),'utf8'));
 
 test('the sign-in answer says what is read and where its permission is',()=>{
   assert.equal(host.en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');

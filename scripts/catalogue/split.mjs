@@ -1,38 +1,28 @@
 // SPDX-License-Identifier: MIT
 // Temporary migration for branches that still have the two locale tables.
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync, globSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { sync, messages, cockpit, copies } from './generate.mjs';
-import { join } from 'node:path';
+import { sync, messages, cockpit, copies, load, messageFiles } from './generate.mjs';
+import { convertCalls } from './calls.mjs';
+import { join, dirname } from 'node:path';
 
-const target = messages;
 const locales = ['en', 'zh-CN'];
 const git = (...args) => execFileSync('git', args, { encoding: 'utf8' });
 const paths = locales.map(locale => 'scripts/catalogue/' + locale + '.json');
+const merging = existsSync('.git') && existsSync(git('rev-parse', '--git-path', 'MERGE_HEAD').trim());
+const readers = ['cli/internal/catalogue/catalogue.go', join(copies, '../Catalogue.swift')];
 
-function legacy(path) {
-  // A modify/delete conflict keeps the old side in the working tree.
-  // For a content conflict, use both index stages and reject divergent edits.
-  const source = readFileSync(path, 'utf8');
-  const inputs = source.includes('<<<<<<< ') ? [2, 3].map(stage => git('show', ':' + stage + ':' + path)) : [source];
-  const result = Object.create(null);
-  for (const input of inputs) {
+function pairTables(read) {
+  const tables = paths.map(path => {
+    const input = read(path);
     const table = JSON.parse(input);
     if (!table || typeof table !== 'object' || Array.isArray(table) ||
         (input.match(/"(?:\\.|[^"\\])*"\s*:/g) ?? []).length !== Object.keys(table).length) {
       throw Error('Invalid table or duplicate key in ' + path);
     }
-    for (const [key, value] of Object.entries(table)) {
-      if (key in result && result[key] !== value) throw Error('Conflicting text for ' + key);
-      result[key] = value;
-    }
-  }
-  return result;
-}
-
-if (paths.some(path => existsSync(path))) {
-  const tables = paths.map(legacy);
-  const files = new Map();
+    return table;
+  });
+  const pairs = new Map();
   for (const key of new Set(tables.flatMap(Object.keys))) {
     if (!/^[a-z][A-Za-z0-9]*(\.[a-z][A-Za-z0-9]*)*$/.test(key)) throw Error('Invalid key ' + key);
     const pair = Object.fromEntries(locales.map((locale, index) => {
@@ -40,26 +30,57 @@ if (paths.some(path => existsSync(path))) {
       if (typeof value !== 'string' || !value.trim()) throw Error('Missing ' + locale + ' for ' + key);
       return [locale, value];
     }));
-    const path = join(target, key + '.json');
-    if (existsSync(path)) {
-      const old = JSON.parse(readFileSync(path, 'utf8'));
-      if (locales.some(locale => old[locale] !== pair[locale])) throw Error('Conflicting text for ' + key);
-    } else {
-      files.set(path, JSON.stringify(pair, null, 2) + '\n');
-    }
+    pairs.set(key, pair);
   }
-  mkdirSync(target, { recursive: true });
-  for (const [path, contents] of files) writeFileSync(path, contents);
-  console.log('Split ' + files.size + ' new messages');
+  return pairs;
 }
 
-sync();
+function same(a, b) {
+  return locales.every(locale => a?.[locale] === b?.[locale]);
+}
 
-// Resolve only the old generated outputs in a merge with the migration.
-// Leave unrelated conflicts and ordinary standalone inputs alone.
-if (existsSync('.git') && existsSync(git('rev-parse', '--git-path', 'MERGE_HEAD').trim())) {
-  const obsolete = [...paths, 'scripts/catalogue/generated/Localizable.xcstrings', cockpit];
-  const readers = ['cli/internal/catalogue/catalogue.go', join(copies, '../Catalogue.swift')];
+function split() {
+  const base = merging ? git('merge-base', 'HEAD', 'MERGE_HEAD').trim() : null;
+  const original = base ? pairTables(path => git('show', base + ':' + path)) : new Map();
+  const incoming = pairTables(path => readFileSync(path, 'utf8'));
+  const files = messageFiles(messages);
+  const changes = [];
+  for (const key of new Set([...original.keys(), ...incoming.keys()])) {
+    const old = original.get(key);
+    const next = incoming.get(key);
+    const file = files.get(key);
+    const current = file && JSON.parse(readFileSync(join(messages, file), 'utf8'));
+    if (same(old, next) || same(current, next)) continue;
+    if (!same(old, current)) throw Error('Conflicting text for ' + key);
+    const path = join(messages, file ?? join(key.split('.')[0], key + '.json'));
+    changes.push([path, next]);
+  }
+  for (const [path, pair] of changes) {
+    if (!pair) {
+      rmSync(path);
+    } else {
+      mkdirSync(dirname(path), {recursive: true});
+      writeFileSync(path, JSON.stringify(pair, null, 2) + '\n');
+    }
+  }
+  console.log('Converted ' + changes.length + ' messages');
+}
+
+if (paths.some(path => existsSync(path))) split();
+const tables = load();
+const edits = new Map();
+for (const path of globSync(['cli/**/*.go', 'clients/**/*.swift', 'desktop/native/**/*.swift'], {
+  exclude: name => ['.build', 'node_modules', 'CatalogueCalls'].includes(name),
+})) {
+  if (readers.includes(path) || path.endsWith('.generated.go')) continue;
+  const source = readFileSync(path, 'utf8');
+  const result = convertCalls(path, source, tables);
+  if (result !== source) edits.set(path, result);
+}
+
+for (const [path, result] of edits) writeFileSync(path, result);
+
+if (merging) {
   for (const path of readers) {
     if (!git('ls-files', '-u', path)) continue;
     const generated = stage => git('show', ':' + stage + ':' + path).toLowerCase().includes('generated by scripts/catalogue/generate.mjs');
@@ -68,7 +89,8 @@ if (existsSync('.git') && existsSync(git('rev-parse', '--git-path', 'MERGE_HEAD'
     git('checkout', ours ? '--theirs' : '--ours', '--', path);
     git('add', path);
   }
+  const obsolete = [...paths, 'scripts/catalogue/generated/Localizable.xcstrings', cockpit];
   git('rm', '-q', '--ignore-unmatch', '--', ...obsolete);
-  git('add', '--', target, copies, 'cli/internal/catalogue/*.generated.go', 'clients/swift/ModelPlanWire/Sources/ModelPlanWire/CatalogueCalls/*.swift');
-  sync(undefined, false, true);
 }
+sync();
+if (merging) git('add', '-A', '--', messages, copies, ...edits.keys());

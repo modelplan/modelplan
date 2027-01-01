@@ -13,11 +13,11 @@ public enum WireCatalogue {
         }
         for path in ["Contents/Resources/messages", "messages"] {
             let directory = root.appendingPathComponent(path)
-            guard let files = try? FileManager.default.contentsOfDirectory(
-                at: directory, includingPropertiesForKeys: nil
+            guard let files = FileManager.default.enumerator(
+                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
             ) else { continue }
             var result: [String: [String: String]] = [:]
-            for file in files where file.pathExtension == "json" {
+            for case let file as URL in files where file.pathExtension == "json" {
                 guard let data = try? Data(contentsOf: file),
                       let table = try? JSONDecoder().decode([String: String].self, from: data) else { continue }
                 result[file.deletingPathExtension().lastPathComponent] = table
@@ -26,6 +26,13 @@ public enum WireCatalogue {
         }
         return [:]
     }()
+
+    #if DEBUG && MODELPLAN_E2E_JOURNEY
+    /// The signed test app reports the exact bytes decoded by the production lookup.
+    public static func packagedMessages() throws -> Data {
+        try JSONEncoder().encode(messages)
+    }
+    #endif
 
     /// Use the requested locale, its base language or English. The caller supplies
     /// delivered text for unknown keys, missing parameters and non-text formats.

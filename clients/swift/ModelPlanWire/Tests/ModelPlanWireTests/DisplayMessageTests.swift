@@ -18,7 +18,7 @@ final class DisplayMessageTests: XCTestCase {
     func testReadersOffComesFromTheCatalogueWithItsFallback() throws {
         for (locale, text) in [("en", "Reading is off"), ("en-GB", "Reading is off"), ("zh-CN", "读取已关闭"),
                                ("fr-CA", "Reading is off"), ("", "Reading is off")] {
-            XCTAssertEqual(WireCatalogue.summaryReadersOff(locale: locale), text, locale)
+            XCTAssertEqual(WireCatalogue.sentence("summary.readersOff", locale: locale)!, text, locale)
         }
         XCTAssertNil(WireCatalogue.sentence("summary.new", locale: "en"), "never a bare key")
     }
