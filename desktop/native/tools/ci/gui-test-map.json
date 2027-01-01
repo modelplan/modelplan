@@ -672,6 +672,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "DesignCapture3048",
           "PressTableTests",
           "SettingsEntryJourneyTests",

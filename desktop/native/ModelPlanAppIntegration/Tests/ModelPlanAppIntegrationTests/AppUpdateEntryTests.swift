@@ -71,7 +71,7 @@ private actor IdleEngineClient: EngineClient {
         let settingsStore = try SettingsStore(url: profile.appendingPathComponent("settings.json"))
         try await settingsStore.update { $0.automaticUpdates = false; $0.updateChannel = .beta }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: settingsStore, createsNativePanels: false,
+            settingsStore: settingsStore, createsNativePanels: false, edition: .official,
             makeClient: { _, store in IdleEngineClient(store: store) },
             makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
         let updater = RecordingUpdater()
@@ -125,6 +125,9 @@ private actor IdleEngineClient: EngineClient {
         try app.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertNil(app.teUpdateReminder)
         XCTAssertEqual(updater.checks, 2)
+        app.usesPackagedTEDeck = true
+        app.renderMenu()
+        XCTAssertNotNil(app.teGlance)
         app.viewGlanceUpdate(UUID())
         XCTAssertEqual(updater.checks, 2)
         app.viewGlanceUpdate(try XCTUnwrap(app.teUpdateAlert?.id))
@@ -174,7 +177,7 @@ private actor IdleEngineClient: EngineClient {
         try await store.update { $0.automaticUpdates = true }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: store, createsNativePanels: false,
+            settingsStore: store, createsNativePanels: false, edition: .official,
             makeClient: { _, target in IdleEngineClient(store: target) },
             makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
         let updater = RecordingUpdater()
@@ -189,8 +192,10 @@ private actor IdleEngineClient: EngineClient {
         environment.otherAppInFront = { { XCTFail("The update window takes the keyboard") } }
         environment.holdsKeyboardIdle = { true }
         let glance = TEGlanceWindow(environment: environment)
+        app.usesPackagedTEDeck = true
         app.teGlance = glance
         defer { glance.closeAtOnce() }
+        XCTAssertTrue(app.teGlance === glance)
         updater.onCheck = {
             XCTAssertEqual(glance.phase, .hidden)
             XCTAssertEqual(glance.panel?.isVisible, false)
@@ -199,6 +204,7 @@ private actor IdleEngineClient: EngineClient {
             XCTAssertEqual(app.teUpdateAlert?.read, read)
             glance.show(origin: .mark, offersDeck: false, display: nil)
             XCTAssertTrue(try XCTUnwrap(glance.panel).isVisible)
+            XCTAssertEqual(glance.phase, .opening)
             app.viewGlanceUpdate(UUID())
             XCTAssertTrue(glance.isVisible)
             app.viewGlanceUpdate(id)

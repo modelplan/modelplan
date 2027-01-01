@@ -6,9 +6,9 @@ import ModelPlanWire
 
 extension EngineDockMenuApplication {
     func viewGlanceUpdate(_ id: UUID) {
-        guard teUpdateAlert?.id == id, updateService != nil else { return }
-        teGlance?.surfaceFollows()
-        teGlance?.closeAtOnce()
+        guard teUpdateAlert?.id == id, updateService != nil, let glance = teGlance else { return }
+        glance.surfaceFollows()
+        glance.closeAtOnce()
         checkForUpdates()
     }
 
