@@ -68,6 +68,8 @@ export function dropAlerts(c: TE) {
 }
 
 export function select(c: TE, index: number) {
+  c.whereSession = undefined;
+  c.whereComparison = false;
   // Every scope change ends a held knob gesture first, whichever key or action asked for it.
   c.endKnobDrag?.();
   const position = c.page * PAGE_SIZE + index;
@@ -152,6 +154,8 @@ export function applyShellSelection(c: TE, value: ShellState, resetDial: () => v
       (c.screenPage !== 0 || c.alerts);
     if (nextScope !== c.scope || chosen || toQuota) {
       c.navigation = undefined;
+      if (nextScope !== c.scope || toQuota) c.whereSession = undefined;
+      c.whereComparison = false;
       resetDial();
       c.preview = null;
     }
@@ -178,6 +182,8 @@ export function openHostDisclosure(c: TE, tool: string, resetDial: () => void) {
     c.pages.models.onLeave();
     c.screenPage = 0;
   }
+  c.whereSession = undefined;
+  c.whereComparison = false;
   c.scope = 'consent:' + tool;
   c.navigation = undefined;
   resetDial();
@@ -191,18 +197,20 @@ export function openHostDisclosure(c: TE, tool: string, resetDial: () => void) {
   c.refresh();
 }
 
-/** A row has one action for the whole hit area. Its accessible name also gives the page. */
+/** A session has a details action of its own. Its names are separate links. */
 export function rowDestination(c: TE, row: HTMLElement) {
+  if (row.dataset.session) return { action: 'session', page: c.screenPage };
   if (row.dataset.role === 'quota-home-single-usage') return { action: 'page1', page: 1 };
   if (row.dataset.model) return { action: 'page3', page: 3 };
-  const quota = row.dataset.lead === 'conclusion' || c.lower.contains(row);
+  const quota = row.dataset.lead === 'conclusion' || c.lower.contains(row) && !row.matches('button[data-lead]');
   return { action: 'member', page: quota ? 0 : c.screenPage };
 }
 
 export function openRow(c: TE, row: HTMLElement) {
-  if (!c.active || !visibleRows(c).includes(row) || c.root.hasAttribute('data-tour-step')) return;
+  if (!c.active || c.root.hasAttribute('data-tour-step') || !c.screen.contains(row) || row.closest('.te-ghost')) return;
+  if (!row.matches('button[data-lead]') && !visibleRows(c).includes(row)) return;
   c.act(rowDestination(c, row).action, row);
-  if (c.navigation?.back) focusElement(c, c.screen);
+  if (row.dataset.lead && c.navigation?.back) focusElement(c, c.screen);
 }
 
 /** The back key and Esc share the saved origin. A removed subscription cannot be restored. */
@@ -220,7 +228,9 @@ export function returnToRow(c: TE) {
     c.actions.action('scopeSelect', scope);
   }
   Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
-  c.navigation = { row: saved.row };
+  c.whereSession = saved.whereSession;
+  c.whereComparison = false;
+  c.navigation = { row: saved.row, back: saved.previous };
   keepTape(c);
   c.refresh();
   restoreRowPosition(c, saved);
@@ -229,6 +239,22 @@ export function returnToRow(c: TE) {
 
 export function act(c: TE, action: string, button?: HTMLElement) {
   if (!allowsAction(c, action, button)) return;
+  if (action === 'session' || action === 'projects') {
+    const session = button?.dataset.session ?? c.whereSession;
+    if (!session || c.screenPage !== 2) return;
+    c.whereSession = action === 'projects' || c.whereSession === session ? undefined : session;
+    c.whereComparison = false;
+    c.navigation = { ...c.navigation, row: session };
+    c.entryUntil = 0;
+    c.endKnobDrag?.();
+    c.preview = null;
+    c.more = false;
+    c.refresh();
+    const row = visibleRows(c).find(item => item.dataset.session === session);
+    focusElement(c, row ?? c.screen);
+    row?.scrollIntoView({ block: 'nearest' });
+    return;
+  }
   if (button?.dataset.lead) {
     followRow(c, button);
     if (button.dataset.model) c.modelID = c.pickedModelID = button.dataset.model;
@@ -239,6 +265,11 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     /^model[0-3]$/.test(action) ? c.modelButtons[Number(action.slice(5))] : undefined);
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   c.clearModelComparison?.();
+  if (c.screenPage === 2 && (c.whereSession || c.whereComparison)) {
+    const model = /^model[0-2]$/.test(action) ? c.models[Number(action.slice(5))] : undefined;
+    c.whereComparison = !!model && !(c.whereComparison && c.modelID === model.model.id);
+    if (!COCKPIT_RANGES.includes(action as CockpitRange)) c.whereSession = undefined;
+  }
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
     return;
@@ -285,7 +316,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
     else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
-    resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
+    resetTape(c); c.preview = button?.dataset.effort || null; c.more = false; closeAlerts(c);
     if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
       const range = button.dataset.range;
       if (range === 'today' || range === '7d') {
@@ -452,6 +483,16 @@ export type TEKey = Pick<KeyboardEvent, 'key' | 'metaKey' | 'altKey' | 'ctrlKey'
 
 /** A saved row takes precedence over Alerts. Only an unmodified Esc outside the tour can use it. */
 function escapeDeck(c: TE, event: TEKey, owner: ReturnType<typeof inputOwner>) {
+  if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && !owner && (c.whereSession || c.whereComparison)) {
+    if (!event.repeat) {
+      if (c.whereSession) c.act('projects');
+      else {
+        c.whereComparison = false;
+        c.refresh();
+      }
+    }
+    return;
+  }
   if (event.key === 'Escape' && !event.altKey && !event.ctrlKey && owner !== 'tour' && c.navigation?.back) {
     if (!event.repeat) returnToRow(c);
     return;

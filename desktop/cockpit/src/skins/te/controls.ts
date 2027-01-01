@@ -179,7 +179,7 @@ export function synchronizeActivityLamps(c: TE) {
   // The page joins the native widget's wall-clock cycle, including after returning from occlusion.
   const now = Date.now(), timeline = document.timeline.currentTime;
   if (typeof timeline !== 'number') return;
-  for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp')) {
+  for (const lamp of c.root.querySelectorAll('.te-sub[data-running=true][aria-pressed=false] .te-running-lamp, .te-where-running > i')) {
     for (const animation of lamp.getAnimations()) {
       const duration = animation.effect?.getTiming().duration;
       if (typeof duration === 'number' && duration > 0) animation.startTime = timeline - now % duration;

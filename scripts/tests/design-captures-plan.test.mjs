@@ -337,7 +337,8 @@ test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
     const [scene] = result.scenarios;
     const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
     assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
-    if (stems.length) assertListed(scene, stems);
+    // Each Deck entry here starts one state. Where also captures the rest of its project list.
+    if (stems.length) assertListed(scene, [stems[0]]);
     const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
       ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
     assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);

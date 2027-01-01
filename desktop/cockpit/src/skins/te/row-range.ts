@@ -20,6 +20,7 @@ export function bindRowRange(top: HTMLElement, list: HTMLElement, prefix: string
   title.append(position);
   top.insertAdjacentHTML('beforeend', rail(prefix + '-rail', rows.length));
   const segments = top.lastElementChild!.children;
+  const separator = prefix === 'te-where' && list.lang === 'en' ? '/' : ' / ';
   let previous = list.scrollTop;
   const update = () => {
     const box = list.getBoundingClientRect();
@@ -29,23 +30,36 @@ export function bindRowRange(top: HTMLElement, list: HTMLElement, prefix: string
       segments[index].toggleAttribute('data-visible', visible);
       return visible ? [index + 1] : [];
     });
-    if (shown.length) position.textContent = `${shown[0]}–${shown.at(-1)} / ${rows.length}`;
+    if (shown.length) position.textContent = `${shown[0]}–${shown.at(-1)}${separator}${rows.length}`;
+    if (prefix === 'te-where') fitWhereCounter(top);
     if (previous !== list.scrollTop && !top.closest('[data-reduce-motion=true]')) {
       list.animate([{ opacity: 0.65 }, { opacity: 1 }], { duration: rowTurn, easing: 'ease-out' });
     }
     previous = list.scrollTop;
   };
   // Move in whole slots even for a wheel event smaller than one row. Large deltas still reach the end.
-  list.addEventListener('wheel', event => {
+  const wheel = (event: WheelEvent) => {
     if (!event.deltaY || event.ctrlKey || Math.abs(event.deltaX) > Math.abs(event.deltaY)) return;
     event.preventDefault();
     const height = rows[0].offsetHeight;
     const distance = event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? PAGE_SIZE :
       Math.max(1, Math.round(Math.abs(event.deltaY) / height));
     list.scrollTop += Math.sign(event.deltaY) * distance * height;
-  }, { passive: false });
+  };
+  list.addEventListener('wheel', wheel, { passive: false });
+  top.querySelector<HTMLElement>('.te-where-more')?.addEventListener('wheel', wheel, { passive: false });
   list.addEventListener('scroll', update);
   update();
+}
+
+/** With more digits at the end of a long list the counter may need its own line. */
+export function fitWhereCounter(top: HTMLElement) {
+  const counter = top.querySelector<HTMLElement>('[data-role=te-where-position]');
+  const label = top.querySelector<HTMLElement>('.te-where-labels .te-last-column small');
+  if (counter && label) {
+    counter.classList.remove('te-counter-below');
+    if (label.getBoundingClientRect().right + 2 > counter.getBoundingClientRect().left) counter.classList.add('te-counter-below');
+  }
 }
 
 export function fitRowPosition(top: HTMLElement) {

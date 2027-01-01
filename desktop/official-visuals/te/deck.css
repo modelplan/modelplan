@@ -227,6 +227,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 }
 @keyframes te-breathe { 0%,100% { opacity:1 } 60% { opacity:.35 } }
 @media (prefers-reduced-motion:no-preference) {
+  .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) .te-where-running > i,
   .te-deck[data-active=true][data-reduce-motion=false]:not([data-steady-lamp=true]) .te-sub[data-running=true][aria-pressed=false] .te-running-lamp {
     animation:te-breathe var(--te-lamp-breath-time) cubic-bezier(.45,0,.55,1) infinite;
   }
@@ -818,10 +819,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-dial-index i { position:absolute; left:32.8px; top:14px; width:2.4px; height:12px; border-radius:1.2px; background:var(--te-knob-pointer) }
 .te-deck[data-reduce-motion=true] .te-dial-index { transition:none }
 .te-deck .te-where-session .te-where-tool, .te-deck .te-where-session small { color:var(--te-muted) }
-.te-deck .te-where-model .star { color:var(--te-accent); font-style:normal }
+.te-deck :is(.te-where-model,.te-where-details) .star { color:var(--te-accent); font-style:normal }
 .te-deck .te-where-model .te-name:not(.te-muted), .te-deck .te-where-session .te-where-running { color:var(--te-ink) }
 .te-deck .te-where-running > span { color:var(--te-muted) }
-.te-deck .te-where-status i { display:inline-block; width:5px; height:5px; margin-left:5px; border-radius:50%; background:var(--te-ink); vertical-align:1.5px }
+.te-deck .te-where-running > i { display:inline-block; width:5px; height:5px; margin-left:5px; border-radius:50%; background:var(--te-ink); vertical-align:1.5px }
 .te-deck .te-where-session strong { color:var(--te-ink) }
 .te-deck .te-where-session sup, .te-deck .te-where-projects sup { color:var(--te-muted); font:500 11px/1 var(--te-font); vertical-align:baseline }
 .te-deck .te-where-projects sup { color:inherit }
@@ -833,7 +834,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-projects li:has(> span) > b { grid-column:1 }
 .te-deck .te-where-projects li > :is(span,small), .te-deck .te-where-projects .te-where-rest > * { color:var(--te-muted) }
 .te-deck .te-where-projects li > small { grid-column:3 }
-.te-deck .te-where-projects li > strong { grid-column:4; margin-right:0 }
+.te-deck .te-where-projects li > div { grid-column:4; margin-right:0 }
+.te-deck .te-where-projects li strong { font:inherit }
 /* #2501/#2709: the full lines under the projects, stacked from the foot of the glass. */
 .te-deck .te-where-projects .te-where-notes { position:absolute; left:30px; top:32px; width:412px; height:80px; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; pointer-events:none }
 .te-deck .te-where-projects .te-where-notes > p { margin:0; line-height:14px; white-space:nowrap; pointer-events:auto }
@@ -863,9 +865,10 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title):has(.te-row-position) .te-home-plan { flex-shrink:1; margin-left:auto }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title):has(.te-row-position) > b { max-width:112px }
 .te-deck :is(.te-screen-title,.te-snapshot-screen-title):has(.te-row-position) > [data-role=page-index] { margin-left:auto }
-/* The notice stands on the last column's second line, the only one empty in every row. */
-.te-deck .te-where-foot { position:sticky; bottom:5px; height:0 }
-.te-deck .te-where-more { position:absolute; left:312px; width:100px; bottom:0; margin:0; line-height:14px; overflow:clip; white-space:nowrap; text-overflow:ellipsis; background:var(--te-glass) }
+/* Both lines of each session carry a reading. Leave room for the list notice under the column heading. */
+.te-deck .te-where-more { position:absolute; left:342px; width:100px; top:26px; margin:0; line-height:14px; overflow:clip; white-space:nowrap; text-overflow:ellipsis }
+.te-deck .te-counter-below { position:absolute; right:0; top:26px }
+.te-deck .te-top:has(.te-where-more) .te-counter-below { top:0 }
 
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) { height:41px }
 .te-deck :is(.te-top,.te-snapshot-top)[data-models=true] :is(.te-screen-title,.te-snapshot-screen-title) b { color:var(--te-ink); min-width:0; overflow:hidden; text-overflow:ellipsis;
@@ -1270,12 +1273,54 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 /* One white 19/600 reading leads a row; the others are 14/700 grey. */
 .te-deck[data-form=deck] .te-value b { font-weight:600 }
 .te-deck[data-form=deck] .te-value.te-secondary b, .te-deck[data-form=deck] .te-value b.te-used-up { font-weight:700 }
-.te-deck .te-where-session > strong { display:block; height:20px; margin-top:3.5px; font:600 19px/20px var(--te-font) }
+/* The row includes the marks and fills the glass up to the scroll rail. */
+.te-deck .te-where-sessions { padding-left:0; margin-right:-1px }
+.te-deck .te-where-sessions > :not(.te-where-session) { margin-left:30px }
+.te-deck .te-where-sessions .te-where-session { width:444px; padding-left:30px; cursor:pointer }
+.te-deck .te-where-sessions .te-where-session::after { left:30px }
+.te-deck .te-where-session > span > .te-vendor { left:8px }
+.te-deck .te-where-session:hover { background:#131313 }
+.te-deck .te-where-session[aria-selected=true] { background:#1c1c1c; box-shadow:inset 2px 0 var(--te-ink) }
+.te-deck .te-screen :is(.te-where-session,.te-where-details) button {
+  background:none; color:inherit; border:0; margin:0; padding:0; font:inherit; text-align:left; cursor:pointer; min-width:0; max-width:100% }
+.te-deck .te-where-session [data-session-title] { display:flex; align-items:baseline; width:100% }
+.te-deck [data-session-title] > span + span { flex:none; white-space:pre; font:500 12px/1 var(--te-font); color:var(--te-muted) }
+.te-deck .te-where-session [data-where-inert] { display:block; width:fit-content; max-width:100%; cursor:default }
+.te-deck .te-where-session [data-lead] { display:block }
+.te-deck :is(.te-where-model,.te-where-status) { width:88px }
+.te-deck .te-where-model > span + span, .te-deck .te-where-model > button + span { display:block; margin-top:8px }
+.te-deck .te-where-reading { margin-top:5px; white-space:nowrap; color:var(--te-muted); font:500 11px/14px var(--te-font) }
+.te-deck .te-where-reading > :first-child { display:block; height:20px; line-height:20px }
+.te-deck .te-where-reading strong { font:600 18px/20px var(--te-font) }
+.te-deck .te-where-reading small { display:block; margin-top:6px; font:inherit }
+.te-deck .te-where-reading small .te-reading-clip { height:14px }
+.te-deck .te-where-details { display:grid; grid-template-columns:200px 212px; font:500 11px/18px var(--te-font) }
+.te-deck .te-where-details h2 { grid-column:1/-1; margin:-3px 0 7px; line-height:18px; align-items:baseline; justify-content:space-between }
+.te-deck .te-where-details h2 span { display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden;
+  overflow-wrap:anywhere; border-left:2px solid var(--te-ink); padding-left:6px }
+.te-deck .te-screen .te-where-details [data-where-projects] { flex:none; font:500 11px/16px var(--te-font) }
+.te-deck .te-where-details dl { display:grid; align-content:start; grid-template-columns:50px minmax(0,1fr); margin:0 }
+.te-deck .te-where-details:lang(zh) dl { grid-template-columns:34px minmax(0,1fr) }
+.te-deck .te-where-details[data-wrapped] h2 { margin-bottom:5px }
+.te-deck .te-where-details[data-wrapped] dl { line-height:16px }
+.te-deck .te-where-details dt, .te-deck .te-where-details dt:empty + dd { color:var(--te-muted) }
+.te-deck .te-where-details dd { display:flex; align-items:baseline; gap:3px; margin:0; white-space:nowrap }
+.te-deck .te-where-details dd > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-where-details dd > span + span, .te-deck .te-where-details dd > button + span { flex:none; max-width:65% }
+.te-deck .te-where-details .te-lead-name { max-width:100% }
+.te-deck .te-where-details [data-where-inert] { min-width:0 }
+.te-deck .te-where-details button:hover { text-decoration:underline }
 /* The lower area opens on y 253 with the page's answer. */
 .te-deck[data-form=deck]:not([data-tour-step]) :is(.te-top,.te-snapshot-top):not([data-models=true]) + :is(.te-lower,.te-snapshot-lower) > h2:first-child:not(.te-compare-head),
 .te-deck[data-form=deck] :is(.te-lower,.te-snapshot-lower) > :is([data-role=te-quota-gap],.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 {
   align-items:baseline; margin:-3px 1px 5px 0; font:700 14px/20px var(--te-font); white-space:nowrap }
-.te-deck[data-form=deck] :is(.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 > small { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=deck] :is(.te-usage-chart,.te-snapshot-usage-chart) > h2 > small { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck .te-where-projects h2 small { flex:none }
+.te-deck .te-where-projects h2[data-wrapped] { flex-wrap:wrap; row-gap:0 }
+.te-deck .te-where-projects h2[data-wrapped] small { line-height:13px }
+.te-deck .te-where-projects h2[data-wrapped] small:has(+ small) { order:1 }
+.te-deck .te-where-projects h2[data-wrapped] + ul { top:37px }
+.te-deck .te-where-projects h2[data-wrapped] + ul li > * { line-height:15px }
 /* Nothing in the glass shows a system scroll bar; the reminder list keeps its own thin mark. */
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions) { scrollbar-width:none }
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions)::-webkit-scrollbar { display:none }

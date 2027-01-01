@@ -7,8 +7,9 @@ import { tePageNames } from '../../strings/te/common.js';
 export const chartControl = ':is([data-role=te-model-point], [data-level][data-act])';
 
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
+const whereRow = '.te-where-session[data-session]';
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
-export const visibleRows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead], .te-where-session[data-session], [data-reading-row]')]
+export const visibleRows = (c: TE) => [...c.screen.querySelectorAll<HTMLElement>('[data-lead]:not(button), .te-where-session[data-session], [data-reading-row]')]
   .filter(row => !row.closest('.te-ghost') && getComputedStyle(row).visibility === 'visible');
 
 /** Where the way back leads, from the saved origin: "Back to Quota · All". Empty when there is none. */
@@ -36,6 +37,14 @@ const settingsOffer = (c: TE) => c.alerts ? null :
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {
+  if (c.screenPage === 2 && c.top.querySelector(whereRow)) {
+    const stops = [c.screen, ...c.screen.querySelectorAll<HTMLElement>('button[tabindex="0"]')];
+    const at = stops.findIndex(stop => stop === target);
+    const next = stops[at < 0 ? (reverse ? 0 : 1) : at + (reverse ? -1 : 1)];
+    if (!next) return false;
+    next.focus();
+    return true;
+  }
   const list = picks(c), pick = list.find(item => item === target) ?? list.find(item => item.tabIndex === 0) ?? list[0];
   const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
   const offer = settingsOffer(c);
@@ -63,6 +72,7 @@ export function followRow(c: TE, row: HTMLElement) {
   const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
+    whereSession: c.whereSession, previous: screenPage === 2 ? c.navigation?.back : undefined,
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
@@ -109,6 +119,15 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
       return true;
     }
   }
+  const control = target.closest<HTMLElement>('button[data-lead], [data-where-projects], [data-back]');
+  if (control && (event.key === 'Enter' || event.key === ' ')) {
+    if (!event.repeat) {
+      if (control.hasAttribute('data-back')) returnToRow(c);
+      else if (control.hasAttribute('data-where-projects')) c.act('projects');
+      else openRow(c, control);
+    }
+    return true;
+  }
   const list = visibleRows(c).filter(row => !c.alerts || c.lower.contains(row));
   // The tape follows the last row, but is not itself a row. End still lands on the last reading.
   const tape = c.lower.querySelector<HTMLElement>('[data-role=quota-tape]:not([data-empty], [data-read-only])');
@@ -124,6 +143,18 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
     focusElement(c, c.screen);
     return true;
   }
+  const session = list[current]?.matches(whereRow) ? list[current] : undefined;
+  if (session && (event.key === 'ArrowRight' || event.key === 'ArrowLeft')) {
+    const names = [session, ...session.querySelectorAll<HTMLElement>('button[data-lead]')];
+    const index = names.findIndex(item => item === target);
+    const next = names[index + (event.key === 'ArrowRight' ? 1 : -1)];
+    if (next) focusElement(c, next);
+    return true;
+  }
+  if (session && (event.key === 'Enter' || event.key === ' ') && session.contains(target)) {
+    if (!event.repeat) openRow(c, session);
+    return true;
+  }
   if ((event.key === 'Enter' || event.key === ' ' && target.matches('[data-lead-action]')) &&
       !(target instanceof HTMLButtonElement) && current >= 0 && current < list.length && c.screen.contains(target)) {
     if (!event.repeat && list[current].dataset.lead) openRow(c, list[current]);
@@ -136,6 +167,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
   const next = list[Math.max(0, Math.min(list.length - 1, start + step))];
   c.navigation = { ...c.navigation, row: rowID(next) };
   c.root.dataset.kbdNav = '';
+  if (next.matches(whereRow)) whereStops(c, next);
   focusElement(c, next);
   next.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   return true;
@@ -144,7 +176,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
 /** Expose the name as the action while keeping the row's table, heading or list semantics. */
 function nameActions(c: TE) {
   const pages = tePageNames[c.appearance.locale];
-  for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]')) {
+  for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]:not(button)')) {
     let name = row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
     if (!name && row.matches('li')) {
       // The reminder is a sentence. Only the name immediately before the mark is actionable.
@@ -172,6 +204,13 @@ function nameActions(c: TE) {
   }
 }
 
+// Only the current session's names take Tab stops. Arrows move the stops to the next row.
+function whereStops(c: TE, current?: HTMLElement) {
+  for (const name of c.top.querySelectorAll<HTMLButtonElement>(whereRow + ' button[data-lead]')) {
+    name.tabIndex = current?.contains(name) ? 0 : -1;
+  }
+}
+
 /** The glass gets one Tab stop, and one more for the permission key or the list beside the chart. Repainted rows keep the focus of the same reading. */
 export function paintNavigation(c: TE, focused: boolean) {
   nameActions(c);
@@ -190,6 +229,14 @@ export function paintNavigation(c: TE, focused: boolean) {
   }
   if (offer) offer.tabIndex = 0;
   if (pick) pick.tabIndex = 0;
+  if (!c.alerts && c.screenPage === 2) {
+    const rows = [...c.top.querySelectorAll<HTMLElement>(whereRow)];
+    const current = rows.find(row => row.dataset.session === c.navigation?.row) ?? rows[0];
+    whereStops(c, current);
+    for (const button of c.screen.querySelectorAll<HTMLButtonElement>('[data-back], [data-where-projects], .te-lower button[data-lead]')) {
+      button.tabIndex = 0;
+    }
+  }
   if (!focused) return;
   const row = visibleRows(c).find(item => rowID(item) === c.navigation?.row);
   (row ?? c.screen).focus({ preventScroll: true });
@@ -204,10 +251,11 @@ export function wireRows(c: TE) {
   };
   c.screen.addEventListener('pointerdown', event => {
     if (!event.isTrusted || event.button !== 0 || !(event.target instanceof Element)) return;
-    const row = event.target.closest<HTMLElement>('[data-lead]');
-    if (!row || !visibleRows(c).includes(row)) return;
+    const row = event.target.closest<HTMLElement>('[data-lead], ' + whereRow);
+    if (!row || row.matches('button') || !visibleRows(c).includes(row)) return;
+    if (event.target.closest('[data-where-inert]')) return;
     // The Usage link and the rest of its row share one press, cancellation and destination.
-    if (row.dataset.role !== 'quota-home-single-usage' && event.target.closest('button, [data-act]:not([data-lead])')) return;
+    if (row.dataset.role !== 'quota-home-single-usage' && event.target.closest('button:not([data-session-title]), [data-act]:not([data-lead])')) return;
     cancel();
     press = { row, pointer: event.pointerId };
     row.dataset.pressed = '';
@@ -233,7 +281,14 @@ export function wireRows(c: TE) {
   }, { signal, capture: true });
   c.screen.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
-    if (event.target.closest('[data-back]')) returnToRow(c);
+    const link = event.target.closest<HTMLElement>('button[data-lead]');
+    const title = event.target.closest<HTMLElement>('[data-session-title]');
+    if (link) openRow(c, link);
+    else if (event.target.closest('[data-where-projects]')) c.act('projects');
+    else if (title && !event.detail) {
+      const row = title.closest<HTMLElement>(whereRow);
+      if (row) openRow(c, row);
+    } else if (event.target.closest('[data-back]')) returnToRow(c);
     else if (event.target.closest('button[data-act=page1]')) {
       const row = event.target.closest<HTMLElement>('[data-lead]');
       if (!row) return;

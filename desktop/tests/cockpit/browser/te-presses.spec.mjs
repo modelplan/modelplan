@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #4250 supersedes #2600 and #3295 on Where. One row has one destination today.
+// #4239 gives Where a separate action for each pressable name.
 // The title, free space, tool and model each have their own press in the table.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, modelsData, NOW, PAGES, readTable, refs, session, whereData } from '../page-states-fixture.mjs';
@@ -15,7 +15,7 @@ const pressed = button => expect(button).toHaveAttribute('aria-pressed', 'true',
 const projects = d => d.page.locator('[data-role=te-where-projects]');
 const list = d => d.page.locator('[data-role=te-where-sessions]');
 const rows = d => list(d).getByRole('row');
-const title = row => row.locator('[role=rowheader] b');
+const title = row => row.locator('[data-session-title]');
 const model = row => row.locator('.te-where-model .te-name');
 const tool = row => row.locator('.te-where-tool .te-name');
 const lower = d => d.page.locator('.te-lower');
@@ -53,6 +53,7 @@ function differs(row) {
 async function leaveDetails(d, row, target, name) {
   for (const way of row.back) {
     if (way === 'same') await target.click();
+    else if (way.startsWith('‹ ')) await lower(d).locator('[data-where-projects]').click();
     else await back(d, way);
     await expect(projects(d)).toBeVisible();
     await target.click();
@@ -65,7 +66,6 @@ async function details(d, row, part, options) {
   const target = part(first);
   await expect(target).toBeVisible();
   await target.click();
-  differs(row);
   await pressed(pageKey(d, 'where'));
   await pressed(key(d, 'all'));
   await expect(projects(d)).toHaveCount(0, { timeout: 1000 });
@@ -86,11 +86,10 @@ async function route(d, row) {
   expect(place).toBeGreaterThan(0);
   const target = row.press === 'Tool ›' ? tool(last) : model(last);
   await expect(target).toBeVisible();
-  if (row.id !== 'P07') await expect(target.locator('..').locator('.te-lead-mark')).toBeVisible();
+  await expect(target.locator('..').locator('.te-lead-mark')).toBeVisible();
   for (const way of row.back) {
     await target.click();
-    if (row.id === 'P07') differs(row);
-    await pressed(key(d, '0'));
+    await pressed(row.to === 'Models at session effort' ? origin : key(d, '0'));
     if (row.to === 'Models at session effort') {
       await pressed(pageKey(d, 'models'));
       await expect(selected(d)).toHaveAttribute('title', 'Alpha');
@@ -112,8 +111,10 @@ async function inert(d, target) {
   await expect(target.locator('.te-lead-mark')).toHaveCount(0);
   const active = () => d.page.locator('[aria-pressed=true]').evaluateAll(keys => keys.map(k => k.dataset.act));
   const before = await active();
+  const previous = await lower(d).innerText();
   await target.click();
   expect(await active()).toEqual(before);
+  await expect(lower(d)).toHaveText(previous, { useInnerText: true });
   await expect(d.page.locator('[data-back]')).toHaveCount(0);
 }
 
@@ -163,7 +164,7 @@ async function compare(d, row, from) {
   await button.click();
   await pressed(pageKey(d, from));
   await expect(selected(d)).toHaveAttribute('title', 'Alpha');
-  differs(row);
+  if (row.id !== 'P32') differs(row);
   await expect(comparison(d)).toContainText('Alpha', { timeout: 1000 });
   await expect(projects(d)).toHaveCount(0);
   for (const way of row.back) {
@@ -171,6 +172,10 @@ async function compare(d, row, from) {
     else await back(d, way);
     await expect(comparison(d)).toHaveCount(0);
     await pressed(pageKey(d, from));
+    if (row.id === 'P32') {
+      await expect(projects(d)).toBeVisible();
+      await title(rows(d).first()).click();
+    }
     await button.click();
     await expect(comparison(d)).toBeVisible();
   }
@@ -267,7 +272,6 @@ async function change(d, row) {
   }
   if (row.to === 'Keep details') {
     await expect(first).toBeVisible();
-    differs(row);
     await expect(projects(d)).toHaveCount(0);
     await expect(lower(d)).toContainText('Work 0', { timeout: 1000 });
     await leaveDetails(d, row, title(first), 'Work 0');
@@ -287,7 +291,6 @@ const checks = {
   P03: async (d, row) => {
     const first = await where(d);
     await title(first).click();
-    differs(row);
     await expect(lower(d)).toContainText('Work 0', { timeout: 1000 });
     await title(rows(d).nth(1)).click();
     await expect(lower(d)).toContainText('Work 1');
@@ -296,19 +299,21 @@ const checks = {
   },
   P04: (d, row) => details(d, row, title, { unknown: true }),
   P05: route,
-  P06: async (d, row) => {
+  P06: async d => {
     const first = await where(d, { scoped: true });
     await expect(first.locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
-    await tool(first).click();
-    differs(row);
+    await inert(d, tool(first));
     await pressed(pageKey(d, 'where'));
     await expect(d.page.locator('[data-back]')).toHaveCount(0);
   },
   P07: route,
   P08: route,
   P09: async d => {
-    await where(d);
-    await inert(d, projects(d).locator('li').first());
+    const first = await where(d);
+    await title(first).click();
+    const project = lower(d).getByText('Workshop', { exact: true });
+    await inert(d, project);
+    await expect(lower(d)).toContainText('Work 0');
   },
   P10: quota,
   P11: entry, P12: entry, P13: entry, P14: entry, P15: entry,
@@ -343,7 +348,8 @@ for (const row of table) {
   for (const locale of LOCALES) {
     const cases = row.id === 'P20' ? row.from.toLowerCase().split(', ') : [row.id === 'P32' ? 'where' : row.from];
     for (const from of cases) {
-      const difference = row.code_differs ? ', differs: ' : ' ';
+      const implemented = /^P(?:0[1-9]|2[7-9]|3[0-4])$/.test(row.id);
+      const difference = row.code_differs && !implemented ? ', differs: ' : ' ';
       test(`state ${row.id} (${locale})${difference}${from} · ${row.press} → ${row.to}`, async ({ page }) => {
         await checks[row.id](deck(page, locale, { expect }), row, from);
       });

@@ -4,6 +4,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { readFileSync } from 'node:fs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { deck, session, whereData } from '../page-states-fixture.mjs';
 import { PROVIDER_SCENARIOS } from '../fidelity/fixtures.mjs';
 import { teEdgeFixture, unpublishedNames } from '../te-edge-fixture.mjs';
 import { scenes } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
@@ -173,5 +174,31 @@ for (const [locale, name, time] of [['en', 'Other limit', 'Time unknown'], ['zh-
       .map(locator => locator.boundingBox()));
     expect(own.x + own.width).toBeLessThanOrEqual(column.x + column.width);
     expect(column.x + column.width).toBeLessThanOrEqual(usage.x);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`Where keeps the date, heading note, speed and two-line details inside the glass (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const project = 'Workshop '.repeat(14).trim();
+    const data = whereData(ref => [session('a', 3_600_000, { ref, project }),
+      session('b', 16_400_000, { ref: null, project: 'Atlas' })], { unbound: true, running: { 0: 41 }, usual: { 0: 86 } });
+    await d.open({ data, page: 'where' });
+    await page.evaluate(() => document.fonts.ready);
+    const row = d.session('3.6');
+    await expect(row.locator('[data-session-title]')).toContainText('09:10');
+    expect(await whole(row.locator('[data-session-title]'))).toBe(true);
+    expect(await whole(row.locator('.te-where-status > span'))).toBe(true);
+    for (const note of await page.locator('.te-where-projects h2 small').all()) expect(await whole(note)).toBe(true);
+    await row.locator('[data-session-title]').click();
+    const details = page.locator('[data-role=te-where-details]');
+    await expect(details.locator('h2')).toContainText(project);
+    const title = await details.locator('h2').boundingBox();
+    expect(title.height).toBeGreaterThan(24);
+    expect(title.height).toBeLessThanOrEqual(40);
+    const bottom = await details.locator('dd').last().boundingBox();
+    const glass = await page.locator('[data-role=te-screen]').boundingBox();
+    expect(bottom.y + bottom.height).toBeLessThanOrEqual(glass.y + glass.height);
+    for (const cell of await details.locator('dl:last-child dd').all()) expect(await whole(cell)).toBe(true);
   });
 }

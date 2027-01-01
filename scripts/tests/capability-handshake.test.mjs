@@ -19,7 +19,6 @@ const NOT_DECLARED = new Map([
   ["refreshDecisionsV1", "opt-in refresh decisions payload; no app surface consumes it yet"],
   ["forecastProducerV1", "server-side fact read by the app through supportsCapability; not a client opt-in"],
   ["resetEventFallbackV1", "staged engine-only producer (D559, modelplan #1484): the app renders no aihot-fallback event until its UI follow-up declares it; undeclared clients never receive one"],
-  ["liveSpeedV1", "engine-only (modelplan #4254): declared by the client with the Deck Where page (#4239) and the hover card (#4257) that draw it"],
 ]);
 
 // Declared by the Swift client, not advertised by SharedBackend.Capabilities(): the plain names gate the client's
@@ -107,4 +106,8 @@ test("every capability the Swift client declares is advertised by the server or 
     assert.ok(declared().has(name), `${name} is no longer declared: drop it from CLIENT_ONLY`);
     assert.ok(!server.has(name), `${name} is now advertised: drop it from CLIENT_ONLY`);
   }
+});
+
+test("Where requests the engine's live speed and usual value (#4239)", () => {
+  assert.ok(declared().has("liveSpeedV1"));
 });

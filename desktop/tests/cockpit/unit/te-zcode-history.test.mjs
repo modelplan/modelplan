@@ -156,10 +156,13 @@ test('#2609 Quota never calls a subscription unused while its tool has unassigne
 test('#2610 Destination counts only the selected account’s unassigned history, in both languages', () => {
   const data = fixture(), usage = data.history.usage.recent30d, rows = [row, claude];
   data.subscriptions.push({ subscriptionRef: claude.id });
-  const page = (selected, locale) => whereHTML(data, rows, rows, selected, '30d', { locale }, now, now, () => '').top;
+  const page = (selected, locale) => {
+    const { top, lower } = whereHTML(data, rows, rows, selected, '30d', { locale }, now, now, () => '');
+    return top + lower;
+  };
   for (const [locale, zcode, plain, one, two, reason] of [
-    ['en', /(sessions?|records) without an account/i, /(sessions?|records) without an account/i, /1 session without an account/, /3 sessions without an account/, /Used under two accounts/],
-    ['zh-CN', /没对上账号/, /没对上账号/, /1 个会话/, /没对上账号 · 3 个会话/, /使用过两个账号/],
+    ['en', /2 more with an unknown account/, /unknown account/, /1 more with an unknown account/, /3 more with an unknown account/, /Used under two accounts/],
+    ['zh-CN', /另有 2 个会话账号不明/, /账号不明/, /另有 1 个会话账号不明/, /另有 3 个会话账号不明/, /使用过两个账号/],
   ]) {
     usage.bindings = [unboundEntry('zcode', { sessions: 2, reason: 'two_accounts' })];
     assert.doesNotMatch(page(claude, locale), zcode, 'ZCode history is not a Claude account’s');

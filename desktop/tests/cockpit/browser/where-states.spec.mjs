@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #4249: the Deck's Where page in the states of one table (tests/shared/states/where.json), in both languages, ahead of
-// #4239. The words come from the table, not from here. Where the app does not show a row yet, the check is an expected
-// failure (test.fail) and the row carries code_differs. What a press does is not written here. No pictures. Fixed clock,
-// synthetic sessions only.
+// #4249, #4239: every Where state in both languages with synthetic sessions and a fixed clock.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, readTable, session, wordsOf, whereData } from '../page-states-fixture.mjs';
 
@@ -20,7 +17,7 @@ const pair = (first, options) => whereData(ref => [session('a', first, { ref }),
   session('b', 20_000_000 - first, { ref, project: 'Atlas', first: '2026-12-30T08:00:00Z', last: '2026-12-30T12:00:00Z' })], options);
 const share = () => pair(3_600_000);
 const underOne = () => pair(100_000);
-const running = () => pair(3_600_000, { running: { 0: 41 } });
+const running = () => pair(3_600_000, { running: { 0: 41 }, usual: { 0: 86 } });
 const idle = () => pair(3_600_000, { running: { 1: 41 } });
 const titles = () => whereData(ref => [session('a', 3_600_000, { ref }),
   session('b', 2_400_000, { ref, first: '2026-12-28T09:10:00Z', last: '2026-12-28T10:00:00Z' }),
@@ -38,10 +35,7 @@ const details = async (d, total) => d.session(total).locator('[role=rowheader] b
 
 /* ---------- the states ---------- */
 
-const CHANGE = '#4239';
-const both = change => ({ en: change, 'zh-CN': change });
-/** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
-const check = (name, run, differs = {}) => ({ name, run, differs });
+const check = (name, run) => ({ name, run });
 
 const STATES = {
   'where-share': [
@@ -50,20 +44,20 @@ const STATES = {
       await expect(d.session('3.6')).toHaveCount(1);
       await expect(d.session('3.6')).toContainText('3.6M');
       await expect(d.session('3.6').locator('.te-bar')).toHaveCount(0);
-      await expect(d.session('3.6')).not.toContainText('%');
+      await expect(d.session('3.6')).not.toContainText(/quota|额度/i);
     }),
     check('the share of the tokens', async d => {
       await open(d, share());
       await d.rowSays(d.session('3.6'), words('where-share', d.locale)[1]);
-    }, both(CHANGE)),
+    }),
     check('the column heading', async d => {
       await open(d, share());
       await d.says(words('where-share', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the token total under the share', async d => {
       await open(d, share());
       await d.rowSays(d.session('3.6'), words('where-share', d.locale)[2]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-share-under-one': [
     check('a small session is listed and never at 0%', async d => {
@@ -74,22 +68,21 @@ const STATES = {
     check('the share under one percent', async d => {
       await open(d, underOne());
       await d.rowSays(d.session('100K'), words('where-share-under-one', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-running-speed': [
     check('the row says it is running', async d => {
       await open(d, running());
       await d.rowSays(d.session('3.6'), words('where-running-speed', d.locale)[0]);
     }),
-    // The wire has no usual value yet (#4254): the change that adds it gives the scene one of 86 t/s.
     check('the speed and the usual speed', async d => {
       await open(d, running());
       await d.rowSays(d.session('3.6'), words('where-running-speed', d.locale)[1]);
-    }, both(CHANGE)),
+    }),
     check('no bare run time', async d => {
       await open(d, running());
       await expect(d.session('3.6')).not.toContainText(/3\s*(h|时)/, { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
   ],
   'where-idle': [
     check('the session that is not running is listed without a speed', async d => {
@@ -101,7 +94,7 @@ const STATES = {
       await open(d, idle());
       await details(d, '3.6');
       await d.says(words('where-idle', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-title-project': [
     check('a given title stays', async d => {
@@ -111,11 +104,11 @@ const STATES = {
     check('the project and the time of today', async d => {
       await open(d, titles());
       await d.rowSays(d.session('3.6'), words('where-title-project', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the project and the date of another day', async d => {
       await open(d, titles());
       await d.rowSays(d.session('2.4'), words('where-title-project', d.locale)[1]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-title-no-project': [
     check('both sessions are listed, without a project name', async d => {
@@ -128,16 +121,18 @@ const STATES = {
     check('a hidden project', async d => {
       await open(d, noProject());
       await d.rowSays(d.session('3.6'), words('where-title-no-project', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('an unknown project', async d => {
       await open(d, noProject());
       await d.rowSays(d.session('2.4'), words('where-title-no-project', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-project-hidden': [
     check('the projects list says the name is hidden', async d => {
       await open(d, hiddenNames());
       await expect(d.page.locator('[data-role=te-where-projects] li')).toContainText(words('where-project-hidden', d.locale)[0]);
+      await details(d, '3.6');
+      await expect(d.page.locator('[data-role=te-where-details]')).toContainText(words('where-project-hidden', d.locale)[0]);
       await d.never('Workshop');
     }),
   ],
@@ -150,16 +145,16 @@ const STATES = {
     check('the note', async d => {
       await open(d, unknownAccount());
       await d.says(words('where-unknown-account-note', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the whole sentence on hover', async d => {
       await open(d, unknownAccount());
       const row = ROW.get('where-unknown-account-note');
       await d.count(`[data-role=te-screen] [title="${d.locale === 'en' ? row.tooltip_en : row.tooltip_zh}"]`, 1);
-    }, both(CHANGE)),
+    }),
     check('not the old words', async d => {
       await open(d, unknownAccount());
       await d.never(d.locale === 'en' ? 'without an account' : '没对上账号');
-    }, both(CHANGE)),
+    }),
   ],
   'where-account-unknown': [
     check('tokens, no share and no way to a subscription', async d => {
@@ -173,7 +168,7 @@ const STATES = {
       await open(d, unknownAccount());
       await details(d, '3.6');
       await d.says(words('where-account-unknown', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
   ],
   'where-empty': [
     check('both lists say there is none', async d => {
@@ -194,20 +189,12 @@ const STATES = {
   ],
 };
 
-test('every state of the table has its checks, and every expected failure its note', () => {
+test('every state of the table has checks', () => {
   expect(Object.keys(STATES)).toEqual(table.map(row => row.id));
-  const unexplained = table.filter(row => STATES[row.id].some(c => Object.keys(c.differs).length) && !row.code_differs);
-  expect(unexplained.map(row => row.id)).toEqual([]);
 });
 
 for (const row of table) for (const locale of LOCALES) {
-  const checks = STATES[row.id] ?? [];
-  const passing = checks.filter(c => !c.differs[locale]);
-  if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
-    for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale, { expect })));
-  });
-  for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {
-    test.fail(true, `the app does not show the row yet; changed by ${c.differs[locale]}`);
-    await c.run(deck(page, locale, { expect }));
+  test(`state ${row.id} (${locale})`, async ({ page }) => {
+    for (const c of STATES[row.id]) await test.step(c.name, () => c.run(deck(page, locale, { expect })));
   });
 }

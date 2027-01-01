@@ -60,8 +60,8 @@ async function open(page, range, names = true) {
 }
 
 /** The sessions on the glass, in the order drawn. */
-const listed = page => page.locator('[data-role=te-where-sessions] .te-where-session [data-reading]')
-  .evaluateAll(cells => cells.map(cell => cell.dataset.reading.split(':')[2]));
+const listed = page => page.locator('[data-role=te-where-sessions] .te-where-session')
+  .evaluateAll(rows => rows.map(row => row.dataset.session));
 
 test('D63 the 7-day view lists last week’s recorded sessions after the live one, once each', async ({ page }) => {
   await open(page, '7d');

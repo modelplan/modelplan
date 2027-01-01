@@ -79,17 +79,21 @@ export function session(id, total, { ref, title = null, source = 'codex', projec
   state = 'named', first = `${TODAY}T09:10:00Z`, last = at(-5) } = {}) {
   return { projectRef: 'p1', projectKind: kind, projectState: state, projectLabel: state === 'named' ? project : null,
     model: 'model-a', effort: 'medium', modelApprox: false, costUsd: null, costState: 'unpriced', running: false, share: 0,
-    title, sessionRef: id.padStart(16, '0'), source, subscriptionRef: ref, firstObservedAt: first, lastObservedAt: last,
+    title, ...(title && { titleOrigin: 'named' }), sessionRef: id.padStart(16, '0'), source, subscriptionRef: ref, firstObservedAt: first, lastObservedAt: last,
     tokens: tokens(total) };
 }
 
 /** Where's data. `running` maps a session's index to its measured speed in tokens a second. */
-export function whereData(make, { running = {}, unbound = false, waiting = [] } = {}) {
+export function whereData(make, { running = {}, usual = {}, unbound = false, waiting = [] } = {}) {
   const data = base();
   const [ref] = refs(data);
   const sessions = make(ref);
   const total = sessions.reduce((sum, item) => sum + item.tokens.total, 0);
-  for (const item of sessions) item.share = total ? item.tokens.total / total : 0;
+  for (const item of sessions) {
+    item.share = total ? item.tokens.total / total : 0;
+    item.tokenShares = [{ base: 'all', ...(!item.subscriptionRef ? { state: 'account-unknown' } :
+      item.share < .01 ? { state: 'under-one-percent' } : { state: 'known', percent: Math.round(item.share * 100) }) }];
+  }
   const usage = { tokens: tokens(total), costUsd: null, costState: 'unpriced', projectCount: 0,
     sessionCount: sessions.length, projects: [], sessions, otherProjects: none, otherSessions: none,
     backgroundReview: null };
@@ -99,9 +103,12 @@ export function whereData(make, { running = {}, unbound = false, waiting = [] } 
   data.history = { ...emptyHistory(), usage: { measure: 'total-tokens', today: usage, recent7d: usage, recent30d: usage },
     providerHistory: waitingFor(waiting) };
   data.details.sessions = Object.entries(running).map(([index, rate]) => {
-    const item = sessions[index];
+    const item = sessions[index], normal = usual[index];
+    const short = { en: rate + ' t/s', zh: rate + ' t/s' };
+    const text = normal ? { en: short.en + ' · usually ' + normal, zh: short.zh + ' · 平时 ' + normal } : short;
+    const liveSpeed = { state: 'measured', tokensPerSecond: rate, usualTokensPerSecond: normal, short, text, spoken: text };
     return { subscriptionRef: item.subscriptionRef, sessionRef: item.sessionRef, source: item.source, model: item.model,
-      effort: item.effort, rate, state: 'running', projectLabel: null, lastObservedAt: item.lastObservedAt };
+      effort: item.effort, rate, liveSpeed, state: 'running', projectLabel: null, lastObservedAt: item.lastObservedAt };
   });
   data.details.recentSessions = [];
   return data;

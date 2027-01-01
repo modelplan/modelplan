@@ -71,7 +71,7 @@ for (const [locale, words] of languages) {
         assert.doesNotMatch(page.top, /data-role="te-where-position"/);
       }
       const line = /data-role="te-where-account"[^>]*>([^<]+)/.exec(page.lower)?.[1];
-      const expected = sessions ? (locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话') : words.records;
+      const expected = sessions ? (locale === 'en' ? '2 more with an unknown account' : '另有 2 个会话账号不明') : words.records;
       assert.equal(line, expected);
       assert.ok(page.lower.includes(locale === 'en' ? '4 sessions' : '4 个会话'));
     });
@@ -93,7 +93,9 @@ for (const [locale, words] of languages) {
     const running = where(fixture({ bindings, sessions, running: ['u1'] }), codex, locale);
     assert.ok(running.top.includes(words.running));
     assert.ok(!running.lower.includes(words.idle));
-    assert.ok(where(fixture({ bindings, sessions }), codex, locale).lower.includes(words.idle), 'both idle: still said');
+    const idle = where(fixture({ bindings, sessions }), codex, locale);
+    assert.ok(!idle.top.includes(words.running), 'neither idle row claims to be running');
+    assert.equal((idle.top.match(/data-session="/g) ?? []).length, 2);
   });
 
   test(`#3293 a tool without a confirmed subscription still lists its unconfirmed sessions on Where (${locale})`, () => {

@@ -17,6 +17,8 @@ import type { ModelKey, QuotaRow } from './quota.js';
 import { mountTETour } from './tour.js';
 
 export interface RowOrigin {
+  whereSession?: string;
+  previous?: RowOrigin;
   row: string;
   screenPage: number;
   page: number;
@@ -43,6 +45,9 @@ export interface TE extends TapeState {
   heldAlertIDs: string[] | null;
   /** Close has read the batch; the list stays on the glass only while the Deck fades out. */
   alertsLeaving: boolean;
+  /** The session whose details occupy the lower half of Where. */
+  whereSession?: string;
+  whereComparison?: boolean;
   navigation?: {
     row?: string;
     back?: RowOrigin;

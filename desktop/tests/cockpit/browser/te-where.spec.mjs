@@ -102,7 +102,7 @@ test('TE Where shows sessions above projects and never gives the selected subscr
   await expect(sessions).not.toContainText('Claude work');
   await expect(projects).toContainText('1K');
   await expect(projects).not.toContainText('10K');
-  await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'From the listed sessions');
+  await expect(projects.locator('h2')).toHaveAttribute('aria-description', 'Listed sessions');
 
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(page.locator('[data-role=te-screen]')).not.toContainText(/Shared workshop|Codex work/);
@@ -133,8 +133,8 @@ test('CKP-01: a history-only running session stops at its deadline with no new d
   const session = sessions.getByRole('row').filter({ hasText: 'Claude work' });
   const deadline = String(Date.parse(last) + 10 * 60_000);
   await expect(session.locator('.te-where-status i')).toHaveCount(1);
-  await expect(projects.locator('h2')).toHaveText(/^Today · 2 sessions · .* 1 running first$/);
-  await expect(projects.locator('h2 small')).toHaveText('1 running first');
+  await expect(projects.locator('h2')).toContainText('Today · 2 sessions');
+  await expect(session.locator('.te-where-status')).toHaveText('Running');
   await expect.poll(() => page.evaluate(() => window.deadlines.at(-1))).toBe(deadline);
 
   await page.clock.setFixedTime(new Date(Number(deadline)));
@@ -177,7 +177,7 @@ test('Where clears the running marker when verified activity expires without a n
   await expect(session.locator('.te-where-status i')).toHaveCount(0);
 });
 
-test('D712 Where uses effort codes, duration, vendor marks, compact token units and scoped session counts', async ({ page }) => {
+test('D712 Where uses effort codes, vendor marks, compact token units and scoped session counts', async ({ page }) => {
   const data = usageData();
   const sessions = data.history.usage.today.sessions;
   sessions[0].model = 'model-b'; sessions[0].effort = 'high';
@@ -196,23 +196,24 @@ test('D712 Where uses effort codes, duration, vendor marks, compact token units 
   await page.getByRole('button', { name: 'Where' }).click();
   const codex = page.getByRole('row').filter({ hasText: 'Codex work' });
   const claude = page.getByRole('row').filter({ hasText: 'Claude work' });
-  await expect(codex.getByRole('cell', { name: 'Alpha M', exact: true })).toBeVisible({ timeout: 2000 });
+  await expect(codex.locator('.te-where-model')).toContainText(/Alpha\s*M/);
   await expect(claude.locator('.te-where-model .star')).toHaveText('★');
-  await expect(claude.locator('.te-where-status')).toContainText('12 min');
+  await expect(claude.locator('.te-where-status')).toHaveText('Running');
   await expect(codex.locator('.te-where-status')).toContainText('2h ago');
   await expect(codex.locator('[role=rowheader] .te-vendor')).toHaveCSS('width', '14px');
-  await expect(codex.locator('sup')).toHaveText('K');
-  await expect(codex.locator('sup')).toHaveCSS('font-size', '11px');
+  await expect(codex.locator('.te-where-reading')).toContainText('1K');
+  await expect(codex.locator('.te-where-reading small')).toHaveCSS('font-size', '11px');
   data.details.publication.models[1].name = 'Claude Sonnet 4.6';
   expect(await receive('display', { data })).toBe(true);
   const model = claude.locator('.te-where-model');
-  await expect(model).toHaveText('Sonnet 4.6 ★H');
+  await expect(model).toHaveText(/Sonnet 4.6\s*★H/);
   await expect(model.locator('.te-name')).toHaveAttribute('title', 'Claude Sonnet 4.6');
   expect(await model.evaluate(cell => cell.scrollWidth <= cell.clientWidth)).toBe(true);
   const projects = page.locator('[data-role=te-where-projects]');
-  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project 1 running first');
+  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project');
   await page.getByRole('button', { name: '1 · Codex' }).click();
-  await expect(projects.locator('h2')).toHaveText('Today · 1 session · 1 project All idle · From the listed sessions');
+  await expect(projects.locator('h2')).toContainText('Today · 1 session · 1 project');
+  await expect(projects.locator('h2 small')).toHaveText('Listed sessions');
   await expect(projects.locator('li small')).toHaveText('1 session');
 });
 
@@ -232,7 +233,7 @@ test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the 
   const projects = page.locator('[data-role=te-where-projects]');
   await expect(sessions).toContainText('Codex work');
   await expect(projects).toContainText('Shared workshop');
-  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project All idle');
+  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project');
 
   expect(await receive('tick', { nowUnixMs: String(+midnight), reason: 'deadline' })).toBe(true);
   await expect(sessions).toContainText('Nothing recorded today yet');
@@ -256,7 +257,7 @@ test('MP1707-2 + Q20: the Where midnight tick clears both Today lists, with the 
   expect(await receive('display', { data: fresh })).toBe(true);
   await expect(sessions).toContainText('New day work');
   await expect(projects).toContainText('New day project');
-  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project All idle');
+  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions · 1 project');
 });
 
 async function openWhere(page, data, instant = now) {
@@ -324,7 +325,7 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
   await expect(projects.locator('li strong')).toHaveText('12K');
   await expect(projects.locator('li small')).toHaveText('3 sessions');
   await expect(projects.locator('h2')).toContainText('Today · 3 sessions');
-  await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'From the listed sessions');
+  await expect(projects.locator('h2')).not.toHaveAttribute('aria-description', 'Listed sessions');
   const keys = page.locator('[data-role=te-model-key]');
   const dial = page.locator('[data-role=te-dial]');
   for (const name of ['Usage', 'Where']) {
@@ -382,7 +383,7 @@ test('D698: the rich history-only fixture orders and enables scoped model keys o
     await expect(dial).toBeDisabled();
     await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
   }
-  await expect(page.locator('[data-role=te-where-sessions] [data-reading]').first()).toHaveText('10K');
+  await expect(page.locator('[data-role=te-where-sessions] .te-where-reading').first()).toContainText('10K');
   await page.getByRole('button', { name: '1 · Codex', exact: true }).click();
   await expect(keys.first()).toHaveAttribute('title', 'Alpha');
   await expect(keys.nth(1)).toBeDisabled();
@@ -474,7 +475,7 @@ test('MP1707-4 Where labels the selected project subtotal from capped legacy ses
   await expect(sessions).toContainText('Codex work');
   await expect(projects.locator('li b')).toHaveText('Shared workshop');
   await expect(projects.locator('li strong')).toHaveText('1K');
-  await expect(projects.getByText('From the listed sessions', { exact: false })).toBeVisible();
+  await expect(projects.getByText('Listed sessions', { exact: false })).toBeVisible();
 });
 
 const independentCost = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8'));
@@ -517,7 +518,7 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
     { current: true, capped: false }, { current: true, capped: true },
   ];
   const { receive, projects } = await openWhere(page, projectProvenanceData(false, false, false));
-  const label = projects.getByText('From the listed sessions', { exact: false });
+  const label = projects.getByText('Listed sessions', { exact: false });
   const row = name => projects.locator('li').filter({ hasText: name }).locator('strong');
   const independentTokens = `${independentCost.requests.outputOnly.totalTokens / 1000}K`;
   for (const { current, capped } of cases) {
@@ -530,7 +531,7 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
       expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
       await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
       await expect(row('No project')).toHaveText(independentTokens);
-      await expect(projects.locator('h2')).toContainText('1 project ');
+      await expect(projects.locator('h2')).toContainText('1 project');
       await expect(projects.locator('h2')).not.toContainText('2 projects');
       await expect.soft(label).toBeVisible({ timeout: 750 });
       if (capped) {
@@ -586,16 +587,17 @@ test('#2050: Where lists running sessions first, then by recent activity, never 
   const own = ['Running live', 'Running in history', 'Idle live', 'Expired flag', 'Ended yesterday', 'Ended long ago'];
 
   await expect(names).toHaveText([...own.slice(0, 2), 'Other subscription', ...own.slice(2)]);
-  await expect(summary).toHaveText('Today · 7 sessions · 1 project 2 running first');
+  await expect(summary).toHaveText('Today · 7 sessions · 1 project');
+  await expect(sessions.locator('.te-where-running')).toHaveCount(2);
 
   await page.getByRole('button', { name: '2 · Claude Code' }).click();
   await expect(names).toHaveText(own);
-  // One subscription counts its running sessions without "first", as the approved design words it.
-  await expect(summary).toContainText(/Today · 6 sessions · 1 project 2 running(?! first)/);
+  await expect(summary).toContainText('Today · 6 sessions · 1 project');
+  await expect(sessions.locator('.te-where-running')).toHaveCount(2);
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
-  await expect(summary).toContainText(/今天 6 个会话 · 1 个项目 运行中 2 个(?!排在前面)/);
+  await expect(summary).toContainText('今天 6 个会话 · 1 个项目');
   await page.getByRole('button', { name: '全部', exact: true }).click();
-  await expect(summary).toContainText('运行中的 2 个排在前面');
+  await expect(summary).toContainText('今天 7 个会话 · 1 个项目');
 });
 
 function pagedWhereData() {
@@ -639,7 +641,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
   await expect(bank).toHaveText('1/2');
   await expect.soft(names).toHaveText(['Claude work', 'Codex work'], { timeout: 1500 });
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project 1 running first');
+  await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project');
 
   await next.click();
   await expect(bank).toHaveText('2/2');
@@ -649,7 +651,7 @@ test('D732 Where pages the listed sessions while keeping the full six-subscripti
     assertChartOrder(positions, ['Kimi work', 'Antigravity work'], 'Where second-bank session order');
   }
   await expect(projects.locator('li strong')).toHaveText('24K');
-  await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project 1 running first');
+  await expect(projects.locator('h2')).toHaveText('Today · 4 sessions · 1 project');
   expect(await receive('appearance', { ...appearance, locale: 'zh-CN' })).toBe(true);
   await expect.soft(title).toHaveText('去向 · 全部 6 个', { timeout: 1500 });
 
@@ -697,7 +699,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await expect(sessions).not.toContainText('No sessions recorded');
   await expect(names).toHaveCount(0);
   await expect(projects.locator('li strong')).toHaveText(projectTotal);
-  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions listed · 1 project 1 running first');
+  await expect(projects.locator('h2')).toHaveText('Today · 2 sessions listed · 1 project');
   const capture = async name => {
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`f06-${name}.png`), scale: 'css' });
@@ -706,7 +708,7 @@ test('F06 / D732: Where distinguishes capped and empty banks across six subscrip
   await capture('silver-capped');
   expect(await receive('appearance', { ...appearance, theme: 'night', locale: 'zh-CN' })).toBe(true);
   await expect(sessions).toContainText('2 个会话未列出');
-  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目 运行中的 1 个排在前面');
+  await expect(projects.locator('h2')).toHaveText('今天 已列出 2 个会话 · 1 个项目');
   await capture('black-capped');
   expect(await receive('appearance', appearance)).toBe(true);
 
@@ -765,8 +767,8 @@ test('Projects ellipsizes rows and Alerts uses a three-pixel thumb', async ({ pa
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
   await page.keyboard.press('Meta+3');
   const name = page.locator('.te-where-session > span > b').first();
-  await expect(name).toHaveCSS('overflow-x', 'hidden', { timeout: 1500 });
-  await expect(name).toHaveCSS('text-overflow', 'ellipsis');
+  await expect(name.locator('.te-name')).toHaveCSS('overflow-x', 'hidden', { timeout: 1500 });
+  await expect(name.locator('.te-name')).toHaveCSS('text-overflow', 'ellipsis');
   await expect(page.locator('.te-where-status').last()).toHaveText('5m ago');
   await page.keyboard.press('l');
   expect(await page.locator('.te-screen > .te-lower').evaluate(node => getComputedStyle(node, '::-webkit-scrollbar').width)).toBe('3px');
@@ -789,7 +791,7 @@ const box = locator => locator.evaluate(node => {
 const scrolled = list => list.evaluate(node => node.scrollTop);
 
 for (const locale of ['en', 'zh-CN']) {
-  test(`#3295 Where and Usage open one destination and restore the row in ${locale}`, async ({ page }) => {
+  test(`#4239 Where has separate destinations and Usage restores its row in ${locale}`, async ({ page }) => {
     const data = manySessions(8);
     const today = data.history.usage.today;
     today.bindings = [];
@@ -801,40 +803,56 @@ for (const locale of ['en', 'zh-CN']) {
     const model = page.locator('[data-role=te-model-key][aria-pressed=true]');
     const rows = sessions.getByRole('row');
     const original = await title.innerText();
-    await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toBeVisible();
-    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Codex · Where' : 'Codex · 去向');
-    await expect(rows.first().locator('.te-where-model .te-lead-mark')).toHaveCount(0);
+    const detail = page.locator('[data-role=te-where-details]');
+    const links = rows.first().getByRole('link');
+    await expect(links).toHaveCount(2);
+    await expect(links.first()).toHaveAccessibleName(locale === 'en' ? /Where for Codex/ : /去向/);
+    await expect(links.last()).toHaveAccessibleName(locale === 'en' ? /Models for Alpha, effort/ : /模型/);
     for (const [key, index] of [['Home', 0], ['PageDown', 4], ['ArrowDown', 5], ['PageUp', 1], ['End', 7], ['ArrowUp', 6]]) {
       await page.keyboard.press(key);
       await expect(rows.nth(index)).toBeFocused();
     }
-    expect(await scrolled(sessions)).toBeGreaterThan(0);
+    const row = rows.nth(6);
+    const offset = await scrolled(sessions);
+    expect(offset).toBeGreaterThan(0);
+    await page.keyboard.press('Enter');
+    await expect(detail).toContainText('Work 7');
+    await expect(row.locator('[data-session-title]')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Tab');
+    await expect(row.locator('[data-member]')).toBeFocused();
     await page.keyboard.press('Enter');
     await expect(title).toContainText('Codex');
     await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
-    await expect(rows.first().getByRole('link')).toHaveAccessibleName(locale === 'en' ? 'Alpha · Models' : 'Alpha · 模型');
     await expect(rows.first().locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
-    await rows.first().click();
+    await page.keyboard.press('End');
+    await page.keyboard.press('Enter');
+    await expect(detail).toContainText('Work 8');
+    await page.keyboard.press('Escape');
+    await expect(detail).toHaveCount(0);
+    await expect(rows.last()).toBeFocused();
+    await page.keyboard.press('ArrowRight');
+    await expect(rows.last().locator('[data-model]')).toBeFocused();
+    await page.keyboard.press('Enter');
     await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
     await expect(model).toHaveAttribute('title', 'Alpha');
     await back.click();
-    await expect(rows.first()).toBeFocused();
-    await page.keyboard.press('Enter');
-    await expect(model).toHaveAttribute('title', 'Alpha');
+    await expect(rows.last()).toBeFocused();
     await page.keyboard.press('Escape');
-    await expect(rows.first()).toBeFocused();
-    await page.keyboard.press('0');
-    await page.keyboard.press('End');
-    const end = await scrolled(sessions);
-    await rows.last().click();
-    await back.click();
     await expect(title).toHaveText(original);
-    await expect(rows.last()).toBeFocused();
-    expect(await scrolled(sessions)).toBe(end);
+    await expect(row).toBeFocused();
+    expect(await scrolled(sessions)).toBe(offset);
+    await expect(detail).toContainText('Work 7');
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Tab');
+    await expect(row.locator('[data-model]')).toBeFocused();
     await page.keyboard.press('Enter');
+    await expect(page.locator('[data-act=page3]')).toHaveAttribute('aria-pressed', 'true');
     await page.keyboard.press('Escape');
-    expect(await scrolled(sessions)).toBe(end);
-    await expect(rows.last()).toBeFocused();
+    await expect(row).toBeFocused();
+    await expect(detail).toContainText('Work 7');
+    await page.keyboard.press('Enter');
+    await expect(detail).toHaveCount(0);
+    await expect(row).toBeFocused();
 
     await page.keyboard.press('Meta+2');
     const usage = page.locator('.te-usage-row[data-lead]');
@@ -880,7 +898,7 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
     for (const range of ['today', '7d', '30d']) {
       expect(await receive('shell', { ...shell, range })).toBe(true);
       await expect(rows).toHaveCount(count);
-      await expect(more).toHaveText(`1–4 / ${count}`);
+      await expect(more).toHaveText(locale === 'en' ? `1–4/${count}` : `1–4 / ${count}`);
       await expect(rail.locator('i')).toHaveCount(count);
       await expect(rail.locator('i[data-visible]')).toHaveCount(4);
       await expect(rail).toHaveCSS('width', '3px');
@@ -900,7 +918,7 @@ for (const [locale, count] of [['en', 5], ['en', 8], ['zh-CN', 5], ['zh-CN', 8]]
       await expectInList(sessions, rows.last());
       expect(await box(header)).toEqual(headerBox);
       expect(await page.locator('[data-role=te-screen] .te-top').evaluate(node => node.scrollTop)).toBe(0);
-      await expect(more).toHaveText(`${count - 3}–${count} / ${count}`);
+      await expect(more).toHaveText(locale === 'en' ? `${count - 3}–${count}/${count}` : `${count - 3}–${count} / ${count}`);
       await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
       await expect(rail.locator('i').last()).toHaveAttribute('data-visible');
       if (count === 8 && range === 'today') {
@@ -975,7 +993,7 @@ test('#2044: the wheel scrolls the Where list from the text of a row, not only f
     await expect.poll(() => scrolled(sessions)).toBe(0);
     await row.locator(cell).hover();
     await page.mouse.wheel(0, 2000);
-    await expect(position, `${row} ${cell}`).toHaveText('5–8 / 8');
+    await expect(position, `${row} ${cell}`).toHaveText('5–8/8');
   }
 });
 
@@ -1110,7 +1128,7 @@ for (const locale of ['en', 'zh-CN']) {
 }
 
 // #3293: the unconfirmed group's heading takes a row's place, so the counter names the session rows really in view.
-for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3 / 5', '2–5 / 5'], [2, 2, '1–3 / 4', '2–4 / 4'], [0, 4, '1–3 / 4', '1–4 / 4']]) {
+for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3/5', '2–5/5'], [2, 2, '1–3/4', '2–4/4'], [0, 4, '1–3/4', '1–4/4']]) {
   test(`#3293: ${own} confirmed and ${unconfirmed} unconfirmed sessions are counted as they are in view`, async ({ page }) => {
     const data = manySessions(own + unconfirmed);
     data.history.usage.today.sessions.slice(own).forEach(session => { session.subscriptionRef = null; });
@@ -1128,7 +1146,7 @@ for (const [own, unconfirmed, top, bottom] of [[0, 5, '1–3 / 5', '2–5 / 5'],
         const { top, bottom } = row.getBoundingClientRect();
         return top >= view.top - 1 && bottom <= view.bottom + 1 ? [index + 1] : [];
       });
-      return `${places[0]}–${places.at(-1)} / ${list.querySelectorAll('.te-where-session').length}`;
+      return `${places[0]}–${places.at(-1)}/${list.querySelectorAll('.te-where-session').length}`;
     });
     await expect(position).toHaveText(top);
     expect(await inView()).toBe(top);
@@ -1149,10 +1167,10 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   const { sessions } = await openWhere(page, data);
   const rows = sessions.getByRole('row');
   await expect(rows).toHaveCount(6);
-  await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
-  // The account sentence stands under the projects, not over a row.
+  await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4/6');
+  // The account sentence stands alongside the count.
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
+  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 more with an unknown account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
   await expect(rows.last()).toBeFocused();
@@ -1168,10 +1186,7 @@ test('#3295: an unconfirmed session in a scoped Where opens nothing', async ({ p
   await page.keyboard.press('1');
   const rows = sessions.getByRole('row');
   await expect(rows.first().locator('.te-where-model .te-lead-mark')).toBeVisible();
-  for (const row of await rows.all()) {
-    const id = await row.getAttribute('data-session');
-    if (id) await expect(row.locator('.te-lead-mark')).toHaveCount(0);
-  }
+  await expect(rows.locator('.te-where-tool .te-lead-mark')).toHaveCount(0);
   await expect(sessions.locator(`[data-lead="${listed[1].sessionRef}"]`)).toHaveCount(0);
 });
 
@@ -1246,7 +1261,8 @@ for (const fixture of ['unlisted', 'running']) {
       }
       const own = await box(notice), first = await box(labels.nth(0)), last = await box(labels.nth(2));
       expect(own.x).toBeGreaterThanOrEqual(first.x);
-      // The last column, glass x 342 to 442, is the only one whose second line is empty in every row.
+      // The notice fits beneath the last column's heading and above the first row.
+      expect(own.y + own.height).toBeLessThanOrEqual((await box(sessions)).y);
       expect([own.x, own.x + own.width]).toEqual([last.x, last.x + 100]);
       // The full sentence stays one hover away, and a cut one says so.
       await expect(notice).toHaveAttribute('title', await notice.textContent());
@@ -1299,8 +1315,7 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
     await expect(row).toContainText(count);
     await expect(row.locator('.star')).toHaveCount(0);
     await expect(row).not.toHaveAttribute('data-lead');
-    await expect(row).toHaveAccessibleName(/Read only$/);
-    await expect(row.getByRole('button')).toHaveCount(0);
+    await expect(row.getByRole('button')).toHaveCount(1);
     await expect(row.getByRole('link')).toHaveCount(0);
   }
   await expect(where.getByText('unknown', { exact: true })).toHaveCount(0);
@@ -1325,10 +1340,10 @@ test('#2118 unpublished models keep their names and tokens on Where and Usage', 
 for (const [locale, words] of Object.entries({
   en: { quota: 'Quota', usage: 'Usage', models: 'Models', where: 'Where', asOf: 'As of Nov 4', offer: 'History not allowed yet',
     allow: 'Allow history…', missing: 'Local history not found', unread: 'No readings yet',
-    undated: ['12 sessions', '2 running · From the listed sessions'], dated: ['12 sessions listed', 'As of Nov 4 · 2 running'] },
+    undated: ['12 sessions', 'Listed sessions'], dated: ['12 sessions listed', 'As of Nov 4'] },
   'zh-CN': { quota: '额度', usage: '用量', models: '模型', where: '去向', asOf: '截至 11月4日', offer: '尚未授权读取历史',
     allow: '允许读取历史…', missing: '没有找到本机历史', unread: '还没有读数',
-    undated: ['12 个会话', '运行中 2 个 · 按列表中的会话统计'], dated: ['已列出 12 个会话', '截至 11月4日 · 运行中 2 个'] },
+    undated: ['12 个会话', '按列表中的会话统计'], dated: ['已列出 12 个会话', '截至 11月4日'] },
 })) {
   const openLocalised = async (page, data, range, at = '2026-11-04T23:59:00Z') => {
     await page.addInitScript(() => {
@@ -1461,21 +1476,21 @@ for (const range of ['7d', '30d']) {
   });
 }
 
-// #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
+// #2501 design round 2: the account sentences have the whole note beside the count, whole, in both languages.
 const accountWords = {
-  en: { plain: '3 sessions without an account', zcode: '3 sessions without an account',
+  en: { plain: '3 more with an unknown account', zcode: '3 more with an unknown account',
     reason: 'Two accounts used the same session', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '没对上账号 · 3 个会话', zcode: '没对上账号 · 3 个会话',
+  'zh-CN': { plain: '另有 3 个会话账号不明', zcode: '另有 3 个会话账号不明',
     reason: '同一会话使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
-/** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
+/** The line is whole, has no ellipsis to use, stands in the glass above the projects and covers none of them. */
 async function expectWholeLine(page, line) {
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
   await page.evaluate(() => document.fonts.ready.then(() => 0));
   expect(await line.evaluate(node => [node.scrollWidth - node.clientWidth, getComputedStyle(node).textOverflow])).toEqual([0, 'clip']);
   const own = await box(line), glass = await box(page.locator('[data-role=te-screen]'));
   const last = await box(page.locator('.te-where-projects li').last());
-  expect(own.y).toBeGreaterThanOrEqual(last.y + last.height);
+  expect(own.y + own.height).toBeLessThanOrEqual(last.y);
   expect(own.y + own.height).toBeLessThanOrEqual(glass.y + glass.height);
   expect(own.x + own.width).toBeLessThanOrEqual(glass.x + glass.width);
 }
@@ -1492,7 +1507,7 @@ for (const [locale, words] of Object.entries(accountWords)) {
       await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
       const line = page.locator('[data-role=te-where-account]');
       await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
-      await expect(line).toHaveAttribute('title', /single verified account|同一个已验证的账号/);
+      await expect(line).toHaveAttribute('title', /Quota readings|额度读数/);
       await expectWholeLine(page, line);
       // With more sessions than the history lists, the box says only that and the sentence keeps its line.
       data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };

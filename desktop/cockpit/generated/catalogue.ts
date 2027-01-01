@@ -6,11 +6,821 @@ const patterns = {
   "en": {
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "where.days": [
+      {
+        "name": "count",
+        "type": "text"
+      },
+      "d"
+    ],
+    "where.duplicate": [
+      {
+        "name": "title",
+        "type": "text"
+      },
+      " (",
+      {
+        "name": "number",
+        "type": "text"
+      },
+      ")"
+    ],
+    "where.estimate": [
+      {
+        "name": "tokens",
+        "type": "text"
+      },
+      " · est. ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.fast": [
+      "Fast"
+    ],
+    "where.hidden": [
+      "Project name hidden"
+    ],
+    "where.home": [
+      "Home folder"
+    ],
+    "where.hours": [
+      {
+        "name": "count",
+        "type": "text"
+      },
+      "h"
+    ],
+    "where.idle": [
+      "Idle"
+    ],
+    "where.independent": [
+      "Independent chats"
+    ],
+    "where.listed": [
+      "Listed sessions"
+    ],
+    "where.localUnattributed": [
+      "Local counts cannot be linked to an account’s sessions (unattributed)."
+    ],
+    "where.mixedReasons": [
+      "The records lack a single verified account."
+    ],
+    "where.model": [
+      "Model"
+    ],
+    "where.moreProjects": [
+      "More projects fall outside this list"
+    ],
+    "where.moreSessions": [
+      "More not listed"
+    ],
+    "where.noConfirmedProjects": [
+      "No confirmed projects"
+    ],
+    "where.noLinkedSessions": [
+      "No session details recorded"
+    ],
+    "where.noProject": [
+      "No project"
+    ],
+    "where.noProjects": [
+      "No projects recorded"
+    ],
+    "where.noSessions": [
+      "No sessions recorded"
+    ],
+    "where.noToday": [
+      "Nothing recorded today yet"
+    ],
+    "where.oneOtherProject": [
+      "1 other project"
+    ],
+    "where.oneProject": [
+      "1 project"
+    ],
+    "where.oneSession": [
+      "1 session"
+    ],
+    "where.oneSessionNotListed": [
+      "1 not listed"
+    ],
+    "where.openEffort": [
+      "Open Models for ",
+      {
+        "name": "model",
+        "type": "text"
+      },
+      ", effort ",
+      {
+        "name": "effort",
+        "type": "text"
+      }
+    ],
+    "where.openModel": [
+      "Open Models for ",
+      {
+        "name": "model",
+        "type": "text"
+      }
+    ],
+    "where.openSession": [
+      "Show session details for ",
+      {
+        "name": "title",
+        "type": "text"
+      }
+    ],
+    "where.openTool": [
+      "Open Where for ",
+      {
+        "name": "tool",
+        "type": "text"
+      }
+    ],
+    "where.partial": [
+      {
+        "name": "tokens",
+        "type": "text"
+      },
+      " · partial est. ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.partialAlone": [
+      "Partial est. ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.partialHint": [
+      "Estimated cost of the models with a published price: ",
+      {
+        "name": "price",
+        "type": "text"
+      },
+      ". The other models in this session have no published price."
+    ],
+    "where.project": [
+      "Project"
+    ],
+    "where.projectTotalsUnavailable": [
+      "Project totals unavailable"
+    ],
+    "where.projects": [
+      "‹ Projects"
+    ],
+    "where.quotaUnboundHistory": [
+      "History can’t be linked to an account"
+    ],
+    "where.recordTimes": [
+      "First ",
+      {
+        "name": "first",
+        "type": "text"
+      },
+      " ago · last ",
+      {
+        "name": "last",
+        "type": "text"
+      },
+      " ago"
+    ],
+    "where.records": [
+      "Records"
+    ],
+    "where.running": [
+      "Running"
+    ],
+    "where.session": [
+      "Session"
+    ],
+    "where.sessionsMayBeUnlisted": [
+      "May not be all"
+    ],
+    "where.shareDays": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens, last ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " days"
+    ],
+    "where.shareHeader": [
+      "Token share"
+    ],
+    "where.shareHereDays": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of tokens used here, ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      "d"
+    ],
+    "where.shareHereSpokenDays": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens used with this ",
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " subscription in the last ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " days."
+    ],
+    "where.shareHereSpokenToday": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens used with this ",
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " subscription today."
+    ],
+    "where.shareHereToday": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of tokens used here today"
+    ],
+    "where.sharePercent": [
+      {
+        "name": "percent",
+        "type": "text"
+      },
+      "%"
+    ],
+    "where.shareRow": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of total"
+    ],
+    "where.shareSpokenDays": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens used in the last ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " days."
+    ],
+    "where.shareSpokenToday": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens used today."
+    ],
+    "where.shareToday": [
+      {
+        "name": "share",
+        "type": "text"
+      },
+      " of all tokens today"
+    ],
+    "where.speed": [
+      "Speed"
+    ],
+    "where.status": [
+      "Status"
+    ],
+    "where.titleFull": [
+      {
+        "name": "name",
+        "type": "text"
+      },
+      " · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      ", ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.titleSpoken": [
+      {
+        "name": "name",
+        "type": "text"
+      },
+      ", first recorded ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " at ",
+      {
+        "name": "time",
+        "type": "text"
+      },
+      "."
+    ],
+    "where.titleSuffix": [
+      " · ",
+      {
+        "name": "when",
+        "type": "text"
+      }
+    ],
+    "where.tokenUnit": [
+      "tokens"
+    ],
+    "where.tokens": [
+      "Tokens"
+    ],
+    "where.tool": [
+      "Tool"
+    ],
+    "where.unboundHistory": [
+      "Records without an account"
+    ],
+    "where.underOne": [
+      "<1%"
+    ],
+    "where.unknownAccount": [
+      "Unknown account"
+    ],
+    "where.unknownHint": [
+      "ModelPlan can't tell which account this session used, so it isn't counted under any subscription. Quota readings aren't affected."
+    ],
+    "where.unknownHintMany": [
+      "ModelPlan can't tell which account these sessions used, so they aren't counted under any subscription. Quota readings aren't affected."
+    ],
+    "where.unknownModel": [
+      "Unknown model"
+    ],
+    "where.unknownNote": [
+      {
+        "name": "count",
+        "type": "text"
+      },
+      " more with an unknown account"
+    ],
+    "where.unknownSpoken": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      ", unknown account."
+    ],
+    "where.unknownTool": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " · unknown account"
+    ],
+    "where.unlistedModel": [
+      " · Unlisted"
+    ],
+    "where.unnamed": [
+      "Unnamed project"
+    ],
+    "where.usage": [
+      "Usage"
+    ],
+    "where.zeroConfirmed": [
+      "0 confirmed sessions"
     ]
   },
   "zh-CN": {
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "where.days": [
+      {
+        "name": "count",
+        "type": "text"
+      },
+      " 天"
+    ],
+    "where.duplicate": [
+      {
+        "name": "title",
+        "type": "text"
+      },
+      " (",
+      {
+        "name": "number",
+        "type": "text"
+      },
+      ")"
+    ],
+    "where.estimate": [
+      {
+        "name": "tokens",
+        "type": "text"
+      },
+      " · 估算 ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.fast": [
+      "快速"
+    ],
+    "where.hidden": [
+      "项目名已隐藏"
+    ],
+    "where.home": [
+      "主目录"
+    ],
+    "where.hours": [
+      {
+        "name": "count",
+        "type": "text"
+      },
+      " 小时"
+    ],
+    "where.idle": [
+      "空闲"
+    ],
+    "where.independent": [
+      "独立对话"
+    ],
+    "where.listed": [
+      "按列表中的会话统计"
+    ],
+    "where.localUnattributed": [
+      "本地计数无法归到账号的会话。"
+    ],
+    "where.mixedReasons": [
+      "无法确认记录属于同一个已验证的账号。"
+    ],
+    "where.model": [
+      "模型"
+    ],
+    "where.moreProjects": [
+      "还有项目未列出"
+    ],
+    "where.moreSessions": [
+      "还有会话未列出"
+    ],
+    "where.noConfirmedProjects": [
+      "没有已确认的项目"
+    ],
+    "where.noLinkedSessions": [
+      "没有会话明细"
+    ],
+    "where.noProject": [
+      "没有项目"
+    ],
+    "where.noProjects": [
+      "没有项目记录"
+    ],
+    "where.noSessions": [
+      "没有会话记录"
+    ],
+    "where.noToday": [
+      "还没有今天的记录"
+    ],
+    "where.oneOtherProject": [
+      "其余 1 个项目"
+    ],
+    "where.oneProject": [
+      "1 个项目"
+    ],
+    "where.oneSession": [
+      "1 个会话"
+    ],
+    "where.oneSessionNotListed": [
+      "1 个会话未列出"
+    ],
+    "where.openEffort": [
+      "查看 ",
+      {
+        "name": "model",
+        "type": "text"
+      },
+      " 的模型，推理档位 ",
+      {
+        "name": "effort",
+        "type": "text"
+      }
+    ],
+    "where.openModel": [
+      "查看 ",
+      {
+        "name": "model",
+        "type": "text"
+      },
+      " 的模型"
+    ],
+    "where.openSession": [
+      "查看 ",
+      {
+        "name": "title",
+        "type": "text"
+      },
+      " 的会话详情"
+    ],
+    "where.openTool": [
+      "查看 ",
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " 的去向"
+    ],
+    "where.partial": [
+      {
+        "name": "tokens",
+        "type": "text"
+      },
+      " · 已计价部分约 ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.partialAlone": [
+      "已计价部分约 ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.partialHint": [
+      "已计价部分约 ",
+      {
+        "name": "price",
+        "type": "text"
+      }
+    ],
+    "where.project": [
+      "项目"
+    ],
+    "where.projectTotalsUnavailable": [
+      "没有项目合计"
+    ],
+    "where.projects": [
+      "‹ 项目"
+    ],
+    "where.quotaUnboundHistory": [
+      "分不清历史属于哪个账号"
+    ],
+    "where.recordTimes": [
+      "首次 ",
+      {
+        "name": "first",
+        "type": "text"
+      },
+      "前 · 最近 ",
+      {
+        "name": "last",
+        "type": "text"
+      },
+      "前"
+    ],
+    "where.records": [
+      "记录"
+    ],
+    "where.running": [
+      "运行中"
+    ],
+    "where.session": [
+      "会话"
+    ],
+    "where.sessionsMayBeUnlisted": [
+      "可能还有会话没列出"
+    ],
+    "where.shareDays": [
+      "占近 ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " 天全部 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareHeader": [
+      "token 占比"
+    ],
+    "where.shareHereDays": [
+      "占本订阅近 ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " 天 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareHereSpokenDays": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " · 占本订阅近 ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " 天 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareHereSpokenToday": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " · 占本订阅今天 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareHereToday": [
+      "占本订阅今天 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.sharePercent": [
+      {
+        "name": "percent",
+        "type": "text"
+      },
+      "%"
+    ],
+    "where.shareRow": [
+      "占 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareSpokenDays": [
+      "占近 ",
+      {
+        "name": "days",
+        "type": "text"
+      },
+      " 天全部 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareSpokenToday": [
+      "占今天全部 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.shareToday": [
+      "占今天全部 token 的 ",
+      {
+        "name": "share",
+        "type": "text"
+      }
+    ],
+    "where.speed": [
+      "速度"
+    ],
+    "where.status": [
+      "状态"
+    ],
+    "where.titleFull": [
+      {
+        "name": "name",
+        "type": "text"
+      },
+      " · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.titleSpoken": [
+      {
+        "name": "name",
+        "type": "text"
+      },
+      " · ",
+      {
+        "name": "date",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "time",
+        "type": "text"
+      }
+    ],
+    "where.titleSuffix": [
+      " · ",
+      {
+        "name": "when",
+        "type": "text"
+      }
+    ],
+    "where.tokenUnit": [
+      "token"
+    ],
+    "where.tokens": [
+      "token"
+    ],
+    "where.tool": [
+      "工具"
+    ],
+    "where.unboundHistory": [
+      "没对上账号的记录"
+    ],
+    "where.underOne": [
+      "<1%"
+    ],
+    "where.unknownAccount": [
+      "账号不明"
+    ],
+    "where.unknownHint": [
+      "无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"
+    ],
+    "where.unknownHintMany": [
+      "无法确认这些会话用的是哪个账号，没算进任何订阅；额度读数不受影响"
+    ],
+    "where.unknownModel": [
+      "未知模型"
+    ],
+    "where.unknownNote": [
+      "另有 ",
+      {
+        "name": "count",
+        "type": "text"
+      },
+      " 个会话账号不明"
+    ],
+    "where.unknownSpoken": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " · 账号不明"
+    ],
+    "where.unknownTool": [
+      {
+        "name": "tool",
+        "type": "text"
+      },
+      " · 账号不明"
+    ],
+    "where.unlistedModel": [
+      " · 未收录"
+    ],
+    "where.unnamed": [
+      "未命名项目"
+    ],
+    "where.usage": [
+      "用量"
+    ],
+    "where.zeroConfirmed": [
+      "0 个已确认会话"
     ]
   }
 };
@@ -23,4 +833,296 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function whereDays(locale: string, params: { count: string }): string {
+  return format(patterns, locale, "where.days", params);
+}
+
+export function whereDuplicate(locale: string, params: { number: string; title: string }): string {
+  return format(patterns, locale, "where.duplicate", params);
+}
+
+export function whereEstimate(locale: string, params: { price: string; tokens: string }): string {
+  return format(patterns, locale, "where.estimate", params);
+}
+
+export function whereFast(locale: string): string {
+  return format(patterns, locale, "where.fast", {});
+}
+
+export function whereHidden(locale: string): string {
+  return format(patterns, locale, "where.hidden", {});
+}
+
+export function whereHome(locale: string): string {
+  return format(patterns, locale, "where.home", {});
+}
+
+export function whereHours(locale: string, params: { count: string }): string {
+  return format(patterns, locale, "where.hours", params);
+}
+
+export function whereIdle(locale: string): string {
+  return format(patterns, locale, "where.idle", {});
+}
+
+export function whereIndependent(locale: string): string {
+  return format(patterns, locale, "where.independent", {});
+}
+
+export function whereListed(locale: string): string {
+  return format(patterns, locale, "where.listed", {});
+}
+
+export function whereLocalUnattributed(locale: string): string {
+  return format(patterns, locale, "where.localUnattributed", {});
+}
+
+export function whereMixedReasons(locale: string): string {
+  return format(patterns, locale, "where.mixedReasons", {});
+}
+
+export function whereModel(locale: string): string {
+  return format(patterns, locale, "where.model", {});
+}
+
+export function whereMoreProjects(locale: string): string {
+  return format(patterns, locale, "where.moreProjects", {});
+}
+
+export function whereMoreSessions(locale: string): string {
+  return format(patterns, locale, "where.moreSessions", {});
+}
+
+export function whereNoConfirmedProjects(locale: string): string {
+  return format(patterns, locale, "where.noConfirmedProjects", {});
+}
+
+export function whereNoLinkedSessions(locale: string): string {
+  return format(patterns, locale, "where.noLinkedSessions", {});
+}
+
+export function whereNoProject(locale: string): string {
+  return format(patterns, locale, "where.noProject", {});
+}
+
+export function whereNoProjects(locale: string): string {
+  return format(patterns, locale, "where.noProjects", {});
+}
+
+export function whereNoSessions(locale: string): string {
+  return format(patterns, locale, "where.noSessions", {});
+}
+
+export function whereNoToday(locale: string): string {
+  return format(patterns, locale, "where.noToday", {});
+}
+
+export function whereOneOtherProject(locale: string): string {
+  return format(patterns, locale, "where.oneOtherProject", {});
+}
+
+export function whereOneProject(locale: string): string {
+  return format(patterns, locale, "where.oneProject", {});
+}
+
+export function whereOneSession(locale: string): string {
+  return format(patterns, locale, "where.oneSession", {});
+}
+
+export function whereOneSessionNotListed(locale: string): string {
+  return format(patterns, locale, "where.oneSessionNotListed", {});
+}
+
+export function whereOpenEffort(locale: string, params: { effort: string; model: string }): string {
+  return format(patterns, locale, "where.openEffort", params);
+}
+
+export function whereOpenModel(locale: string, params: { model: string }): string {
+  return format(patterns, locale, "where.openModel", params);
+}
+
+export function whereOpenSession(locale: string, params: { title: string }): string {
+  return format(patterns, locale, "where.openSession", params);
+}
+
+export function whereOpenTool(locale: string, params: { tool: string }): string {
+  return format(patterns, locale, "where.openTool", params);
+}
+
+export function wherePartial(locale: string, params: { price: string; tokens: string }): string {
+  return format(patterns, locale, "where.partial", params);
+}
+
+export function wherePartialAlone(locale: string, params: { price: string }): string {
+  return format(patterns, locale, "where.partialAlone", params);
+}
+
+export function wherePartialHint(locale: string, params: { price: string }): string {
+  return format(patterns, locale, "where.partialHint", params);
+}
+
+export function whereProject(locale: string): string {
+  return format(patterns, locale, "where.project", {});
+}
+
+export function whereProjectTotalsUnavailable(locale: string): string {
+  return format(patterns, locale, "where.projectTotalsUnavailable", {});
+}
+
+export function whereProjects(locale: string): string {
+  return format(patterns, locale, "where.projects", {});
+}
+
+export function whereQuotaUnboundHistory(locale: string): string {
+  return format(patterns, locale, "where.quotaUnboundHistory", {});
+}
+
+export function whereRecordTimes(locale: string, params: { first: string; last: string }): string {
+  return format(patterns, locale, "where.recordTimes", params);
+}
+
+export function whereRecords(locale: string): string {
+  return format(patterns, locale, "where.records", {});
+}
+
+export function whereRunning(locale: string): string {
+  return format(patterns, locale, "where.running", {});
+}
+
+export function whereSession(locale: string): string {
+  return format(patterns, locale, "where.session", {});
+}
+
+export function whereSessionsMayBeUnlisted(locale: string): string {
+  return format(patterns, locale, "where.sessionsMayBeUnlisted", {});
+}
+
+export function whereShareDays(locale: string, params: { days: string; share: string }): string {
+  return format(patterns, locale, "where.shareDays", params);
+}
+
+export function whereShareHeader(locale: string): string {
+  return format(patterns, locale, "where.shareHeader", {});
+}
+
+export function whereShareHereDays(locale: string, params: { days: string; share: string }): string {
+  return format(patterns, locale, "where.shareHereDays", params);
+}
+
+export function whereShareHereSpokenDays(locale: string, params: { days: string; share: string; tool: string }): string {
+  return format(patterns, locale, "where.shareHereSpokenDays", params);
+}
+
+export function whereShareHereSpokenToday(locale: string, params: { share: string; tool: string }): string {
+  return format(patterns, locale, "where.shareHereSpokenToday", params);
+}
+
+export function whereShareHereToday(locale: string, params: { share: string }): string {
+  return format(patterns, locale, "where.shareHereToday", params);
+}
+
+export function whereSharePercent(locale: string, params: { percent: string }): string {
+  return format(patterns, locale, "where.sharePercent", params);
+}
+
+export function whereShareRow(locale: string, params: { share: string }): string {
+  return format(patterns, locale, "where.shareRow", params);
+}
+
+export function whereShareSpokenDays(locale: string, params: { days: string; share: string }): string {
+  return format(patterns, locale, "where.shareSpokenDays", params);
+}
+
+export function whereShareSpokenToday(locale: string, params: { share: string }): string {
+  return format(patterns, locale, "where.shareSpokenToday", params);
+}
+
+export function whereShareToday(locale: string, params: { share: string }): string {
+  return format(patterns, locale, "where.shareToday", params);
+}
+
+export function whereSpeed(locale: string): string {
+  return format(patterns, locale, "where.speed", {});
+}
+
+export function whereStatus(locale: string): string {
+  return format(patterns, locale, "where.status", {});
+}
+
+export function whereTitleFull(locale: string, params: { date: string; name: string; time: string }): string {
+  return format(patterns, locale, "where.titleFull", params);
+}
+
+export function whereTitleSpoken(locale: string, params: { date: string; name: string; time: string }): string {
+  return format(patterns, locale, "where.titleSpoken", params);
+}
+
+export function whereTitleSuffix(locale: string, params: { when: string }): string {
+  return format(patterns, locale, "where.titleSuffix", params);
+}
+
+export function whereTokenUnit(locale: string): string {
+  return format(patterns, locale, "where.tokenUnit", {});
+}
+
+export function whereTokens(locale: string): string {
+  return format(patterns, locale, "where.tokens", {});
+}
+
+export function whereTool(locale: string): string {
+  return format(patterns, locale, "where.tool", {});
+}
+
+export function whereUnboundHistory(locale: string): string {
+  return format(patterns, locale, "where.unboundHistory", {});
+}
+
+export function whereUnderOne(locale: string): string {
+  return format(patterns, locale, "where.underOne", {});
+}
+
+export function whereUnknownAccount(locale: string): string {
+  return format(patterns, locale, "where.unknownAccount", {});
+}
+
+export function whereUnknownHint(locale: string): string {
+  return format(patterns, locale, "where.unknownHint", {});
+}
+
+export function whereUnknownHintMany(locale: string): string {
+  return format(patterns, locale, "where.unknownHintMany", {});
+}
+
+export function whereUnknownModel(locale: string): string {
+  return format(patterns, locale, "where.unknownModel", {});
+}
+
+export function whereUnknownNote(locale: string, params: { count: string }): string {
+  return format(patterns, locale, "where.unknownNote", params);
+}
+
+export function whereUnknownSpoken(locale: string, params: { tool: string }): string {
+  return format(patterns, locale, "where.unknownSpoken", params);
+}
+
+export function whereUnknownTool(locale: string, params: { tool: string }): string {
+  return format(patterns, locale, "where.unknownTool", params);
+}
+
+export function whereUnlistedModel(locale: string): string {
+  return format(patterns, locale, "where.unlistedModel", {});
+}
+
+export function whereUnnamed(locale: string): string {
+  return format(patterns, locale, "where.unnamed", {});
+}
+
+export function whereUsage(locale: string): string {
+  return format(patterns, locale, "where.usage", {});
+}
+
+export function whereZeroConfirmed(locale: string): string {
+  return format(patterns, locale, "where.zeroConfirmed", {});
 }

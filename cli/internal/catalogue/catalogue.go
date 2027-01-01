@@ -20,9 +20,155 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"summary.readersOff": {"Reading is off"},
+		"where.days": {"{count}", "d"},
+		"where.duplicate": {"{title}", " (", "{number}", ")"},
+		"where.estimate": {"{tokens}", " · est. ", "{price}"},
+		"where.fast": {"Fast"},
+		"where.hidden": {"Project name hidden"},
+		"where.home": {"Home folder"},
+		"where.hours": {"{count}", "h"},
+		"where.idle": {"Idle"},
+		"where.independent": {"Independent chats"},
+		"where.listed": {"Listed sessions"},
+		"where.localUnattributed": {"Local counts cannot be linked to an account’s sessions (unattributed)."},
+		"where.mixedReasons": {"The records lack a single verified account."},
+		"where.model": {"Model"},
+		"where.moreProjects": {"More projects fall outside this list"},
+		"where.moreSessions": {"More not listed"},
+		"where.noConfirmedProjects": {"No confirmed projects"},
+		"where.noLinkedSessions": {"No session details recorded"},
+		"where.noProject": {"No project"},
+		"where.noProjects": {"No projects recorded"},
+		"where.noSessions": {"No sessions recorded"},
+		"where.noToday": {"Nothing recorded today yet"},
+		"where.oneOtherProject": {"1 other project"},
+		"where.oneProject": {"1 project"},
+		"where.oneSession": {"1 session"},
+		"where.oneSessionNotListed": {"1 not listed"},
+		"where.openEffort": {"Open Models for ", "{model}", ", effort ", "{effort}"},
+		"where.openModel": {"Open Models for ", "{model}"},
+		"where.openSession": {"Show session details for ", "{title}"},
+		"where.openTool": {"Open Where for ", "{tool}"},
+		"where.partial": {"{tokens}", " · partial est. ", "{price}"},
+		"where.partialAlone": {"Partial est. ", "{price}"},
+		"where.partialHint": {"Estimated cost of the models with a published price: ", "{price}", ". The other models in this session have no published price."},
+		"where.project": {"Project"},
+		"where.projectTotalsUnavailable": {"Project totals unavailable"},
+		"where.projects": {"‹ Projects"},
+		"where.quotaUnboundHistory": {"History can’t be linked to an account"},
+		"where.recordTimes": {"First ", "{first}", " ago · last ", "{last}", " ago"},
+		"where.records": {"Records"},
+		"where.running": {"Running"},
+		"where.session": {"Session"},
+		"where.sessionsMayBeUnlisted": {"May not be all"},
+		"where.shareDays": {"{share}", " of all tokens, last ", "{days}", " days"},
+		"where.shareHeader": {"Token share"},
+		"where.shareHereDays": {"{share}", " of tokens used here, ", "{days}", "d"},
+		"where.shareHereSpokenDays": {"{share}", " of all tokens used with this ", "{tool}", " subscription in the last ", "{days}", " days."},
+		"where.shareHereSpokenToday": {"{share}", " of all tokens used with this ", "{tool}", " subscription today."},
+		"where.shareHereToday": {"{share}", " of tokens used here today"},
+		"where.sharePercent": {"{percent}", "%"},
+		"where.shareRow": {"{share}", " of total"},
+		"where.shareSpokenDays": {"{share}", " of all tokens used in the last ", "{days}", " days."},
+		"where.shareSpokenToday": {"{share}", " of all tokens used today."},
+		"where.shareToday": {"{share}", " of all tokens today"},
+		"where.speed": {"Speed"},
+		"where.status": {"Status"},
+		"where.titleFull": {"{name}", " · ", "{date}", ", ", "{time}"},
+		"where.titleSpoken": {"{name}", ", first recorded ", "{date}", " at ", "{time}", "."},
+		"where.titleSuffix": {" · ", "{when}"},
+		"where.tokenUnit": {"tokens"},
+		"where.tokens": {"Tokens"},
+		"where.tool": {"Tool"},
+		"where.unboundHistory": {"Records without an account"},
+		"where.underOne": {"<1%"},
+		"where.unknownAccount": {"Unknown account"},
+		"where.unknownHint": {"ModelPlan can't tell which account this session used, so it isn't counted under any subscription. Quota readings aren't affected."},
+		"where.unknownHintMany": {"ModelPlan can't tell which account these sessions used, so they aren't counted under any subscription. Quota readings aren't affected."},
+		"where.unknownModel": {"Unknown model"},
+		"where.unknownNote": {"{count}", " more with an unknown account"},
+		"where.unknownSpoken": {"{tool}", ", unknown account."},
+		"where.unknownTool": {"{tool}", " · unknown account"},
+		"where.unlistedModel": {" · Unlisted"},
+		"where.unnamed": {"Unnamed project"},
+		"where.usage": {"Usage"},
+		"where.zeroConfirmed": {"0 confirmed sessions"},
 	}},
 	{"zh-CN", map[string][]string{
 		"summary.readersOff": {"读取已关闭"},
+		"where.days": {"{count}", " 天"},
+		"where.duplicate": {"{title}", " (", "{number}", ")"},
+		"where.estimate": {"{tokens}", " · 估算 ", "{price}"},
+		"where.fast": {"快速"},
+		"where.hidden": {"项目名已隐藏"},
+		"where.home": {"主目录"},
+		"where.hours": {"{count}", " 小时"},
+		"where.idle": {"空闲"},
+		"where.independent": {"独立对话"},
+		"where.listed": {"按列表中的会话统计"},
+		"where.localUnattributed": {"本地计数无法归到账号的会话。"},
+		"where.mixedReasons": {"无法确认记录属于同一个已验证的账号。"},
+		"where.model": {"模型"},
+		"where.moreProjects": {"还有项目未列出"},
+		"where.moreSessions": {"还有会话未列出"},
+		"where.noConfirmedProjects": {"没有已确认的项目"},
+		"where.noLinkedSessions": {"没有会话明细"},
+		"where.noProject": {"没有项目"},
+		"where.noProjects": {"没有项目记录"},
+		"where.noSessions": {"没有会话记录"},
+		"where.noToday": {"还没有今天的记录"},
+		"where.oneOtherProject": {"其余 1 个项目"},
+		"where.oneProject": {"1 个项目"},
+		"where.oneSession": {"1 个会话"},
+		"where.oneSessionNotListed": {"1 个会话未列出"},
+		"where.openEffort": {"查看 ", "{model}", " 的模型，推理档位 ", "{effort}"},
+		"where.openModel": {"查看 ", "{model}", " 的模型"},
+		"where.openSession": {"查看 ", "{title}", " 的会话详情"},
+		"where.openTool": {"查看 ", "{tool}", " 的去向"},
+		"where.partial": {"{tokens}", " · 已计价部分约 ", "{price}"},
+		"where.partialAlone": {"已计价部分约 ", "{price}"},
+		"where.partialHint": {"已计价部分约 ", "{price}"},
+		"where.project": {"项目"},
+		"where.projectTotalsUnavailable": {"没有项目合计"},
+		"where.projects": {"‹ 项目"},
+		"where.quotaUnboundHistory": {"分不清历史属于哪个账号"},
+		"where.recordTimes": {"首次 ", "{first}", "前 · 最近 ", "{last}", "前"},
+		"where.records": {"记录"},
+		"where.running": {"运行中"},
+		"where.session": {"会话"},
+		"where.sessionsMayBeUnlisted": {"可能还有会话没列出"},
+		"where.shareDays": {"占近 ", "{days}", " 天全部 token 的 ", "{share}"},
+		"where.shareHeader": {"token 占比"},
+		"where.shareHereDays": {"占本订阅近 ", "{days}", " 天 token 的 ", "{share}"},
+		"where.shareHereSpokenDays": {"{tool}", " · 占本订阅近 ", "{days}", " 天 token 的 ", "{share}"},
+		"where.shareHereSpokenToday": {"{tool}", " · 占本订阅今天 token 的 ", "{share}"},
+		"where.shareHereToday": {"占本订阅今天 token 的 ", "{share}"},
+		"where.sharePercent": {"{percent}", "%"},
+		"where.shareRow": {"占 ", "{share}"},
+		"where.shareSpokenDays": {"占近 ", "{days}", " 天全部 token 的 ", "{share}"},
+		"where.shareSpokenToday": {"占今天全部 token 的 ", "{share}"},
+		"where.shareToday": {"占今天全部 token 的 ", "{share}"},
+		"where.speed": {"速度"},
+		"where.status": {"状态"},
+		"where.titleFull": {"{name}", " · ", "{date}", " ", "{time}"},
+		"where.titleSpoken": {"{name}", " · ", "{date}", " ", "{time}"},
+		"where.titleSuffix": {" · ", "{when}"},
+		"where.tokenUnit": {"token"},
+		"where.tokens": {"token"},
+		"where.tool": {"工具"},
+		"where.unboundHistory": {"没对上账号的记录"},
+		"where.underOne": {"<1%"},
+		"where.unknownAccount": {"账号不明"},
+		"where.unknownHint": {"无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响"},
+		"where.unknownHintMany": {"无法确认这些会话用的是哪个账号，没算进任何订阅；额度读数不受影响"},
+		"where.unknownModel": {"未知模型"},
+		"where.unknownNote": {"另有 ", "{count}", " 个会话账号不明"},
+		"where.unknownSpoken": {"{tool}", " · 账号不明"},
+		"where.unknownTool": {"{tool}", " · 账号不明"},
+		"where.unlistedModel": {" · 未收录"},
+		"where.unnamed": {"未命名项目"},
+		"where.usage": {"用量"},
+		"where.zeroConfirmed": {"0 个已确认会话"},
 	}},
 }
 
@@ -55,4 +201,369 @@ func (m Message) Text(locale string) (string, bool) {
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// WhereDays is the message "where.days".
+func WhereDays(pCount string) Message {
+	return Message{Key: "where.days", Params: map[string]any{"count": pCount}}
+}
+
+// WhereDuplicate is the message "where.duplicate".
+func WhereDuplicate(pNumber string, pTitle string) Message {
+	return Message{Key: "where.duplicate", Params: map[string]any{"number": pNumber, "title": pTitle}}
+}
+
+// WhereEstimate is the message "where.estimate".
+func WhereEstimate(pPrice string, pTokens string) Message {
+	return Message{Key: "where.estimate", Params: map[string]any{"price": pPrice, "tokens": pTokens}}
+}
+
+// WhereFast is the message "where.fast".
+func WhereFast() Message {
+	return Message{Key: "where.fast", Params: map[string]any{}}
+}
+
+// WhereHidden is the message "where.hidden".
+func WhereHidden() Message {
+	return Message{Key: "where.hidden", Params: map[string]any{}}
+}
+
+// WhereHome is the message "where.home".
+func WhereHome() Message {
+	return Message{Key: "where.home", Params: map[string]any{}}
+}
+
+// WhereHours is the message "where.hours".
+func WhereHours(pCount string) Message {
+	return Message{Key: "where.hours", Params: map[string]any{"count": pCount}}
+}
+
+// WhereIdle is the message "where.idle".
+func WhereIdle() Message {
+	return Message{Key: "where.idle", Params: map[string]any{}}
+}
+
+// WhereIndependent is the message "where.independent".
+func WhereIndependent() Message {
+	return Message{Key: "where.independent", Params: map[string]any{}}
+}
+
+// WhereListed is the message "where.listed".
+func WhereListed() Message {
+	return Message{Key: "where.listed", Params: map[string]any{}}
+}
+
+// WhereLocalUnattributed is the message "where.localUnattributed".
+func WhereLocalUnattributed() Message {
+	return Message{Key: "where.localUnattributed", Params: map[string]any{}}
+}
+
+// WhereMixedReasons is the message "where.mixedReasons".
+func WhereMixedReasons() Message {
+	return Message{Key: "where.mixedReasons", Params: map[string]any{}}
+}
+
+// WhereModel is the message "where.model".
+func WhereModel() Message {
+	return Message{Key: "where.model", Params: map[string]any{}}
+}
+
+// WhereMoreProjects is the message "where.moreProjects".
+func WhereMoreProjects() Message {
+	return Message{Key: "where.moreProjects", Params: map[string]any{}}
+}
+
+// WhereMoreSessions is the message "where.moreSessions".
+func WhereMoreSessions() Message {
+	return Message{Key: "where.moreSessions", Params: map[string]any{}}
+}
+
+// WhereNoConfirmedProjects is the message "where.noConfirmedProjects".
+func WhereNoConfirmedProjects() Message {
+	return Message{Key: "where.noConfirmedProjects", Params: map[string]any{}}
+}
+
+// WhereNoLinkedSessions is the message "where.noLinkedSessions".
+func WhereNoLinkedSessions() Message {
+	return Message{Key: "where.noLinkedSessions", Params: map[string]any{}}
+}
+
+// WhereNoProject is the message "where.noProject".
+func WhereNoProject() Message {
+	return Message{Key: "where.noProject", Params: map[string]any{}}
+}
+
+// WhereNoProjects is the message "where.noProjects".
+func WhereNoProjects() Message {
+	return Message{Key: "where.noProjects", Params: map[string]any{}}
+}
+
+// WhereNoSessions is the message "where.noSessions".
+func WhereNoSessions() Message {
+	return Message{Key: "where.noSessions", Params: map[string]any{}}
+}
+
+// WhereNoToday is the message "where.noToday".
+func WhereNoToday() Message {
+	return Message{Key: "where.noToday", Params: map[string]any{}}
+}
+
+// WhereOneOtherProject is the message "where.oneOtherProject".
+func WhereOneOtherProject() Message {
+	return Message{Key: "where.oneOtherProject", Params: map[string]any{}}
+}
+
+// WhereOneProject is the message "where.oneProject".
+func WhereOneProject() Message {
+	return Message{Key: "where.oneProject", Params: map[string]any{}}
+}
+
+// WhereOneSession is the message "where.oneSession".
+func WhereOneSession() Message {
+	return Message{Key: "where.oneSession", Params: map[string]any{}}
+}
+
+// WhereOneSessionNotListed is the message "where.oneSessionNotListed".
+func WhereOneSessionNotListed() Message {
+	return Message{Key: "where.oneSessionNotListed", Params: map[string]any{}}
+}
+
+// WhereOpenEffort is the message "where.openEffort".
+func WhereOpenEffort(pEffort string, pModel string) Message {
+	return Message{Key: "where.openEffort", Params: map[string]any{"effort": pEffort, "model": pModel}}
+}
+
+// WhereOpenModel is the message "where.openModel".
+func WhereOpenModel(pModel string) Message {
+	return Message{Key: "where.openModel", Params: map[string]any{"model": pModel}}
+}
+
+// WhereOpenSession is the message "where.openSession".
+func WhereOpenSession(pTitle string) Message {
+	return Message{Key: "where.openSession", Params: map[string]any{"title": pTitle}}
+}
+
+// WhereOpenTool is the message "where.openTool".
+func WhereOpenTool(pTool string) Message {
+	return Message{Key: "where.openTool", Params: map[string]any{"tool": pTool}}
+}
+
+// WherePartial is the message "where.partial".
+func WherePartial(pPrice string, pTokens string) Message {
+	return Message{Key: "where.partial", Params: map[string]any{"price": pPrice, "tokens": pTokens}}
+}
+
+// WherePartialAlone is the message "where.partialAlone".
+func WherePartialAlone(pPrice string) Message {
+	return Message{Key: "where.partialAlone", Params: map[string]any{"price": pPrice}}
+}
+
+// WherePartialHint is the message "where.partialHint".
+func WherePartialHint(pPrice string) Message {
+	return Message{Key: "where.partialHint", Params: map[string]any{"price": pPrice}}
+}
+
+// WhereProject is the message "where.project".
+func WhereProject() Message {
+	return Message{Key: "where.project", Params: map[string]any{}}
+}
+
+// WhereProjectTotalsUnavailable is the message "where.projectTotalsUnavailable".
+func WhereProjectTotalsUnavailable() Message {
+	return Message{Key: "where.projectTotalsUnavailable", Params: map[string]any{}}
+}
+
+// WhereProjects is the message "where.projects".
+func WhereProjects() Message {
+	return Message{Key: "where.projects", Params: map[string]any{}}
+}
+
+// WhereQuotaUnboundHistory is the message "where.quotaUnboundHistory".
+func WhereQuotaUnboundHistory() Message {
+	return Message{Key: "where.quotaUnboundHistory", Params: map[string]any{}}
+}
+
+// WhereRecordTimes is the message "where.recordTimes".
+func WhereRecordTimes(pFirst string, pLast string) Message {
+	return Message{Key: "where.recordTimes", Params: map[string]any{"first": pFirst, "last": pLast}}
+}
+
+// WhereRecords is the message "where.records".
+func WhereRecords() Message {
+	return Message{Key: "where.records", Params: map[string]any{}}
+}
+
+// WhereRunning is the message "where.running".
+func WhereRunning() Message {
+	return Message{Key: "where.running", Params: map[string]any{}}
+}
+
+// WhereSession is the message "where.session".
+func WhereSession() Message {
+	return Message{Key: "where.session", Params: map[string]any{}}
+}
+
+// WhereSessionsMayBeUnlisted is the message "where.sessionsMayBeUnlisted".
+func WhereSessionsMayBeUnlisted() Message {
+	return Message{Key: "where.sessionsMayBeUnlisted", Params: map[string]any{}}
+}
+
+// WhereShareDays is the message "where.shareDays".
+func WhereShareDays(pDays string, pShare string) Message {
+	return Message{Key: "where.shareDays", Params: map[string]any{"days": pDays, "share": pShare}}
+}
+
+// WhereShareHeader is the message "where.shareHeader".
+func WhereShareHeader() Message {
+	return Message{Key: "where.shareHeader", Params: map[string]any{}}
+}
+
+// WhereShareHereDays is the message "where.shareHereDays".
+func WhereShareHereDays(pDays string, pShare string) Message {
+	return Message{Key: "where.shareHereDays", Params: map[string]any{"days": pDays, "share": pShare}}
+}
+
+// WhereShareHereSpokenDays is the message "where.shareHereSpokenDays".
+func WhereShareHereSpokenDays(pDays string, pShare string, pTool string) Message {
+	return Message{Key: "where.shareHereSpokenDays", Params: map[string]any{"days": pDays, "share": pShare, "tool": pTool}}
+}
+
+// WhereShareHereSpokenToday is the message "where.shareHereSpokenToday".
+func WhereShareHereSpokenToday(pShare string, pTool string) Message {
+	return Message{Key: "where.shareHereSpokenToday", Params: map[string]any{"share": pShare, "tool": pTool}}
+}
+
+// WhereShareHereToday is the message "where.shareHereToday".
+func WhereShareHereToday(pShare string) Message {
+	return Message{Key: "where.shareHereToday", Params: map[string]any{"share": pShare}}
+}
+
+// WhereSharePercent is the message "where.sharePercent".
+func WhereSharePercent(pPercent string) Message {
+	return Message{Key: "where.sharePercent", Params: map[string]any{"percent": pPercent}}
+}
+
+// WhereShareRow is the message "where.shareRow".
+func WhereShareRow(pShare string) Message {
+	return Message{Key: "where.shareRow", Params: map[string]any{"share": pShare}}
+}
+
+// WhereShareSpokenDays is the message "where.shareSpokenDays".
+func WhereShareSpokenDays(pDays string, pShare string) Message {
+	return Message{Key: "where.shareSpokenDays", Params: map[string]any{"days": pDays, "share": pShare}}
+}
+
+// WhereShareSpokenToday is the message "where.shareSpokenToday".
+func WhereShareSpokenToday(pShare string) Message {
+	return Message{Key: "where.shareSpokenToday", Params: map[string]any{"share": pShare}}
+}
+
+// WhereShareToday is the message "where.shareToday".
+func WhereShareToday(pShare string) Message {
+	return Message{Key: "where.shareToday", Params: map[string]any{"share": pShare}}
+}
+
+// WhereSpeed is the message "where.speed".
+func WhereSpeed() Message {
+	return Message{Key: "where.speed", Params: map[string]any{}}
+}
+
+// WhereStatus is the message "where.status".
+func WhereStatus() Message {
+	return Message{Key: "where.status", Params: map[string]any{}}
+}
+
+// WhereTitleFull is the message "where.titleFull".
+func WhereTitleFull(pDate string, pName string, pTime string) Message {
+	return Message{Key: "where.titleFull", Params: map[string]any{"date": pDate, "name": pName, "time": pTime}}
+}
+
+// WhereTitleSpoken is the message "where.titleSpoken".
+func WhereTitleSpoken(pDate string, pName string, pTime string) Message {
+	return Message{Key: "where.titleSpoken", Params: map[string]any{"date": pDate, "name": pName, "time": pTime}}
+}
+
+// WhereTitleSuffix is the message "where.titleSuffix".
+func WhereTitleSuffix(pWhen string) Message {
+	return Message{Key: "where.titleSuffix", Params: map[string]any{"when": pWhen}}
+}
+
+// WhereTokenUnit is the message "where.tokenUnit".
+func WhereTokenUnit() Message {
+	return Message{Key: "where.tokenUnit", Params: map[string]any{}}
+}
+
+// WhereTokens is the message "where.tokens".
+func WhereTokens() Message {
+	return Message{Key: "where.tokens", Params: map[string]any{}}
+}
+
+// WhereTool is the message "where.tool".
+func WhereTool() Message {
+	return Message{Key: "where.tool", Params: map[string]any{}}
+}
+
+// WhereUnboundHistory is the message "where.unboundHistory".
+func WhereUnboundHistory() Message {
+	return Message{Key: "where.unboundHistory", Params: map[string]any{}}
+}
+
+// WhereUnderOne is the message "where.underOne".
+func WhereUnderOne() Message {
+	return Message{Key: "where.underOne", Params: map[string]any{}}
+}
+
+// WhereUnknownAccount is the message "where.unknownAccount".
+func WhereUnknownAccount() Message {
+	return Message{Key: "where.unknownAccount", Params: map[string]any{}}
+}
+
+// WhereUnknownHint is the message "where.unknownHint".
+func WhereUnknownHint() Message {
+	return Message{Key: "where.unknownHint", Params: map[string]any{}}
+}
+
+// WhereUnknownHintMany is the message "where.unknownHintMany".
+func WhereUnknownHintMany() Message {
+	return Message{Key: "where.unknownHintMany", Params: map[string]any{}}
+}
+
+// WhereUnknownModel is the message "where.unknownModel".
+func WhereUnknownModel() Message {
+	return Message{Key: "where.unknownModel", Params: map[string]any{}}
+}
+
+// WhereUnknownNote is the message "where.unknownNote".
+func WhereUnknownNote(pCount string) Message {
+	return Message{Key: "where.unknownNote", Params: map[string]any{"count": pCount}}
+}
+
+// WhereUnknownSpoken is the message "where.unknownSpoken".
+func WhereUnknownSpoken(pTool string) Message {
+	return Message{Key: "where.unknownSpoken", Params: map[string]any{"tool": pTool}}
+}
+
+// WhereUnknownTool is the message "where.unknownTool".
+func WhereUnknownTool(pTool string) Message {
+	return Message{Key: "where.unknownTool", Params: map[string]any{"tool": pTool}}
+}
+
+// WhereUnlistedModel is the message "where.unlistedModel".
+func WhereUnlistedModel() Message {
+	return Message{Key: "where.unlistedModel", Params: map[string]any{}}
+}
+
+// WhereUnnamed is the message "where.unnamed".
+func WhereUnnamed() Message {
+	return Message{Key: "where.unnamed", Params: map[string]any{}}
+}
+
+// WhereUsage is the message "where.usage".
+func WhereUsage() Message {
+	return Message{Key: "where.usage", Params: map[string]any{}}
+}
+
+// WhereZeroConfirmed is the message "where.zeroConfirmed".
+func WhereZeroConfirmed() Message {
+	return Message{Key: "where.zeroConfirmed", Params: map[string]any{}}
 }

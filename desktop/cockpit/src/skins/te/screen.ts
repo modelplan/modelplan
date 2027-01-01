@@ -12,11 +12,11 @@ import { readersOffMessage } from './pages/quota.js';
 import { fitMomentTitle, fitQuotaConclusion, fitQuotaLines, keepWindowScroll } from './pages/quota-lines.js';
 import { keepTape } from './pages/quota-tape.js';
 import { placeUsageColumns } from './pages/usage.js';
-import { keepSessions } from './pages/where.js';
+import { fitWhereLower, fitWhereTop, keepSessions } from './pages/where.js';
 import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
-import { moreModelsHTML } from './overlays/comparison.js';
+import { compare, moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
@@ -108,6 +108,10 @@ function openView(c: TE, choice: Choice, showingPreview: boolean) {
   // P2-44: without subscriptions or local history Usage and Where have no columns to name, so they draw the Quota
   // page's empty state.
   const bare = !c.rows.length && !!openPage.drawsHistory && (hidden || !!readersOff || !pages.historyOnly(c.rows));
+  if (openPage.id !== 'where' || !open || bare) {
+    c.whereSession = undefined;
+    c.whereComparison = false;
+  }
   const pageView = c.screenPage !== 0 && open && !bare ? openPage.render(c, pageContext) : undefined;
   const quotaView = c.pages.list[0].render(c, pageContext)!;
   const emptyQuota = !c.rows.length && !ownLine && !readersOff && !c.engineBusy && !c.alerts && !pageView && !firstRun && !focusedTool && !c.scope.startsWith('consent:');
@@ -160,6 +164,7 @@ function lowerHalf(c: TE, { now, selected, pending, visible, key }: Choice, { pa
   const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
+    c.whereComparison && key ? compare(c, key, true) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;
@@ -191,8 +196,11 @@ function describe(c: TE, { now, selected, focusedTool }: Choice, { firstRun, ope
 /** Paint the upper half when it changed: keep focus and scroll over the repaint, then fit the lines, again once late fonts are in. */
 function paintUpper(c: TE, topHTML: string) {
   // Which button of the screen holds the focus: what it does and for what, and its place among any that do the same.
-  const buttonKey = ({ dataset }: HTMLButtonElement) =>
-    JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow]);
+  const buttonKey = (button: HTMLButtonElement) => {
+    const { dataset } = button;
+    return JSON.stringify([dataset.role, dataset.act, dataset.member, dataset.window, dataset.gapRow, dataset.gapWindow,
+      dataset.lead, dataset.model, dataset.sessionTitle, button.closest<HTMLElement>('[data-session]')?.dataset.session]);
+  };
   const alike = (key: string) => [...c.top.querySelectorAll('button')].filter(button => buttonKey(button) === key);
   const focusedTop = document.activeElement instanceof HTMLButtonElement && c.top.contains(document.activeElement)
     ? { key: buttonKey(document.activeElement), index: alike(buttonKey(document.activeElement)).indexOf(document.activeElement) } : undefined;
@@ -207,6 +215,7 @@ function paintUpper(c: TE, topHTML: string) {
   chart.restoreLevel();
   const fitTop = () => {
     fitRowPosition(c.top);
+    fitWhereTop(c.top);
     fitQuotaLines(c.top);
     fitMomentTitle(c);
     fitModelsHeader(c.top);
@@ -219,6 +228,8 @@ function paintUpper(c: TE, topHTML: string) {
 /** Paint the lower half when it changed, in the same order. */
 function paintLower(c: TE, lowerHTML: string) {
   if (c.lower.dataset.html === lowerHTML) return;
+  const focused = document.activeElement instanceof HTMLButtonElement && c.lower.contains(document.activeElement)
+    ? document.activeElement : undefined;
   const consentFocused = (document.activeElement as HTMLElement | null)?.dataset.role === 'consent-title';
   const tape = keepTape(c);
   c.lower.innerHTML = lowerHTML;
@@ -227,6 +238,7 @@ function paintLower(c: TE, lowerHTML: string) {
   placeUsageColumns(c.lower);
   c.lower.dataset.html = lowerHTML;
   const fitLower = () => {
+    fitWhereLower(c.lower);
     fitModelsLower(c);
     fitQuotaConclusion(c);
   };
@@ -239,13 +251,19 @@ function paintLower(c: TE, lowerHTML: string) {
     c.syncKnobHint?.();
   });
   tape.focus();
+  if (focused?.matches('[data-where-projects], [data-lead]')) {
+    const same = [...c.lower.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+      button.dataset.lead === focused.dataset.lead && button.dataset.model === focused.dataset.model &&
+      button.dataset.whereProjects === focused.dataset.whereProjects);
+    same?.focus({ preventScroll: true });
+  }
   if (consentFocused) c.lower.querySelector<HTMLElement>('[data-role="consent-title"]')?.focus({ preventScroll: true });
 }
 
 /** One repaint: only the order of its steps. What a single page draws, keeps or fits stands in that page's module. */
 export function refresh(c: TE) {
   if (!c.appearance) return;
-  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session, [data-reading-row]');
+  const focusedRow = c.screen.contains(document.activeElement) && document.activeElement?.matches('[data-lead], .te-where-session, [data-reading-row], [data-where-projects], [data-session-title]');
   const choice = choose(c);
   const { now, selected, detectionList, visible, visiblePending, maxPage, key } = choice;
   const displayedEffort = paintDial(c, key);
