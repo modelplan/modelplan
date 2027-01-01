@@ -1,6 +1,6 @@
 {
   "source": "https://modelplan.ai/open-data.json",
-  "version": "0.27.27",
+  "version": "0.27.88",
   "license": {
     "id": "CC-BY-SA-4.0",
     "url": "https://creativecommons.org/licenses/by-sa/4.0/",
@@ -20,8 +20,7 @@
       "path": "data/client-harness-aliases.json",
       "description": "Model names as Claude Code, Codex and other clients report them",
       "license": "CC-BY-SA-4.0",
-      "modification": "Local correction for #1521. Removed GLM-5.4 and glm-5-4 from harnessIds.api pending the upstream correction.",
-      "sha256": "0341ee69b9fc3c833dde715068896a932cd582537c8a4c0cff0e38bf22c75085"
+      "sha256": "49090a1507d8b83fb26a0e00324d9f305f94a951d061d33ad3bf997bf6904086"
     },
     {
       "path": "data/model-developers.json",
