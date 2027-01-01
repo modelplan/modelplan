@@ -9,7 +9,7 @@
   const markup = 'button, a[href], input, select, textarea, summary, label, [role=button], [role=link], [role=tab], [role=switch], ' +
     '[role=checkbox], [role=menuitem], [onclick], [data-act], [data-lcd-key], [data-lead], [data-back], [data-role=quota-tape]:not([data-read-only])';
   // A spoken name activates its enclosing row, which already owns the pointer target.
-  const clickable = element => !element.hasAttribute('data-lead-action') && !element.matches('[data-lead] button[data-act=page1]') &&
+  const clickable = element => (!element.hasAttribute('data-lead-action') || element.dataset.lead === 'model-comparison') && !element.matches('[data-lead] button[data-act=page1]') &&
     !element.disabled && element.getAttribute('aria-disabled') !== 'true' &&
     (element.matches(markup) || getComputedStyle(element).cursor === 'pointer' &&
       getComputedStyle(element.parentElement).cursor !== 'pointer');
@@ -22,6 +22,7 @@
     if (element.matches('button.te-entry-name')) return 'answer:' + act.split(':')[1];
     if (act) return act + (member ? ':' + member : '');
     if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);
+    if (lead === 'model-comparison') return lead;
     if (lead && element.matches('.te-usage-row')) return 'usage:' + (member ?? element.dataset.model);
     if (lead && element.matches('.te-where-session')) return 'where:' + (member ?? element.dataset.model);
     if (lead && element.matches('.te-reminders li')) return 'alert:' + member;
