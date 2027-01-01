@@ -17,7 +17,7 @@ import XCTest
         ("between two keys", CGPoint(x: 58, y: 144)), ("logo", CGPoint(x: 36, y: 32)),
     ]
     private static let taken: [(name: String, point: CGPoint)] = [
-        ("a key", CGPoint(x: 58, y: 120)), ("the knob", CGPoint(x: 500, y: 472)), ("the range lever", CGPoint(x: 310, y: 32)),
+        ("a key", CGPoint(x: 58, y: 120)), ("the knob", CGPoint(x: 496, y: 472)), ("the range lever", CGPoint(x: 310, y: 32)),
         ("the main screen", CGPoint(x: 330, y: 200)), ("the time strip", CGPoint(x: 330, y: 400)), ("the model screen", CGPoint(x: 394, y: 464)),
     ]
     /// A synthetic display right of every real one, so that no real menu bar moves the window.
@@ -73,7 +73,7 @@ import XCTest
             appearance: appearance, shellSession: session, anchor: { mark }, statusScreen: { display.frame }, openPoint: { nil })
         page.screens = { [display] }
         page.makeNativeDeck = { _ in mount }
-        addTeardownBlock { @MainActor in page.discard() }
+        tearDownOnMain { page.discard() }
         page.open()
         XCTAssertTrue(page.hasNativeDeck, "fixture: the native Deck")
         mount.apply(HardwareFrame(context: "drag", viewRevision: 1, lamps: [], disabled: [], currentTier: .m, sliderPosition: 0, a11ySummary: ""))

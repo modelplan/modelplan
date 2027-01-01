@@ -38,6 +38,7 @@ type historyDatum struct {
 var errUnsupportedHistory = errors.New("unsupported history mapping")
 
 type historyDecodeState struct {
+	grokFile     string
 	GrokScope    string `json:"grokScope,omitempty"`
 	GrokTurns    string `json:"grokTurns,omitempty"`
 	Protocol     string `json:"protocol,omitempty"`
@@ -417,20 +418,32 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			Hidden   bool            `json:"hidden"`
 		}
 		if json.Unmarshal(b, &summary) != nil {
-			return nil, fmt.Errorf("unsupported history")
+			return nil, grokHistoryRule("summary_fields")
 		}
 		if len(summary.Info) > 0 && !summary.Created.IsZero() && summary.Messages != nil {
+			if state.grokFile == "usage.json" {
+				return nil, grokHistoryRule("turns_required")
+			}
 			state.GrokScope = "root"
 			if summary.Parent != "" || summary.Hidden || strings.HasPrefix(summary.Kind, "subagent") || strings.Contains(summary.Kind, "fork") || (len(summary.Forked) > 0 && string(summary.Forked) != "null") {
 				state.GrokScope = "excluded"
 			}
 			return nil, nil
 		}
+		if state.grokFile == "summary.json" {
+			return nil, grokHistoryRule("summary_required")
+		}
 		var r struct {
 			Turns []grokTurn `json:"turns"`
 		}
-		if json.Unmarshal(b, &r) != nil || len(r.Turns) > 20000 {
-			return nil, fmt.Errorf("unsupported history")
+		if json.Unmarshal(b, &r) != nil {
+			return nil, grokHistoryRule("turn_fields")
+		}
+		if r.Turns == nil {
+			return nil, grokHistoryRule("turns_required")
+		}
+		if len(r.Turns) > 20000 {
+			return nil, grokHistoryRule("turn_limit")
 		}
 		return decodeGrokTurns(r.Turns)
 	}
@@ -476,7 +489,7 @@ func decodeGrokTurns(turns []grokTurn) ([]historyDatum, error) {
 	var out []historyDatum
 	for i, turn := range turns {
 		if len(turn.Models) > 256 {
-			return nil, fmt.Errorf("unsupported history")
+			return nil, grokHistoryRule("model_limit")
 		}
 		at, _ := time.Parse(time.RFC3339Nano, turn.At)
 		key := turn.key

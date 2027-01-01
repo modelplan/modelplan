@@ -38,6 +38,29 @@ func discoverGrokHistory(root string, valid func() bool) ([]string, bool, error)
 		(agentErr != nil && !os.IsNotExist(agentErr)), nil
 }
 
+// Older caches stored only the keyed session/turn/model ID. Check the original
+// key with the retained model, even when the new snapshot reports another.
+func recoverGrokTurn(entries map[string]historyStored, key []byte, domain, session, sessionRef, rowID string, models map[string]bool) {
+	if len(models) == 0 {
+		return
+	}
+	turn := grokTurnKey(rowID)
+	prefix := session + "\x00" + turn + "/"
+	// The original key can also contain a raw model that was not displayable.
+	id := historyHash(key, domain, session+"\x00"+rowID)
+	if old, ok := entries[id]; ok && old.GrokTurn == "" {
+		old.GrokTurn = sessionRef + "/" + turn
+		entries[id] = old
+	}
+	for model := range models {
+		id := historyHash(key, domain, prefix+model)
+		if old, ok := entries[id]; ok && old.GrokTurn == "" {
+			old.GrokTurn = sessionRef + "/" + turn
+			entries[id] = old
+		}
+	}
+}
+
 // historyGrokCounted reports which stored Grok rows enter the totals. One session
 // is counted once and the legacy tree is the established identity: an agent-host
 // row of a turn that legacy counts is left out, whatever model either copy shows,

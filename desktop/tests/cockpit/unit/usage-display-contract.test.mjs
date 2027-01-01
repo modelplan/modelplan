@@ -7,6 +7,11 @@ import { countedDay, projectUsage } from '../../../cockpit/.tmp/compiled/src/dis
 import { projectWhere } from '../../../cockpit/.tmp/compiled/src/display/where.js';
 import { renderUsage } from '../../../cockpit/.tmp/compiled/src/skins/te/usage.js';
 import { renderWhere } from '../../../cockpit/.tmp/compiled/src/skins/te/where.js';
+import { deckModel } from '../../../cockpit/.tmp/compiled/src/deck-model.js';
+import { createUsagePage } from '../../../cockpit/.tmp/compiled/src/skins/te/pages/usage.js';
+import { createWherePage } from '../../../cockpit/.tmp/compiled/src/skins/te/pages/where.js';
+import { observe } from '../../../cockpit/.tmp/compiled/src/skins/te/page.js';
+import { escapeHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/label.js';
 
 function sample() {
   const data = capture();
@@ -32,6 +37,31 @@ function sample() {
 
 const blank = () => '';
 
+test('Usage All uses the same clock and elapsed text as Quota for stale and failed readings', () => {
+  const { data, member, day } = sample();
+  const now = new Date(day).setHours(12, 0, 0, 0);
+  const appearance = { locale: 'en', showProjectNames: false };
+  const c = { appearance, screenPage: 1, detected: [], local: name => name.en,
+    shortTime: () => 'clock-07:15', since: minutes => 'elapsed-' + minutes };
+  for (const [minutes, failed] of [[23, false], [285, false], [15, true]]) {
+    const row = { ...member, stale: true, failed, observed: now - minutes * 60_000 };
+    const v = { model: deckModel(data, now), now, range: 'today', rows: [row], visible: [row], models: [], appearance };
+    const expected = observe(c, row, now, true);
+    const { top } = createUsagePage().render(c, v);
+    assert.ok(top.includes(escapeHTML(expected)), expected);
+  }
+});
+
+test('Usage All names an unassigned record by source ID beside a tool-wide count of the same source', () => {
+  const { data, member, day } = sample();
+  const source = member.row.id;
+  data.history.localCounts = [{ source, subscriptionRef: null, availability: 'ok',
+    today: { measure: 'reader-total', tokens: 850, models: [] } }];
+  const view = projectUsage(data, [member], [member], undefined, [], day, day, 'today', 'en');
+  assert.equal(view.entries.find(entry => entry.kind === 'local').name, member.row.name.en);
+  assert.equal(view.unboundRows[0].name, source);
+});
+
 test('Usage separates visible, hidden and unbound history and carries the pre-cap counts into the page', () => {
   const { data, member, day } = sample();
   const project = selected => projectUsage(data, [member], [member], selected, [], day, day, 'today', 'en');
@@ -43,7 +73,7 @@ test('Usage separates visible, hidden and unbound history and carries the pre-ca
   assert.equal(own.coverage.pricingPublicationId, data.history.usage.pricingPublicationId);
   assert.equal(own.unbound.tokens, 300);
   assert.equal(project(undefined).total.tokens, 500);
-  const rendered = renderUsage(own, blank, blank, blank);
+  const rendered = renderUsage(own, blank, blank);
   assert.ok(rendered.lower.includes(own.conclusion));
   assert.match(rendered.lower, /300 tokens · not in total/);
 });
@@ -75,10 +105,76 @@ test('Where retains omitted counts and strips hidden project titles before rende
   assert.equal(where.sessionCount, 3);
   assert.equal(where.omittedSessions, 2);
   assert.equal(where.unlistedProjects, 1);
+  assert.equal(where.remainder.totals, undefined);
   assert.equal(where.coverage, 'partial');
   assert.equal(where.unconfirmedCount, 1);
   const rendered = renderWhere(where, blank);
   assert.ok(rendered.top.includes(where.listedRows[0].sessionRef));
   assert.doesNotMatch(rendered.top, /PRIVATE TITLE/);
   assert.equal(project(day + 36 * 3_600_000).coverage, 'unavailable');
+});
+
+test('Both pages draw the projected permission offer even when the skin has no pending detection', () => {
+  const { data, member, day } = sample();
+  const model = deckModel(data, day);
+  const v = { model, now: day, range: 'today', rows: [member], visible: [member], selected: member,
+    models: [], appearance: { locale: 'en', showProjectNames: false } };
+  const detected = [{ id: member.row.id, historyConsentPending: true }];
+  for (const [page, screenPage] of [[createUsagePage(), 1], [createWherePage(), 2]]) {
+    const project = model[page.id];
+    const projected = project(v, detected);
+    assert.equal(projected.offerHistory, true);
+    assert.equal(project({ ...v, selected: undefined }, detected).offerHistory, false);
+    const drawn = page.render({ screenPage, detected: [], local: name => name.en },
+      { ...v, model: { ...model, [page.id]: () => projected } });
+    assert.equal(drawn.top, '');
+    assert.equal(drawn.offersHistory, true);
+    assert.match(drawn.lower, /data-act="history-consent"/);
+  }
+});
+
+test('A reader switched off gives both selected pages an unavailable notice without a zero total', () => {
+  const { data, member, day } = sample();
+  data.history = { coverage: 'unavailable', subscriptions: [],
+    providerHistory: [{ tool: member.row.id, availability: 'off' }] };
+  const model = deckModel(data, day);
+  const v = { now: day, range: 'today', rows: [member], visible: [member], selected: member,
+    models: [], appearance: { locale: 'en', showProjectNames: false } };
+  const usage = model.usage(v, []);
+  const where = model.where(v, []);
+  assert.equal(usage.hasTotals, false);
+  assert.equal(usage.lower, 'message');
+  assert.equal(where.coverage, 'unavailable');
+  assert.equal(where.emptyProjects, usage.emptyChart);
+  assert.ok(renderUsage(usage, blank, blank).lower.includes(usage.emptyChart));
+  assert.ok(renderWhere(where, blank).lower.includes(usage.emptyChart));
+  assert.doesNotMatch(usage.conclusion + where.conclusion, /0 tokens|0 sessions/);
+});
+
+test('A stale reading keeps its figures but loses current markers, then midnight clears Today', () => {
+  const { data, member, day, window } = sample();
+  data.history.usage.recent7d = window;
+  const midnight = new Date(day);
+  midnight.setHours(24, 0, 0, 0);
+  const now = midnight.getTime() - 1;
+  const stale = { ...member, stale: true, observed: now - 120_000 };
+  const model = deckModel(data, now);
+  const v = { now, range: 'today', rows: [stale], visible: [stale], models: [],
+    appearance: { locale: 'en', showProjectNames: false } };
+  const usage = model.usage(v, []);
+  const where = model.where(v, []);
+  assert.equal(usage.entries[0].value.tokens, 200);
+  assert.equal(usage.entries[0].current, false);
+  assert.equal(where.listedRows[0].current, false);
+  assert.doesNotMatch(renderUsage(usage, blank, blank).top, /data-reading-value="200"/);
+  assert.doesNotMatch(renderWhere(where, blank).top, /data-reading-value=/);
+  assert.equal(model.nextDeadline([], 'today'), midnight.getTime());
+  const next = model.at(midnight.getTime());
+  const after = { ...v, now: next.now };
+  assert.equal(next.usage(after, []).hasTotals, false);
+  assert.equal(next.where(after, []).coverage, 'unavailable');
+  assert.equal(next.where(after, []).listedRows.length, 0);
+  const kept = { ...after, range: '7d' };
+  assert.equal(next.usage(kept, []).showDate, true);
+  assert.equal(next.where(kept, []).showsDate, true);
 });

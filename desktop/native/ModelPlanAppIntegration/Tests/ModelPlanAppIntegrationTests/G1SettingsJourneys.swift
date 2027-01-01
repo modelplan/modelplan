@@ -100,7 +100,10 @@ private struct G1WaitTimedOut: Error {}
         // The synthetic capture bundle has no package marker. Select the same entry as the TE capture.
         app.usesPackagedTEDeck = captureSkin != nil
         app.settingsHost.opensNewWindow = false // #3151: this journey reads the former window
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain {
+            app.settingsHost.suspend()
+            await app.composition.stop()
+        }
         app.updateService = updateService
         await app.prepare()
         if startsComposition { await app.composition.start() }
@@ -115,7 +118,7 @@ private struct G1WaitTimedOut: Error {}
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible })
-        addTeardownBlock { @MainActor in window.close() }
+        tearDownOnMain { window.close() }
         return window
     }
     private func assertControls(_ ids: [String], in window: NSWindow) throws {
@@ -152,7 +155,7 @@ private struct G1WaitTimedOut: Error {}
         let id = editor.observeCommittedEdits { _ in
             try? await Task.sleep(for: .milliseconds(150)); acknowledged.count += 1
         }
-        addTeardownBlock { @MainActor in editor.removeCommitObserver(id) }
+        tearDownOnMain { editor.removeCommitObserver(id) }
         return { acknowledged.count }
     }
 

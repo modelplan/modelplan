@@ -1,5 +1,7 @@
 # Rocket cockpit display rules
 
+The Rocket skin was removed in #2524; the Rocket paths below exist only at the revision named here.
+
 Inventory for [#2113](https://github.com/modelplan/modelplan/issues/2113), comparing Rocket and TE at `538b18c80`. Rocket paths are relative to `study/rocket-r1/` unless they start with `src/`. TE paths are relative to `src/skins/te/`. Status describes the comparison at that revision. The last column records the corresponding TE decision or implementation.
 
 | Rule | Rocket source | TE status and disposition |

@@ -1,13 +1,11 @@
 // SPDX-License-Identifier: MIT
-// D466 / D145 / D138 (owner report b7-owner-17, 11-29): the 日历 tab never turns into a plain list of days. 7天 is the week grid;
-// 30天 is a Sunday-first month grid of week rows (every day a cell, a picked day's word list beneath); 今天 stays the 24 h
-// agenda lanes (D466). Holds for every subscription scope (all, one subscription) in zh and en.
+// D466: TE presents scheduled events on the quota tape. Its three ranges must still
+// follow the host and the range switch in each scope and both languages.
 // Built page through its normal bridge; synthetic data only.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
 
-test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const local=(d,h,m=0)=>new Date(2026,10,d,h,m).getTime(),NOW=local(27,9,40),H=36e5,iso=t=>new Date(t).toISOString();
 const PLUGINS={version:1,entries:[{id:'calendar',enabled:true,pinned:false},{id:'resources',enabled:true,pinned:false}],settings:{}};
 const GB=1024**3,reading=t=>({t,cpuUser:19,cpuSystem:3,load:2.4,memTotal:32*GB,memApp:Math.round(9.2*GB),memWired:Math.round(4.5*GB),memCompressed:Math.round(1.4*GB),memCached:Math.round(12.8*GB),memFree:Math.round(4.1*GB),swapUsed:0,pressure:'normal',diskTotal:494*GB,diskFree:120*GB,netIn:1_200_000,netOut:86_000});
@@ -30,7 +28,7 @@ function band(){
 async function open(page,{locale='zh-CN',data=band(),range}={}){
  await page.clock.setFixedTime(new Date(NOW));
  await page.addInitScript(()=>{window.__posts=[];window.webkit={messageHandlers:{cockpit:{postMessage(raw){window.__posts.push(JSON.parse(raw));}}}};});
- await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ await page.goto('/?skin=te&pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,locale},shell:{...shell,range:range??'today'},redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
@@ -39,54 +37,48 @@ async function open(page,{locale='zh-CN',data=band(),range}={}){
  return {send,receive,data};
 }
 
-const cols=page=>page.locator('[data-role=subscription-column][data-col]:not(.pl-col)');
-const PAGES=page=>page.locator('.pg-calendar .cal-page');
+const tape=page=>page.locator('[data-role=quota-tape]');
 async function openCalendar(page,locale,range,only){
- const {send,receive}=await open(page,{locale});
- if(only){await cols(page).nth(1).locator('.ec-strip').click({position:{x:2,y:60}});}
- else await page.locator('.mfd-pk [data-role=page-key][data-mfd="page:calendar"]').click();
- expect(await receive(send('shell',{...shell,range}))).toBe(true);
- const cal=PAGES(page);await expect(cal).toHaveAttribute('data-view',range);
- return {cal,send,receive};
+ const {send,receive,data}=await open(page,{locale});
+ const scope=only?data.projection.rows[1].accounts[0].subscriptionRef:shell.scope;
+ expect(await receive(send('shell',{...shell,range,scope}))).toBe(true);
+ await expect(tape(page)).toHaveAttribute('data-range',range);
+ return tape(page);
 }
 for(const locale of ['zh-CN','en'])for(const only of [false,true])for(const range of ['today','7d','30d'])
-test(`D466 D145 D138 the 日历 tab never shows a plain day list: ${range}, ${only?'one subscription':'all subscriptions'}, ${locale}`,async({page})=>{
- const {cal}=await openCalendar(page,locale,range,only);
- await expect(cal.locator('.cal-30')).toHaveCount(0);await expect(cal.locator('.c30-d')).toHaveCount(0);
- if(range==='today'){await expect(cal.locator('.cal-ag .ag-lane')).not.toHaveCount(0);return;}
- if(range==='7d'){await expect(cal.locator('.cal-wk7 .w7-dh')).toHaveCount(7);return;}
- // 30天: week rows of seven day cells, Sunday first, the 30 days from today all present.
- const mo=cal.locator('.cal-mo');await expect(mo).toBeVisible();
- const wd=await mo.locator('.mo-wd').allTextContents();expect(wd).toHaveLength(7);
- expect(wd[0]).toBe(locale==='en'?'Sun':'周日');
- expect(await mo.locator('.mo-wk').count()).toBeGreaterThanOrEqual(5);
- await expect(mo.locator('.mo-day[data-day]')).toHaveCount(30);
- const xs=await mo.locator('.mo-day').evaluateAll(es=>[...new Set(es.map(e=>Math.round(e.getBoundingClientRect().left)))]);
- expect(xs.length).toBe(7);
- await expect(mo.locator('.mo-day.today')).toHaveCount(1);
- // D499: a click on a day opens that day's list as a popover; the grid stays under it.
- await mo.locator('.mo-day[data-day="4"]').click();
- await expect(cal.locator('.mo-day.sel')).toHaveAttribute('data-day','4');
- await expect(cal.locator('.cal-pop.day .cp-h')).toBeVisible();await expect(mo).toBeVisible();
- if(!only){// the reserve (two days out) and the weekly reset (Tue) appear as marks inside their day cells
-  await expect(mo.locator('.mo-day[data-day="2"] .mo-m.reserve')).toHaveCount(1);
-  await expect(mo.locator('.mo-day .mo-m.resetWeek').first()).toBeVisible();
+test(`D466 TE displays a timeline for ${range}, ${only?'one subscription':'all subscriptions'}, ${locale}`,async({page})=>{
+ const cal=await openCalendar(page,locale,range,only);
+ const lanes=cal.locator('[data-role=tape-lane]');
+ await expect(lanes.first()).toBeVisible();
+ await expect(page.locator('[data-role=te-all]')).toHaveAttribute('aria-pressed',String(!only));
+ const ticks=cal.locator('[data-role=tape-day]');
+ const positions=await ticks.evaluateAll(days=>days.map(d=>parseFloat(d.dataset.tapeLeft)));
+ expect(positions[0]).toBe(0);
+ expect(positions).toEqual([...positions].sort((a,b)=>a-b));
+ if(range==='today'){
+  await expect(cal).toContainText('15:40');
+ }else if(range==='7d'){
+  await expect(ticks).toHaveCount(8);
+ }else{
+  // The month strip marks Mondays, starting at the next one, Nov 30.
+  await expect(ticks).toHaveCount(5);
+  await expect(ticks.nth(1)).toHaveText('11/30');
  }
+ // A single subscription shows its own windows instead of the other subscription.
+ await expect(lanes.filter({hasText:'Codex'})).toHaveCount(only?0:1);
 });
 
-// b8-owner-2 (build-7 report) / D667: the 日历 page has no bottom bar of its own (its only option was the range); the strip's
-// 今天 / 7天 / 30天 keys are the one range and drive the calendar view.
+// b8-owner-2 / D667: a single range switch drives the timeline and reports to the host.
 for(const locale of ['zh-CN','en'])
-test(`b8-owner-2 / D667 the calendar has no second range key; the strip keys drive its view (${locale})`,async({page})=>{
- const {cal,send,receive}=await openCalendar(page,locale,'today',false);
- await expect(page.locator('.mfd-ok [data-opt="range"]')).toHaveCount(0);await expect(page.locator('.mfd-ok')).toBeHidden();
- const key=page.locator('.ck-range');
+test(`b8-owner-2 / D667 the TE range keys drive the quota tape (${locale})`,async({page})=>{
+ const cal=await openCalendar(page,locale,'today',false);
+ const key=page.locator('[data-role=te-range-key]');
  const labels=locale==='en'?['Today','7d','30d']:['今天','7天','30天'];
- expect(await key.locator('.rk-label').allTextContents()).toEqual(labels);
- await expect(key.locator('[data-role=range-key][data-range-key="today"]')).toHaveAttribute('aria-checked','true');
- await key.locator('[data-role=range-key][data-range-key="30d"]').click();
+ await expect(key).toHaveText(labels);
+ await expect(key.first()).toHaveAttribute('aria-pressed','true');
+ await key.last().press('Enter');
  const asked=await page.evaluate(()=>window.__posts.filter(m=>m.type==='action'&&m.action==='rangeSelect'));
  expect(asked.length).toBeGreaterThan(0);expect(JSON.stringify(asked.at(-1))).toContain('30d');
- await expect(cal).toHaveAttribute('data-view','30d');
- await expect(key.locator('[data-role=range-key][data-range-key="30d"]')).toHaveAttribute('aria-checked','true');
+ await expect(cal).toHaveAttribute('data-range','30d');
+ await expect(key.last()).toHaveAttribute('aria-pressed','true');
 });

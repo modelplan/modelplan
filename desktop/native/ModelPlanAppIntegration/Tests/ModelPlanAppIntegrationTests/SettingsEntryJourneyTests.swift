@@ -29,12 +29,8 @@ import ModelPlanWire
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: makeClient, activateSettings: {})
-        addTeardownBlock { @MainActor in
-            app.settingsHost.suspend()
-            await app.stopLifecycle()
-            await app.composition.stop()
-            app.composition.dock.close()
-        }
+        // Retire the app before a queued menu, Deck or Glance action can start a new request.
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         return app
     }

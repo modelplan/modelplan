@@ -6,6 +6,13 @@ import { teUsageWords } from '../strings/te/usage.js';
 import type { CockpitRange } from '../range.js';
 import type { QuotaRow } from './quota.js';
 
+export const historyConsentPending = (detected: readonly { id: string; historyConsentPending?: boolean }[], tool?: string) =>
+  !!tool && detected.some(entry => entry.id === tool && entry.historyConsentPending);
+
+/** The same local day and reading state govern both history pages. */
+export const currentReading = (row: QuotaRow | undefined, retained: boolean) =>
+  !retained && (!row || !row.stale && !row.failed);
+
 /** What a usage total reads of a subscription, so that it can also cover one the page does not list (#3775). */
 export type UsageMember = Pick<QuotaRow, 'id' | 'consent'> & { readonly account?: Pick<NonNullable<QuotaRow['account']>, 'subscriptionRef'> };
 

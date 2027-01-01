@@ -69,7 +69,11 @@ public struct NotificationPolicy: Sendable {
         let previous = preferences.notifications.optedIn
         preferences.notifications.optedIn = enabled
         if !enabled { pending = nil; return .none }
-        guard !previous, pending == nil, authorization == .notDetermined else { return .none }
+        guard !previous else { return .none }
+        return requestPermission()
+    }
+    mutating func requestPermission() -> NotificationPermissionEffect {
+        guard pending == nil, authorization == .notDetermined else { return .none }
         let token = UUID(); pending = token; return .requestAuthorization(token)
     }
     public mutating func receivedAuthorization(_ result: NotificationAuthorization, request: UUID) {

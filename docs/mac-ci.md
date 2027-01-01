@@ -204,6 +204,8 @@ Hosted macOS runners have a real WindowServer session. `MAC_CI_GUI_POOL=hosted` 
 `native-test-partition.json` on the owner's GUI Mac. `native_test_partition.py` derives both from the same
 listed suite and verifies each, so together they are exactly the old GUI leg. The hosted leg has no off switch (#3053): it
 runs all of its classes, and its step `Hosted GUI leg: every mapped class ran and passed` succeeds only after the share check.
+When its test process ends by a signal, `gui-watchdog.pl` prints the frames of the crashed thread and puts the crash report of that
+process into the `gui-leg-log` artifact (#3033). On an owner Mac it keeps none.
 A class goes on `ownerGui` when it cannot pass on a hosted Mac, with one of the closed reasons in `ownerGuiReasons`: second
 display; real sleep and unlock; signature, Keychain or a system permission of the signed app; an installed vendor app; frame
 cost on a known GPU. The hosted leg's summary names each of them as NOT RUN. The list is empty since #4336:
@@ -277,21 +279,32 @@ Rollback is to restore the main push trigger in `train.yml` and disable the cade
 
 The pinned `trusted-mac.yml` runs `perf` on hosted `macos-15`, only for a train dispatched with `owner_gui` (see below), and
 `native-headless` on the ordinary owner Macs when available. When native-headless falls back to hosted, every train requests
-**five hosted Macs**, and one with `owner_gui` a sixth. It schedules U11 and the hosted GUI leg in sequence.
+**six hosted Macs**, and one with `owner_gui` a seventh. It schedules U11 and the hosted GUI leg in sequence.
 
 | Hosted jobs | Checks |
 | --- | --- |
-| `hosted-mac-checks-v2` on `macos-15` | Sequences, transport, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Dock host-port contracts, Claude Code, notices, cockpit SPI tests and official Dock geometry |
+| `hosted-mac-cockpit` on `macos-15` | Cockpit SPI tests, sequences, pointer helper, engine Drive, fake credential contract, Swift decoder, universal helper, Claude Code and notices |
+| `hosted-mac-dock` on `macos-15` | Official Dock geometry, transport and Dock host-port contracts |
 | `hosted-mac-evidence-v3` on `macos-latest` | U10 candidate packaging, U14 macOS app evidence, packaged app smoke and the neutral build |
 | Separate hosted jobs | U11 native, hosted GUI (ordinary trains) and native-headless (when the owner pool is unavailable) |
 
-The two shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
-A failed check leaves its job red and later checks run. Both jobs reuse their checkout and reset it between checks.
+The three shared jobs run each check as its own named step, at the train commit, with its own timeout and artifacts.
+A failed check leaves its job red and later checks run. Each job resets its checkout between checks.
 Swift decoder and Claude Code use explicit 15-minute limits in the shared job. The other checks keep their original
 limits. Rerun uploads with formerly SHA-only names add the attempt to preserve earlier evidence. The U10 step
 still requires the portable contracts from its called workflow. U14 runs whether U10 passes or fails.
 
-Before the change, each of the last three successful trains requested 17 hosted Macs. Summing their standalone
+For #4429, the cockpit and Dock jobs both start after the plan. The old job took 38 minutes in run 52922798930.
+The reported step times add up to about 21.3 and 16.7 minutes for the two jobs before startup and cache costs.
+The Swift builds already used distinct scratch paths. Transport builds its own binaries and repeats its tests
+within the same action. The extra hosted request can wait for a slot when all five are occupied.
+
+Land only after 1.0.0-beta.7 is published. Compare three green trains before the split with three after it,
+matching the dispatch mode and runner routing. Record each run ID, elapsed time from run start to finish
+and the sum of start-to-finish minutes of every Mac job, including retries. Compare median elapsed times
+and revert the split if the gain is less than eight minutes.
+
+Before #1952, each of the last three successful trains requested 17 hosted Macs. Summing their standalone
 wall times gives 19:26–22:06 for the short checks and 12:22–19:29 for the two evidence checks. U11 native
 ran for 20:02–21:41. Removing repeated job startup, checkout and completion from the baseline gives
 17:21–19:47 for the short checks and 11:49–18:49 for the evidence checks. Those workload estimates were below U11
@@ -561,8 +574,7 @@ prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timin
 a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
 p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
 fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
-The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
-are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
+A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ### Linux reader and engine budgets (WP-17, Stability step S2)
@@ -696,12 +708,6 @@ that `gui-defer` covered skips it; the gate then also requires the verified cove
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have no Mac job.
 
-`u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
-scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
-base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
-pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
-trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
-
 ### Every entry's own legs gate the head (gate-hole-1203)
 
 The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
@@ -711,9 +717,7 @@ entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
 leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
-fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
-visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
-pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run.
 `evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
 under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
 the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.

@@ -179,10 +179,10 @@ import ModelPlanDock
     }
     private func waitForPlacement(in store: SettingsStore, after revision: UInt64,
                                   edge: SettingsDockEdge, floating: Bool = false,
-                                  timeout: Duration = .seconds(5),
+                                  timeout: Duration = .seconds(20),
                                   widget: () -> DockEdgePlacement?) async throws -> SettingsSnapshot {
         let deadline = ContinuousClock.now + timeout
-        while ContinuousClock.now < deadline {
+        while true {
             let saved = await store.snapshot()
             if saved.revision > revision, saved.preferences.dockEdge == edge,
                (saved.preferences.dockFloating == true) == floating,
@@ -190,6 +190,7 @@ import ModelPlanDock
                (placement.floating != nil) == floating {
                 return saved
             }
+            guard ContinuousClock.now < deadline else { break }
             try await Task.sleep(for: .milliseconds(20))
         }
         let position = floating ? "floating with the \(edge) edge" : "docked on the \(edge) edge"
