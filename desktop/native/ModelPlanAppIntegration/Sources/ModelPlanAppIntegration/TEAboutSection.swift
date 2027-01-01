@@ -105,7 +105,7 @@ import ModelPlanTEShell
             let version = installed.output.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst("modelplan ".count)
             let t = TESettingsText(english: p.language == .english)
             let source = installed.folder.map { $0 + " " } ?? t("终端里的", "Terminal ")
-            notice = t("\(source)\(version) 比 App 自带的 \(c.about.cliVersion) 旧",
+            notice = t("\(source)\(version) 比应用自带的 \(c.about.cliVersion) 旧",
                        "\(source)\(version) is older than the app's \(c.about.cliVersion)")
         }
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,

@@ -121,6 +121,12 @@ import ModelPlanWire
         let path = try XCTUnwrap(labels.first { $0.stringValue.hasSuffix("/Helpers/modelplan") })
         XCTAssertFalse(notice.isSelectable)
         XCTAssertGreaterThanOrEqual(notice.frame.minY, path.frame.maxY)
+        try await editor.commit(SettingsB21Edit.language(.chinese))
+        section.page.layoutSubtreeIfNeeded()
+        XCTAssertTrue(section.page.subviews.compactMap { $0 as? NSTextField }.contains {
+            $0.stringValue == "终端里的 0.5.99 比应用自带的 0.5.100 旧 ·"
+        })
+        try await editor.commit(SettingsB21Edit.language(.english))
         var context = editor.context
         context.about.cliVersion = "0.5.99"
         editor.update(context: context)
