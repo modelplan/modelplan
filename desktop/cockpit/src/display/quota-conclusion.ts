@@ -149,12 +149,14 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   const basis = event?.kind === 'forecast' ? teForecastBasis(locale) : '';
   const lead = (text: string) => selected && !c.tapeOffset && locale === 'en' ? capital(text) : text;
   const chosen = c.tapeOffset && (event?.kind === 'restore' || event?.kind === 'overage') ? teMomentWords[locale] : undefined;
-  const back = chosen && returning(event!);
+  const back = event?.kind === 'restore' || chosen ? returning(event!) : undefined;
   const returned = back ? teReturnWindow(locale, back.wire, !selected) : '';
   const eventText = event && (() => {
     const time = when(event.kind === 'forecast');
     const window = event.window ? teWindowWord(locale, event.window.wire) : '';
-    const detail = event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) :
+    const detail = event.kind === 'restore' && !chosen && back ?
+      [teQuotaNoun(locale, teWindowWord(locale, back.wire)), events.restore(when(true))].join(' ') :
+      event.kind === 'forecast' || event.kind === 'reset' ? events[event.kind](window, time) :
       chosen && (event.kind === 'restore' || event.kind === 'overage') ? chosen[event.kind](returned) : events[event.kind](time);
     return lead(detail + pageNote);
   })();
@@ -162,7 +164,7 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   // fitQuotaConclusion takes it when the line overflows.
   const compact = event?.kind === 'forecast' ? eventText! :
     event?.kind === 'reset' && event.window ? events.reset('', when()) + pageNote :
-    event?.kind === 'restore' && returned ? chosen!.restore('') + pageNote :
+    event?.kind === 'restore' && returned ? chosen ? chosen.restore('') + pageNote : eventText! :
     event?.kind === 'overage' ? (chosen ? chosen.overage('') : events.overageShort(when())) + pageNote :
     event?.kind === 'announced' ? events.announcedShort(when()) + pageNote : '';
   const stamp = c.stamp;

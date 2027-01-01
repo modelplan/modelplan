@@ -480,8 +480,10 @@ const STATES = {
       expect(before).toHaveLength(3);
       expect(before[0]).toBe('48%');
       await d.says(words('one-early-hours', d.locale)[0], week);
-      await d.page.locator('[data-role=quota-tape]').focus();
-      for (let step = 0; step < 26; step++) await d.page.keyboard.press('Shift+ArrowRight');
+      // The run-out is 77 hours into the tape. Choose a point one hour later, still before the reset.
+      const band = await d.page.locator('.te-tape-overlay').boundingBox();
+      await d.page.mouse.click(band.x + band.width * 78 / 168, band.y + 12);
+      await d.page.mouse.move(2, 2);
       await d.says(words('all-used-up', d.locale)[0], week);
       expect(await d.texts(figures)).toEqual(before);
     }),
