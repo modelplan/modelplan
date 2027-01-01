@@ -11,7 +11,10 @@ export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
 // What the native capture needs beside the display data. Its Swift file names no provider itself.
 export const deckTools = { second: 'Claude Code',
-  waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }] };
+  waiting: [{ id: 'codex', name: 'Codex', detected: true, quotaSources: ['runtime'] }],
+  // #4042: a tool that is read with its saved sign-in, as the host reports it before reading is allowed.
+  signIn: { id: 'cursor', name: 'Cursor', detected: true, quotaSources: [], quotaLocations: ['saved-login'] },
+  signInFile: '~/Library/Application Support/Cursor/User/globalStorage/state.vscdb' };
 // Count-only readers: daily token counts per model, but no session, price or speed (#2400). In the order of the Deck's keys.
 const countOnlyTools = [
   { id: 'kimi', name: 'Kimi Code', measure: 'input-output', availability: 'ok', models: [['kimi-k2.6', 412_600]] },

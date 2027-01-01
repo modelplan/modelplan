@@ -19,7 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"glance.announcedReset": {" announced reset "},
+		"glance.conditionalResetSeparator": {", announced reset by "},
+		"glance.extraReset": {" extra reset "},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
+		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
 		"where.counterSeparator": {"/"},
 		"where.days": {"{count}", "d"},
@@ -91,7 +95,11 @@ var patterns = []struct {
 		"where.zeroConfirmed": {"0 confirmed sessions"},
 	}},
 	{"zh-CN", map[string][]string{
+		"glance.announcedReset": {" 官方公告 "},
+		"glance.conditionalResetSeparator": {"，官方预告 "},
+		"glance.extraReset": {" 额外重置"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
+		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
 		"where.counterSeparator": {" / "},
 		"where.days": {"{count}", " 天"},
@@ -190,9 +198,29 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// GlanceAnnouncedReset is the message "glance.announcedReset".
+func GlanceAnnouncedReset() Message {
+	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
+}
+
+// GlanceConditionalResetSeparator is the message "glance.conditionalResetSeparator".
+func GlanceConditionalResetSeparator() Message {
+	return Message{Key: "glance.conditionalResetSeparator", Params: map[string]any{}}
+}
+
+// GlanceExtraReset is the message "glance.extraReset".
+func GlanceExtraReset() Message {
+	return Message{Key: "glance.extraReset", Params: map[string]any{}}
+}
+
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
 func RowsAccountQuotaConclusionPreview() Message {
 	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
+}
+
+// SubscriptionsSavedSignInPermission is the message "subscriptions.savedSignInPermission".
+func SubscriptionsSavedSignInPermission() Message {
+	return Message{Key: "subscriptions.savedSignInPermission", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

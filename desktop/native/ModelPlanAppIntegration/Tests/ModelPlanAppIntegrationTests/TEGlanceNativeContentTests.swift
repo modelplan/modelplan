@@ -9,6 +9,7 @@ import XCTest
     private var routed: [TEEntry] = []
     private var surface = WireOfflineSurfaces.loading.glance
     private var countsUsed = false
+    private var resetRetired = false
     private var unread: [String] = []
     private var acknowledged: [[String]] = []
     private var wanted: [Bool] = []
@@ -49,6 +50,7 @@ import XCTest
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
             chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
+            retiredReset: { [unowned self] _, _ in resetRetired },
             addSubscription: { [unowned self] in settings += 1 },
             manageSubscriptions: { [unowned self] in managed += 1 },
             reviewConsent: { [unowned self] in reviewed.append($0) }))
@@ -235,6 +237,23 @@ import XCTest
         XCTAssertEqual(routed, [.glanceToDeck, .glanceOpenMember(surface.rows[1].memberId)])
         try press(panel, 48, "\u{19}", .shift)
         XCTAssertEqual(content.interaction.focused, .row(surface.rows[0].memberId))
+    }
+
+    func testRetiringAConclusionClearsFocusAndRemovesItsTabStop() throws {
+        surface = try Self.scene("announced")
+        let content = content()
+        let (_, panel) = try open(content)
+        for _ in 0...surface.rows.count { try press(panel, 48, "\t") }
+        XCTAssertEqual(content.interaction.focused, .conclusion)
+
+        resetRetired = true
+        content.refresh()
+        XCTAssertNil(content.interaction.focused)
+        XCTAssertFalse(content.interaction.controls.contains { $0.target == .conclusion })
+        try press(panel, 36, "\r")
+        XCTAssertEqual(routed, [.glanceToDeck])
+        for _ in 0...surface.rows.count { try press(panel, 48, "\t") }
+        XCTAssertEqual(content.interaction.focused, .alertsKey)
     }
 
     func testAClickOnTheNameInTheConclusionAndTabReachItsSubscription() throws {
