@@ -796,7 +796,6 @@
 - 放不下时：Spoken only; no width limit.
 - 出处：design v5
 - 引擎场景：strip_marks
-- 代码与设计不同处：main: fixed "show quota widget" label; the engine sentence exists (surfaces tucked) but is not mounted, and says "有 2 条未读提醒". [differs: native]
 
 ## 66. a11y-cell
 

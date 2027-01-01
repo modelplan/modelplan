@@ -2,6 +2,7 @@
 import Foundation
 import XCTest
 import ModelPlanCore
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 final class CommunityReaderFactsBindingTests: XCTestCase {
@@ -55,6 +56,22 @@ final class CommunityReaderFactsBindingTests: XCTestCase {
         XCTAssertFalse(CommunityReaderStatusPresentation.menuLines(unknown, english: true).joined().contains(raw))
         XCTAssertFalse(CommunityReaderStatusPresentation.emptyText(unknown, english: false).contains(raw))
     }
+    func testReaderNamesForEveryProvider() {
+        let names = ["codex": "Codex", "claude": "Claude", "cursor": "Cursor", "gemini": "Gemini",
+                     "qwen": "Qwen", "kimi": "Kimi", "zai": "Z.ai", "opencodego": "OpenCode",
+                     "kiro": "Kiro", "copilot": "Copilot", "minimax": "MiniMax", "grok": "Grok",
+                     "antigravity": "Antigravity", "amp": "Amp"]
+        for provider in GeneratedProviders.catalogue.providers {
+            for english in [true, false] {
+                let generic = english ? "Reader" : "读取器"
+                XCTAssertEqual(CommunityReaderStatusPresentation.toolName(provider.id, english: english), names[provider.id] ?? generic)
+                for alias in provider.aliases {
+                    XCTAssertEqual(CommunityReaderStatusPresentation.toolName(alias, english: english), generic)
+                }
+            }
+        }
+    }
+
     func testUnknownProviderUsesOneGlossaryReaderName() {
         let diagnostic = CommunityReaderDiagnostic(providerID: nil, category: .unknown, detection: .unknown,
             consent: .unknown, freshness: .unknown, beta: nil)
