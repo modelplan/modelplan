@@ -140,8 +140,8 @@ func TestMCPCountBesideAWeekIsNeverTheMainNumber(t *testing.T) {
 	}
 	for _, count := range []rows.WindowInput{mcp(5, 9*day), mcp(0, 9*day), runsOut(mcp(50, 9*day), hour)} {
 		p := project(plan("zai", five(80, 3*hour), week(40, 3*day), count))
-		if id := p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID; !strings.Contains(id, "mcp") {
-			t.Fatalf("the engine's verdict should name the count here, got %q", id)
+		if id := p.Rows[0].Accounts[0].QuotaDisplay[0].LimitingWindowID; !strings.Contains(id, "weekly") {
+			t.Fatalf("the engine's verdict should name the weekly quota here, got %q", id)
 		}
 		s := at(p, now)
 		noMCP(t, s)
@@ -211,7 +211,30 @@ func TestMCPCallsLeftAreOnNeitherSurface(t *testing.T) {
 	}
 }
 
-func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
+func TestWidgetWithOnlyAnMCPCount(t *testing.T) {
+	widget := at(project(plan("zai", mcp(5, 9*day))), now).Widget
+	tile := widget.Rows[0]
+	if tile.Tile != wire.SurfaceTileNothing || tile.Value != same("—") || tile.Label != (rows.Text{}) ||
+		tile.Spoken != text("ZCode / GLM，还没有读数", "ZCode / GLM, no reading yet") || widget.Sentence != (rows.Text{}) {
+		t.Errorf("count alone: tile %+v, sentence %+v", tile, widget.Sentence)
+	}
+}
+
+func TestFailedSignInWithOnlyAnMCPCountIsNotCalm(t *testing.T) {
+	count := plan("zai", mcp(5, 9*day))
+	count.failed = "login_expired"
+	s := at(project(count), now)
+	if s.Glance.Sentence != text("现在都读不到", "Nothing can be read now") {
+		t.Errorf("Glance = %+v", s.Glance.Sentence)
+	}
+	for _, row := range []wire.SurfaceRow{s.Glance.Rows[0], s.Widget.Rows[0]} {
+		if row.Mark != wire.SurfaceMarkQuestion || !strings.Contains(row.Spoken.EN, "Sign-in expired") {
+			t.Errorf("missing question or cause: %+v", row)
+		}
+	}
+}
+
+func TestExpiredMCPCountAloneWarnsInGlance(t *testing.T) {
 	count := plan("zai", mcp(40, 9*day))
 	count.age = hour + time.Minute
 	s := at(project(count), now)
@@ -219,8 +242,11 @@ func TestExpiredMCPCountAloneWarnsOnBothSurfaces(t *testing.T) {
 	if s.Glance.Sentence != want {
 		t.Errorf("Glance = %+v, want %+v", s.Glance.Sentence, want)
 	}
-	if s.Widget.Sentence != want {
-		t.Errorf("widget = %+v, want %+v", s.Widget.Sentence, want)
+	if detail := text("下次成功读取后更新", "Updates after the next successful read."); s.Widget.Note != detail {
+		t.Errorf("widget note = %+v, want %+v", s.Widget.Note, detail)
+	}
+	if s.Widget.Sentence != (rows.Text{}) {
+		t.Errorf("unmarked strip spoke %+v", s.Widget.Sentence)
 	}
 }
 

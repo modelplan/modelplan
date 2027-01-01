@@ -3,6 +3,7 @@ package speed
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io"
 	"os"
@@ -27,8 +28,20 @@ const LiveWithin = 5 * time.Minute
 // LiveIdleKeep and LiveIdleMax: idle sessions stay listed, newest first, up to LiveIdleMax within LiveIdleKeep.
 const LiveIdleKeep = 24 * time.Hour
 const LiveIdleMax = 5
+
+// LiveRateWindow is how far back an account's live speed reaches.
 const LiveRateWindow = time.Minute
 const maxLive = 64
+
+// #4254, decided on measurement: a session's live reading pools the newest eligible requests of its current model,
+// effort and speed mode, newest first, until they hold livePoolGen of generating and liveTokens output tokens; none
+// may have ended more than LiveWithin ago. From liveTokens on there is a figure. An account's takes every answer of
+// the last LiveRateWindow, with the same floor and no minimum number of requests. Averages keep MinSamples.
+const (
+	livePoolGen    = 10 * time.Second
+	liveTokens     = 100
+	maxLiveSamples = 256
+)
 const liveTail = 256 << 10
 
 // zcodeTail is the activity tail of ZCode's shared lifecycle log (Pulse@fd98328
@@ -64,6 +77,18 @@ type liveSample struct {
 	Out      int64     `json:"out"`
 	GenMs    int64     `json:"genMs"`
 	Eligible bool      `json:"eligible"`
+	// Past: from before the session's last change of model, effort or speed mode. It is still an answer of the last
+	// minute for the account, never part of the session's figure.
+	Past bool `json:"past,omitempty"`
+	// Ref: the subscription the session was bound to when the request was first read.
+	Ref string `json:"ref,omitempty"`
+}
+
+// sameRequest: one request read twice. A later read can see it end later and with more output; its first token
+// arrived when it did.
+func (a liveSample) sameRequest(b liveSample) bool {
+	first := func(s liveSample) time.Time { return s.At.Add(-time.Duration(s.GenMs) * time.Millisecond) }
+	return first(a).Sub(first(b)).Abs() < 2*time.Millisecond && (a.GenMs > 0) == (b.GenMs > 0)
 }
 
 // LiveRecord is bounded local observation state, not a public session identifier.
@@ -123,6 +148,8 @@ type LiveSession struct {
 	LastAt          time.Time     `json:"lastAt"`
 	Status          string        `json:"status"`
 	Rate            Rate          `json:"rate"`
+	// Usual is what the same model, effort and speed mode do over the last 28 days; set only beside a live value.
+	Usual *float64 `json:"-"`
 	// InProgress is true while a turn is open: the parser reports one running, or an unexpired activity record says
 	// so. It can stay true after Status reads "idle" (activity expiry without a completion event). Totals read from
 	// the completed-turn ledger would undercount then, so consumers use this, never the Status word.
@@ -132,6 +159,18 @@ type LiveSession struct {
 	// ended between RequestSince and LastRequest.At.
 	LastRequest  SessionRequest `json:"-"`
 	RequestSince time.Time      `json:"-"`
+}
+
+// runs: whether the record reads as running at now. A finished or expired activity record ends it, and so does a log
+// that has not changed for LiveWithin.
+func (r LiveRecord) runs(now time.Time) bool {
+	if !r.LastAt.After(now.Add(-LiveWithin)) {
+		return false
+	}
+	if r.Activity != nil {
+		return r.Activity.Phase != "finished" && now.Before(r.Activity.ExpiresAt)
+	}
+	return r.Running
 }
 
 // turnOpen is the one definition of "a turn is in progress" for a live record at now (macrevb-1024-1).
@@ -182,6 +221,19 @@ func (p *codexParser) liveProbe() liveProbe {
 		x.asked = append(x.asked, request{cfg: t.cfg, end: t.start})
 	}
 	return x
+}
+
+// changed is when the session last ran under another model, effort or speed mode than now; zero when it has not.
+func (x liveProbe) changed(now time.Time) time.Time {
+	var at time.Time
+	for _, qs := range [][]request{x.requests, x.asked} {
+		for _, q := range qs {
+			if q.cfg.model != "" && q.cfg != x.cfg && !q.end.After(now) {
+				at = later(at, q.end)
+			}
+		}
+	}
+	return at
 }
 
 // lastRequest is the newest request of the probe's model from start to now, empty when there is none.
@@ -265,7 +317,7 @@ func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ti
 		if f.Mod.Before(now.Add(-LiveIdleKeep)) || !f.Mod.Before(now.Add(-LiveWithin)) {
 			continue
 		}
-		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents", Idle: true}, f.Mod})
+		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: claudeSubagentOf(f.Source, f.Path) != "", Idle: true}, f.Mod})
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].at.Equal(cands[j].at) {
@@ -366,25 +418,27 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 		// newest direct child per parent and use its deadline for cached selection.
 		parents := map[string]liveCandidate{}
 		for _, f := range files {
-			sidechain := filepath.Base(filepath.Dir(f.Path)) == "subagents"
-			if c != nil && sidechain && recentClaudeSubagent(f.Mod, now) {
-				parent := claudeSubagentOf(f.Source, f.Path)
+			parent := claudeSubagentOf(f.Source, f.Path)
+			if c != nil && parent != "" && filepath.Base(filepath.Dir(f.Path)) == "subagents" && recentClaudeSubagent(f.Mod, now) {
 				until := f.Mod.Add(claudeSubagentWindow)
-				if parent != "" && until.After(parents[parent].at) {
+				if until.After(parents[parent].at) {
 					parents[parent] = liveCandidate{LiveLog{Path: parent, Source: f.Source, activityChild: true}, until}
 				}
 			}
 			if f.Mod.Before(now.Add(-LiveWithin)) {
 				continue
 			}
-			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: sidechain}, f.Mod.Add(LiveWithin)})
+			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: parent != ""}, f.Mod.Add(LiveWithin)})
 		}
 		if len(parents) > 0 {
 			ordinary := cands[:0]
 			for _, cand := range cands {
-				if _, ok := parents[cand.log.Path]; !ok {
-					ordinary = append(ordinary, cand)
+				// A resumed parent can outlast its child's discovery window.
+				if child, ok := parents[cand.log.Path]; ok && child.at.After(cand.at) {
+					continue
 				}
+				delete(parents, cand.log.Path)
+				ordinary = append(ordinary, cand)
 			}
 			cands = ordinary
 			for _, parent := range parents {
@@ -638,9 +692,10 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 		r.SubscriptionRef, r.Endpoint, unbound = "", x.endpoint, true
 	}
 	at := -1
+	var held LiveRecord
 	for i, old := range l.Live {
 		if old.Key == key && old.Source == source && sameEpoch(old.GrantEpoch, r.GrantEpoch) {
-			at = i
+			at, held = i, old
 			r.Ref = old.Ref
 			if old.StartedAt.Before(r.StartedAt) {
 				r.StartedAt = old.StartedAt
@@ -666,14 +721,36 @@ func (l *PerfLedger) setLive(key, source string, x liveProbe, subscription strin
 			r.ProjectLabel = label
 		}
 	}
+	changed := x.changed(now)
 	for _, q := range x.requests {
-		if q.cfg != x.cfg || q.end.Before(start) || q.end.After(now) || !q.end.After(now.Add(-LiveRateWindow)) {
+		if q.cfg.model == "" || q.end.Before(start) || q.end.After(now) || !q.end.After(now.Add(-LiveWithin)) {
 			continue
 		}
-		r.Samples = append(r.Samples, liveSample{At: q.end.UTC(), Out: q.out, GenMs: q.gen.Milliseconds(), Eligible: q.eligible()})
+		r.Samples = append(r.Samples, liveSample{At: q.end.UTC(), Out: q.out, GenMs: q.gen.Milliseconds(), Eligible: q.eligible(),
+			Past: q.cfg != x.cfg || !q.end.After(changed), Ref: r.SubscriptionRef})
 	}
-	if len(r.Samples) > 256 {
-		r.Samples = r.Samples[len(r.Samples)-256:]
+	// A tail no longer holds every request of the last LiveWithin; what an earlier read saw of them stays.
+	same := held.Model == r.Model && held.Effort == r.Effort && held.Speed == r.Speed
+	for _, h := range held.Samples {
+		if h.At.Before(start) || h.At.After(now) || !h.At.After(now.Add(-LiveWithin)) {
+			continue
+		}
+		h.Past = h.Past || !same || !h.At.After(changed)
+		if unbound {
+			h.Ref = ""
+		}
+		if i := slices.IndexFunc(r.Samples, h.sameRequest); i >= 0 {
+			r.Samples[i].Past = r.Samples[i].Past || h.Past
+			if h.Ref != "" {
+				r.Samples[i].Ref = h.Ref // an account switch does not move an answer
+			}
+		} else {
+			r.Samples = append(r.Samples, h)
+		}
+	}
+	sort.SliceStable(r.Samples, func(i, j int) bool { return r.Samples[i].At.Before(r.Samples[j].At) })
+	if len(r.Samples) > maxLiveSamples {
+		r.Samples = r.Samples[len(r.Samples)-maxLiveSamples:]
 	}
 	if at < 0 {
 		l.Live = append(l.Live, r)
@@ -691,6 +768,9 @@ func (l *PerfLedger) pruneLive(now time.Time) {
 		if r.LastAt.After(now.Add(-LiveIdleKeep)) && !r.LastAt.After(now) {
 			if !r.LastAt.After(now.Add(-LiveWithin)) {
 				r.Running, r.Activity = false, nil // a kept idle session never reads as running
+			}
+			if r.LastRequest != nil { // a record from before it dates its newest request by its samples
+				r.Samples = slices.DeleteFunc(r.Samples, func(s liveSample) bool { return !s.At.After(now.Add(-LiveWithin)) })
 			}
 			kept = append(kept, r)
 		}
@@ -735,7 +815,7 @@ func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 		if r.Effort != "" {
 			x.EffortStatus = "reported"
 		}
-		if r.Running {
+		if r.runs(v.Now) {
 			x.Status = "running"
 		}
 		if r.Activity != nil {
@@ -748,43 +828,11 @@ func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 			if !requestTime {
 				x.LastAt = a.RecordAt
 			}
-			if a.Phase == "finished" {
-				x.Status = "idle"
-			} else {
-				x.Status = "running"
-			}
 		}
-		rate := Rate{Source: r.Source, Window: "60s", Scope: "session", Min: MinSamples, Status: "insufficient", Reason: "too-few-samples"}
-		var output, gen int64
-		const maxInt64 = int64(^uint64(0) >> 1)
-		observed := 0
-		for _, s := range r.Samples {
-			if !s.At.After(v.Now.Add(-LiveRateWindow)) || s.At.After(v.Now) {
-				continue
-			}
-			observed++
-			if rate.LastAt == nil || s.At.After(*rate.LastAt) {
-				t := s.At
-				rate.LastAt = &t
-			}
-			// Cached eligibility is not proof that the persisted numbers are
-			// valid. Skip non-positive or overflowing samples before summing.
-			if s.Eligible && s.Out > 0 && s.GenMs > 0 && s.Out <= maxInt64-output && s.GenMs <= maxInt64-gen {
-				rate.N++
-				output += s.Out
-				gen += s.GenMs
-			}
+		x.Rate = liveRate(r, v.Now, x.Status == "running")
+		if x.Rate.Value != nil {
+			x.Usual = v.usualRate(r.Source, r.Model, r.Effort, r.Speed)
 		}
-		if rate.N >= MinSamples && gen > 0 {
-			n := tps(output, gen)
-			rate.Value = &n
-			rate.Status = "ok"
-			rate.Reason = ""
-		} else if observed > 0 && rate.N == 0 {
-			rate.Status = "unavailable"
-			rate.Reason = "no-eligible-generation"
-		}
-		x.Rate = rate
 		out = append(out, x)
 	}
 	sort.Slice(out, func(i, j int) bool {
@@ -806,4 +854,142 @@ func (v PerfView) liveSessions(idleMax int, requestTime bool) []LiveSession {
 		kept = append(kept, x)
 	}
 	return kept
+}
+
+// livePool sums the requests behind one live figure.
+type livePool struct{ out, gen int64 }
+
+// add takes an eligible sample. The cached flag is no proof that the persisted numbers are valid: one outside the
+// bounds of a generation sample is skipped, so a sum cannot overflow either.
+func (p *livePool) add(s liveSample) bool {
+	if !s.Eligible || s.Out <= 0 || s.GenMs <= 0 || s.GenMs > maxGen.Milliseconds() || float64(s.Out)*1000 > maxRate*float64(s.GenMs) {
+		return false
+	}
+	p.out, p.gen = p.out+s.Out, p.gen+s.GenMs
+	return true
+}
+
+// value is the pool's speed, nil below the floor.
+func (p livePool) value() *float64 {
+	if p.out < liveTokens || p.gen <= 0 {
+		return nil
+	}
+	n := tps(p.out, p.gen)
+	return &n
+}
+
+// liveRate is a session's live reading at now. An idle session has none. LastAt is when the newest request behind the
+// value ended.
+func liveRate(r LiveRecord, now time.Time, running bool) Rate {
+	rate := Rate{Source: r.Source, Window: "5m", Scope: "session", Min: 1, Status: "insufficient", Reason: "too-few-samples"}
+	if !running {
+		rate.Status, rate.Reason = "unavailable", "idle"
+		return rate
+	}
+	recent := slices.Clone(r.Samples)
+	slices.SortStableFunc(recent, func(a, b liveSample) int { return b.At.Compare(a.At) })
+	var pool livePool
+	observed := 0
+	for _, s := range recent {
+		if s.Past || !s.At.After(now.Add(-LiveWithin)) || s.At.After(now) {
+			continue
+		}
+		observed++
+		if time.Duration(pool.gen)*time.Millisecond >= livePoolGen && pool.out >= liveTokens {
+			break
+		}
+		if pool.add(s) {
+			rate.N++
+			if rate.LastAt == nil {
+				t := s.At
+				rate.LastAt = &t
+			}
+		}
+	}
+	if rate.Value = pool.value(); rate.Value != nil {
+		rate.Status, rate.Reason = "ok", ""
+	} else if observed > 0 && rate.N == 0 {
+		rate.Status, rate.Reason = "unavailable", "no-eligible-generation"
+	}
+	return rate
+}
+
+// LiveBoundaries: when the clock alone changes a live speed: an answer leaves the last minute or the pool's reach,
+// or a session stops reading as running.
+func (v PerfView) LiveBoundaries() []time.Time {
+	out := []time.Time{}
+	for _, r := range v.Ledger.Live {
+		out = append(out, r.LastAt.Add(LiveWithin))
+		if r.Activity != nil {
+			out = append(out, r.Activity.ExpiresAt)
+		}
+		for _, s := range r.Samples {
+			out = append(out, s.At.Add(LiveRateWindow), s.At.Add(LiveWithin))
+		}
+	}
+	return out
+}
+
+// AccountSpeed is one subscription's answers of the last LiveRateWindow over all its sessions, pooled, never a sum
+// of their speeds. Value is nil while nothing of it runs or below the floor.
+type AccountSpeed struct {
+	Tool, SubscriptionRef string
+	Running               bool
+	Value                 *float64
+	At                    time.Time // when the newest request behind Value ended
+}
+
+// AccountSpeeds: every subscription a live record names, ordered by tool and reference.
+func (v PerfView) AccountSpeeds() []AccountSpeed {
+	if !v.OK || !v.Recording {
+		return nil
+	}
+	type key struct{ tool, ref string }
+	type pooled struct {
+		livePool
+		running bool
+		at      time.Time
+	}
+	accounts := map[key]*pooled{}
+	account := func(tool, ref string) *pooled {
+		k := key{tool, ref}
+		if accounts[k] == nil {
+			accounts[k] = &pooled{}
+		}
+		return accounts[k]
+	}
+	type answer struct{ at, out, gen int64 }
+	counted := map[answer]bool{} // a resumed session copies its answers into a second log
+	for _, r := range v.Ledger.Live {
+		tool := toolid.LedgerTool(r.Source)
+		if tool == "" || autoReview(r.Model) || r.LastAt.After(v.Now) || !r.LastAt.After(v.Now.Add(-LiveIdleKeep)) {
+			continue
+		}
+		if r.SubscriptionRef != "" {
+			a := account(tool, r.SubscriptionRef)
+			a.running = a.running || r.runs(v.Now)
+		}
+		for _, s := range r.Samples {
+			if s.Ref == "" || !s.At.After(v.Now.Add(-LiveRateWindow)) || s.At.After(v.Now) {
+				continue
+			}
+			k := answer{s.At.UnixNano(), s.Out, s.GenMs}
+			if a := account(tool, s.Ref); !counted[k] && a.add(s) {
+				counted[k] = true
+				a.at = later(a.at, s.At)
+			}
+		}
+	}
+	out := []AccountSpeed{}
+	for k, a := range accounts {
+		x := AccountSpeed{Tool: k.tool, SubscriptionRef: k.ref, Running: a.running}
+		if value := a.value(); a.running && value != nil {
+			x.Value, x.At = value, a.at
+		}
+		out = append(out, x)
+	}
+	slices.SortFunc(out, func(a, b AccountSpeed) int {
+		return cmp.Or(cmp.Compare(a.Tool, b.Tool), cmp.Compare(a.SubscriptionRef, b.SubscriptionRef))
+	})
+	return out
 }

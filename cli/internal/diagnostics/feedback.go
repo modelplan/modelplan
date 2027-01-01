@@ -15,22 +15,24 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 )
 
 // Feedback contains only compiled names, constrained versions and fixed codes.
 // It intentionally contains no raw status, identifier, path or vendor message.
 type Feedback struct {
-	SchemaVersion   int      `json:"schemaVersion"`
-	AppVersion      string   `json:"appVersion"`
-	CLIVersion      string   `json:"cliVersion"`
-	OS              string   `json:"os"`
-	OSVersion       string   `json:"osVersion"`
-	OSVersionSource string   `json:"osVersionSource"`
-	Arch            string   `json:"arch"`
-	ReaderMode      string   `json:"readerMode"`
-	EnabledScopes   []string `json:"enabledScopes"`
-	RecentErrors    []string `json:"recentErrors"`
+	SchemaVersion   int                                     `json:"schemaVersion"`
+	AppVersion      string                                  `json:"appVersion"`
+	CLIVersion      string                                  `json:"cliVersion"`
+	OS              string                                  `json:"os"`
+	OSVersion       string                                  `json:"osVersion"`
+	OSVersionSource string                                  `json:"osVersionSource"`
+	Arch            string                                  `json:"arch"`
+	ReaderMode      string                                  `json:"readerMode"`
+	EnabledScopes   []string                                `json:"enabledScopes"`
+	RecentErrors    []string                                `json:"recentErrors"`
+	History         map[string]localusage.HistoryDiagnostic `json:"history,omitempty"`
 	// BlackBox: the reader black box, only as previewed by the owner (blackbox.Previewed), only when asked.
 	BlackBox json.RawMessage `json:"blackBox,omitempty"`
 }
@@ -75,9 +77,11 @@ func CollectFeedback(cache, cliVersion, appVersion string, now time.Time) Feedba
 		mode := state.Effective(os.Getenv("MODELPLAN_READERS"))
 		scopes := enabledScopes(state, mode)
 		codes := recentErrorCodes(cache, scopes, now)
+		history := localusage.CachedHistoryDiagnostics(cache, consent.NewAdmission(state, mode))
 		current, err := consent.ReadOnly(consent.Path())
 		if err == nil && reflect.DeepEqual(state, current) && mode == current.Effective(os.Getenv("MODELPLAN_READERS")) {
 			result.ReaderMode, result.EnabledScopes, result.RecentErrors = mode, scopes, codes
+			result.History = history
 			return result
 		}
 	}

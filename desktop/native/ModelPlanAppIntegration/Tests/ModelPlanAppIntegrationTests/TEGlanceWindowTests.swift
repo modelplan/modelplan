@@ -60,6 +60,29 @@ import XCTest
         NotificationCenter.default.post(name: NSWindow.didMoveNotification, object: mark)
     }
 
+    func testGlanceRechecksZeroHeightMarkAfterLayoutWithoutWindowNotification() async throws {
+        let glance = glance()
+        defer { glance.closeAtOnce() }
+        let mark = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: true)
+        mark.isReleasedWhenClosed = false
+        let screen = StatusItemAnchor.Display(frame: CGRect(x: 0, y: 0, width: 1512, height: 982), visibleFrame: visibleArea)
+        var frame = CGRect(x: 900, y: 970, width: 28, height: 0)
+        glance.environment.unplacedMarkWindow = { frame.isEmpty ? mark : nil }
+        glance.environment.anchor = { _, display in
+            EngineDockMenuApplication.glanceMarkAnchor(click: nil, reported: frame, display: display,
+                                                       displays: [screen], menuHeight: 24)
+        }
+        glance.show(origin: .mark, offersDeck: false, display: screen.frame)
+        let panel = try XCTUnwrap(glance.panel)
+        XCTAssertNotEqual(panel.frame.midX, frame.midX)
+        frame = CGRect(x: 1200, y: 958, width: 28, height: 24)
+        await withCheckedContinuation { next in
+            DispatchQueue.main.async { next.resume() }
+        }
+        XCTAssertEqual(panel.frame.midX, frame.midX)
+        XCTAssertEqual(panel.frame.maxY, frame.minY - TEGlanceGeometry.menuBarGap)
+    }
+
     func testGlanceWaitsForTheMarkAcrossSeveralTurns() async throws {
         let (glance, mark) = parkedGlance()
         defer { glance.closeAtOnce() }

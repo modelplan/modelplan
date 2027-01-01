@@ -8,7 +8,7 @@ export const teTourWords = {
       ['Number keys = pick a subscription', 'Press 1–4 to pick one. All goes back. Next shows the next four', 'Orange lamp: where you are. White lamp on a number key: running'],
       ['Page keys = switch the view', 'Quota, Usage, Where, Models. Keys ⌘1–⌘4', 'The key with the orange lamp is this page'],
       ['The knob = compare tiers', 'Turn to compare ability, cost and speed with the current tier', 'Press to return; hold to see the current tier'],
-      ['Time tape = look ahead', 'Drag, scroll or Tab then ← → to look ahead. Select ◇ for the reset source', 'Push once more at the right end to widen'],
+      ['Time tape = look ahead', 'Drag, scroll or Tab then ← → to look ahead. Select ◇ for the reset source', 'Push once more at the right end to see further'],
       ['Glance, Deck, Quota Bar', 'Menu bar mark: Glance. Quota Bar tile: Deck on that one', '⌘↩ switches Glance and Deck. Close or ⌘W closes'],
     ],
   },

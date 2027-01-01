@@ -22,6 +22,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "liveSpeed",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "activity",
           "omission": true,
           "null": true,
@@ -377,6 +385,63 @@
       ]
     },
     {
+      "file": "RowsLiveSpeed.json",
+      "type": "RowsLiveSpeed",
+      "optional": [
+        {
+          "field": "tokensPerSecond",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "usualTokensPerSecond",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "measuredAt",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "text",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "short",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "spoken",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state"
+      ]
+    },
+    {
       "file": "RowsModelScope.json",
       "type": "RowsModelScope",
       "optional": [],
@@ -493,6 +558,14 @@
       "file": "RowsQuotaCell.json",
       "type": "RowsQuotaCell",
       "optional": [
+        {
+          "field": "planWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "windowId",
           "omission": true,
@@ -1278,7 +1351,16 @@
     {
       "file": "WireCockpitCycleGroup.json",
       "type": "WireCockpitCycleGroup",
-      "optional": [],
+      "optional": [
+        {
+          "field": "pastQuotaWeeks",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "subscriptionRef",
         "kind",
@@ -1903,6 +1985,26 @@
       ]
     },
     {
+      "file": "WireCockpitPastQuotaWeeks.json",
+      "type": "WireCockpitPastQuotaWeeks",
+      "optional": [
+        {
+          "field": "averageLeft",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "state",
+        "counted",
+        "ranOut",
+        "lasted"
+      ]
+    },
+    {
       "file": "WireCockpitPeak.json",
       "type": "WireCockpitPeak",
       "optional": [
@@ -2332,6 +2434,14 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "liveSpeed",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         },
         {
           "field": "fast",

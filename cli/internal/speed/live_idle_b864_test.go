@@ -68,6 +68,50 @@ func TestLiveReadStopsAtEightMiB(t *testing.T) {
 	}
 }
 
+func TestWorkflowAgentDoesNotDisplaceIdleSession(t *testing.T) {
+	home := filepath.Join(t.TempDir(), "subagents", "home")
+	project := filepath.Join(home, "projects", "p")
+	agent := filepath.Join(project, "s0", "subagents", "workflows", "wf", "agent-a.jsonl")
+	now := time.Now()
+	writeLog := func(path string, at time.Time) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		writeLines(t, path, "{}")
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	newest := now.Add(-LiveWithin - time.Minute)
+	writeLog(agent, newest)
+	var sessions []string
+	for i := range LiveIdleMax {
+		path := filepath.Join(project, fmt.Sprintf("s%d.jsonl", i))
+		writeLog(path, newest.Add(-time.Duration(i+1)*time.Minute))
+		sessions = append(sessions, path)
+	}
+	idle := IdleLogsIn(nil, consent.Fence{}, logindex.Ticket{}, home, "", now)
+	if len(idle) != LiveIdleMax {
+		t.Fatalf("got %d idle logs, want %d", len(idle), LiveIdleMax)
+	}
+	for i, log := range idle {
+		if log.Path != sessions[i] || log.Sidechain {
+			t.Errorf("idle place %d: got %s (sidechain=%v), want %s", i, log.Path, log.Sidechain, sessions[i])
+		}
+	}
+
+	active := ActiveLogs(home, "", newest)
+	if len(active) != LiveIdleMax+1 || active[0].Path != agent || !active[0].Sidechain {
+		t.Fatalf("expected the workflow agent first, marked as a sidechain: %+v", active)
+	}
+	for _, log := range active[1:] {
+		if log.Sidechain {
+			t.Errorf("session marked as a sidechain: %s", log.Path)
+		}
+	}
+}
+
 // b8-owner-64: a session that went quiet before the observer started is seeded once as idle, never as running,
 // and is not re-read once recorded.
 func TestIdleLogSeedsAnIdleSession(t *testing.T) {

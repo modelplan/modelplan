@@ -18,11 +18,73 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/digest"
+	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
+
+func TestCockpitPastQuotaWeeks(t *testing.T) {
+	const ref = "0123456789abcdef"
+	const source = "codex"
+	now := time.Date(2026, 11, 5, 12, 0, 0, 0, time.UTC)
+	view := history.PaceView{OK: true, Recording: true, Now: now}
+	for i := -1; i < 15; i++ {
+		reset := now.Add(-time.Duration(i) * 7 * 24 * time.Hour)
+		c := history.PaceCycle{Source: source, SubscriptionRef: ref, Plan: "plus", Kind: "weekly",
+			WindowMinutes: 10080, ResetsAt: reset, FirstObservedAt: reset.Add(-6 * 24 * time.Hour),
+			LastObservedAt: reset.Add(-time.Hour), Readings: 2, LastUsed: 60}
+		if i < 3 {
+			c.LastUsed = 99.6
+		}
+		if i >= 10 {
+			c.LastUsed = 100
+		}
+		view.Ledger.Cycles = append(view.Ledger.Cycles, c)
+	}
+	left := 40.0
+	account := rows.Account{Plan: rows.Plan{ID: "plus", Name: &rows.Name{EN: "Plus"}},
+		Windows: []rows.Window{{Role: rows.RoleWeekly, PoolKey: "main", LimitKey: "main", RemainingPercent: &left}}}
+	project := func(a rows.Account) *wire.CockpitPastQuotaWeeks {
+		t.Helper()
+		got := cockpitCycles(view.GroupsShowing(cockpitCycleScan), map[string]string{source: ref}, map[string]bool{source: true},
+			map[string][]wire.CockpitAccount{ref: {{Tool: source, Account: a}}}, nil)
+		if len(got) != 1 {
+			t.Fatalf("groups = %+v", got)
+		}
+		return got[0].PastQuotaWeeks
+	}
+	if got := project(account); got == nil || got.State != "some_ran_out" || got.Counted != 10 ||
+		got.RanOut != 3 || got.Lasted != 7 || got.AverageLeft == nil || *got.AverageLeft != 40 {
+		t.Fatalf("ten newest closed weeks = %+v", got)
+	}
+	// Only two closed weeks belong to the new plan. The old plan has thirteen.
+	for i := range view.Ledger.Cycles[:3] {
+		view.Ledger.Cycles[i].Plan = "pro"
+	}
+	if got := project(account); got != nil {
+		t.Fatalf("different plan = %+v", got)
+	}
+	account.Plan = rows.Plan{ID: "pro", Name: &rows.Name{EN: rows.PlanLabel(source, "pro")}}
+	if got := project(account); got == nil || got.State != "insufficient" || got.Counted != 2 || got.RanOut != 2 || got.Lasted != 0 {
+		t.Fatalf("new plan = %+v", got)
+	}
+	api := account
+	api.Kind = rows.AccountKindAPI
+	if got := project(api); got != nil {
+		t.Fatalf("API account = %+v", got)
+	}
+	account.Windows[0].RemainingPercent = nil
+	if got := project(account); got != nil {
+		t.Fatalf("no percentage = %+v", got)
+	}
+	account.Windows[0].RemainingPercent = &left
+	account.Windows[0].Role = rows.RoleMonthly
+	if got := project(account); got != nil {
+		t.Fatalf("monthly only = %+v", got)
+	}
+}
 
 // historyLedger: the same synthetic ledger as the snapshot tests, stamped for the fresh store.
 func historyLedger(t *testing.T, epoch string, now time.Time) speed.PerfLedger {

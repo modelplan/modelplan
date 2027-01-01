@@ -272,6 +272,22 @@ func scenes() []scene {
 	today := announcedReset("codex", 0)
 	today.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(-10 * hour), Through: now.Add(14 * hour)}
 	out = append(out, scene{Name: "glance_date_reset_today", input: []sub{codexOK}, ResetEvents: []rows.ResetEvent{today}})
+	// Keep the Deck and hover card on the same engine readings.
+	count := func(left float64, calls int64) rows.WindowInput {
+		w := mcp(left, 9*day)
+		w.MCPRemaining = &calls
+		return w
+	}
+	alone := sub{tool: "zai", plan: "pro", windows: []rows.WindowInput{count(5, 3)}}
+	old := alone
+	old.age = 2 * hour
+	out = append(out,
+		scene{Name: "count-only", input: []sub{alone}},
+		scene{Name: "count-only-old", input: []sub{old, codexOK}},
+		scene{Name: "count-only-beside-used-up", input: []sub{alone, plan("codex", week(0, 3*day))}},
+		scene{Name: "count-only-failed", input: []sub{failed(alone, "login_expired", 15*time.Minute)}},
+		scene{Name: "count-used-up", input: []sub{{tool: "zai", plan: "pro", windows: []rows.WindowInput{five(80, 3*hour), week(40, 3*day), count(0, 0)}}}},
+	)
 	out = append(out, tableScenes()...)
 	for i := range out {
 		out[i].Projection = project(out[i].input...)
@@ -987,11 +1003,11 @@ func TestD791SurfacesDrawTheEngineAvailabilityNotice(t *testing.T) {
 		heading  rows.Text
 		widget   rows.Text
 	}{
-		{"clock-only expiry", []sub{expiring}, deadline, false, every, every},
-		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, codex},
+		{"clock-only expiry", []sub{expiring}, deadline, false, every, rows.Text{}},
+		{"mixed current and expired", []sub{expiring, claudeOK}, deadline, false, codex, rows.Text{}},
 		{"forecast still comes first in Glance", []sub{expiring, zcodeRisk}, deadline, true, codex,
-			text("ZCode / GLM 会提前用完；Codex 读数已过期", "ZCode / GLM runs out early; Codex reading is out of date")},
-		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, every},
+			text("ZCode / GLM 会提前用完", "ZCode / GLM runs out early")},
+		{"rebuilt after expiry", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, now, false, every, rows.Text{}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			projection := project(c.subs...)
@@ -1029,12 +1045,12 @@ func TestD791TheExpiryNoticeNamesTheOldReadingsBesideAUsableOne(t *testing.T) {
 	}{
 		{"two old beside a current one", []sub{old("codex"), old("claude"), gravity},
 			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date"),
-			text("Claude Code、Codex 读数已过期", "Claude Code, Codex readings are out of date")},
+			rows.Text{}},
 		{"old beside a current one that is used up", []sub{old("codex"), spentBeyondTheRange},
 			text("Codex 读数已过期", "Codex reading is out of date"),
-			text("Cursor 已用完；Codex 读数已过期", "Cursor used up; Codex reading is out of date")},
+			text("Cursor 已用完", "Cursor used up")},
 		{"every reading old", []sub{old("codex"), old("claude")}, text("读数已过期", "Readings are out of date"),
-			text("读数已过期", "Readings are out of date")},
+			rows.Text{}},
 	} {
 		got := at(project(c.subs...), now)
 		if got.Glance.Sentence != c.want || got.Widget.Sentence != c.widget {
@@ -1397,12 +1413,12 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 		unread       []wire.UnreadRecord
 	}{
 		{"nothing", "", "", []sub{claudeOK}, nil},
-		{"one record", "有 1 条未读提醒", "1 unread reminder", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
-		{"two records", "有 2 条未读提醒", "2 unread reminders", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
+		{"one record", "1 条未读", "1 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour)}},
+		{"two records", "2 条未读", "2 unread", []sub{claudeOK}, []wire.UnreadRecord{record(time.Hour), record(2 * hour)}},
 		{"an expired record is no record", "", "", []sub{claudeOK}, []wire.UnreadRecord{record(-time.Minute)}},
-		{"after the marks", "ZCode / GLM 会提前用完；有 1 条未读提醒", "ZCode / GLM runs out early; 1 unread reminder", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
-		{"after the expiry notice", "读数已过期；有 1 条未读提醒", "Readings are out of date; 1 unread reminder", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
-		{"marks, then the expiry notice, then the records", "ZCode / GLM 会提前用完；Codex 读数已过期；有 1 条未读提醒", "ZCode / GLM runs out early; Codex reading is out of date; 1 unread reminder",
+		{"before the marks", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early", []sub{claudeOK, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
+		{"only unread beside an expired reading", "1 条未读", "1 unread", []sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}}, []wire.UnreadRecord{record(time.Hour)}},
+		{"records and marks beside an expired reading", "1 条未读；ZCode / GLM 会提前用完", "1 unread; ZCode / GLM runs out early",
 			[]sub{{tool: "codex", windows: []rows.WindowInput{five(42, -time.Minute)}}, zcodeRisk}, []wire.UnreadRecord{record(time.Hour)}},
 	} {
 		got := at(project(c.subs...), now, func(in *Input) { in.Unread = c.unread }).Widget.Sentence
@@ -1414,6 +1430,79 @@ func TestP234TuckedStripSaysUnreadRecords(t *testing.T) {
 	s := at(project(claudeOK), now, func(in *Input) { in.Unread = []wire.UnreadRecord{record(time.Hour)} })
 	if s.NextChangeAt == nil || s.NextChangeAt.After(now.Add(time.Hour)) {
 		t.Errorf("next change %v", s.NextChangeAt)
+	}
+}
+
+func TestTuckedStripOmitsExpiryInKeptAndOldScenes(t *testing.T) {
+	for _, name := range []string{"failed_kept", "dense_old", "dense_kept_week"} {
+		s := sceneNamed(t, name)
+		if got := s.Surfaces.Widget.Sentence; got != (rows.Text{}) {
+			t.Errorf("%s: unmarked strip spoke %+v", name, got)
+		}
+		widget := at(s.Projection, now, func(in *Input) {
+			in.Unread = []wire.UnreadRecord{{SubscriptionRef: s.Surfaces.Widget.Rows[0].MemberID, ExpiresAt: now.Add(hour)}}
+		}).Widget
+		if got := widget.Sentence; got != text("1 条未读", "1 unread") {
+			t.Errorf("%s with one unread alert: got %+v", name, got)
+		}
+	}
+}
+
+func TestTuckedStripExcludesHiddenUnreadRecords(t *testing.T) {
+	records := []wire.UnreadRecord{
+		{SubscriptionRef: "0000000000000001", ExpiresAt: now.Add(hour)},
+		{SubscriptionRef: "0000000000000002", ExpiresAt: now.Add(hour)},
+	}
+	for _, c := range []struct {
+		hidden []string
+		count  int
+		want   rows.Text
+	}{
+		{[]string{records[0].SubscriptionRef}, 1, text("1 条未读", "1 unread")},
+		{[]string{records[0].SubscriptionRef, records[1].SubscriptionRef}, 0, rows.Text{}},
+	} {
+		widget := at(project(codexOK, claudeOK), now, func(in *Input) {
+			in.Params.Hidden = c.hidden
+			in.Unread = records
+		}).Widget
+		if widget.Unread != c.count || widget.Sentence != c.want {
+			t.Errorf("hidden %v: got %d and %+v, want %d and %+v", c.hidden, widget.Unread, widget.Sentence, c.count, c.want)
+		}
+	}
+}
+
+func TestTuckedStripSpeaksOnlyMarksWithIndividualCells(t *testing.T) {
+	subs := make([]sub, MaxSlots+1)
+	order := make([]string, len(subs))
+	for i := range subs {
+		subs[i] = codexOK
+		order[i] = fmt.Sprintf("%016x", i+1)
+	}
+	subs[MaxSlots-1], subs[MaxSlots] = codexOut, codexOut
+	widget := func() wire.Surface {
+		return at(project(subs...), now, func(in *Input) { in.Params.Order = order }).Widget
+	}
+	overflow := widget()
+	if len(overflow.Rows) != MaxSlots || overflow.Rows[MaxSlots-1].Kind != wire.SurfaceRowRest || overflow.Sentence != (rows.Text{}) {
+		t.Fatalf("only overflow members are used up: got %d cells and %+v", len(overflow.Rows), overflow.Sentence)
+	}
+	subs[MaxSlots-2] = codexOut
+	visible := widget()
+	name := visible.Rows[MaxSlots-2].Name
+	if want := text(name.ZH+" 已用完", name.EN+" used up"); visible.Sentence != want {
+		t.Errorf("last individual cell: got %+v, want %+v", visible.Sentence, want)
+	}
+}
+
+// The strip has no mark beside an old used-up reading (strip-old), so it does not speak one.
+func TestTuckedStripSpeaksOnlyTilesWithAMark(t *testing.T) {
+	old, kept := codexOut, codexOut
+	old.age, kept.failed = 40*time.Minute, string(rows.CodeTimeout)
+	for name, s := range map[string]sub{"old": old, "kept after a failure": kept} {
+		widget := at(project(s), now).Widget
+		if widget.Rows[0].Tile != wire.SurfaceTileKept || widget.Rows[0].NeedsUser || widget.Sentence != (rows.Text{}) {
+			t.Errorf("%s: got tile %v and %+v, want a kept tile and no words", name, widget.Rows[0].Tile, widget.Sentence)
+		}
 	}
 }
 
