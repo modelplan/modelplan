@@ -1243,6 +1243,16 @@ extension G1SettingsJourneys {
         try await press("key-model-1")
         try await waitDOM("!!document.querySelector('.te-comparison') && !!\(date) && document.querySelector('.te-compare-head [role=link]')?.textContent.includes('›')")
         images.append(try await image("where-details-comparison"))
+        try await press("key-model-1")
+        fixture = try test.edgeData("where-unconfirmed-full-records", clock: clock)
+        coordinator.refresh()
+        try await press("key-sub-1")
+        let list = "document.querySelector('.te-where-sessions')"
+        let records = try XCTUnwrap(WireCatalogue.sentence("where.unknownRecords", locale: locale))
+        try await waitDOM("\(list)?.querySelectorAll('[role=row]').length === 4 && !!\(list).querySelector('.te-where-unconfirmed') && document.querySelector('[data-role=te-where-account]')?.textContent === '\(records)'")
+        try await js("\(list).scrollTop = \(list).scrollHeight")
+        try await waitDOM("\(list).scrollTop > 0 && \(list).scrollTop + \(list).clientHeight >= \(list).scrollHeight - 1 && document.querySelector('.te-screen').innerText.split('\(records)').length === 2")
+        images.append(try await image("where-subscription-unknown-records"))
     }
 
     func captureWhere() async throws -> Bool {
@@ -1283,7 +1293,7 @@ extension G1SettingsJourneys {
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
             try await waitDOM("\(rows).length === 4 && \(rows)[0].querySelector('.te-vendor') !== null")
-            try await waitDOM("[...\(rows)].slice(1).every(row => !row.querySelector('.te-vendor'))")
+            try await waitDOM("[...\(rows)].every(row => !!row.querySelector('.te-vendor'))")
             try await waitDOM("document.querySelectorAll('.te-where-model .te-lead-mark').length === 4 && document.querySelectorAll('.te-where-tool .te-lead-mark').length === 1")
             try await waitDOM("\(rows)[2].querySelector('b')?.textContent.length > 30")
             images.append(try await image("where-unassigned"))
@@ -1300,6 +1310,11 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-more]')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+            fixture = try test.edgeData("where-unknown-at-least", clock: clock)
+            coordinator.refresh()
+            let minimum = try XCTUnwrap(WireCatalogue.sentence("where.unboundAtLeast", locale: locale, params: ["count": "2"]))
+            try await waitDOM("document.querySelector('[data-role=te-where-sessions]')?.textContent.includes('\(minimum)')")
+            images.append(try await image("where-unknown-at-least"))
         default: return false
         }
         return true

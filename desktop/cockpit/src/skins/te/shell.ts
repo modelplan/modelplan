@@ -126,6 +126,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     });
   }
   const configure: CockpitView['configure'] = (value, threshold, used, allModels, order = [], hidden = [], caution) => {
+    if (c.whereComparison && value.showProjectNames !== c.appearance.showProjectNames) c.whereComparison = false;
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {

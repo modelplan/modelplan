@@ -92,9 +92,13 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       const span = minutes >= 0 ? teDuration(appearance.locale, minutes) : '';
       return [project.ref, { kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens.total, sessions: project.sessions, span }];
     }));
-  const partial = !scopedRanking && (!!selected || sessionList.some(session => !projectRows.has(groupingKey(session))));
+  const confirmed = sessionList.filter(session => session.subscriptionRef !== null);
+  // Project totals can mix accounts even when subscriptionRefs names only the confirmed ones.
+  const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
+  const mixed = unconfirmedCount > 0 || confirmed.length !== sessionList.length;
+  const partial = !scopedRanking && (!!selected || mixed || confirmed.some(session => !projectRows.has(groupingKey(session))));
   const scoped = new Map<string, { kind: WireCockpitUsageSession['projectKind']; name: string; tokens: number; sessions: number; lastObservedAt: number; span?: string }>();
-  for (const session of partial ? sessionList : []) {
+  for (const session of partial ? confirmed : []) {
     const key = groupingKey(session);
     const lastObservedAt = Date.parse(session.lastObservedAt);
     const entry = scoped.get(key) ?? {
@@ -144,7 +148,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const observed = observedModelName(published ? published.name : null, used.modelDisplay);
     const effort = published ? used.effort ?? null : null;
     const modelName = observed.kind === 'unknown' ? words.unknownModel : observed.name;
-    const model = (session.lastModel?.approx ?? session.modelApprox ? '≈' : '') + modelName +
+    const approximate = session.lastModel ? session.lastModel.approx : session.modelApprox;
+    const model = (approximate ? '≈' : '') + modelName +
       (observed.kind === 'unlisted' ? words.unlistedModel : '');
     const mark = effort ? effortMark(effort) : '';
     const details = {
@@ -155,7 +160,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       records: first && last ? catalogue.whereRecordTimes(locale, { first, last }) : '',
     };
     return {
-      row, running, tool, ...title, observed, model: published ? used.model : undefined, effort,
+      row, running, tool, source: session.source, ...title, observed, model: published ? used.model : undefined, effort,
       shortName: observed.kind === 'published' ? shortModelName(observed.name, modelNames) : '',
       last: !running && last ? words.last.replace('{at}', last) : '',
       recommended: !!published && !!effort && effort === published.recommended,
@@ -170,11 +175,12 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   };
   const listedRows = sessionList.map(projectSession).filter(row => row !== undefined);
   const sessions = listedRows.length > 0;
+  const filled = listedRows.length >= 4;
   const projectReadings = partial ? [...scoped.values()].sort((a, b) => largest(a, b) || b.lastObservedAt - a.lastObservedAt) :
     (scopedRanking ? (selection?.projects ?? []).map(project => ({
       kind: project.kind, name: projectName(project.kind, project.label, false), tokens: project.tokens, sessions: project.sessions, span: '',
     })) : [...projectRows.values()]).sort(largest);
-  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : sessionList.filter(session => session.subscriptionRef !== null).length;
+  const sessionCount = scopedRanking ? selection?.sessionCount ?? 0 : confirmed.length;
   const otherSessions = scopedRanking ? sessionCount > sessionList.length : !!usage?.otherSessions.count;
   let sessionNotice: string = otherSessions ? words.moreSessions : '';
   if (pagedAll && otherSessions) {
@@ -196,7 +202,6 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const listClause = sessionNotice;
   let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
-  const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
   // Imports and background reviews have no listed session: without a session count the label names records.
   const unboundLabel = (n: number, atLeast = false) => {
     if (!n) return catalogue.whereUnknownRecords(locale);
@@ -204,7 +209,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     return n === 1 ? words.unboundOne : words.unboundCount(n);
   };
   const group = selected && unbound.length ? {
-    label: unconfirmedCount ? words.unknownAccount : unboundLabel(0), reason: unconfirmedReason(appearance.locale, unbound),
+    label: unconfirmedCount || filled ? words.unknownAccount : unboundLabel(0),
+    reason: unconfirmedReason(appearance.locale, unbound),
     sessions: unconfirmed.map(projectSession).filter(row => row !== undefined),
   } : undefined;
   if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;
@@ -254,7 +260,8 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const summaryCount = group && !sessionCount ? words.zeroConfirmed : otherSessions && !scopedRanking || showsDate && listedSubtotal ?
+  const listedCount = !mixed && (otherSessions && !scopedRanking || showsDate && listedSubtotal);
+  const summaryCount = group && !sessionCount ? words.zeroConfirmed : listedCount ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // Without a subscription or a session there is only a notice: no columns to name and no count to state.
   const noticeOnly = !rows.length && !listedRows.length;
@@ -269,7 +276,6 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const scrollScope = JSON.stringify([range, selected?.id ?? visible.map(row => row.id)]);
   const offerHistory = historyConsentPending(detected, selected?.row.id);
   // Four session rows and five project lines fit on the Deck. Reserve space for the notices first.
-  const filled = listedRows.length >= 4;
   // The no-project bucket occupies a row even when the heading counts zero projects.
   const hasProjectRows = projectReadings.length > 0 || otherProjects;
   const waitingLine = !!waiting && filled && (hasProjectRows || legacyCapped || !!historyNotice);

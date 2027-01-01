@@ -158,11 +158,21 @@ test('Where keeps private names out of every title and project, and keeps the di
   }
 });
 
+test('Only the model used for the details supplies its approximation flag', () => {
+  const model = over => page([session(over)]).listedRows[0].details.model;
+  assert.equal(model({ modelApprox: true }), 'Alpha');
+  assert.equal(model({ modelApprox: true, lastModel: { model: 'alpha', approx: false } }), 'Alpha');
+  assert.equal(model({ modelApprox: false, lastModel: { model: 'alpha', approx: true } }), '≈Alpha');
+  assert.equal(model({ lastModel: undefined, modelApprox: true }), '≈Older');
+});
+
 test('Where keeps unknown accounts out of the headline count, share and tool links in both scopes', () => {
   const unknown = session({ sessionRef: '00000000000000a2', subscriptionRef: null });
   for (const selected of [undefined, row]) {
     const view = page([session(), unknown], { selected });
     assert.equal(view.sessionCount, 1);
+    assert.equal(view.projectTotal, 1);
+    assert.deepEqual(view.shownProjects.map(p => [p.sessions, p.tokens]), [[1, 3_600_000]]);
     assert.equal(view.accountNotice.line, '1 more with an unknown account');
     assert.equal(view.accountNotice.full, "ModelPlan can't tell which account this session used, so it isn't counted under any subscription. Quota readings aren't affected.");
     const s = selected ? view.group.sessions[0] : view.listedRows[1];
