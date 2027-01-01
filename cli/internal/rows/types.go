@@ -172,6 +172,7 @@ type AccountActivity struct {
 	Phase           ActivityPhase `json:"phase"`
 	RecordAt        time.Time     `json:"recordAt"`
 	ExpiresAt       time.Time     `json:"expiresAt"`
+	SubagentAt      *time.Time    `json:"subagentAt,omitempty" null:"forbidden"`
 }
 
 type Plan struct {

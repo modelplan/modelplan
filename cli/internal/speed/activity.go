@@ -42,7 +42,9 @@ type SessionActivity struct {
 	// or seen there by this observer before. Zero when neither: a later record of the turn is no start.
 	// A binding that began later than this, or an unknown start, never takes the turn (b11-owner-4
 	// ZC-1, ZC-5).
-	StartedAt       time.Time
+	StartedAt time.Time
+	// SubagentAt is the active child's write time. RecordAt still gates the parent binding.
+	SubagentAt      *time.Time
 	claudeTurnEnded bool
 }
 type activityCache struct {
@@ -607,8 +609,9 @@ func (o *ActivityObserver) claudeSubagentActivity(parent string, written, now ti
 			}
 			if !claudeSubagentFinished(path) {
 				v.Phase = phase
-				v.ExpiresAt = fi.ModTime().Add(claudeSubagentWindow)
 				written = fi.ModTime()
+				v.SubagentAt = &written
+				v.ExpiresAt = written.Add(claudeSubagentWindow)
 			}
 		}
 		return true
