@@ -19,6 +19,7 @@
     if (element.hasAttribute('data-back')) return 'back';
     if (role === 'quota-home-single-usage') return 'page1';
     if (act === 'quota-gap') return act + ':' + gapRow + ':' + gapWindow;
+    if (element.matches('button.te-entry-name')) return 'answer:' + act.split(':')[1];
     if (act) return act + (member ? ':' + member : '');
     if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);
     if (lead && element.matches('.te-usage-row')) return 'usage:' + (member ?? element.dataset.model);
@@ -35,8 +36,9 @@
       const x = box.left + 5, y = box.top + 5;
       if (owner(document.elementFromPoint(x, y)) === element) return { x, y };
     }
-    if (element.closest('[data-view=wireframe]') && element.dataset.role === 'te-model-point') {
-      for (const mark of element.querySelectorAll('.model-name, circle')) {
+    if (element.matches('svg [data-act^="chart-model:"]')) {
+      const marks = element.closest('[data-view=wireframe]') ? '.model-name, circle' : 'circle';
+      for (const mark of element.querySelectorAll(marks)) {
         const bounds = mark.getBoundingClientRect();
         const x = bounds.left + bounds.width / 2, y = bounds.top + bounds.height / 2;
         if (owner(document.elementFromPoint(x, y)) === element) return { x, y };
@@ -67,6 +69,7 @@
   // The title is "<page> · <subscription>"; the 3D chart takes the second place for its own name.
   const [page = '', scope = ''] = text(top.querySelector('.te-screen-title > b')).split(' · ');
   const [tool, view] = scope === '3D' ? ['', scope] : [scope, ''];
+  const levels = top.querySelector('[data-back]') && top.querySelector('.te-effort-map[data-view=ladder] .focus');
   const panels = [['alerts', '[data-role=te-reminder-list]'], ['gap', '[data-role=te-quota-gap]'],
     ['disclosure', '[data-role=consent-title]'], ['more', '[data-act^="extra:"]'],
     ['model-comparison', '[data-role=te-model-comparison]'], ['tier-comparison', '.te-compare-head'],
@@ -76,7 +79,7 @@
   // The quota page's empty block (P2-44) is drawn in the upper glass and leaves the lower one blank.
   const panel = panels.find(([, selector]) => lower.querySelector(selector))?.[0] ??
     text(lower.querySelector('h2, p') ?? top.querySelector('.te-empty-state h2'));
-  const shown = { page, tool, view, panel, bank: text(top.querySelector('[data-role=page-index]')),
+  const shown = { page, tool, view: levels ? 'levels' : view, panel, bank: text(top.querySelector('[data-role=page-index]')),
     tapeRange: lower.querySelector('[data-role=quota-tape]')?.dataset.range ?? '',
     subject: text(lower.querySelector('[data-role=consent-title], .te-compare-head')),
     plate: text(lower.querySelector('.te-tape-plate')), model: text(root.querySelector('[data-role=te-dot]')) };
