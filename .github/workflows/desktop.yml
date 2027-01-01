@@ -3,7 +3,7 @@ name: desktop
 # A dispatch with pr=<N> names the run after the PR (the runs API carries no inputs; the coordinator finds the run by
 # this title). With sha=<head> too it is the PR GUI leg (D481), titled "desktop PR GUI #<N> @ <sha>": modelplan-gates
 # binds the run to the PR head through this title. PR runs identify whether ready work was deferred.
-run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
+run-name: "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft && 'Ready-only CI deferred: draft PR (no ready proof)' || 'Ready-only CI: ready PR') || inputs.perf && format('Desktop performance {0}', github.sha) || inputs.pr && inputs.sha && format('desktop PR GUI #{0} @ {1}', inputs.pr, inputs.sha) || inputs.pr && format('desktop PR #{0} merged with main', inputs.pr) || '' }}"
 on:
   # D587 WP2: the main train (train.yml) calls this workflow at its commit, so its macOS legs run on every train.
   # Merge queue (#2312): ci.yml calls this workflow on the group commit with the decisions of its one shared scope job.
