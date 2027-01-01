@@ -1639,9 +1639,16 @@ function replayTrain(current, prior = null) {
   return { routes, miss };
 }
 
-test("D648: a hosted acquisition miss on the second page gets one retry on the same train", async (t) => {
+test("D857 macrevb-1832-1: the selector reads paginated HTTP evidence and preserves the first D648 retry", async (t) => {
   const first = run(A, { conclusion: "failure" });
   const { routes, miss } = replayTrain(first);
+  const attempt = `GET /actions/runs/${first.id}/attempts/1/jobs?per_page=100`;
+  for (const page of [attempt, attempt + "&page=2"]) {
+    for (const job of routes[page][0].jobs) {
+      job.run_id = first.id;
+      job.id ??= nextId++;
+    }
+  }
   routes["GET /git/ref/heads/main"] = [{ object: { sha: A } }];
   const path = "/actions/runs/" + first.id + "/rerun-failed-jobs";
   routes["POST " + path] = [{}];
@@ -1655,7 +1662,8 @@ test("D648: a hosted acquisition miss on the second page gets one retry on the s
   assert.equal((await retryTrainAcquisition({ gh })).pending, true);
   assert.deepEqual(posts, ["/repos/modelplan/modelplan" + path]);
   routes[`GET /check-runs/${miss.id}/annotations`] = [[]];
-  assert.equal((await retryTrainAcquisition({ gh })).pending, false);
+  const fresh = client({ repo: "modelplan/modelplan" });
+  assert.equal((await retryTrainAcquisition({ gh: fresh })).pending, false);
   assert.equal(posts.length, 1);
 });
 
