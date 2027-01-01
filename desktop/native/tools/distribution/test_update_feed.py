@@ -2,6 +2,10 @@
 """Synthetic feeds only: no key, archive or network."""
 import base64
 import importlib.util
+import os
+import re
+import subprocess
+import textwrap
 from pathlib import Path
 import tempfile
 import unittest
@@ -260,26 +264,31 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[4]
         workflow = (root / '.github/workflows/macos-update-publish.yml').read_text()
         self.assertIn('environment: macos-update', workflow)
-        import yaml
-        jobs = yaml.safe_load(workflow)['jobs']
-        self.assertEqual(jobs['prerelease']['environment'], 'macos-publish')
-        self.assertEqual(jobs['delivery']['environment'], 'macos-delivery')
-        self.assertEqual(jobs['prerelease']['needs'], 'request')
-        self.assertEqual(jobs['delivery']['needs'], 'prerelease')
-        self.assertEqual(jobs['close']['needs'], 'delivery')
-        self.assertIn("inputs.mode == 'publish'", jobs['close']['if'])
-        self.assertIn("vars.RELEASE_STOP == 'on'", jobs['request']['if'])
-        self.assertIn("vars.RELEASE_STOP == 'off'", jobs['publish']['if'])
-        for job in jobs.values():
-            keys = [step for step in job['steps'] if 'secrets.R2_UPDATES_' in str(step)]
-            if keys:
-                self.assertNotIn('write', job['permissions'].values())
-                self.assertEqual(len(keys), 1)
-                self.assertNotIn('GH_TOKEN', keys[0]['env'])
-                self.assertIn('update_publish.py upload', keys[0]['run'])
-        self.assertEqual(jobs['prerelease']['permissions']['contents'], 'write')
-        self.assertEqual(jobs['close']['permissions']['issues'], 'write')
-        self.assertNotIn('upload-artifact', workflow)
+        jobs = dict(re.findall(r'^  ([\w-]+):\n(.*?)(?=^  [\w-]+:\n|\Z)', workflow.split('jobs:\n')[1], re.M | re.S))
+        self.assertIn('environment: macos-publish', jobs['prerelease'])
+        self.assertIn('environment: macos-delivery', jobs['delivery'])
+        self.assertIn('needs: request', jobs['prerelease'])
+        self.assertIn('needs: [request, prerelease]', jobs['update-rehearsal'])
+        self.assertIn('runs-on: macos-15', jobs['update-rehearsal'])
+        self.assertIn('update-rehearsal/rehearse.py', jobs['update-rehearsal'])
+        self.assertIn('needs.update-rehearsal.result == \'success\'', jobs['delivery'])
+        self.assertIn('needs: delivery', jobs['close'])
+        self.assertIn("inputs.mode == 'publish'", jobs['close'])
+        self.assertIn("vars.RELEASE_STOP == 'on'", jobs['request'])
+        self.assertIn("vars.RELEASE_STOP == 'off'", jobs['publish'])
+        self.assertNotIn('MACOS_UPDATE_REHEARSAL', workflow)
+        for name, job in jobs.items():
+            if 'secrets.R2_UPDATES_' in job:
+                self.assertIn(name, ['publish', 'delivery'])
+                self.assertNotIn(': write', job)
+                self.assertEqual(job.count('secrets.R2_UPDATES_'), 3)
+                keys = job.split('AWS_ACCESS_KEY_ID:')[1].split('update_publish.py upload')[0]
+                self.assertNotIn('GH_TOKEN', keys)
+            if name != 'update-rehearsal':
+                self.assertNotIn('upload-artifact', job)
+        self.assertIn('contents: write', jobs['prerelease'])
+        self.assertIn('issues: write', jobs['close'])
+        self.assertNotIn(': write', jobs['request'])
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
         self.assertIn("github.repository == 'modelplan/modelplan'", workflow)
         self.assertIn("github.event_name == 'workflow_dispatch'", workflow)
@@ -291,6 +300,37 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertNotIn('secrets.', before + after.split('  request:')[0])
         self.assertNotIn('GH_TOKEN', upload)
         self.assertEqual(upload.count('secrets.R2_UPDATES_'), 3)
+
+    def test_4460_switch_fails_visibly_and_tells_the_owner(self):
+        root = Path(__file__).resolve().parents[4]
+        workflow = (root / '.github/workflows/macos-update-publish.yml').read_text()
+        config = workflow.split('  configuration:\n')[1].split('  publish:\n')[0]
+        script = textwrap.dedent(config.split('run: |\n')[1])
+        with tempfile.TemporaryDirectory() as directory:
+            summary = Path(directory) / 'summary'
+            for value in ('', 'off', 'on', 'true', 'typo'):
+                summary.write_text('')
+                run = subprocess.run(['bash', '-e', '-c', 'gh() { echo "$@"; }\n' + script], capture_output=True,
+                                     text=True, env=dict(os.environ, RELEASE_STOP=value, GITHUB_STEP_SUMMARY=str(summary)))
+                if value in ('true', 'typo'):
+                    self.assertNotEqual(run.returncode, 0)
+                    self.assertIn('must be on, off or unset', summary.read_text())
+                    self.assertIn('issue create', run.stdout)
+                    self.assertIn('--assignee guanbear', run.stdout)
+                else:
+                    self.assertEqual(run.returncode, 0)
+                    self.assertIn('is ' + (value or 'off'), summary.read_text())
+
+    def test_4460_only_public_metadata_before_review(self):
+        uploads = self.feed.split('      - uses: actions/upload-artifact@')[1:]
+        self.assertEqual(len(uploads), 2)
+        self.assertIn("vars.RELEASE_STOP == 'on'", uploads[0])
+        self.assertIn('path: ${{ runner.temp }}/update-artifact/candidate.json', uploads[0])
+        self.assertNotIn('appcast', uploads[0])
+        self.assertNotIn('receipt', uploads[0])
+        self.assertIn("vars.RELEASE_STOP == 'off'", uploads[1])
+        self.assertIn('--draft', self.feed)
+
 
 if __name__ == '__main__':
     unittest.main()

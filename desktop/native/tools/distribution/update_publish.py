@@ -255,7 +255,7 @@ def _gh(args):
     return subprocess.run(['gh', *args], check=True, capture_output=True, text=True, timeout=300).stdout
 
 
-def approved_from_run(run_id, *, gh=_gh, with_receipt=False):
+def approved_from_run(run_id, *, gh=_gh, metadata=False):
     """#1393 P1-2: {file name: SHA-256} of the zip and feed files of a finished, successful manual main run of the release
     workflow (both environments were owner-approved for it to succeed), from the SHA256SUMS in its update artifact.
     #4337: the artifact holds the feeds but not the archive. Every update file it does hold must have its listed digest
@@ -278,8 +278,15 @@ def approved_from_run(run_id, *, gh=_gh, with_receipt=False):
             gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', UPDATE_ARTIFACT, '-D', directory])
         except (subprocess.SubprocessError, OSError) as error:
             raise PublishError(f'the {UPDATE_ARTIFACT} artifact of run {run_id} could not be downloaded ({type(error).__name__})') from None
-        if with_receipt:
-            record = json.loads((Path(directory) / 'build-receipt.json').read_text())
+        candidate = Path(directory) / 'candidate.json'
+        if candidate.is_file():
+            if set(Path(directory).iterdir()) != {candidate}:
+                raise PublishError('candidate artifact contains more than public metadata')
+            facts = read_candidate(candidate)
+            return facts if metadata else {name: value for name, value in facts['digests'].items()
+                                           if name != 'build-receipt.json'}
+        if metadata:
+            raise PublishError('missing digest-only candidate artifact')
         feeds = ('appcast.xml', 'appcast-beta.xml')
         held = {path.name: sha256(path) for path in Path(directory).iterdir()
                 if path.is_file() and not path.is_symlink() and (ARCHIVE_NAME.fullmatch(path.name) or path.name in feeds)}
@@ -296,18 +303,17 @@ def approved_from_run(run_id, *, gh=_gh, with_receipt=False):
         raise PublishError(f'the update files of run {run_id} differ from its SHA256SUMS')
     if sum(1 for name in approved if ARCHIVE_NAME.fullmatch(name)) != 1:
         raise PublishError(f'SHA256SUMS of run {run_id} must name exactly one archive')
-    return (approved, record) if with_receipt else approved
+    return approved
 
 
 def prepare_publication(run_id, version, directory, rehearsal, *, gh=_gh, fetch_live=None):
-    """Bind the protected rehearsal record and public assets to one successful release run."""
+    """Bind the completed rehearsal job and public assets to one successful release run."""
     approved = approved_from_run(run_id, gh=gh)
     archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
     display, build = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive).groups()
     if display != version:
         raise PublishError('the approved release run made another version')
-    if rehearsal != f'pass:{run_id}:{approved[archive]}':
-        raise PublishError('missing or failed update rehearsal for this run and archive')
+    rehearsal_result(rehearsal, run_id, approved, gh=gh)
     tag = f'macos-v{display}-b{build}'
     release = json.loads(gh(['api', f'repos/{REPOSITORY}/releases/tags/{tag}']))
     if (release.get('draft') is not False or release.get('prerelease') is not True
@@ -553,7 +559,7 @@ def _stable(build):
     return 'appcast.xml' in build['digests']  # only stable artifacts hold it
 
 
-def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_archive_digest):
+def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_archive_digest, watch=False):
     """(Markdown records, problems) for every signed build. Reads only."""
     listed = withheld_builds()
     builds, notes = signed_builds(now, gh=gh)
@@ -593,39 +599,128 @@ def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_arc
         lines += [heading, '', *note, '| Step | State | Owner | Deadline (UTC) | Detail |', '| --- | --- | --- | --- | --- |']
         for key, label, owner, hours in PUBLICATION_STEPS:
             state, detail = record[key]
+            if watch and state in ('open', 'overdue'):
+                # Half-hourly alarm for an undispatched candidate or a stalled publication.
+                hours = 1
+                if now >= build['signed'] + timedelta(hours=hours):
+                    state = 'overdue'
             due = (build['signed'] + timedelta(hours=hours)).strftime('%Y-%m-%d %H:%M')
             lines.append(f'| {label} | {state} | {owner} | {due} | {detail} |')
             if state == 'overdue':
                 problems.append(f'{name}: {label} is overdue since {due} UTC (owner: {owner}){": " + detail if detail else ""}')
         lines.append('')
+    if watch:
+        # A run may still be stuck at closure even when the public record is complete.
+        since = (now - timedelta(days=1)).strftime('%Y-%m-%d')
+        path = f'repos/{REPOSITORY}/actions/workflows/macos-update-publish.yml/runs?branch=main&event=workflow_dispatch&created=%3E%3D{since}&per_page=100'
+        active = json.loads(gh(['api', path]))
+        if active['total_count'] != len(active['workflow_runs']):
+            raise PublishError('incomplete publisher run list')
+        for run in active['workflow_runs']:
+            if run['status'] != 'completed' and now - _time(run['created_at']) >= timedelta(hours=1):
+                problems.append(f'publisher run {run["id"]} is still {run["status"]} after one hour')
     return '\n'.join(lines + [f'- {note}' for note in notes]).rstrip() + '\n', problems
 
 
-def one_yes_candidate(run_id, version, rehearsal, *, gh=_gh):
-    """The immutable run artifact is the source of both the question and its answer."""
-    approved, record = approved_from_run(run_id, gh=gh, with_receipt=True)
-    archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
-    display, build = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive).groups()
-    if display != version or not re.fullmatch(r'\d+\.\d+\.\d+-beta\.\d+', version):
-        raise PublishError('wrong version or channel for one approval')
-    digest = approved[archive]
-    if rehearsal != f'pass:{run_id}:{digest}':
-        raise PublishError('missing or failed update rehearsal for this run and archive')
-    expected = dict(version=version, build=build, workflowRun=str(run_id), sourceRef='refs/heads/main',
-                    archiveSHA256=digest, updateChannel='beta', updateCandidate=True, ownerTestBuild=False,
-                    notarized=True, stapled=True, signing='Developer ID Application', bundleIdentifier=APP_ID)
-    if (set(approved) != {archive, 'appcast-beta.xml'} or
-            any(record.get(k) != v for k, v in expected.items()) or
-            not re.fullmatch(r'[0-9a-f]{40}', record.get('sourceCommit', ''))):
+def read_candidate(path):
+    """The public artifact holds only the signed build's identity and hashes."""
+    metadata = json.loads(path.read_text())
+    if set(metadata) != {'version', 'build', 'commit', 'digests'}:
+        raise PublishError('unexpected candidate metadata')
+    version, build, commit = (metadata[key] for key in ('version', 'build', 'commit'))
+    archive = f'ModelPlan-{version}-{build}-arm64.zip'
+    if (not re.fullmatch(r'\d+\.\d+\.\d+-beta\.\d+', version) or not re.fullmatch(r'[1-9]\d*', build)
+            or not re.fullmatch(r'[0-9a-f]{40}', commit)
+            or set(metadata['digests']) != {archive, 'appcast-beta.xml', 'build-receipt.json'}
+            or not all(re.fullmatch(r'[0-9a-f]{64}', value) for value in metadata['digests'].values())):
         raise PublishError('missing or conflicting signed beta evidence')
-    candidate = dict(version=version, archive=archive, digest=digest, sha=record['sourceCommit'], release=str(run_id))
-    return candidate, approved, record
+    return metadata
 
 
-def check_github(candidate, approved, record, directory, *, draft=False, gh=_gh, fetch_live=fetch_public):
+def one_yes_candidate(run_id, version, *, gh=_gh):
+    metadata = approved_from_run(run_id, gh=gh, metadata=True)
+    if metadata['version'] != version:
+        raise PublishError('wrong version for one approval')
+    archive = f'ModelPlan-{version}-{metadata["build"]}-arm64.zip'
+    digests = metadata['digests']
+    candidate = dict(version=version, archive=archive, digest=digests[archive], sha=metadata['commit'], release=str(run_id))
+    return candidate, {name: digests[name] for name in (archive, 'appcast-beta.xml')}, digests['build-receipt.json']
+
+
+def rehearsal_result(run_id, release_run, approved, *, gh=_gh, automatic=False):
+    """Use the latest execution of the actual Mac job, including a successful earlier attempt on a downstream retry."""
+    if not re.fullmatch(r'[1-9]\d*', str(run_id)):
+        raise PublishError('missing update rehearsal run')
+    root = f'repos/{REPOSITORY}/actions/runs/{run_id}'
+    run = json.loads(gh(['api', root]))
+    workflow = 'macos-update-publish.yml' if automatic else 'macos-publication-check.yml'
+    if (run.get('id') != int(run_id) or run.get('path') != '.github/workflows/' + workflow
+            or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
+            or run.get('repository', {}).get('full_name') != REPOSITORY
+            or (not automatic and (run.get('status'), run.get('conclusion')) != ('completed', 'success'))):
+        raise PublishError('wrong or unsuccessful update rehearsal run')
+    archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
+    name = f'Update rehearsal {release_run} {approved[archive]}' if automatic else 'update-rehearsal'
+    listing = json.loads(gh(['api', root + '/jobs?filter=all&per_page=100']))
+    jobs = [job for job in listing['jobs'] if job['name'] == name]
+    if not jobs or len(listing['jobs']) != listing['total_count']:
+        raise PublishError('missing or incomplete update rehearsal jobs')
+    job = max(jobs, key=lambda item: item['run_attempt'])
+    attempt = job['run_attempt']
+    if (job['run_id'] != int(run_id) or not 0 < attempt <= run['run_attempt']
+            or sum(j['run_attempt'] == attempt for j in jobs) != 1
+            or (job['status'], job['conclusion']) != ('completed', 'success')
+            or 'macos-15' not in job['labels'] or job['runner_group_name'] != 'GitHub Actions'):
+        raise PublishError('failed or ambiguous update rehearsal job')
+    with tempfile.TemporaryDirectory() as folder:
+        gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', f'update-rehearsal-{release_run}-{attempt}', '-D', folder])
+        result = json.loads((Path(folder) / 'result.json').read_text())
+    rows = result.get('rows', [])
+    packages = result.get('packages', {})
+    start, target = packages.get('start', {}), packages.get('target', {})
+    build = archive.removesuffix('-arm64.zip').rsplit('-', 1)[1]
+    if (result.get('stopped') or start.get('notarized') is not True or not str(start.get('build')).isdigit()
+            or int(start['build']) >= int(build) or target.get('build') != build or target.get('notarized') is not True
+            or not rows or any(row['status'] != 'pass' and
+                              (row['row'], row['status']) != ('macOS permission questions', 'not-run') for row in rows)
+            or not {'start package', 'target package', 'the real update host is blocked', 'the new build is installed',
+                    'the app starts again by itself'} <= {row['row'] for row in rows if row['status'] == 'pass'}
+            or any(result.get('digests', {}).get('target ' + name) != digest for name, digest in approved.items())):
+        raise PublishError('missing, failed or mismatched update rehearsal evidence')
+    return result
+
+
+def previous_public_beta(candidate, directory, *, gh=_gh):
+    """Take the newest earlier public beta by build, excluding the just-published candidate."""
+    pages = gh(['api', '--paginate', f'repos/{REPOSITORY}/releases?per_page=100', '--jq', '.[]'])
+    versions = []
+    for line in pages.splitlines():
+        release = json.loads(line)
+        tag = release['tag_name']
+        match = re.fullmatch(r'macos-v(\d+\.\d+\.\d+-beta\.\d+)-b([1-9]\d*)', tag)
+        if match and release['draft'] is False and release['prerelease'] is True and release['published_at']:
+            version, build = match.groups()
+            archive = f'ModelPlan-{version}-{build}-arm64.zip'
+            if archive != candidate['archive']:
+                versions.append((int(build), tag, archive, release['assets']))
+    if not versions:
+        raise PublishError('no previous public beta for the update rehearsal')
+    build, tag, archive, assets = max(versions, key=lambda item: item[0])
+    if build >= int(candidate['archive'].removesuffix('-arm64.zip').rsplit('-', 1)[1]):
+        raise PublishError('the previous public beta is newer or equal')
+    directory.mkdir()
+    gh(['release', 'download', tag, '-R', REPOSITORY, '-D', str(directory)])
+    for name in (archive, 'appcast-beta.xml', 'SHA256SUMS'):
+        if [a.get('digest') for a in assets if a['name'] == name] != ['sha256:' + sha256(directory / name)]:
+            raise PublishError('the prior public beta differs from GitHub')
+    return build
+
+
+def check_github(candidate, approved, receipt_digest, directory, *, draft=False, gh=_gh, fetch_live=fetch_public):
     """Check the exact draft before editing it and the actual public assets before any host write."""
     archive = candidate['archive']
-    tag = f"macos-v{candidate['version']}-b{record['build']}"
+    build = archive.removesuffix('-arm64.zip').rsplit('-', 1)[1]
+    tag = f"macos-v{candidate['version']}-b{build}"
     ref = f'repos/{REPOSITORY}'
     args = ['release', 'view', tag, '-R', REPOSITORY, '--json', 'isDraft,isPrerelease,tagName,targetCommitish,assets']
     release = json.loads(gh(args))
@@ -640,7 +735,13 @@ def check_github(candidate, approved, record, directory, *, draft=False, gh=_gh,
         raise PublishError('missing or unexpected GitHub release assets')
     directory.mkdir()
     gh(['release', 'download', tag, '-R', REPOSITORY, '-D', str(directory)])
-    if (json.loads((directory / 'build-receipt.json').read_text()) != record or
+    receipt_file = directory / 'build-receipt.json'
+    record = json.loads(receipt_file.read_text())
+    expected = dict(version=candidate['version'], build=build, workflowRun=candidate['release'], sourceRef='refs/heads/main',
+                    archiveSHA256=candidate['digest'], sourceCommit=candidate['sha'], updateChannel='beta',
+                    updateCandidate=True, ownerTestBuild=False, notarized=True, stapled=True,
+                    signing='Developer ID Application', bundleIdentifier=APP_ID)
+    if (sha256(receipt_file) != receipt_digest or any(record.get(k) != v for k, v in expected.items()) or
             (directory / 'SHA256SUMS').read_text() != ''.join(f'{digest}  {name}\n' for name, digest in approved.items())):
         raise PublishError('GitHub release evidence changed')
     plan = check_upload(directory, approved, fetch_live, resume=True)
@@ -658,10 +759,11 @@ def check_github(candidate, approved, record, directory, *, draft=False, gh=_gh,
     return tag, public_tag, {step['file'].name: approved[step['file'].name] for step in plan}
 
 
-def require_publication(candidate, approved, record, public_tag, *, fetch_live=fetch_public, archive_digest=live_archive_digest):
+def require_publication(candidate, approved, public_tag, *, fetch_live=fetch_public, archive_digest=live_archive_digest):
     """A deadline still in the future or a superseding build is insufficient for closure."""
     now = datetime.now(timezone.utc)
-    build = dict(candidate, run=candidate['release'], digests=approved, build=record['build'], signed=now)
+    number = candidate['archive'].removesuffix('-arm64.zip').rsplit('-', 1)[1]
+    build = dict(candidate, run=candidate['release'], digests=approved, build=number, signed=now)
     # check_github has just verified the public tag and every asset against the artifact.
     result = publication_record(build, [], now, fetch_live=fetch_live, archive_digest=archive_digest,
                                 published=lambda tag: tag == public_tag)
@@ -674,19 +776,32 @@ def one_yes(stage, run_id, version, directory, plan, *, gh=_gh, authorize=None,
             fetch_live=fetch_public, archive_digest=live_archive_digest):
     if os.getenv('RELEASE_STOP') != 'on' or os.getenv('MODE') != 'publish':
         raise PublishError('one-approval publication is off or a rehearsal')
-    candidate, approved, record = one_yes_candidate(run_id, version, os.getenv('UPDATE_REHEARSAL'), gh=gh)
+    candidate, approved, receipt_digest = one_yes_candidate(run_id, version, gh=gh)
     if authorize is None:
         def authorize(candidate, stage):
             subprocess.run(['node', 'scripts/train/one-yes.mjs', json.dumps(candidate), stage], check=True)
 
-    tag, public_tag, files = check_github(candidate, approved, record, directory, draft=stage in ('request', 'prerelease'),
+    if stage == 'request':
+        return authorize(candidate, stage)
+    if stage == 'prerelease':
+        authorize(candidate, stage)
+    tag, public_tag, files = check_github(candidate, approved, receipt_digest, directory, draft=stage == 'prerelease',
                                           gh=gh, fetch_live=fetch_live)
+    if stage == 'rehearsal':
+        start = previous_public_beta(candidate, directory.with_name('start'), gh=gh)
+        with open(os.environ['GITHUB_OUTPUT'], 'a') as handle:
+            print(f'start={start}', file=handle)
+        return
+    if stage in ('upload', 'close'):
+        rehearsal_result(os.getenv('GITHUB_RUN_ID'), run_id, approved, gh=gh, automatic=True)
     if stage == 'close':
-        require_publication(candidate, approved, record, public_tag, fetch_live=fetch_live, archive_digest=archive_digest)
-    authorize(candidate, stage)
+        require_publication(candidate, approved, public_tag, fetch_live=fetch_live, archive_digest=archive_digest)
+    if stage in ('upload', 'close'):
+        authorize(candidate, stage)
     if stage == 'prerelease' and not public_tag:
+        authorize(candidate, stage)
         gh(['release', 'edit', tag, '-R', REPOSITORY, '--draft=false', '--prerelease', '--latest=false'])
-        check_github(candidate, approved, record, directory.with_name('public'), gh=gh, fetch_live=fetch_live)
+        check_github(candidate, approved, receipt_digest, directory.with_name('public'), gh=gh, fetch_live=fetch_live)
     if stage == 'upload':
         with plan.open('x') as handle:
             json.dump({'mode': 'publish', 'files': files}, handle)
@@ -719,9 +834,10 @@ def main(argv=None):
     b = sub.add_parser('check-build', help='read-only: refuse a build number that is not higher than the published one')
     b.add_argument('--build', required=True)
     b.add_argument('--channel', choices=('beta', 'stable'), required=True)
-    sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
+    report = sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
+    report.add_argument('--watch', action='store_true', help='alert the release owner after one hour')
     yes = sub.add_parser('one-yes')
-    yes.add_argument('step', choices=('request', 'prerelease', 'upload', 'close'))
+    yes.add_argument('step', choices=('request', 'prerelease', 'rehearsal', 'upload', 'close'))
     yes.add_argument('--run-id', required=True)
     yes.add_argument('--version', required=True)
     yes.add_argument('--draft', type=Path, required=True)
@@ -730,10 +846,10 @@ def main(argv=None):
     if args.stage == 'one-yes':
         return one_yes(args.step, args.run_id, args.version, args.draft, args.plan)
     if args.stage == 'publication':
-        report, problems = publication(datetime.now(timezone.utc))
+        report, problems = publication(datetime.now(timezone.utc), watch=args.watch)
         print(report)
         for problem in problems:
-            print(f'::error::{problem}', file=sys.stderr)
+            print(f'::error::Release owner @guanbear, {problem}', file=sys.stderr)
         if problems:
             raise PublishError(f'{len(problems)} publication step(s) need attention')
         return
@@ -752,7 +868,7 @@ def main(argv=None):
         if args.version or args.plan or args.mode:
             if not (args.version and args.plan and args.mode) or args.first_publication:
                 parser.error('publication requires --version, --plan and --mode together')
-            files = prepare_publication(args.run_id, args.version, args.draft, os.getenv('UPDATE_REHEARSAL'))
+            files = prepare_publication(args.run_id, args.version, args.draft, os.getenv('REHEARSAL_RUN'))
             with args.plan.open('x') as handle:
                 json.dump({'mode': args.mode, 'files': files}, handle)
             return

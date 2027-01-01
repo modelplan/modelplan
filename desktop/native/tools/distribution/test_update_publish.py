@@ -346,6 +346,26 @@ class ReleaseFixture(unittest.TestCase):
         self.run_info = {'path': '.github/workflows/macos-release.yml', 'head_branch': 'main', 'event': 'workflow_dispatch',
                          'status': 'completed', 'conclusion': 'success', 'repository': {'full_name': 'modelplan/modelplan'}}
         self.calls = []
+        self.walk = {'rows': [{'row': name, 'status': 'pass'} for name in (
+                         'start package', 'target package', 'the real update host is blocked',
+                         'the new build is installed', 'the app starts again by itself')],
+                     'packages': {'start': {'build': '9', 'notarized': True}, 'target': {'build': '10', 'notarized': True}},
+                     'digests': {'target ' + key: value for key, value in self.approved.items()}}
+        self.job = dict(name='update-rehearsal', run_id=777, run_attempt=1, status='completed',
+                        conclusion='success', labels=['macos-15'], runner_group_name='GitHub Actions')
+        self.rehearsals = [self.job]
+
+    def rehearsal(self, args):
+        if args[0] == 'run':
+            self.assertEqual(args[2], '777')
+            self.assertIn(f'update-rehearsal-123-{self.rehearsals[-1]["run_attempt"]}', args)
+            if self.walk:
+                (Path(args[-1]) / 'result.json').write_text(json.dumps(self.walk))
+            return ''
+        if '/jobs?' in args[1]:
+            return json.dumps(dict(jobs=self.rehearsals, total_count=len(self.rehearsals)))
+        self.assertEqual(args[1], 'repos/modelplan/modelplan/actions/runs/777')
+        return json.dumps(dict(self.run_info, id=777, run_attempt=2, path='.github/workflows/macos-publication-check.yml'))
 
     def gh(self, args):
         self.calls.append(args)
@@ -425,11 +445,13 @@ class ApprovalFromRun(ReleaseFixture):
             publish.main(['check-upload', '--draft', str(self.draft)])
 
     def test_publication_requires_the_exact_pass_and_public_prerelease(self):
-        record = f'pass:123:{self.approved[self.archive]}'
+        record = '777'
         version = '1.0.10-beta.1'
         release = dict(draft=False, prerelease=True, published_at='2027-01-01', tag_name=f'macos-v{version}-b10')
 
         def gh(args):
+            if '777' in args[2:] or 'actions/runs/777' in args[1]:
+                return self.rehearsal(args)
             if args[0] == 'release':
                 self.assertEqual(args[2], release['tag_name'])
                 target = Path(args[args.index('-D') + 1])
@@ -446,7 +468,7 @@ class ApprovalFromRun(ReleaseFixture):
                                                fetch_live=lambda url: self.helper.draft(9, 'beta')[0].joinpath(
                                                    'appcast-beta.xml').read_bytes())
 
-        for bad in (None, '', record.replace('pass', 'fail'), record.replace('123', '124'), record[:-1] + 'z'):
+        for bad in (None, '', 'fail:123:abc', '777z'):
             with self.assertRaisesRegex(publish.PublishError, 'rehearsal'):
                 prepare(bad)
         with self.assertRaisesRegex(publish.PublishError, 'version'):
@@ -468,17 +490,23 @@ class OneYes(ReleaseFixture):
                            sourceCommit='a' * 40)
         self.files['build-receipt.json'] = json.dumps(self.record).encode()
         self.public = dict(self.files, **{self.archive: self.zip})
+        self.metadata = dict(version=self.version, build='10', commit=self.record['sourceCommit'],
+                             digests=dict(self.approved, **{'build-receipt.json': sha(self.files['build-receipt.json'])}))
+        self.files = {'candidate.json': json.dumps(self.metadata).encode()}
+        self.job['name'] = 'Update rehearsal 123 ' + self.digest
         self.tag = f'macos-v{self.version}-b10'
         self.draft_release = True
         self.writes = []
         self.checked = []
         self.live = (self.helper.draft(9, 'beta')[0] / 'appcast-beta.xml').read_bytes()
         self.archive_digest = self.digest
-        self.env = patch.dict('os.environ', RELEASE_STOP='on', MODE='publish', UPDATE_REHEARSAL='pass:123:' + self.digest)
+        self.env = patch.dict('os.environ', RELEASE_STOP='on', MODE='publish', GITHUB_RUN_ID='777')
         self.env.start()
         self.addCleanup(self.env.stop)
 
     def github(self, args):
+        if '777' in args[2:] or 'actions/runs/777' in args[1]:
+            return self.rehearsal(args).replace('macos-publication-check.yml', 'macos-update-publish.yml')
         if args[0] == 'release':
             self.assertEqual(args[2], self.tag)
             if args[1] == 'view':
@@ -512,20 +540,79 @@ class OneYes(ReleaseFixture):
         if stage == 'upload':
             return json.loads((base / 'plan').read_text())['files']
 
+    def test_request_is_read_only_and_rejection_keeps_the_draft_private(self):
+        self.step('request')
+        self.assertEqual(self.checked, ['request'])
+        self.assertEqual(set(self.files), {'candidate.json'})
+        self.assertEqual(set(self.metadata), {'commit', 'build', 'version', 'digests'})
+        self.assertNotIn(b'<?xml', self.files['candidate.json'])
+        self.assertTrue(self.draft_release)
+        self.assertEqual(self.writes, [])
+        with patch.object(publish, 'check_github', side_effect=AssertionError('draft access')):
+            self.step('request')
+        with self.assertRaisesRegex(publish.PublishError, 'rejected'):
+            publish.one_yes('prerelease', '123', self.version, self.root / 'rejected', None, gh=self.github,
+                            authorize=lambda *args: self.reject(), fetch_live=lambda url: self.live)
+        self.assertTrue(self.draft_release)
+        self.assertEqual(self.writes, [])
+        with patch.dict(self.files, {'appcast-beta.xml': self.public['appcast-beta.xml']}):
+            with self.assertRaisesRegex(publish.PublishError, 'metadata'):
+                self.step('request')
+
+    def reject(self):
+        raise publish.PublishError('review rejected')
+
+    def test_rehearsal_must_succeed_in_this_run_for_this_file(self):
+        self.draft_release = False
+        self.rehearsals.append(dict(self.job, run_attempt=2, conclusion='failure'))
+        with self.assertRaisesRegex(publish.PublishError, 'failed'):
+            self.step('upload')
+        self.rehearsals.pop()
+        for change in ({'run_id': 778}, {'name': 'wrong'}, {'labels': ['self-hosted']}, {'status': 'in_progress'}):
+            with patch.dict(self.job, change), self.assertRaisesRegex(publish.PublishError, 'rehearsal'):
+                self.step('upload')
+        for change in ({'rows': []}, {'stopped': 'failed'}, {'digests': {}}, {'packages': {}},
+                       {'digests': dict(self.walk['digests'], **{'target ' + self.archive: 'a' * 64})}):
+            with patch.dict(self.walk, change), self.assertRaisesRegex(publish.PublishError, 'rehearsal'):
+                self.step('upload')
+        self.assertEqual(self.writes, [])
+        self.assertEqual(self.checked, [])
+
+    def test_rehearsal_fetches_the_latest_earlier_public_beta(self):
+        old = self.helper.draft(8, 'beta')[0]
+        files = {p.name: p.read_bytes() for p in old.iterdir()}
+        earlier = dict(tag_name='macos-v1.0.8-beta.1-b8', prerelease=True, draft=False, published_at='2027-01-01',
+                       assets=[dict(name=n, digest='sha256:' + sha(data)) for n, data in files.items()])
+        self.draft_release = False
+        def gh(args):
+            if args[:2] == ['api', '--paginate']:
+                return '\n'.join(json.dumps(item) for item in
+                                 [dict(earlier, tag_name=self.tag), dict(earlier, tag_name='macos-v1.0.9-beta.1-b9', draft=True),
+                                  earlier, dict(earlier, tag_name='macos-v1.0.7-beta.1-b7')])
+            if args[:3] == ['release', 'download', earlier['tag_name']]:
+                for name, data in files.items():
+                    (Path(args[-1]) / name).write_bytes(data)
+                return ''
+            return self.github(args)
+        with patch.dict('os.environ', GITHUB_OUTPUT=str(self.root / 'output')):
+            publish.one_yes('rehearsal', '123', self.version, self.root / 'target', None, gh=gh, fetch_live=lambda url: self.live)
+        self.assertEqual((self.root / 'output').read_text(), 'start=8\n')
+        self.assertEqual((self.root / 'target' / self.archive).read_bytes(), self.zip)
+        self.assertEqual(self.writes, [])
+
     def test_one_yes_and_retry(self):
         self.step('request')
         self.step('prerelease')
         self.assertEqual(self.step('upload'), self.approved)
-        self.live = self.files['appcast-beta.xml']
+        self.live = self.public['appcast-beta.xml']
         self.step('close')
         self.step('prerelease')
         self.assertEqual(self.step('upload'), {self.archive: self.digest})
         self.assertEqual(self.writes, ['prerelease', 'close'])
-        self.assertEqual(self.checked, ['request', 'prerelease', 'upload', 'close', 'prerelease', 'upload'])
+        self.assertEqual(self.checked, ['request', 'prerelease', 'prerelease', 'upload', 'close', 'prerelease', 'upload'])
 
     def test_refusals_before_publication(self):
-        for setting in ({'MODE': 'rehearsal'}, {'MODE': 'rehearsal-fault'}, {'RELEASE_STOP': 'off'},
-                        {'UPDATE_REHEARSAL': 'fail:123:' + self.digest}, {'UPDATE_REHEARSAL': ''}):
+        for setting in ({'MODE': 'rehearsal'}, {'MODE': 'rehearsal-fault'}, {'RELEASE_STOP': 'off'}):
             with patch.dict('os.environ', setting), self.assertRaises(publish.PublishError):
                 self.step('prerelease')
         with self.assertRaisesRegex(publish.PublishError, 'wrong version'):
@@ -541,7 +628,7 @@ class OneYes(ReleaseFixture):
         self.draft_release = False
         with self.assertRaisesRegex(publish.PublishError, 'incomplete'):
             self.step('close')
-        self.live = self.files['appcast-beta.xml']
+        self.live = self.public['appcast-beta.xml']
         self.archive_digest = None
         with self.assertRaisesRegex(publish.PublishError, 'incomplete'):
             self.step('close')
@@ -606,6 +693,13 @@ class Upload(unittest.TestCase):
         with patch.object(self, 'read', return_value=b'wrong'), self.assertRaises(publish.PublishError):
             self.upload()
         self.assertEqual(set(self.objects), {key})
+
+    def test_retry_after_the_feed_write_does_not_write_again(self):
+        self.upload()
+        self.events.clear()
+        with patch.dict('os.environ', RELEASE_STOP='on'):
+            self.upload()
+        self.assertEqual(self.events, ['read macos/' + self.archive, 'read macos/appcast.xml', 'read macos/appcast-beta.xml'])
 
     def test_changed_local_byte_refuses_before_any_write(self):
         path = self.directory / 'appcast.xml'
@@ -917,13 +1011,26 @@ class Publication(unittest.TestCase):
         import contextlib
         original = publish.publication; self.addCleanup(setattr, publish, 'publication', original)
         with contextlib.redirect_stdout(io.StringIO()) as out, contextlib.redirect_stderr(io.StringIO()) as err:
-            publish.publication = lambda now: ('records', [])
+            publish.publication = lambda now, watch=False: ('records', [])
             publish.main(['publication'])
-            publish.publication = lambda now: ('records', ['build 10 is overdue'])
+            publish.publication = lambda now, watch=False: ('records', ['build 10 is overdue'])
             with self.assertRaises(publish.PublishError):
                 publish.main(['publication'])
         self.assertEqual(out.getvalue(), 'records\nrecords\n')
-        self.assertEqual(err.getvalue(), '::error::build 10 is overdue\n')
+        self.assertEqual(err.getvalue(), '::error::Release owner @guanbear, build 10 is overdue\n')
+
+    def test_watch_reports_an_undispatched_build_and_a_stalled_run(self):
+        self.sign(10)
+        def gh(args):
+            if 'workflows/macos-update-publish.yml/runs?' in args[1]:
+                return json.dumps({'total_count': 1, 'workflow_runs': [
+                    {'id': 777, 'status': 'waiting', 'created_at': self.SIGNED.isoformat()}]})
+            return self.gh(args)
+        self.assertEqual(self.report(hours=0.9, gh=gh, watch=True)[1], [])
+        problems = self.report(hours=1, gh=gh, watch=True)[1]
+        self.assertTrue(any('build 10' in p and 'overdue' in p for p in problems))
+        self.assertTrue(any('run 777' in p and 'waiting' in p for p in problems))
+        self.assertEqual(self.report(hours=1)[1], [])
 
     def test_the_scheduled_check_is_read_only(self):
         text = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-publication-check.yml').read_text()

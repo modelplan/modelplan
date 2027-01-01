@@ -3196,8 +3196,8 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
   const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
   const partsUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ inputs\.owner_test \}\}\n {8}with:\n {10}name: modelplan-macos-owner-test-parts\n/g) ?? [];
   assert.equal(partsUploads.length, 1);
-  // The feed job's upload is guarded by the job's own if (never for owner_test).
-  assert.equal(uploads.length, releaseOnlyUploads.length + partsUploads.length + 1);
+  // The feed job's mutually exclusive uploads are guarded by the job's own if (never for owner_test).
+  assert.equal(uploads.length, releaseOnlyUploads.length + partsUploads.length + 2);
   assert.doesNotMatch(real.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /handoff\.py|\.sealed|MACOS_OWNER_TEST_HANDOFF|Refuse an owner test run|Stop an owner test run/);
   if (!HAVE_YAML) return;
   const has = (b, re) => macosReleaseProblems(b, MACOS_RELEASE_PATH).some((p) => re.test(p));
@@ -3295,6 +3295,8 @@ test("#4337: a signed file leaves the runner only by the pinned steps; any other
   refused("a listed name in the sign job", (j) => j.sign.steps.push(upload("modelplan-macos-release-unsigned", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip")), listed);
   refused("the whole update folder, archive included", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path = "${{ runner.temp }}/update-artifact/"; }, listed);
   refused("the archive beside the feeds", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path += "${{ runner.temp }}/update-artifact/*.zip\n"; }, listed);
+  refused("the old artifact on the one-approval path", (j) => { j.feed.steps.find((s) => s.with?.path?.includes("appcast*.xml")).if = "${{ always() }}"; }, listed);
+  refused("the signed feed beside the public metadata", (j) => { j.feed.steps.find((s) => s.with?.path?.includes("candidate.json")).with.path += "\nappcast-beta.xml"; }, listed);
   refused("another spelling of the action", (j) => j.sign.steps.push(upload("x", signed, "Actions/Upload-Artifact@v4")), /may not run the action/);
   for (const action of ["actions/cache/save@v4", "actions/upload-pages-artifact@v3", "softprops/action-gh-release@v2", "./.github/actions/send"])
     refused(action, (j) => j.sign.steps.push({ uses: action, with: { path: signed } }), /may not run the action/);

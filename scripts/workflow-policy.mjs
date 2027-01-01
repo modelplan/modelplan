@@ -1119,7 +1119,7 @@ export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 // #4505 and #4460: GitHub writes are separate from storage keys. Pin the entire workflow,
 // including the trigger, checkout, permission scope, step order and secret bindings.
 export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
-const MACOS_PUBLISH_SHA256 = "2b330545879a3ed524847ab0d80b27c10ecf5aede287e5e465d8288158b21634";
+const MACOS_PUBLISH_SHA256 = "c17a569f5592c6e5ffaaad9d97d429fd614a7aafd92b5e2206c7f1d140b1be7a";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
@@ -1338,7 +1338,6 @@ function ownerTestHandoffProblems(doc, jobs) {
 const RELEASE_UPLOADS = {
   "modelplan-macos-owner-test-parts": ["build", "${{ runner.temp }}/unsigned/ModelPlan-owner-test-parts.zip"],
   "modelplan-macos-release-unsigned": ["build", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip"],
-  "modelplan-macos-update-signed": ["feed", ["appcast*.xml", "SHA256SUMS", "build-receipt.json"].map((f) => "${{ runner.temp }}/update-artifact/" + f + "\n").join("")],
 };
 const RELEASE_ACTIONS = /^actions\/(?:checkout|setup-(?:python|node|go)|(?:up|down)load-artifact)@/;
 export const PINNED_STEPS = {
@@ -1361,6 +1360,7 @@ function signedFileProblems(jobs) {
       const label = step.name ?? step.id ?? step.uses;
       if (step.uses != null && !RELEASE_ACTIONS.test(String(step.uses))) say(id, `may not run the action ${step.uses}`);
       if (/upload-artifact/i.test(String(step.uses ?? ""))) {
+        if (id === "feed" && step.with?.name === "modelplan-macos-update-signed") continue;
         const [owner, path] = Object.hasOwn(RELEASE_UPLOADS, step.with?.name ?? "") ? RELEASE_UPLOADS[step.with.name] : [];
         if (owner !== id || path !== step.with?.path) say(id, `uploads an artifact that is not listed ("${step.with?.name}"); a signed file goes only to the private draft`);
       }
@@ -1374,6 +1374,12 @@ function signedFileProblems(jobs) {
   }
   if (JSON.stringify(jobs.sign?.outputs) !== JSON.stringify(SIGN_OUTPUTS)) say("sign", "must hand on exactly the private draft and the digests of the file it signed");
   const feed = stepList(jobs.feed), at = (id) => feed.findIndex((s) => s.id === id);
+  // #4460: pin both upload guards and their paths, together with the only metadata writer.
+  const uploads = feed.filter((s) => s.with?.name === "modelplan-macos-update-signed");
+  const metadata = feed.filter((s) => s.name === "Record only the candidate identity and hashes for review");
+  if (metadata.length !== 1 || uploads.length !== 2 || feed.indexOf(metadata[0]) >= feed.indexOf(uploads[0])
+      || [metadata[0], ...uploads].map((s) => stepRunHash(JSON.stringify(s))).join(" ") !== "37e311206ec8c76d 19dd7497e11ed87b 570e74a4a006c7a7")
+    say("feed", "uploads an artifact that is not listed for the switch or changed the metadata writer");
   if (!(at("milestone") >= 0 && at("milestone") < at("proven") && at("proven") === feed.findIndex((s) => secretUses(s).length) && at("proven") < at("draft")))
     say("feed", "must check the milestone, then take the proven file, before any other key or draft");
   if (![jobs.feed?.needs].flat().includes("sign")) say("feed", "must need the sign job");

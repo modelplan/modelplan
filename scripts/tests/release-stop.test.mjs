@@ -323,15 +323,20 @@ test("#4460: a deployment review binds the three proofs, the file and the issue 
   const writes = [];
   await on(w, async (gh) => {
     const get = gh.get, pages = gh.pages;
+    let attempt = 1;
+    const jobs = [];
     gh.get = async (path) => {
       if (path === "/issues/50") return { ...target, comments: w.comments.length };
-      if (path === "/actions/runs/777") return { id: 777, run_attempt: 1, head_branch: "main",
+      if (path === "/actions/runs/777") return { id: 777, run_attempt: attempt, head_branch: "main",
         event: "workflow_dispatch", path: ".github/workflows/macos-update-publish.yml" };
       return get(path);
     };
     const approval = { state: "approved", user: { id: APPROVER_ID }, environments: [{ name: "macos-publish" }] };
-    gh.pages = async (path, ...args) => path.endsWith("/approvals")
-      ? { items: [approval], complete: true } : pages(path, ...args);
+    gh.pages = async (path, ...args) => {
+      if (path.endsWith("/jobs?filter=all")) return { items: jobs, complete: true };
+      if (path.endsWith("/approvals")) return { items: [approval], complete: true };
+      return pages(path, ...args);
+    };
     gh.post = async (path, { body }) => {
       writes.push(path);
       w.comments.push({ body, user: { id: 41898282 } });
@@ -345,16 +350,22 @@ test("#4460: a deployment review binds the three proofs, the file and the issue 
     const args = { gh, git, walk, value: "on", stage: "request", issue: ISSUE, run: RUN, attempt: "1", walkthrough: "23",
       candidate: { sha: A, version: VERSION, archive: "ModelPlan-" + VERSION + "-42-arm64.zip", digest: "b".repeat(64), release: "123" } };
     const { question } = await authorize(args);
-    assert.equal(question, args.candidate.archive + " " + A + " " + "b".repeat(64) + " train 900/1 pass walk 23/1 pass update 123 pass #50");
-    gh.runJobs = async () => [{ name: question, run_id: 777, run_attempt: 1, created_at: AT, status: "in_progress" }];
+    assert.equal(question, args.candidate.archive + " " + A + " " + "b".repeat(64) + " train 900/1 pass walk 23/1 pass release 123 update pending #50");
+    jobs.push({ name: question, run_id: 777, run_attempt: 1, created_at: AT, status: "in_progress" });
     const check = (over = {}) => authorize({ ...args, stage: "prerelease", ...over });
     await check();
     await assert.rejects(check({ value: "off" }), /off/);
     await assert.rejects(check({ candidate: { ...args.candidate, digest: "c".repeat(64) } }), /exact question/);
-    await assert.rejects(check({ walk: async () => ({ ok: false }) }), /walkthrough/);
+    await assert.rejects(check({ walk: async () => ({ ...await walk(), ok: false }) }), /walkthrough/);
     approval.state = "rejected";
     await assert.rejects(check(), /review/);
     approval.state = "approved";
+    jobs[0].status = "completed";
+    jobs[0].conclusion = "success";
+    attempt = 2;
+    args.attempt = "2";
+    await check({ stage: "upload" });
+    await assert.rejects(check({ stage: "upload", candidate: { ...args.candidate, digest: "d".repeat(64) } }), /exact question/);
     w.comments.push({ user: { id: APPROVER_ID }, body: "RELEASE-APPROVAL withdrawn", updated_at: LATER });
     await assert.rejects(check(), /withdrawn/);
     w.comments.pop();
@@ -370,6 +381,7 @@ test("#4460: a deployment review binds the three proofs, the file and the issue 
     gh.get = read;
     assert.deepEqual(writes, []);
     for (let retry = 0; retry < 2; retry++) {
+      args.attempt = String(++attempt);
       const { item } = await check({ stage: "close" });
       await closeRelease(gh, item, ISSUE, VERSION, RUN);
     }

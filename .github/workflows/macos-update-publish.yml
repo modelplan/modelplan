@@ -18,6 +18,9 @@ on:
       walkthrough_run:
         description: Successful walkthrough run for the release commit
         type: string
+      rehearsal_run:
+        description: Successful macos-publication-check.yml update rehearsal run for the existing path
+        type: string
       mode:
         description: Destination and rehearsal fault
         type: choice
@@ -29,7 +32,28 @@ concurrency:
   group: macos-update-publish
   cancel-in-progress: false
 jobs:
+  configuration:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions:
+      issues: write
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check publication switch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
+        run: |
+          case "$RELEASE_STOP" in
+            on) echo "One-approval publication is on." >> "$GITHUB_STEP_SUMMARY" ;;
+            off|"") echo "One-approval publication is off. Using the existing approval path." >> "$GITHUB_STEP_SUMMARY" ;;
+            *) echo "::error::Release owner @guanbear, RELEASE_STOP must be on, off or unset. Publication stopped." | tee -a "$GITHUB_STEP_SUMMARY"
+               gh issue create -R "$GITHUB_REPOSITORY" --assignee guanbear --title "Invalid RELEASE_STOP in publisher run $GITHUB_RUN_ID" \
+                 --body "Publication stopped. Set RELEASE_STOP to on, off or unset. $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+               exit 1 ;;
+          esac
   publish:
+    needs: configuration
     permissions:
       contents: read
       actions: read
@@ -48,7 +72,7 @@ jobs:
           RELEASE_RUN: ${{ inputs.run_id }}
           VERSION: ${{ inputs.version }}
           MODE: ${{ inputs.mode }}
-          UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}
+          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
         run: |
           python3 desktop/native/tools/distribution/update_publish.py check-upload \
             --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \
@@ -71,6 +95,7 @@ jobs:
         run: python3 desktop/native/tools/distribution/update_publish.py publication
 
   request:
+    needs: configuration
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELEASE_STOP == 'on' && inputs.mode == 'publish' }}
     permissions:
       contents: read
@@ -82,6 +107,7 @@ jobs:
     timeout-minutes: 15
     outputs:
       question: ${{ steps.question.outputs.question }}
+      digest: ${{ steps.question.outputs.digest }}
     steps:
       - &checkout
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -102,7 +128,7 @@ jobs:
           WALKTHROUGH: ${{ inputs.walkthrough_run }}
           RELEASE_STOP: ${{ vars.RELEASE_STOP }}
           MODE: ${{ inputs.mode }}
-          UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}
+          REHEARSAL_RUN: ${{ inputs.rehearsal_run }}
         run: |
           python3 desktop/native/tools/distribution/update_publish.py one-yes request \
             --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"
@@ -126,9 +152,50 @@ jobs:
         run: |
           python3 desktop/native/tools/distribution/update_publish.py one-yes prerelease \
             --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"
+  update-rehearsal:
+    needs: [request, prerelease]
+    name: Update rehearsal ${{ inputs.run_id }} ${{ needs.request.outputs.digest }}
+    if: ${{ vars.RELEASE_STOP == 'on' && inputs.mode == 'publish' }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - *checkout
+      - name: Fetch the previous public beta and the exact approved prerelease
+        id: packages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
+          MODE: ${{ inputs.mode }}
+          RELEASE_RUN: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py one-yes rehearsal \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/target"
+      - name: Build the input helper
+        run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
+      - name: Rehearse the upgrade on a throwaway Mac
+        env:
+          START: ${{ steps.packages.outputs.start }}
+        run: |
+          python3 desktop/native/verification/update-rehearsal/rehearse.py \
+            --start "$RUNNER_TEMP/start" --start-build "$START" --above "$START" --target "$RUNNER_TEMP/target" \
+            --helper "$RUNNER_TEMP/walkthrough_input" --work "$RUNNER_TEMP/rehearsal"
+      - name: Summarise
+        if: always()
+        run: cat "$RUNNER_TEMP/rehearsal/out/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: update-rehearsal-${{ inputs.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/rehearsal/out/
+          if-no-files-found: error
+          retention-days: 30
   delivery:
-    needs: prerelease
-    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELEASE_STOP == 'on' && (needs.prerelease.result == 'success' || inputs.mode == 'rehearsal' || inputs.mode == 'rehearsal-fault') }}
+    needs: [configuration, update-rehearsal]
+    if: ${{ !cancelled() && needs.configuration.result == 'success' && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELEASE_STOP == 'on' && (needs.update-rehearsal.result == 'success' || inputs.mode == 'rehearsal' || inputs.mode == 'rehearsal-fault') }}
     environment: macos-delivery
     permissions:
       contents: read
@@ -149,7 +216,7 @@ jobs:
             --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \
             --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
       - name: Check the public bytes and the review again
-        if: ${{ inputs.mode == 'publish' && needs.prerelease.result == 'success' }}
+        if: ${{ inputs.mode == 'publish' && needs.update-rehearsal.result == 'success' }}
         env: *proof
         run: |
           python3 desktop/native/tools/distribution/update_publish.py one-yes upload \

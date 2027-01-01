@@ -17,9 +17,14 @@ async function review(gh, run, attempt, question) {
   requireEvidence(current.id === Number(run) && current.run_attempt === Number(attempt)
     && current.path === ".github/workflows/macos-update-publish.yml" && current.head_branch === "main"
     && current.event === "workflow_dispatch", "wrong publisher run or attempt");
-  const jobs = await gh.runJobs(current, 100, { confirmAttempt: true });
-  const matches = jobs.filter((j) => j.name === question && j.run_id === current.id && j.run_attempt === current.run_attempt);
-  requireEvidence(matches.length === 1 && ["in_progress", "success"].includes(matches[0].conclusion ?? matches[0].status),
+  // Re-run failed jobs leaves a successful prerelease in its original attempt.
+  const { items: jobs, complete: allJobs } = await gh.pages(path + "/jobs?filter=all", "jobs", 1000);
+  const matches = jobs.filter((j) => j.name === question && j.run_id === current.id);
+  const [job] = matches;
+  requireEvidence(allJobs && matches.length === 1 && Number.isSafeInteger(job.run_attempt)
+    && job.run_attempt > 0 && job.run_attempt <= current.run_attempt
+    && (job.conclusion === "success" || (job.run_attempt === current.run_attempt && job.status === "in_progress"))
+    && Number.isFinite(Date.parse(job.created_at)),
     "the deployment did not ask this exact question");
   const { items, complete } = await gh.pages(path + "/approvals", null, 100);
   const reviews = items.filter((r) => r.environments?.some((e) => e.name === "macos-publish"));
@@ -27,7 +32,7 @@ async function review(gh, run, attempt, question) {
     && reviews[0].environments.length === 1 && reviews[0].user?.id === APPROVER_ID,
     "missing, rejected or ambiguous maintainer review");
   // GitHub's approval history has no timestamp. Start at the job's creation, before the review.
-  return matches[0].created_at;
+  return job.created_at;
 }
 
 async function releaseIssue(gh, issue, version, run, allowClosed) {
@@ -62,7 +67,7 @@ export async function authorize({ gh, git, candidate, issue, walkthrough, run, a
     && w.conclusion === "success" && train === result.train?.train?.run + "/" + result.train?.train?.attempt,
     "missing or changed walkthrough or train");
   const question = archive + " " + sha + " " + digest + " train " + train + " pass walk " + walkthrough + "/" + w.attempt
-    + " pass update " + release + " pass #" + issue;
+    + " pass release " + release + " update pending #" + issue;
   const at = stage === "request" ? null : await review(gh, run, attempt, question);
   if (stage !== "request") {
     const stops = await stopsSince(gh, at);
@@ -90,6 +95,6 @@ if (import.meta.url === "file://" + process.argv[1]) {
     walkthrough: env.WALKTHROUGH, run: env.GITHUB_RUN_ID, attempt: env.GITHUB_RUN_ATTEMPT,
     stage: process.argv[3], value: env.RELEASE_STOP };
   const { question, item } = await authorize(args);
-  if (args.stage === "request") appendFileSync(env.GITHUB_OUTPUT, "question=" + question + "\n");
+  if (args.stage === "request") appendFileSync(env.GITHUB_OUTPUT, "question=" + question + "\ndigest=" + args.candidate.digest + "\n");
   if (args.stage === "close") await closeRelease(gh, item, args.issue, args.candidate.version, args.run);
 }
