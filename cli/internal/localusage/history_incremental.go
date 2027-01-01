@@ -97,6 +97,9 @@ type historyStored struct {
 	HistoryCounts
 }
 type historyCursor struct {
+	// GrokAgent marks an agent-host snapshot, so a switch of Grok trees frees its slot.
+	GrokAgent bool `json:"grokAgent,omitempty"`
+
 	Checked      bool               `json:"checked,omitempty"`
 	Refusal      *historyRefusal    `json:"refusal,omitempty"`
 	ChangeRef    string             `json:"changeRef"`
@@ -800,6 +803,9 @@ func historyDiscoveryAllowed(stillValid func() bool) bool {
 }
 
 func historyDiscover(root, tool string, stillValid func() bool) ([]string, bool, error) {
+	if tool == toolid.Grok && filepath.Base(root) == "sessions" {
+		return discoverGrokHistory(root, stillValid)
+	}
 	if tool == "copilot" && filepath.Base(root) == "session-state" {
 		files, limited, err := historyDiscoverOne(root, tool, stillValid)
 		if errors.Is(err, errHistoryDiscoveryRevoked) {
@@ -1149,6 +1155,16 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			}
 		}
 	}
+	// One pass lists one Grok tree. After a switch the other tree's cursors go,
+	// also when a partial walk keeps the cursors of unlisted files.
+	if tool == toolid.Grok && len(files) > 0 {
+		agentTree := strings.HasPrefix(files[0], grokAgentPrefix)
+		for key, c := range s.Files {
+			if c.GrokAgent != agentTree {
+				delete(s.Files, key)
+			}
+		}
+	}
 	if projection != nil {
 		projection.discovery(files, !limited && err == nil, a)
 	}
@@ -1175,7 +1191,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			break
 		}
 		scopeRef := ""
-		if tool == "grok" && filepath.Base(rel) == "usage.json" {
+		agent := tool == toolid.Grok && strings.HasPrefix(rel, grokAgentPrefix)
+		if tool == "grok" && !agent && filepath.Base(rel) == "usage.json" {
 			summaryRel := filepath.Join(filepath.Dir(rel), "summary.json")
 			scopeRef = historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+tool, summaryRel)
 			scope := s.Files[scopeRef].Decode.GrokScope
@@ -1190,7 +1207,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if cursor.Offset < 0 || cursor.PrefixLength < 0 || cursor.PrefixLength > 1024 {
 			cursor = historyCursor{}
 		}
-		f, info, err := historyOpenSource(historySourcePath(tool, root, rel))
+		path := historySourcePath(tool, root, rel)
+		if agent && !historyDiscoveryAllowed(a.StillValid) {
+			return ReadHistoryCache(cache, tool, a, now)
+		}
+		f, info, err := historyOpenSource(path)
 		if err != nil {
 			if projection != nil && !modified[rel].IsZero() {
 				// Its prior frontier stays; only what it may hide is unknown.
@@ -1201,6 +1222,13 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			continue
 		}
 		identity, change := historyMetadata(info, a.Key)
+		if agent && change != "" {
+			change = grokAgentChange(path, change, a)
+			if change == "" {
+				f.Close()
+				return ReadHistoryCache(cache, tool, a, now)
+			}
+		}
 		if identity == "" || change == "" {
 			f.Close()
 			s.Availability = "not_supported_yet"
@@ -1266,7 +1294,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		if projection != nil {
 			projection.reset(reset, cursor.OmittedPrefix)
 		}
-		cursor.FileRef = identity
+		cursor.FileRef, cursor.GrokAgent = identity, agent
 		cursor.Checked = true
 		cursor.Refusal = nil
 		fileStatus := "ok"
@@ -1306,6 +1334,8 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				rows, err = decodeCopilotSpan(data)
 			case tool == "copilot":
 				rows, err = decodeCopilotEvent(data, &cursor.Decode, historySession(tool, rel))
+			case agent:
+				rows, err = decodeGrokAgent(data, path, a, &s.BytesRead)
 			default:
 				rows, err = decodeHistory(tool, data, isJSONL, &cursor.Decode)
 			}
