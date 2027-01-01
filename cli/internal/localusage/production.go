@@ -49,6 +49,9 @@ func productionHistoryRoot(home, tool string) string {
 	case "kimi":
 		return kimiHistoryRoot(home)
 	case "copilot":
+		if root := detect.CopilotHomeOverride(os.Getenv("COPILOT_HOME")); root != "" {
+			return filepath.Join(root, "session-state")
+		}
 		return filepath.Join(home, ".copilot", "session-state")
 	case "grok":
 		root := os.Getenv("GROK_HOME")
