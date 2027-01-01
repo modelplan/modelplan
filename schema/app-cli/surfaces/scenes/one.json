@@ -467,6 +467,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -848,17 +852,116 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "hoverReserve": {
+              "name": {
+                "en": "Reserve",
+                "zh": "储备"
+              },
+              "value": {
+                "en": "1",
+                "zh": "1 次"
+              },
+              "expiry": {
+                "en": "expires in 12d",
+                "zh": "12天后到期"
+              }
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 20%",
+              "zh": "额度剩 20%"
+            },
+            "legendTime": {
+              "en": "time left 30%",
+              "zh": "本周期时间剩 30%"
+            },
+            "stateLabel": {
+              "en": "running",
+              "zh": "运行中"
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 20%",
+              "zh": "Codex · 上次读数 · 剩余 20%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 80% · Reading available",
+              "zh": "Codex · 已用 80% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 80%",
+              "zh": "Codex · 上次读数 · 已用 80%"
+            },
+            "conclusion": {
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
+            },
+            "basis": {
+              "en": "resets in 9d 1h · Dec 24 11:30",
+              "zh": "9天1时后恢复 · 12/24 11:30"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 20% · Reading available",
+              "zh": "Codex · 剩余 20% · 已读到用量"
+            },
+            "mainWindowId": "monthly:2592000:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
             },
             "plan": {
-              "en": "Pro 100 · res. 1",
-              "zh": "Pro 100 · 可重置 1"
+              "en": "Pro 100",
+              "zh": "Pro 100"
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "60%",
+                    "zh": "60%"
+                  },
+                  "detail": {
+                    "en": "in 3d",
+                    "zh": "3天后"
+                  }
+                },
+                "remainingFraction": 0.6,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -899,6 +1002,22 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "90%",
+                    "zh": "90%"
+                  },
+                  "detail": {
+                    "en": "in 2h",
+                    "zh": "2时后"
+                  }
+                },
+                "remainingFraction": 0.9,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -939,6 +1058,22 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "Month",
+                    "zh": "月额"
+                  },
+                  "value": {
+                    "en": "20%",
+                    "zh": "20%"
+                  },
+                  "detail": {
+                    "en": "in 9d 1h",
+                    "zh": "9天1时后"
+                  }
+                },
+                "remainingFraction": 0.2,
+                "windowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Month",
                   "zh": "月"

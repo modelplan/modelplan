@@ -69,7 +69,7 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 	case least.state == QuotaStateUsedUp || least.Full && *least.RemainingPercent <= 0:
 		text = Text{EN: name.EN + " used up", ZH: name.ZH + "已用完"}
 	case least.state == QuotaStateRunsOut:
-		gap := earlyGap(least.ResetsAt.Sub(*least.Forecast.RunsOutAt))
+		gap := EarlyGap(least.ResetsAt.Sub(*least.Forecast.RunsOutAt))
 		text = Text{EN: "! " + name.EN + " out ~" + gap.EN + " early", ZH: "! " + name.ZH + "预计早用完约 " + gap.ZH}
 	case current && lastsToReset(least.Window, at):
 		text = Text{EN: name.EN + " lasts to its reset", ZH: name.ZH + "够用到下次重置"}
@@ -79,6 +79,19 @@ func quotaHeadline(windows []judged, current bool, at time.Time) *QuotaHeadline 
 	return &QuotaHeadline{WindowID: least.ID, State: least.state, Text: text}
 }
 
+// HeadlineOf is the headline over these shown windows of the account alone, for a surface that may not list every one.
+func HeadlineOf(a Account, shown []QuotaWindowDisplay, at time.Time) *QuotaHeadline {
+	windows := make([]judged, 0, len(shown))
+	for _, w := range a.Windows {
+		for _, d := range shown {
+			if d.ID == w.ID && w.RemainingPercent != nil {
+				windows = append(windows, judged{Window: w, shown: true, state: d.State})
+			}
+		}
+	}
+	return quotaHeadline(windows, a.ValueState == ValueStateCurrent, at)
+}
+
 // lastsToReset: the forecast judged the pace safe up to a reset that is ahead. No judgement is no evidence.
 func lastsToReset(w Window, at time.Time) bool {
 	f := w.Forecast
@@ -86,8 +99,8 @@ func lastsToReset(w Window, at time.Time) bool {
 		validTime(w.ResetsAt) && w.ResetsAt.After(at)
 }
 
-// earlyGap is how far before its reset a window runs out, in the largest whole unit.
-func earlyGap(gap time.Duration) Text {
+// EarlyGap is how far before its reset a window runs out, in the largest whole unit.
+func EarlyGap(gap time.Duration) Text {
 	minutes := max(1, int(math.Round(gap.Minutes())))
 	hours := int(math.Round(gap.Hours()))
 	switch {

@@ -256,6 +256,10 @@
       "noteDrops": true,
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000001",
         "rowId": "cursor",
@@ -482,7 +486,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 43%",
+          "zh": "额度剩 43%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 43%",
+          "zh": "Cursor · 上次读数 · 剩余 43%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 57% · Reading available",
+          "zh": "Cursor · 已用 57% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 57%",
+          "zh": "Cursor · 上次读数 · 已用 57%"
+         },
+         "conclusion": {
+          "en": "Weekly lasts to its reset",
+          "zh": "周额度够用到下次重置"
+         },
+         "basis": {
+          "en": "resets in 3d · Sat 10:40",
+          "zh": "3天后恢复 · 六 10:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 43% · Reading available",
+          "zh": "Cursor · 剩余 43% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -493,6 +566,22 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "43%",
+             "zh": "43%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.43,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -693,6 +782,10 @@
       "noteDrops": true,
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000001",
         "rowId": "cursor",
@@ -919,7 +1012,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 43%",
+          "zh": "额度剩 43%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 43%",
+          "zh": "Cursor · 上次读数 · 剩余 43%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 57% · Reading available",
+          "zh": "Cursor · 已用 57% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 57%",
+          "zh": "Cursor · 上次读数 · 已用 57%"
+         },
+         "conclusion": {
+          "en": "Weekly lasts to its reset",
+          "zh": "周额度够用到下次重置"
+         },
+         "basis": {
+          "en": "resets in 3d · Sat 10:40",
+          "zh": "3天后恢复 · 六 10:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 43% · Reading available",
+          "zh": "Cursor · 剩余 43% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -930,13 +1092,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "43%",
+             "zh": "43%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.43,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
            },
            "value": {
-            "en": "57",
-            "zh": "57"
+            "en": "43",
+            "zh": "43"
            },
            "unit": {
             "en": "%",
@@ -1374,6 +1552,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000002",
         "rowId": "cursor",
@@ -1648,7 +1830,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 43%",
+          "zh": "额度剩 43%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 43%",
+          "zh": "Cursor · 上次读数 · 剩余 43%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 58% · Reading available",
+          "zh": "Cursor · 已用 58% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 58%",
+          "zh": "Cursor · 上次读数 · 已用 58%"
+         },
+         "conclusion": {
+          "en": "! Weekly out ~1 h early",
+          "zh": "! 周额度预计早用完约 1 小时"
+         },
+         "basis": {
+          "en": "Back in 3d",
+          "zh": "3天后恢复"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 43% · Reading available",
+          "zh": "Cursor · 剩余 43% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -1659,6 +1910,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "43%",
+             "zh": "43%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "estimate",
+            "text": {
+             "en": "est. out in 2d22h",
+             "zh": "预计 2d22h 后用完"
+            }
+           },
+           "remainingFraction": 0.425,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -1874,6 +2148,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000002",
         "rowId": "cursor",
@@ -2148,7 +2426,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 43%",
+          "zh": "额度剩 43%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 43%",
+          "zh": "Cursor · 上次读数 · 剩余 43%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 58% · Reading available",
+          "zh": "Cursor · 已用 58% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 58%",
+          "zh": "Cursor · 上次读数 · 已用 58%"
+         },
+         "conclusion": {
+          "en": "! Weekly out ~1 h early",
+          "zh": "! 周额度预计早用完约 1 小时"
+         },
+         "basis": {
+          "en": "Back in 3d",
+          "zh": "3天后恢复"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 43% · Reading available",
+          "zh": "Cursor · 剩余 43% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -2159,13 +2506,36 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "43%",
+             "zh": "43%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "estimate",
+            "text": {
+             "en": "est. out in 2d22h",
+             "zh": "预计 2d22h 后用完"
+            }
+           },
+           "remainingFraction": 0.425,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
            },
            "value": {
-            "en": "58",
-            "zh": "58"
+            "en": "43",
+            "zh": "43"
            },
            "unit": {
             "en": "%",
@@ -2603,6 +2973,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000003",
         "rowId": "cursor",
@@ -2877,7 +3251,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 42%",
+          "zh": "额度剩 42%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 42%",
+          "zh": "Cursor · 上次读数 · 剩余 42%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 59% · Reading available",
+          "zh": "Cursor · 已用 59% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 59%",
+          "zh": "Cursor · 上次读数 · 已用 59%"
+         },
+         "conclusion": {
+          "en": "! Weekly out ~4 h early",
+          "zh": "! 周额度预计早用完约 4 小时"
+         },
+         "basis": {
+          "en": "Back in 3d",
+          "zh": "3天后恢复"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 42% · Reading available",
+          "zh": "Cursor · 剩余 42% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -2888,6 +3331,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "42%",
+             "zh": "42%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "estimate",
+            "text": {
+             "en": "est. out in 2d20h",
+             "zh": "预计 2d20h 后用完"
+            }
+           },
+           "remainingFraction": 0.415,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -3103,6 +3569,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000003",
         "rowId": "cursor",
@@ -3377,7 +3847,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 42%",
+          "zh": "额度剩 42%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 42%",
+          "zh": "Cursor · 上次读数 · 剩余 42%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 59% · Reading available",
+          "zh": "Cursor · 已用 59% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 59%",
+          "zh": "Cursor · 上次读数 · 已用 59%"
+         },
+         "conclusion": {
+          "en": "! Weekly out ~4 h early",
+          "zh": "! 周额度预计早用完约 4 小时"
+         },
+         "basis": {
+          "en": "Back in 3d",
+          "zh": "3天后恢复"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 42% · Reading available",
+          "zh": "Cursor · 剩余 42% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -3388,13 +3927,36 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "42%",
+             "zh": "42%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "estimate",
+            "text": {
+             "en": "est. out in 2d20h",
+             "zh": "预计 2d20h 后用完"
+            }
+           },
+           "remainingFraction": 0.415,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
            },
            "value": {
-            "en": "59",
-            "zh": "59"
+            "en": "42",
+            "zh": "42"
            },
            "unit": {
             "en": "%",
@@ -3845,6 +4407,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000004",
         "rowId": "cursor",
@@ -4095,7 +4661,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 0%",
+          "zh": "额度剩 0%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 0%",
+          "zh": "Cursor · 上次读数 · 剩余 0%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 100% · Reading available",
+          "zh": "Cursor · 已用 100% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 100%",
+          "zh": "Cursor · 上次读数 · 已用 100%"
+         },
+         "conclusion": {
+          "en": "Weekly used up, back in 3d",
+          "zh": "周额度已用完，3天后恢复"
+         },
+         "basis": {
+          "en": "",
+          "zh": ""
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 0% · Reading available",
+          "zh": "Cursor · 剩余 0% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -4106,6 +4741,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "used",
+             "zh": "用完"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "usedUp",
+            "text": {
+             "en": "used up",
+             "zh": "已用完"
+            }
+           },
+           "remainingFraction": 0,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -4317,6 +4975,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000004",
         "rowId": "cursor",
@@ -4567,7 +5229,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 0%",
+          "zh": "额度剩 0%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 0%",
+          "zh": "Cursor · 上次读数 · 剩余 0%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 100% · Reading available",
+          "zh": "Cursor · 已用 100% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 100%",
+          "zh": "Cursor · 上次读数 · 已用 100%"
+         },
+         "conclusion": {
+          "en": "Weekly used up, back in 3d",
+          "zh": "周额度已用完，3天后恢复"
+         },
+         "basis": {
+          "en": "",
+          "zh": ""
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 0% · Reading available",
+          "zh": "Cursor · 剩余 0% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -4578,6 +5309,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "used",
+             "zh": "用完"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "second": {
+            "kind": "usedUp",
+            "text": {
+             "en": "used up",
+             "zh": "已用完"
+            }
+           },
+           "remainingFraction": 0,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -4992,6 +5746,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000005",
         "rowId": "copilot",
@@ -5204,7 +5962,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "GitHub Copilot · Last reading · Remaining 0%",
+          "zh": "GitHub Copilot · 上次读数 · 剩余 0%"
+         },
+         "usedMenuLine": {
+          "en": "GitHub Copilot · Used 100% · Reading available",
+          "zh": "GitHub Copilot · 已用 100% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "GitHub Copilot · Last reading · Used 100%",
+          "zh": "GitHub Copilot · 上次读数 · 已用 100%"
+         },
+         "conclusion": {
+          "en": "Overage · resets in 3d",
+          "zh": "超额按量 · 3天后恢复"
+         },
+         "basis": {
+          "en": "",
+          "zh": ""
+         },
+         "menuLine": {
+          "en": "GitHub Copilot · Remaining 0% · Reading available",
+          "zh": "GitHub Copilot · 剩余 0% · 已读到用量"
+         },
+         "mainWindowId": "monthly:2592000:main:main",
          "name": {
           "en": "GitHub Copilot",
           "zh": "GitHub Copilot"
@@ -5215,6 +6042,22 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Month",
+             "zh": "月额"
+            },
+            "value": {
+             "en": "0%",
+             "zh": "0%"
+            },
+            "detail": {
+             "en": "Overage · resets in 3d",
+             "zh": "超额按量 · 3天后恢复"
+            }
+           },
+           "remainingFraction": 0,
+           "windowId": "monthly:2592000:main:main",
            "name": {
             "en": "Month",
             "zh": "月"
@@ -5410,6 +6253,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000005",
         "rowId": "copilot",
@@ -5622,7 +6469,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "GitHub Copilot · Last reading · Remaining 0%",
+          "zh": "GitHub Copilot · 上次读数 · 剩余 0%"
+         },
+         "usedMenuLine": {
+          "en": "GitHub Copilot · Used 100% · Reading available",
+          "zh": "GitHub Copilot · 已用 100% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "GitHub Copilot · Last reading · Used 100%",
+          "zh": "GitHub Copilot · 上次读数 · 已用 100%"
+         },
+         "conclusion": {
+          "en": "Overage · resets in 3d",
+          "zh": "超额按量 · 3天后恢复"
+         },
+         "basis": {
+          "en": "",
+          "zh": ""
+         },
+         "menuLine": {
+          "en": "GitHub Copilot · Remaining 0% · Reading available",
+          "zh": "GitHub Copilot · 剩余 0% · 已读到用量"
+         },
+         "mainWindowId": "monthly:2592000:main:main",
          "name": {
           "en": "GitHub Copilot",
           "zh": "GitHub Copilot"
@@ -5633,13 +6549,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Month",
+             "zh": "月额"
+            },
+            "value": {
+             "en": "0%",
+             "zh": "0%"
+            },
+            "detail": {
+             "en": "Overage · resets in 3d",
+             "zh": "超额按量 · 3天后恢复"
+            }
+           },
+           "remainingFraction": 0,
+           "windowId": "monthly:2592000:main:main",
            "name": {
             "en": "Month",
             "zh": "月"
            },
            "value": {
-            "en": "100",
-            "zh": "100"
+            "en": "0",
+            "zh": "0"
            },
            "unit": {
             "en": "%",
@@ -5997,6 +6929,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Showing the last reading",
+         "zh": "显示的是上次读到的数"
+        },
         "kind": "subscription",
         "memberId": "0000000000000006",
         "rowId": "cursor",
@@ -6223,7 +7159,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Showing the last reading",
+         "zh": "显示的是上次读到的数"
+        },
         "card": {
+         "headerAge": {
+          "en": "",
+          "zh": ""
+         },
+         "heldNote": {
+          "en": "Last known reading",
+          "zh": "上次读数"
+         },
+         "readingState": "stale",
+         "reason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+         },
+         "legendQuota": {
+          "en": "quota left 70%",
+          "zh": "额度剩 70%"
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": true,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 70%",
+          "zh": "Cursor · 上次读数 · 剩余 70%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 30% · Showing the last reading",
+          "zh": "Cursor · 已用 30% · 显示的是上次读到的数"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 30%",
+          "zh": "Cursor · 上次读数 · 已用 30%"
+         },
+         "conclusion": {
+          "en": "Weekly was 70%",
+          "zh": "周额度上次剩 70%"
+         },
+         "basis": {
+          "en": "last 08:40",
+          "zh": "上次 08:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 70% · Showing the last reading",
+          "zh": "Cursor · 剩余 70% · 显示的是上次读到的数"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -6234,6 +7239,26 @@
          },
          "windows": [
           {
+           "hover": {
+            "age": {
+             "en": "last 08:40",
+             "zh": "上次 08:40"
+            },
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "70%",
+             "zh": "70%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.7,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -6428,6 +7453,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Showing the last reading",
+         "zh": "显示的是上次读到的数"
+        },
         "kind": "subscription",
         "memberId": "0000000000000006",
         "rowId": "cursor",
@@ -6654,7 +7683,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Showing the last reading",
+         "zh": "显示的是上次读到的数"
+        },
         "card": {
+         "headerAge": {
+          "en": "",
+          "zh": ""
+         },
+         "heldNote": {
+          "en": "Last known reading",
+          "zh": "上次读数"
+         },
+         "readingState": "stale",
+         "reason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+         },
+         "legendQuota": {
+          "en": "quota left 70%",
+          "zh": "额度剩 70%"
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": true,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 70%",
+          "zh": "Cursor · 上次读数 · 剩余 70%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 30% · Showing the last reading",
+          "zh": "Cursor · 已用 30% · 显示的是上次读到的数"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 30%",
+          "zh": "Cursor · 上次读数 · 已用 30%"
+         },
+         "conclusion": {
+          "en": "Weekly was 70%",
+          "zh": "周额度上次剩 70%"
+         },
+         "basis": {
+          "en": "last 08:40",
+          "zh": "上次 08:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 70% · Showing the last reading",
+          "zh": "Cursor · 剩余 70% · 显示的是上次读到的数"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -6665,13 +7763,33 @@
          },
          "windows": [
           {
+           "hover": {
+            "age": {
+             "en": "last 08:40",
+             "zh": "上次 08:40"
+            },
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "70%",
+             "zh": "70%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.7,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
            },
            "value": {
-            "en": "30",
-            "zh": "30"
+            "en": "70",
+            "zh": "70"
            },
            "unit": {
             "en": "%",
@@ -6975,6 +8093,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "No usage windows were reported",
+         "zh": "没有返回额度时段"
+        },
         "kind": "subscription",
         "memberId": "0000000000000007",
         "rowId": "cursor",
@@ -7094,7 +8216,75 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "No usage windows were reported",
+         "zh": "没有返回额度时段"
+        },
         "card": {
+         "headerAge": {
+          "en": "",
+          "zh": ""
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "error",
+         "reason": {
+          "en": "No usage windows were reported",
+          "zh": "没有返回额度时段"
+         },
+         "guidance": {
+          "en": "Wait for the next reading",
+          "zh": "等下一次读取"
+         },
+         "actionLabel": {
+          "en": "Read again",
+          "zh": "重新读取"
+         },
+         "keptReason": {
+          "en": "No usage windows were reported",
+          "zh": "没有返回额度时段"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": true,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading",
+          "zh": "Cursor · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · No usage windows were reported",
+          "zh": "Cursor · 没有返回额度时段"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading",
+          "zh": "Cursor · 上次读数"
+         },
+         "conclusion": {
+          "en": "No quota reading",
+          "zh": "还没有额度读数"
+         },
+         "basis": {
+          "en": "No usage windows were reported · last ok 08:40",
+          "zh": "没有返回额度时段 · 上次成功 08:40"
+         },
+         "menuLine": {
+          "en": "Cursor · No usage windows were reported",
+          "zh": "Cursor · 没有返回额度时段"
+         },
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -7251,6 +8441,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "No usage windows were reported",
+         "zh": "没有返回额度时段"
+        },
         "kind": "subscription",
         "memberId": "0000000000000007",
         "rowId": "cursor",
@@ -7370,7 +8564,75 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "No usage windows were reported",
+         "zh": "没有返回额度时段"
+        },
         "card": {
+         "headerAge": {
+          "en": "",
+          "zh": ""
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "error",
+         "reason": {
+          "en": "No usage windows were reported",
+          "zh": "没有返回额度时段"
+         },
+         "guidance": {
+          "en": "Wait for the next reading",
+          "zh": "等下一次读取"
+         },
+         "actionLabel": {
+          "en": "Read again",
+          "zh": "重新读取"
+         },
+         "keptReason": {
+          "en": "No usage windows were reported",
+          "zh": "没有返回额度时段"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": true,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading",
+          "zh": "Cursor · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · No usage windows were reported",
+          "zh": "Cursor · 没有返回额度时段"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading",
+          "zh": "Cursor · 上次读数"
+         },
+         "conclusion": {
+          "en": "No quota reading",
+          "zh": "还没有额度读数"
+         },
+         "basis": {
+          "en": "No usage windows were reported · last ok 08:40",
+          "zh": "没有返回额度时段 · 上次成功 08:40"
+         },
+         "menuLine": {
+          "en": "Cursor · No usage windows were reported",
+          "zh": "Cursor · 没有返回额度时段"
+         },
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -7778,6 +9040,10 @@
       "noteDrops": true,
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000008",
         "rowId": "cursor",
@@ -8004,7 +9270,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 80%",
+          "zh": "额度剩 80%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 80%",
+          "zh": "Cursor · 上次读数 · 剩余 80%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 20% · Reading available",
+          "zh": "Cursor · 已用 20% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 20%",
+          "zh": "Cursor · 上次读数 · 已用 20%"
+         },
+         "conclusion": {
+          "en": "Weekly lasts to its reset",
+          "zh": "周额度够用到下次重置"
+         },
+         "basis": {
+          "en": "resets in 3d · Sat 10:40",
+          "zh": "3天后恢复 · 六 10:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 80% · Reading available",
+          "zh": "Cursor · 剩余 80% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -8015,6 +9350,22 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "80%",
+             "zh": "80%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.8,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
@@ -8053,6 +9404,53 @@
             "en": "last ok 10:39",
             "zh": "上次成功 10:39"
            }
+          },
+          {
+           "hover": {
+            "name": {
+             "en": "5h",
+             "zh": "5时额"
+            },
+            "value": {
+             "en": "--",
+             "zh": "--"
+            },
+            "detail": {
+             "en": "",
+             "zh": ""
+            }
+           },
+           "windowId": "session:18000:main:main",
+           "name": {
+            "en": "5h",
+            "zh": "5时额"
+           },
+           "value": {
+            "en": "--",
+            "zh": "--"
+           },
+           "unit": {
+            "en": "",
+            "zh": ""
+           },
+           "detail": {
+            "en": "",
+            "zh": ""
+           },
+           "period": {
+            "en": "",
+            "zh": ""
+           },
+           "pace": {
+            "en": "",
+            "zh": ""
+           },
+           "paceBasis": {
+            "en": "",
+            "zh": ""
+           },
+           "mark": "none",
+           "emphasis": "none"
           }
          ],
          "lastOk": {
@@ -8215,6 +9613,10 @@
       "noteDrops": true,
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "kind": "subscription",
         "memberId": "0000000000000008",
         "rowId": "cursor",
@@ -8441,7 +9843,76 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "Reading available",
+         "zh": "已读到用量"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "Reading available",
+          "zh": "已读到用量"
+         },
+         "legendQuota": {
+          "en": "quota left 80%",
+          "zh": "额度剩 80%"
+         },
+         "legendTime": {
+          "en": "time left 43%",
+          "zh": "本周期时间剩 43%"
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "Cursor · Last reading · Remaining 80%",
+          "zh": "Cursor · 上次读数 · 剩余 80%"
+         },
+         "usedMenuLine": {
+          "en": "Cursor · Used 20% · Reading available",
+          "zh": "Cursor · 已用 20% · 已读到用量"
+         },
+         "heldUsedMenuLine": {
+          "en": "Cursor · Last reading · Used 20%",
+          "zh": "Cursor · 上次读数 · 已用 20%"
+         },
+         "conclusion": {
+          "en": "Weekly lasts to its reset",
+          "zh": "周额度够用到下次重置"
+         },
+         "basis": {
+          "en": "resets in 3d · Sat 10:40",
+          "zh": "3天后恢复 · 六 10:40"
+         },
+         "menuLine": {
+          "en": "Cursor · Remaining 80% · Reading available",
+          "zh": "Cursor · 剩余 80% · 已读到用量"
+         },
+         "mainWindowId": "weekly:604800:main:main",
          "name": {
           "en": "Cursor",
           "zh": "Cursor"
@@ -8452,13 +9923,29 @@
          },
          "windows": [
           {
+           "hover": {
+            "name": {
+             "en": "Week",
+             "zh": "周额"
+            },
+            "value": {
+             "en": "80%",
+             "zh": "80%"
+            },
+            "detail": {
+             "en": "in 3d",
+             "zh": "3天后"
+            }
+           },
+           "remainingFraction": 0.8,
+           "windowId": "weekly:604800:main:main",
            "name": {
             "en": "Week",
             "zh": "周"
            },
            "value": {
-            "en": "20",
-            "zh": "20"
+            "en": "80",
+            "zh": "80"
            },
            "unit": {
             "en": "%",
@@ -8490,6 +9977,53 @@
             "en": "last ok 10:39",
             "zh": "上次成功 10:39"
            }
+          },
+          {
+           "hover": {
+            "name": {
+             "en": "5h",
+             "zh": "5时额"
+            },
+            "value": {
+             "en": "--",
+             "zh": "--"
+            },
+            "detail": {
+             "en": "",
+             "zh": ""
+            }
+           },
+           "windowId": "session:18000:main:main",
+           "name": {
+            "en": "5h",
+            "zh": "5时额"
+           },
+           "value": {
+            "en": "--",
+            "zh": "--"
+           },
+           "unit": {
+            "en": "",
+            "zh": ""
+           },
+           "detail": {
+            "en": "",
+            "zh": ""
+           },
+           "period": {
+            "en": "",
+            "zh": ""
+           },
+           "pace": {
+            "en": "",
+            "zh": ""
+           },
+           "paceBasis": {
+            "en": "",
+            "zh": ""
+           },
+           "mark": "none",
+           "emphasis": "none"
           }
          ],
          "lastOk": {
@@ -8882,6 +10416,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "kind": "subscription",
         "memberId": "0000000000000009",
         "rowId": "deepseek",
@@ -9000,14 +10538,82 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "DeepSeek API · $12.34 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · $12.34 · 该订阅不提供用量百分比，只显示余额"
+         },
+         "heldUsedMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "conclusion": {
+          "en": "$12.34 Wallet balance",
+          "zh": "$12.34 钱包余额"
+         },
+         "basis": {
+          "en": "Pay as you go · No reset",
+          "zh": "按量付费 · 没有重置"
+         },
+         "menuLine": {
+          "en": "DeepSeek API · $12.34 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · $12.34 · 该订阅不提供用量百分比，只显示余额"
+         },
          "name": {
           "en": "DeepSeek API",
           "zh": "DeepSeek API"
          },
          "plan": {
-          "en": "Pay as you go",
-          "zh": "按量付费"
+          "en": "API",
+          "zh": "API"
          },
          "windows": [],
          "lastOk": {
@@ -9126,7 +10732,7 @@
       "restRows": [],
       "days": []
      },
-     "nextChangeAt": "2026-12-23T10:49:00Z"
+     "nextChangeAt": "2026-12-23T10:41:00Z"
     },
     "used": {
      "glance": {
@@ -9160,6 +10766,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "kind": "subscription",
         "memberId": "0000000000000009",
         "rowId": "deepseek",
@@ -9278,14 +10888,82 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "DeepSeek API · $12.34 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · $12.34 · 该订阅不提供用量百分比，只显示余额"
+         },
+         "heldUsedMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "conclusion": {
+          "en": "$12.34 Wallet balance",
+          "zh": "$12.34 钱包余额"
+         },
+         "basis": {
+          "en": "Pay as you go · No reset",
+          "zh": "按量付费 · 没有重置"
+         },
+         "menuLine": {
+          "en": "DeepSeek API · $12.34 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · $12.34 · 该订阅不提供用量百分比，只显示余额"
+         },
          "name": {
           "en": "DeepSeek API",
           "zh": "DeepSeek API"
          },
          "plan": {
-          "en": "Pay as you go",
-          "zh": "按量付费"
+          "en": "API",
+          "zh": "API"
          },
          "windows": [],
          "lastOk": {
@@ -9404,7 +11082,7 @@
       "restRows": [],
       "days": []
      },
-     "nextChangeAt": "2026-12-23T10:49:00Z"
+     "nextChangeAt": "2026-12-23T10:41:00Z"
     }
    }
   },
@@ -9665,6 +11343,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "kind": "subscription",
         "memberId": "000000000000000a",
         "rowId": "deepseek",
@@ -9783,14 +11465,82 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "DeepSeek API · ¥1234.50 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · ¥1234.50 · 该订阅不提供用量百分比，只显示余额"
+         },
+         "heldUsedMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "conclusion": {
+          "en": "¥1234.50 Wallet balance",
+          "zh": "¥1234.50 钱包余额"
+         },
+         "basis": {
+          "en": "Pay as you go · No reset",
+          "zh": "按量付费 · 没有重置"
+         },
+         "menuLine": {
+          "en": "DeepSeek API · ¥1234.50 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · ¥1234.50 · 该订阅不提供用量百分比，只显示余额"
+         },
          "name": {
           "en": "DeepSeek API",
           "zh": "DeepSeek API"
          },
          "plan": {
-          "en": "Pay as you go",
-          "zh": "按量付费"
+          "en": "API",
+          "zh": "API"
          },
          "windows": [],
          "lastOk": {
@@ -9909,7 +11659,7 @@
       "restRows": [],
       "days": []
      },
-     "nextChangeAt": "2026-12-23T10:49:00Z"
+     "nextChangeAt": "2026-12-23T10:41:00Z"
     },
     "used": {
      "glance": {
@@ -9943,6 +11693,10 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "kind": "subscription",
         "memberId": "000000000000000a",
         "rowId": "deepseek",
@@ -10061,14 +11815,82 @@
       },
       "rows": [
        {
+        "reason": {
+         "en": "This plan reports no usage percentage; only the balance is shown",
+         "zh": "该订阅不提供用量百分比，只显示余额"
+        },
         "card": {
+         "headerAge": {
+          "en": "Updated 1 min ago",
+          "zh": "1 分钟前更新"
+         },
+         "heldNote": {
+          "en": "",
+          "zh": ""
+         },
+         "readingState": "ok",
+         "reason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "guidance": {
+          "en": "",
+          "zh": ""
+         },
+         "actionLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "keptReason": {
+          "en": "This plan reports no usage percentage; only the balance is shown",
+          "zh": "该订阅不提供用量百分比，只显示余额"
+         },
+         "legendQuota": {
+          "en": "",
+          "zh": ""
+         },
+         "legendTime": {
+          "en": "",
+          "zh": ""
+         },
+         "stateLabel": {
+          "en": "",
+          "zh": ""
+         },
+         "dimmed": false,
+         "dimmedHeadline": false,
+         "wrapBasis": false,
+         "heldMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "usedMenuLine": {
+          "en": "DeepSeek API · ¥1234.50 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · ¥1234.50 · 该订阅不提供用量百分比，只显示余额"
+         },
+         "heldUsedMenuLine": {
+          "en": "DeepSeek API · Last reading",
+          "zh": "DeepSeek API · 上次读数"
+         },
+         "conclusion": {
+          "en": "¥1234.50 Wallet balance",
+          "zh": "¥1234.50 钱包余额"
+         },
+         "basis": {
+          "en": "Pay as you go · No reset",
+          "zh": "按量付费 · 没有重置"
+         },
+         "menuLine": {
+          "en": "DeepSeek API · ¥1234.50 · This plan reports no usage percentage; only the balance is shown",
+          "zh": "DeepSeek API · ¥1234.50 · 该订阅不提供用量百分比，只显示余额"
+         },
          "name": {
           "en": "DeepSeek API",
           "zh": "DeepSeek API"
          },
          "plan": {
-          "en": "Pay as you go",
-          "zh": "按量付费"
+          "en": "API",
+          "zh": "API"
          },
          "windows": [],
          "lastOk": {
@@ -10187,7 +12009,7 @@
       "restRows": [],
       "days": []
      },
-     "nextChangeAt": "2026-12-23T10:49:00Z"
+     "nextChangeAt": "2026-12-23T10:41:00Z"
     }
    }
   }

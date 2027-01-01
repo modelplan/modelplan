@@ -206,6 +206,7 @@ struct DockHelpInteraction: Equatable {
     /// #3272: the engine's finished widget rows, now or for the instant the Deck's time strip previews: which tiles there
     /// are, their order and what stands on them. Without an engine's answer, "reading" or "cannot be read".
     var teSurface: @MainActor (Date?) -> WireSurface = { _ in WireOfflineSurfaces.loading.widget }
+    var teDockRows: @MainActor () -> [WireSurfaceRow] = { [] }
     public var showConsole: (() -> Void)?
     /// D204 (G3-94): the ignition's own press, with the screen point it came from. Nil falls back to `showConsole`.
     public var pressIgnition: ((CGPoint) -> Void)?
@@ -511,7 +512,7 @@ struct DockHelpInteraction: Equatable {
     /// D41: the owner runs the card's local action; this host holds no consent state.
     public var cardActionRequested: ((String) -> Void)?
     /// #3313: what the last "Read again" of this subscription answered when it started no read.
-    var retryAnswer: ((String) -> SettingsText?)?
+    var retryAnswer: ((String) -> RetryNotice?)?
     /// Composition invalidates its retained provider and deadline before close returns.
     var onWillRetire: (() -> Void)?
     /// Screen-coordinate anchors exist only while the actual Dock panel is visible.
@@ -658,9 +659,9 @@ struct DockHelpInteraction: Equatable {
     private var panelCollectionBehavior: NSWindow.CollectionBehavior {
         preferences.showOverFullscreen || spotlightHold ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.canJoinAllSpaces]
     }
-    private var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
-    private var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
-    private var memberSafePreferences: SettingsPreferences {
+    var effectiveYellowBelow: Double { Double(application?.effective.yellowBelow ?? QuotaColour.defaultYellow) }
+    var effectiveRedBelow: Double { Double(application?.effective.redBelow ?? SettingsPreferences().redBelow) }
+    var memberSafePreferences: SettingsPreferences {
         preferences.withoutUnstableMemberChoices(model?.subscriptions ?? [])
     }
     private var catalogueKey = ""
@@ -1723,7 +1724,8 @@ struct DockHelpInteraction: Equatable {
         let now = currentDate()
         let facts = CommunityReaderFactsBinding.make(snapshot: snapshot, diagnostics: diagnostics, capabilities: readerCapabilities)
         let content = contentProvider.makeContent(.init(snapshot: snapshot, diagnostics: diagnostics,
-            now: now, readerFacts: facts, canonicalConsent: dockConsent))
+            now: now, readerFacts: facts, canonicalConsent: dockConsent,
+            language: preferences.language, surfaceRows: snapshot == nil ? [] : teDockRows()))
         let next = content.snapshot
         let passPreferences = preferences.withoutUnstableMemberChoices(next.subscriptions)
         contentMenuStatusLines = content.menuStatusLines
@@ -2890,10 +2892,6 @@ struct DockHelpInteraction: Equatable {
         rebuild(); syncDisplayFollower(); edge.refresh()
     }
     /// The same read-only content used by presentation; querying it never opens a card/window.
-    /// WP-15 (V1-FINAL §2, board-3; DOCK-3.8-50…53): header = name · plan, "x 分钟前更新" on the right; one row per quota
-    /// window (the tightest lit) with "5d18h 后重置" or "约40m用完"; today; reserve; the shared alert sentence at the bottom.
-    /// Loading = row names and placeholder blocks. Unreadable = the cause, the one step, and "重新读取". Stale = the kept
-    /// numbers (dim after an hour) and the age. Pulse-style: the card is only shown while the pointer is on the ring.
     public func cardContent(for id:String,at date:Date? = nil) throws -> DockCardContent? {
         let now=date ?? currentDate()
         guard !retired,let input=model?.inputs.first(where:{$0.id == id}) else { return nil }
@@ -2904,83 +2902,44 @@ struct DockHelpInteraction: Equatable {
                 dismissLabel: EngineRowsText.contextClose.value(preferences.language), redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
             return cockpitEntryEnabled ? pluginContent : Self.withoutCockpitRow(pluginContent)
         }
+        // The standalone legacy preview has local window locators and no surfaces query.
+        // Keep its original observation and action. A production card still requires
+        // the engine's own answer and its window proofs.
+        if let snapshot, isLegacySnapshot, model?.presentationRows[id]?.surfaceCard == nil {
+            let language = preferences.language
+            let age = CommunityDockObservation.cardHeaderText(input: input, snapshot: snapshot, model: model, now: now, language: language)
+            let entry = cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction
+            var diagnostic: [DockCardRow] = []
+            if input.dataState == .unavailable {
+                // A legacy error code or diagnostic is never a sentence for the card.
+                let locale = language.rawValue
+                diagnostic = [
+                    .init(id: "legacy.status", kind: .event, label: "", value: WireCatalogue.sentence("hover.legacyUnavailable", locale: locale)!),
+                    .init(id: "legacy.step", kind: .footnote, label: "", value: WireCatalogue.sentence("hover.legacySettings", locale: locale)!)
+                ]
+            }
+            return try DockCardProjection.content(input: input, revision: application?.snapshot.revision ?? 0,
+                sourceAndAge: age, additionalRows: diagnostic, enterLabel: entry.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
+                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
+        }
+        if usesTEWidget || purpose == .production || snapshot != nil || model?.presentationRows[id] != nil {
+            return try teCardContent(for: model?.presentationRows[id], previewing: teTapePreview != nil,
+                                     now: now, language: preferences.language, revision: application?.snapshot.revision ?? 0,
+                                     links: { currentCardSourceLinks(for: id, at: now) })
+        }
         var projected = memberSafePreferences.applying(to: input)
         projected.name = projected.duplicateDisplayName
-        let language = preferences.language, english = language == .english
-        let enterLabel = (cardUsesSettings(id) ? EngineRowsText.contextSettings : EngineRowsText.cockpitAction).value(language)
-        let dismissLabel = EngineRowsText.contextClose.value(language)
-        guard let row = model?.presentationRows[id] else {
-            // No presentation row (a bare preview input): the earlier neutral card.
-            return try DockCardProjection.content(input: projected, revision: application?.snapshot.revision ?? 0,
-                sourceAndAge: CommunityDockObservation.cardHeaderText(input: projected, snapshot: snapshot, model: model, now: now, language: language),
-                stateLabel: input.dataState == .fresh ? "" : (english ? "Unavailable or stale" : "不可用或已过期"),
-                additionalRows: Self.usedUpRows(projected, at: now, language: language),
-                links: currentCardSourceLinks(for: id, at: now), enterLabel: enterLabel, dismissLabel: dismissLabel,
-                cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
-        }
-        if usesTEWidget {
-            projected.working = workingSignals[id] ?? projected.working
-            return try teCardContent(projected.forWidgetDial(), row: row, now: now, english: english,
-                                     model: model, teTapePreview: teTapePreview, preferences: preferences,
-                                     application: application, effectiveRedBelow: effectiveRedBelow,
-                                     effectiveYellowBelow: effectiveYellowBelow, currentCardSourceLinks: currentCardSourceLinks)
-        }
-        let selected = try DockInstrumentProjection.evaluate(projected, now: now, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow).selectedWindowID
-        let loading = row.cardReadingState == .loading, unreadable = row.cardReadingState == .error
-        let kept = row.cardReadingState == .stale || row.cardReadingState == .errorLastGood
-        var additional: [DockCardRow] = loading ? [] : row.cardAdditionalRows(at: now, english: english) + Self.usedUpRows(projected, at: now, language: language, full: row.fullWindowIDs)
-        additional += cardCauseRows(row, id: id, unreadable: unreadable, kept: kept, language: language)
-        let footerAlert = loading || unreadable ? nil
-            : DockCardAlertRule.alert(input: projected, runOutTimes: row.runOutTimes, fullWindowIDs: row.fullWindowIDs, redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, now: now)
-        if footerAlert != nil {
-            // DOCK-3.8-52: a reset the user can spend is the one thing to do now, so its reserve line brightens.
-            if row.hasResetAvailable(at: now) {
-                additional = additional.map { r in
-                    r.id == "reserve" ? DockCardRow(id: r.id, kind: r.kind, label: r.label, value: r.value, detail: r.detail,
-                        remainingFraction: r.remainingFraction, fillFraction: .some(r.fillFraction), tone: r.tone,
-                        emphasised: true, pill: r.pill, hint: r.hint) : r
-                }
-            }
-        }
-        // D466 section 5: the "接下来" block (the same lines as the cockpit strip hover: next timed items in 24 h). In an
-        // alert state with nothing in 24 h it is left out, because the footer sentence already says it (§3.2).
-        if !loading, !unreadable, !kept {
-            additional.append(contentsOf: row.cardNextRows(at: now, english: english, inAlert: footerAlert != nil))
-        }
-        // D514 (owner 2026-11-30): the card has no bottom alert sentence any more. The run-out estimate is said once, in the
-        // quota row's second line (red), and the clock-time form sits under 接下来; the used-up line stays (the D65 line).
-        let action = cardActionLabel(row, failed: unreadable, language: language)
-        var content = try DockCardProjection.content(input: projected, selectedWindowID: selected,
-                revision: application?.snapshot.revision ?? 0, plan: row.plan,
-                sourceAndAge: loading ? WidgetCardText.reading.value(language) : row.cardUpdatedText(at: now, language: language, selectedWindowID: selected),
-                stateLabel: "",
-                windowDetails: loading ? [:] : row.cardRowDetails(at: now, language: language),
-                windowSecondLines: loading ? [:] : row.cardRowSecondLines(at: now, language: language),
-                additionalRows: additional,
-                links: currentCardSourceLinks(for: id, at: now),
-                enterLabel: enterLabel, dismissLabel: dismissLabel, actionLabel: action,
-                cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
-                redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
-        content.sourceAndAgeDimmed = !loading && row.cardAgeOverAnHour(at: now, selectedWindowID: selected)
-        return loading ? Self.withCardWindowPlaceholders(content) : content
-    }
-
-    private static func withCardWindowPlaceholders(_ content: DockCardContent) -> DockCardContent {
-        // DOCK-3.8-53 loading: the window names with dark placeholder blocks (empty bars), no numbers and no "--".
-        let placeholders = content.rows.map { r -> DockCardRow in
-            guard r.kind == .quota || r.kind == .extraQuota else { return r }
-            return DockCardRow(id: r.id, kind: r.kind, label: r.label, value: "", detail: "", remainingFraction: nil, fillFraction: .some(nil), tone: .unknown)
-        }
-        return DockCardContent(subscriptionID: content.subscriptionID, revision: content.revision, name: content.name, plan: content.plan,
-                               sourceAndAge: content.sourceAndAge, stateLabel: content.stateLabel, rows: placeholders, links: content.links,
-                               enterLabel: content.enterLabel, dismissLabel: content.dismissLabel, actionLabel: content.actionLabel,
-                               cockpitLabel: content.cockpitLabel, cockpitTarget: content.cockpitTarget)
+        let language = preferences.language
+        return try DockCardProjection.content(input: projected, revision: application?.snapshot.revision ?? 0,
+            enterLabel: EngineRowsText.cockpitAction.value(language), dismissLabel: EngineRowsText.contextClose.value(language),
+            cockpitLabel: cockpitFooter(for: id, language: language), cockpitTarget: projected.name,
+            redBelow: effectiveRedBelow, yellowBelow: effectiveYellowBelow, at: now)
     }
 
     /// G3-136 (owner 11-18): why the widget is an empty ring, from the composition ("Still reading", "<tool> · Reading
     /// permission needed", "No subscriptions yet"). Nil leaves the empty ring without a reason card.
     public var emptyStationReason: (() -> String?)?
+    var emptyStationStep: (() -> String?)?
     /// #2587: while the lifecycle holds the widget, that is why the ring is empty, not any one reader.
     private var statedEmptyReason: String? {
         lifecycleSuspended ? statedSuspension.value(preferences.language) : emptyStationReason?()
@@ -2995,6 +2954,9 @@ struct DockHelpInteraction: Equatable {
         let noReading = reason == WidgetCardText.noReadingYet.value(language)
         var rows = [DockCardRow(id: "empty-reason", kind: .event, label: "", value: reason)]
         if noReading { rows.append(DockCardRow(id: "empty-hint", kind: .footnote, label: "", value: WidgetCardText.noReadingYetHint.value(language))) }
+        if !lifecycleSuspended, let step = emptyStationStep?(), !step.isEmpty {
+            rows.append(.init(id: "empty-step", kind: .footnote, label: "", value: step))
+        }
         let content = DockCardContent(subscriptionID: Self.emptyCardID, revision: application?.snapshot.revision ?? 0, name: "ModelPlan",
             rows: rows,
             enterLabel: (noReading ? WidgetCardText.openSubscriptions : EngineRowsText.contextSettings).value(language),
@@ -3075,21 +3037,13 @@ struct DockHelpInteraction: Equatable {
         return copy
     }
     private func isPluginCard(_ id: String) -> Bool { model?.inputs.first(where: { $0.id == id })?.pluginRing != nil }
-    /// D65: one plain line per general window at 0 % (shown numbers only), under the readout.
-    static func usedUpRows(_ input: DockInstrumentInput, at now: Date, language: SettingsLanguage, full: Set<String> = []) -> [DockCardRow] {
-        input.windows.filter(\.isGeneral).filter { !full.contains($0.id) }.compactMap { window in
-            guard DockInstrumentProjection.admittedRemaining(window, in: input, now: now) == 0 else { return nil }
-            let minutes = window.resetsAt.flatMap { $0 > now ? Int(($0.timeIntervalSince(now) / 60).rounded(.up)) : nil }
-            let text = EngineRowsText.quotaUsedUp(period: window.period, label: window.label, resetMinutes: minutes).value(language)
-            return DockCardRow(id: "usedUp:" + window.id, kind: .event, label: "", value: text, tone: .critical)
-        }
-    }
-    private func cardUsesSettings(_ id: String) -> Bool {
+    var isLegacySnapshot: Bool { snapshot != nil && !usesTEWidget && purpose != .production }
+    func cardUsesSettings(_ id: String) -> Bool {
         purpose == .production || model?.presentationRows[id] != nil
     }
     private func currentCardSourceLinks(for id: String, at now: Date) -> [DockCardLink] {
-        guard let expiry = attentionSignals.first(where: { $0.id == id })?.reset?.expiresAt, now < expiry else { return [] }
-        return model?.presentationRows[id]?.links ?? []
+        guard let row = model?.presentationRows[id], !row.resetNotices(at: now).isEmpty else { return [] }
+        return row.links
     }
     var teGlassCardStyle: DockCardStyle {
         var style = DockCardStyle()
@@ -3183,10 +3137,13 @@ struct DockHelpInteraction: Equatable {
             self.dismissCard()
         }
         card.onAction = { [weak self] id in
-            guard let self else { return }
+            guard let self, self.cardIsCurrent(id, revision: content.revision, token: token, feed: feed) else { return }
             // macrevb-1096-6: a plugin card's action opens the plugin's big screen in the cockpit.
-            guard self.isPluginCard(id) else { self.cardActionRequested?(id); return }
-            guard self.cardIsCurrent(id, revision: content.revision, token: token, feed: feed) else { return }
+            guard self.isPluginCard(id) else {
+                if self.isLegacySnapshot && self.cardActionRequested == nil { self.openSettings() }
+                else { self.cardActionRequested?(id) }
+                return
+            }
             self.closeContext()
             if let open = self.pluginScreenRequested { open(id) } else { self.openConsole() }
         }
@@ -3272,14 +3229,17 @@ struct DockHelpInteraction: Equatable {
     private func showCardFrame(_ frame: CGRect) {
         guard let cardPanel else { return }
         if card.superview !== cardChrome { card.removeFromSuperview(); cardChrome.addSubview(card) }
-        if cardChrome.bounds.size != frame.size { cardChrome.layer?.mask = nil }
-        cardChrome.frame = CGRect(origin: .zero, size: frame.size)
-        card.frame = CGRect(origin: .zero, size: frame.size)
-        if usesTEWidget && cardID != Self.emptyCardID {
-            card.setTEDeckOverlap(teDeckFrame?()?.intersects(frame) == true)
-        }
+        let previousSize = cardChrome.bounds.size
         if cardPanel.contentView !== cardChrome { cardPanel.contentView = cardChrome }
-        cardPanel.setFrame(frame, display: true)
+        // AppKit rounds the moving panel to screen pixels. Size the plate to the actual
+        // content after that rounding, including on a reversal or an interrupted slide.
+        cardPanel.setFrame(frame, display: false)
+        let bounds = cardChrome.bounds
+        if previousSize != bounds.size { cardChrome.layer?.mask = nil }
+        card.frame = bounds
+        if usesTEWidget && cardID != Self.emptyCardID {
+            card.setTEDeckOverlap(teDeckFrame?()?.intersects(cardPanel.frame) == true)
+        }
         // In the same step, so the shadow is never at another place or size than the card. A card not on screen yet gets
         // its shadow once it is.
         if cardPanel.isVisible { placeCardShadow() }

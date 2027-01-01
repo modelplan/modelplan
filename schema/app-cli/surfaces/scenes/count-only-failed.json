@@ -196,6 +196,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "zai",
@@ -315,7 +319,75 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "guidance": {
+              "en": "Sign in to ZCode again. ModelPlan reads it after you do.",
+              "zh": "请重新登录 ZCode。登录后会自动读取。"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 15m ago · cause: Sign-in expired",
+              "zh": "上次成功读取：15 分钟前 · 原因：登录过期"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Sign-in expired · Sign in to ZCode again. ModelPlan reads it after you do.",
+              "zh": "ZCode / GLM · 登录过期 · 请重新登录 ZCode。登录后会自动读取。"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Sign-in expired · last ok 10:15",
+              "zh": "? 登录过期 · 上次成功 10:15"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Sign-in expired · Sign in to ZCode again. ModelPlan reads it after you do.",
+              "zh": "ZCode / GLM · 登录过期 · 请重新登录 ZCode。登录后会自动读取。"
+            },
             "name": {
               "en": "ZCode / GLM",
               "zh": "ZCode / GLM"
@@ -324,7 +396,68 @@
               "en": "Pro",
               "zh": "Pro"
             },
-            "windows": [],
+            "windows": [
+              {
+                "hover": {
+                  "age": {
+                    "en": "read 15 min ago",
+                    "zh": "15 分钟前读到"
+                  },
+                  "name": {
+                    "en": "MCP",
+                    "zh": "MCP"
+                  },
+                  "value": {
+                    "en": "3",
+                    "zh": "3"
+                  },
+                  "detail": {
+                    "en": "in 9d",
+                    "zh": "9天后"
+                  }
+                },
+                "remainingFraction": 0.05,
+                "detailOnly": true,
+                "windowId": "monthly:2592000:mcp:main",
+                "name": {
+                  "en": "MCP",
+                  "zh": "MCP"
+                },
+                "value": {
+                  "en": "5",
+                  "zh": "5"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "",
+                  "zh": ""
+                },
+                "period": {
+                  "en": "every 30d",
+                  "zh": "每 30 天"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 1
+                },
+                "tooltip": {
+                  "en": "last ok 10:15",
+                  "zh": "上次成功 10:15"
+                }
+              }
+            ],
             "lastOk": {
               "en": "last ok 10:15",
               "zh": "上次成功 10:15"
@@ -439,6 +572,6 @@
       "restRows": [],
       "days": []
     },
-    "nextChangeAt": "2026-12-15T04:00:00Z"
+    "nextChangeAt": "2026-12-15T02:31:00Z"
   }
 }

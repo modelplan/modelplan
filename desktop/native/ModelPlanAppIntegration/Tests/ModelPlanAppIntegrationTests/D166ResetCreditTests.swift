@@ -389,6 +389,7 @@ final class D166ResetCreditTests: XCTestCase {
         entry.composition.currentDate = { clock }
         var titles: [String] = []
         entry.composition.setResetNotificationDelivery { _, title in titles.append(title) }
+        try teAnswerCards(entry.composition)
         await entry.prepare(); await entry.composition.start()
         defer { entry.composition.dock.close() }
         let member = "0123456789abcdef", id = try XCTUnwrap(events[0]["id"] as? String)
