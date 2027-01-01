@@ -110,6 +110,8 @@ func antigravityNext(state string) string {
 		return "Refresh when needed and allowed"
 	case "not_detected":
 		return "Open Antigravity"
+	case "not_signed_in":
+		return "Run agy login in Terminal"
 	case "denied":
 		return "Retry Antigravity in Settings"
 	case "expired_login":
@@ -297,11 +299,12 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 		typedCaptureAllowed(s.Good.Admission, consent.ScopeAntigravityRuntimeUsage, access.CaptureAllowed) &&
 		slices.ContainsFunc(s.Good.Windows, func(w Window) bool { return w.Kind == "five_hour" || w.Kind == "weekly" })
 	e := fetchAntigravityQuota(ctx, nil, now, keepGrouped)
-	// D563/D628: the standalone agy CLI only when no language server produced figures. Its failure keeps the
-	// language server's reason (Pulse@7e248229 AntigravityCLIUsage.swift:weigh). Admission is checked again here
+	// D563/D628: ask agy only when no language server produced figures. Keep the server's reason
+	// (Pulse@7e248229 AntigravityCLIUsage.swift:weigh) unless agy reports a sign-out (#4453).
+	// Admission is checked again here
 	// (a revoke can commit during the language-server read) and again before each agy launch.
 	if _, blocked := antigravityAdmission(ctx); e.Status != "ok" && ctx.Err() == nil && blocked == "" {
-		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" {
+		if got := fetchAntigravityAgy(ctx, now); got.Status == "ok" || got.ErrorCode == "not_signed_in" {
 			e = got
 		}
 	}
@@ -331,7 +334,7 @@ func collectAntigravity(ctx context.Context, _ *http.Client, cache string, now t
 			s.Good, s.GoodGeneration = nil, ""
 		}
 		s.Availability = "upstream_changed"
-		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet"} {
+		for _, state := range []string{"not_detected", "expired_login", "not_supported_yet", "not_signed_in"} {
 			if e.Error == antigravityNext(state) {
 				s.Availability = state
 			}

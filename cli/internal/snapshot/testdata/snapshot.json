@@ -922,12 +922,12 @@
       "status": "running",
       "rate": {
         "source": "claude-code",
-        "window": "60s",
+        "window": "5m",
         "scope": "session",
         "value": null,
         "status": "insufficient",
         "n": 0,
-        "min": 5,
+        "min": 1,
         "reason": "too-few-samples",
         "lastAt": null
       }

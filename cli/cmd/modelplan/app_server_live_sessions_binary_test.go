@@ -15,6 +15,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/quota"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 // The real app-server, with no plugin hook and no CLI command, on a recent Claude Code session
@@ -31,7 +32,20 @@ func TestAppServerObservesLiveSessionsItself(t *testing.T) {
 	if err := os.MkdirAll(filepath.Join(cwd, ".git"), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	start := time.Now().UTC().Add(-20 * time.Second)
+	// A signed-in account: the cockpit calls a session running only when its activity is verified for one.
+	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"synthetic-account-001","organizationUuid":"synthetic-org-001"}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(t.TempDir(), "modelplan")
+	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
+		t.Fatalf("build: %v %s", err, raw)
+	}
+	status := exec.Command(binary, "statusline")
+	status.Stdin = strings.NewReader(fmt.Sprintf(`{"session_id":"session","model":{"id":"claude-opus-5-5"},"rate_limits":{"five_hour":{"used_percentage":30,"resets_at":%d}}}`, time.Now().Add(time.Hour).Unix()))
+	if raw, err := status.CombinedOutput(); err != nil {
+		t.Fatalf("statusline: %v %s", err, raw)
+	}
+	start := time.Now().UTC().Add(-18 * time.Second)
 	stamp := func(s int) string { return start.Add(time.Duration(s) * time.Second).Format(time.RFC3339Nano) }
 	lines := []string{fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"type":"user","cwd":%q,"message":{"role":"user","content":"a question"},"uuid":"u0","timestamp":%q}`, cwd, stamp(0))}
 	for i := 0; i < 5; i++ {
@@ -39,15 +53,11 @@ func TestAppServerObservesLiveSessionsItself(t *testing.T) {
 		lines = append(lines, fmt.Sprintf(`{"isSidechain":false,"type":"assistant","cwd":%q,"requestId":"req-%d","effort":"high","thinkingDurationMs":1000,"message":{"model":"synthetic-model","role":"assistant","content":[{"type":"thinking","thinking":"hmm"}],"stop_reason":"tool_use","usage":{"input_tokens":5,"output_tokens":100,"speed":""}},"timestamp":%q}`, cwd, i, stamp(at)))
 		lines = append(lines, fmt.Sprintf(`{"isSidechain":false,"type":"user","cwd":%q,"message":{"role":"user","content":[{"tool_use_id":"x","type":"tool_result","content":"said"}]},"timestamp":%q}`, cwd, stamp(at+1)))
 	}
-	lines = append(lines, fmt.Sprintf(`{"isSidechain":false,"type":"assistant","cwd":%q,"requestId":"req-end","effort":"high","message":{"model":"synthetic-model","role":"assistant","content":[{"type":"text","text":"done"}],"stop_reason":"end_turn","usage":{"input_tokens":5,"output_tokens":100,"speed":""}},"timestamp":%q}`, cwd, stamp(18)))
+	lines = append(lines, fmt.Sprintf(`{"isSidechain":false,"type":"assistant","cwd":%q,"requestId":"req-end","effort":"high","message":{"model":"synthetic-model","role":"assistant","content":[{"type":"text","text":"done"}],"stop_reason":"tool_use","usage":{"input_tokens":5,"output_tokens":100,"speed":""}},"timestamp":%q}`, cwd, stamp(18)))
 	if err := os.WriteFile(filepath.Join(project, "session.jsonl"), []byte(strings.Join(lines, "\n")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	binary := filepath.Join(t.TempDir(), "modelplan")
-	if raw, err := exec.Command("go", "build", "-buildvcs=false", "-o", binary, ".").CombinedOutput(); err != nil {
-		t.Fatalf("build: %v %s", err, raw)
-	}
-	c := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1"})
+	c := startQueryBinaryCaps(t, binary, []string{"rows", "cockpit", "cockpitDetailsV1", "liveSpeedV1"})
 	deadline := time.Now().Add(25 * time.Second)
 	for {
 		response := c.call("cockpit/query", map[string]any{})
@@ -57,8 +67,17 @@ func TestAppServerObservesLiveSessionsItself(t *testing.T) {
 			if session.Source != "claude-code" {
 				t.Fatalf("session = %+v", session)
 			}
-			if session.Rate == nil {
-				t.Fatalf("running session without a rate: %+v", session)
+			if session.State != "running" || session.Rate == nil {
+				// The account verdict follows the live record by one read.
+				if time.Now().After(deadline) {
+					t.Fatalf("running session without a rate: %+v", session)
+				}
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			// #4254: 600 tokens over 6 s. Five recorded requests, so there is a usual value once history holds them.
+			if live := session.LiveSpeed; live == nil || live.State != rows.LiveSpeedMeasured || live.Short.EN != "100 t/s" || live.MeasuredAt == nil {
+				t.Fatalf("running session without a live speed: %+v", live)
 			}
 			if session.ProjectLabel == nil {
 				// The session list follows the live record by one observation.
