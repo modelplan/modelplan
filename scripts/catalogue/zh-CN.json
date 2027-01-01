@@ -3,5 +3,6 @@
   "summary.readersOff": "读取已关闭",
   "reset.confirmed": "额外重置（已确认）",
   "reset.confirmedAt": "{time} 额外重置（已确认）",
-  "reset.spareAdded": "可用重置次数 +1"
+  "reset.spareAdded": "可用重置次数 +1",
+  "reset.spareIssued": "{time} 发放，可用重置次数 +1"
 }

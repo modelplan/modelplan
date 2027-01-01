@@ -3,5 +3,6 @@
   "summary.readersOff": "Reading is off",
   "reset.confirmed": "extra reset (confirmed)",
   "reset.confirmedAt": "extra reset {time} (confirmed)",
-  "reset.spareAdded": "+1 spare reset"
+  "reset.spareAdded": "+1 spare reset",
+  "reset.spareIssued": "Issued {time}: +1 spare reset"
 }

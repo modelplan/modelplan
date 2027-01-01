@@ -52,6 +52,23 @@
         }
       }
     },
+    "reset.spareIssued": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Issued %1$@: +1 spare reset"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 发放，可用重置次数 +1"
+          }
+        }
+      }
+    },
     "rows.accountQuotaConclusionPreview": {
       "extractionState": "manual",
       "localizations": {

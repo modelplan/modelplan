@@ -78,8 +78,33 @@ final class D166ResetCreditTests: XCTestCase {
         XCTAssertEqual(credit.confirmedAtBasis, "observed")
         let zh = EngineResetEventWording(english: false, calendar: shanghai), en = EngineResetEventWording(english: true, calendar: shanghai)
         let now = at("2026-11-12T11:00:00Z")
-        XCTAssertEqual(zh.title(credit, now: now), "18:20 收到确认")
-        XCTAssertEqual(en.title(credit, now: now), "Confirmation received 18:20")
+        for basis in ["observed", "firstSeen"] {
+            var record = base
+            record["confirmedAtBasis"] = basis
+            let local = try decoded(liveShapedRows(record))
+            XCTAssertEqual(local.confirmedAtBasis, basis)
+            XCTAssertEqual(zh.title(local, now: now), "收到确认", basis)
+            XCTAssertEqual(en.title(local, now: now), "Confirmation received", basis)
+            XCTAssertEqual(zh.detail(local, reading: .observed, now: now), "可用重置次数 +1", basis)
+            XCTAssertEqual(en.detail(local, reading: .observed, now: now), "+1 spare reset", basis)
+            XCTAssertEqual(zh.confirmedNotice(local, now: now), "额外重置（已确认）", basis)
+            XCTAssertEqual(en.confirmedNotice(local, now: now), "extra reset (confirmed)", basis)
+        }
+        var published = base
+        published["confirmedAtBasis"] = "published"
+        let timed = try decoded(liveShapedRows(published))
+        XCTAssertEqual(zh.title(timed, now: now), "18:20 收到确认")
+        XCTAssertEqual(en.title(timed, now: now), "Confirmation received 18:20")
+        XCTAssertEqual(zh.detail(timed, reading: .observed, now: now), "今天 18:20 发放，可用重置次数 +1")
+        XCTAssertEqual(en.detail(timed, reading: .observed, now: now), "Issued today 18:20: +1 spare reset")
+        XCTAssertEqual(zh.confirmedNotice(timed, now: now), "18:20 额外重置（已确认）")
+        XCTAssertEqual(en.confirmedNotice(timed, now: now), "extra reset 18:20 (confirmed)")
+        var missing = base
+        missing["confirmedAt"] = NSNull()
+        missing["confirmedAtBasis"] = NSNull()
+        let untimed = try decoded(liveShapedRows(missing))
+        XCTAssertEqual(en.detail(untimed, reading: .observed, now: now), "+1 spare reset")
+        XCTAssertEqual(zh.detail(untimed, reading: .observed, now: now), "可用重置次数 +1")
         XCTAssertEqual(zh.notification(credit, rose: false).title, "Codex 额外重置已确认")
         XCTAssertEqual(zh.notification(credit, rose: false).body, "余量以本机读数为准。")
 
@@ -398,7 +423,7 @@ final class D166ResetCreditTests: XCTestCase {
         for _ in 0..<100 where titles.isEmpty { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(titles, ["Codex banked resets confirmed"])
         row = try XCTUnwrap(notice())
-        XCTAssertTrue(row.value.hasPrefix("Confirmation received "), row.value)
+        XCTAssertEqual(row.value, "Confirmation received")
         // 12-03 design (LIFECYCLE.md): "cannot read the account" is a member with no reading now (this fixture's accounts have valueState
         // none); "has not read the new count yet" is a readable account with no larger count (D166ResetCreditTests unit assertions above).
         XCTAssertEqual(row.detail, "This Mac cannot read the account; the change is to be checked", "12-03: no reading at all never claims the +1")

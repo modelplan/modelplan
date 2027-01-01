@@ -20,6 +20,7 @@ import ModelPlanWire
     private static let locales: [(name: String, language: SettingsLanguage)] = [("en-US", .english), ("zh-CN", .chinese)]
     private static let a = "0123456789abcdef", b = "fedcba9876543210"
     private static let reset = "synthetic-reset-1"
+    private var confirmedOnly: Bool { ProcessInfo.processInfo.environment["TEARRIVAL_CONFIRMED_ONLY"] == "1" }
 
     /// The account the card is of, and what its row says.
     private struct CardState {
@@ -51,14 +52,27 @@ import ModelPlanWire
             CardState(name: "confirmed-cannot-tell", event: scene.confirmation(Self.reset, at: -900,
                 arrivals: [scene.answer(Self.a, "cannot_tell"), scene.answer(Self.b, "not_arrived")]),
                 title: (english: "Confirmation received ", chinese: "收到确认")),
-            CardState(name: "confirmed-reset", event: scene.confirmation(Self.reset, at: -120),
+            CardState(name: confirmedOnly ? "confirmed-timed" : "confirmed-reset", event: scene.confirmation(Self.reset, at: -120),
                 title: (english: "Confirmation received 11:58", chinese: "11:58 收到确认"),
                 compact: (english: "extra reset 11:58 (confirmed)", chinese: "11:58 额外重置（已确认）")),
-            CardState(name: "confirmed-reset-untimed", event: scene.event(Self.reset, "confirmed", published: -180),
+            CardState(name: confirmedOnly ? "confirmed-untimed" : "confirmed-reset-untimed", event: scene.event(Self.reset, "confirmed", published: -180),
                 title: (english: "Confirmation received", chinese: "收到确认"),
                 compact: (english: "extra reset (confirmed)", chinese: "额外重置（已确认）")),
         ]
-        for state in states {
+        var captures = states
+        if confirmedOnly {
+            let earlier = scene.now.addingTimeInterval(-13 * 3600)
+            let event = scene.confirmation(Self.reset, at: -13 * 3600)
+            let en = EngineResetEventWording(english: true)
+            let zh = EngineResetEventWording(english: false)
+            let title = (english: "Confirmation received " + en.time(earlier, now: scene.now),
+                         chinese: zh.time(earlier, now: scene.now) + " 收到确认")
+            let compact = (english: "extra reset " + TEWidgetCardWords.resetClock(earlier, now: scene.now, chinese: false) + " (confirmed)",
+                           chinese: TEWidgetCardWords.resetClock(earlier, now: scene.now, chinese: true) + " 额外重置（已确认）")
+            captures = states.filter { $0.compact != nil }
+            captures.append(CardState(name: "confirmed-earlier-day", event: event, title: title, compact: compact))
+        }
+        for state in captures {
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
                     let name = "card-\(state.name)-\(finish.name)-\(locale).png"
@@ -81,10 +95,18 @@ import ModelPlanWire
             arrivals: [scene.arrived(Self.a, at: -600), scene.answer(Self.b, "not_arrived")])
         ahead["confirmedAt"] = scene.iso(-30)
         ahead["confirmedAtBasis"] = "published"
-        let states = [("arrived", try cockpit(scene, Self.announced(scene))),
+        let timed = try cockpit(scene, scene.confirmation(Self.reset, at: offset), single: true)
+        let untimed = try cockpit(scene, scene.event(Self.reset, "confirmed", published: -180), single: true)
+        let states: [(String, WireCockpitData)]
+        if confirmedOnly {
+            let earlier = Calendar.current.startOfDay(for: scene.now).timeIntervalSince(scene.now) - 60
+            states = [("confirmed-timed", timed), ("confirmed-untimed", untimed),
+                      ("confirmed-earlier-day", try cockpit(scene, scene.confirmation(Self.reset, at: earlier), single: true))]
+        } else {
+            states = [("arrived", try cockpit(scene, Self.announced(scene))),
                       ("arrived-ahead", try cockpit(scene, ahead)), ("both-waiting", try cockpit(scene, waiting)),
-                      ("confirmed-reset", try cockpit(scene, scene.confirmation(Self.reset, at: offset), single: true)),
-                      ("confirmed-reset-untimed", try cockpit(scene, scene.event(Self.reset, "confirmed", published: -180), single: true))]
+                      ("confirmed-reset", timed), ("confirmed-reset-untimed", untimed)]
+        }
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -139,14 +161,27 @@ import ModelPlanWire
                     let line = try await web.evaluateJavaScript("document.querySelector('.te-quota-conclusion').innerText") as? String
                     let event = try XCTUnwrap(data.details?.resetEvents.first)
                     let formatter = DateFormatter()
-                    formatter.locale = Locale(identifier: "en_US_POSIX")
-                    formatter.dateFormat = "HH:mm"
+                    formatter.locale = Locale(identifier: language == .english ? "en_US_POSIX" : "zh_CN")
+                    formatter.dateFormat = state == "confirmed-earlier-day" ? "EEE HH:mm" : "HH:mm"
                     let clock = event.confirmedAt.flatMap { ISO8601DateFormatter().date(from: $0.rawValue) }
                         .map { formatter.string(from: $0) }
                     let expected = language == .english ? "extra reset " + (clock.map { $0 + " " } ?? "") + "(confirmed)"
                                                         : (clock.map { $0 + " " } ?? "") + "额外重置（已确认）"
                     let visible = try XCTUnwrap(line)
                     XCTAssertEqual(visible, "Codex " + expected, state)
+                    if confirmedOnly {
+                        let suffix = "\(finish.name)-\(locale).png"
+                        try await picture(window, to: out.appendingPathComponent("deck-quota-\(state)-" + suffix))
+                        if state == "confirmed-timed" {
+                            let key = try XCTUnwrap(deck.input.parts["key-sub-1"])
+                            XCTAssertTrue(key.accessibilityPerformPress())
+                            try await wait("the selected subscription") { lit("key-sub-1") }
+                            let selected = try await web.evaluateJavaScript("document.querySelector('.te-quota-conclusion').innerText") as? String
+                            XCTAssertEqual(selected, language == .english ? "E" + String(expected.dropFirst()) : expected)
+                            try await picture(window, to: out.appendingPathComponent("deck-quota-confirmed-selected-" + suffix))
+                        }
+                        continue
+                    }
                 }
                 try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
                 if single || state == "arrived-ahead" { continue }

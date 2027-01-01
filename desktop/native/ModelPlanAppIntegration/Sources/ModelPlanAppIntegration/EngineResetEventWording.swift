@@ -9,6 +9,7 @@ import ModelPlanWire
 /// "重置卡" / "reset card" is banned (LBL-2.2-11, D428): the product word is 额外重置次数 / banked resets; a direct reset keeps its own wording (D166).
 public struct EngineResetEventWording: Sendable {
     public let english: Bool
+    private var locale: String { english ? "en" : "zh-CN" }
     public var calendar: Calendar
     public init(english: Bool, calendar: Calendar = .modelPlan) { self.english = english; self.calendar = .modelPlan(of: calendar) }
 
@@ -31,10 +32,12 @@ public struct EngineResetEventWording: Sendable {
     }
 
     func confirmedNotice(_ event: EngineResetEvent, now: Date) -> String {
-        let clock = confirmationTime(event, now: now).map {
-            TEWidgetCardWords.resetClock($0, now: now, chinese: !english, calendar: calendar) + " "
-        } ?? ""
-        return english ? "extra reset \(clock)(confirmed)" : "\(clock)额外重置（已确认）"
+        guard let date = confirmationTime(event, now: now) else {
+            return WireCatalogue.resetConfirmed(locale: locale)
+        }
+        let clock = TEWidgetCardWords.resetClock(date, now: now, chinese: !english, calendar: calendar)
+        return WireCatalogue.sentence("reset.confirmedAt", locale: locale, params: ["time": clock])
+            ?? WireCatalogue.resetConfirmed(locale: locale)
     }
 
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
@@ -74,10 +77,11 @@ public struct EngineResetEventWording: Sendable {
     /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
     /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
-        let added = WireCatalogue.resetSpareAdded(locale: english ? "en" : "zh-CN")
+        let added = WireCatalogue.resetSpareAdded(locale: locale)
         guard let date = confirmationTime(event, now: now) else { return added }
         let at = pastTime(date, now: now)
-        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": " + added : at + " 发放，" + added
+        let clock = english ? at.replacingOccurrences(of: "Today ", with: "today ") : at
+        return WireCatalogue.sentence("reset.spareIssued", locale: locale, params: ["time": clock]) ?? added
     }
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.

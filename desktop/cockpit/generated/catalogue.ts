@@ -18,6 +18,14 @@ const patterns = {
     "reset.spareAdded": [
       "+1 spare reset"
     ],
+    "reset.spareIssued": [
+      "Issued ",
+      {
+        "name": "time",
+        "type": "text"
+      },
+      ": +1 spare reset"
+    ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
@@ -38,6 +46,13 @@ const patterns = {
     ],
     "reset.spareAdded": [
       "可用重置次数 +1"
+    ],
+    "reset.spareIssued": [
+      {
+        "name": "time",
+        "type": "text"
+      },
+      " 发放，可用重置次数 +1"
     ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
@@ -64,6 +79,10 @@ export function resetConfirmedAt(locale: string, params: { time: string }): stri
 
 export function resetSpareAdded(locale: string): string {
   return format(patterns, locale, "reset.spareAdded", {});
+}
+
+export function resetSpareIssued(locale: string, params: { time: string }): string {
+  return format(patterns, locale, "reset.spareIssued", params);
 }
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {

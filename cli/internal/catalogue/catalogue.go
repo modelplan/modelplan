@@ -22,6 +22,7 @@ var patterns = []struct {
 		"reset.confirmed": {"extra reset (confirmed)"},
 		"reset.confirmedAt": {"extra reset ", "{time}", " (confirmed)"},
 		"reset.spareAdded": {"+1 spare reset"},
+		"reset.spareIssued": {"Issued ", "{time}", ": +1 spare reset"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
@@ -29,6 +30,7 @@ var patterns = []struct {
 		"reset.confirmed": {"额外重置（已确认）"},
 		"reset.confirmedAt": {"{time}", " 额外重置（已确认）"},
 		"reset.spareAdded": {"可用重置次数 +1"},
+		"reset.spareIssued": {"{time}", " 发放，可用重置次数 +1"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
@@ -73,6 +75,11 @@ func ResetConfirmedAt(pTime string) Message {
 // ResetSpareAdded is the message "reset.spareAdded".
 func ResetSpareAdded() Message {
 	return Message{Key: "reset.spareAdded", Params: map[string]any{}}
+}
+
+// ResetSpareIssued is the message "reset.spareIssued".
+func ResetSpareIssued(pTime string) Message {
+	return Message{Key: "reset.spareIssued", Params: map[string]any{"time": pTime}}
 }
 
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
