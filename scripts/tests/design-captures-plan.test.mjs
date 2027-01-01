@@ -437,9 +437,12 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
 });
 
-test("the Where notices wait accepts the account line a full list states below the projects", () => {
-  const harness = fs.readFileSync(new URL("../../desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift", import.meta.url), "utf8");
-  assert.match(harness, /te-where-sessions\] \.te-muted, \[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
+test("Where captures wait for the account and overflow notices by their own roles", () => {
+  const [scene] = plan("Design-captures: 4239-te-where-sessions", registry).scenarios;
+  assertListed(scene, ["where", "where-unassigned"]);
+  const harness = harnessText(scene);
+  assert.match(harness, /querySelector\('\[data-role=te-where-account\]'\)"\)\s+images\.append\(try await image\("where-notices"\)\)/);
+  assert.match(harness, /querySelector\('\[data-role=te-where-more\]'\)\?\.textContent\.includes\('\\\(omittedNotice\)'\)"\)\s+images\.append\(try await image\("where-other-sessions"\)\)/);
 });
 
 test("the fallback plate scenario takes its sample points from the app's key frames", () => {
@@ -1248,6 +1251,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-diag-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
+  assert.ok(source.includes("settings-subs-sign-in-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -1255,7 +1259,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
@@ -1279,7 +1283,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "list-sign-in", "consent-sign-in", "consent-grok-sign-in", "consent-kimi-sign-in", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });

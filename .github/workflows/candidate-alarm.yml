@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: MIT
+name: Candidate alarm
+run-name: "Candidate alarm ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}"
+on:
+  schedule:
+    - cron: '39 */3 * * *'
+permissions: {}
+concurrency:
+  group: candidate-alarm
+  cancel-in-progress: false
+jobs:
+  monitor:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/train/candidate-alarm.mjs
