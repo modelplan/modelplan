@@ -119,6 +119,8 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   account restart nor the feed supplies a time.
 - The About, Settings and first-run tables (`about.json`, `settings.json` and `first-run.json`) cover the named states. Their words and actions follow
   the rulings cited in each row. The first-run plugin offer records the choice in #3761. The end of the page still needs its own decision (#3391).
+- The approved Settings pictures in `desktop/official-visuals/cockpit-baselines/approved-4058/` govern layout and appearance.
+  The state tables and text catalogue govern visible words. Where a picture uses different words, the table takes precedence (#4058, #4189, #4645).
 - #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck and hover card.
   In Glance it changes the ordinary announcement. In Alerts it changes the announcement wording.
   The card's account arrival is now `card-arrived-reset`. The tight Glance line and the timed Glance confirmation keep their wording. The date-only label of #4288

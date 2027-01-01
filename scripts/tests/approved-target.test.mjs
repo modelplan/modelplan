@@ -1318,6 +1318,38 @@ test("#4554: #4126 flight replay uses the registered still, and a new still void
   assert.equal(source("widget#tile-prepaid").digest, source(`${widget}#tile-prepaid`).digest);
 });
 
+test("#4554: Settings Quota Bar accepts its registered Settings picture", () => {
+  const body = "Visual-change: Settings Quota Bar";
+  const order = { number: 5, body: "Design: settings-quota-bar-light.png" };
+  const result = designSource([order], "main", REPO, body, (_, path) => read(path));
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(declaredSurfaces("Visual-change: Settings, Quota Bar"), ["settings", "widget"]);
+});
+
+test("#4554: removing the last picture voids its pass on the same head", (t) => {
+  const picture = "settings-quota-bar-light.png";
+  const path = "desktop/official-visuals/cockpit-baselines/approved-4058/" + picture;
+  const f = fixture(t, { files: { [DESIGN]: read(DESIGN), [path]: "picture" } });
+  f.git("update-ref", "refs/remotes/origin/main", "main");
+  f.merge(code());
+  const run = (line, comments = [], mode = "on") => {
+    serve(world({ issues: [issue(5, { body: `## Done when\nIt works.\nDesign: ${line}` })], comments }));
+    return f.step(pullEvent(), { DESIGN_SOURCE_CHECK: mode });
+  };
+  const digest = run(picture).log.match(/^Design-source: [a-f0-9]{64}$/m)[0];
+  const head = f.git("rev-parse", "HEAD^2");
+  const body = `Design-conformance review\nDESIGN: pass @ ${head}\nEVIDENCE: reviewed`;
+  const pass = { user: TRUSTED, body: `${body}\n${digest}` };
+  assert.equal(run(picture, [pass]).status, 0);
+  const none = "none, internal checks";
+  const stale = run(none, [pass]);
+  assert.equal(stale.status, 1, stale.log);
+  assert.match(stale.log, /renew the design pass/);
+  assert.match(run(none, [pass], "report").log, /would refuse/);
+  assert.equal(run(none, [pass], "off").status, 0);
+  assert.equal(run(none, [pass, { user: TRUSTED, body }]).status, 0);
+});
+
 test("#4554: visual declarations require only the named surfaces", () => {
   for (const [line, expected] of [
     ["band, mfd, tape", ["deck"]],
