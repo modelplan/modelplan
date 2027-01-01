@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { escapeHTML } from './tape.js';
+import { effortMark, hasEffortGlyph } from '../../display/model-text.js';
 import type { ModelKey } from './quota.js';
+export { effortMark };
 
 // D24.2 small display (spec 1.2): 68 x 80, three 5 x 7 dot glyphs at a 3.6 pitch, the ★ glyph orange,
 // a five-step ladder at the bottom; a preview inverts the display and marks the current step in orange.
@@ -17,13 +19,6 @@ const glyphs: Readonly<Record<string, readonly string[]>> = {
 };
 const blank = Array(7).fill('.....') as readonly string[];
 const pitch = 3.6, left = 5.2, top = 21;
-const knownMarks: ReadonlyMap<string, string> = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
-// #2119: tiers without a knob detent have fixed short forms of at most four characters, so none reads as a cut-off id.
-const shortMarks: ReadonlyMap<string, string> = new Map([['minimal', 'MIN'], ['none', 'NONE'], ['non-reasoning', 'NR'],
-  ['non-reasoning-high', 'NR'], ['reasoning', 'R'], ['observed', 'OBS'], ['ultra', 'ULT']]);
-export const effortMark = (effort?: string | null) => !effort ? '—' :
-  knownMarks.get(effort) ?? shortMarks.get(effort) ?? [...effort.split(/[-_]/)[0].toUpperCase()].slice(0, 4).join('');
-
 export function dotMatrix(entry: ModelKey | undefined, effort: string | null, preview: boolean, caption: string, baseCaption: string, marker = '') {
   const levels = entry?.model.efforts ?? [];
   const star = levels.find(level => level.effort === entry?.model.recommended && level.ability !== null)?.effort;
@@ -31,7 +26,7 @@ export function dotMatrix(entry: ModelKey | undefined, effort: string | null, pr
   const count = levels.findIndex(level => level.effort === effort) + 1;
   const current = levels.findIndex(level => level.effort === entry?.current);
   // No model yet (first run, nothing readable): the display stays dark, as in the prototype.
-  const unknown = !!effort && !knownMarks.has(effort);
+  const unknown = !!effort && !hasEffortGlyph(effort);
   const letters = entry && effort && !unknown ? [...mark] : [];
   const shown = (recommended && letters.length < 3 ? ['★', ...letters] : letters).concat([' ', ' ', ' ']).slice(0, 3);
   const cells = drawGlyphs(shown);

@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
-import { comparableAcrossModels, shortModelName } from '../../../shared/runtime/model-display.js';
+import { comparableAcrossModels } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
 import { comparisonOf, pointEffort, tiers, type ModelFacts } from '../../display/model-facts.js';
 import { comparisonPoints, ladderPlan, modelPoints, referenceEffort, type Point } from '../../display/models-page.js';
 export { comparisonPoints };
+import { chartNames, chartLabel, pointText } from '../../display/model-text.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from '../../display/models.js';
@@ -72,7 +73,7 @@ const axis = (values: number[]) => {
 export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts, height = 192,
   projected?: ReturnType<typeof comparisonOf>) {
   const words = teModelWords[locale];
-  const peerNames = models.map(key => key.model.name);
+  const shortName = chartNames(models);
   const comparison = comparisonPoints(models, chosen, showAll, facts, projected);
   const unfolded = !wantWireframe && (facts?.unfolded ?? preview !== null);
   const { ladders, available, focused } = ladderPlan(models, chosen, comparison, unfolded);
@@ -334,7 +335,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // In 3D a model with no current level to plot has no pole, and its name claims no level.
   const suffix = (key: ModelKey, tip: Point | undefined) => wireframe && !tip ? '' : tierSuffix(key);
   const labels = new Map(seriesData.map(({ key, tip }) => [
-    key, fitName(shortModelName(key.model.name, peerNames), suffix(key, tip), text => labelMetrics(text, true).width <= labelWidth),
+    key, fitName(shortName(key.model.name), suffix(key, tip), text => labelMetrics(text, true).width <= labelWidth),
   ]));
   const names = new Map<ModelKey, Annotation>();
   for (const { key, shown, tip } of wireframe ? seriesData : []) {
@@ -379,7 +380,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
   // Ruling 1216 A4: the selected model's name is always on the flat chart. The line's tail first, then every other point from the back,
   // and when nothing is free a place that crosses a line but touches no text is taken (a grey line's name then gives way, because the place is reserved).
   let selectedName: Annotation | undefined;
-  let selectedLabel = chosen ? shortModelName(chosen.model.name, peerNames) + tierSuffix(chosen) : '';
+  let selectedLabel = chosen ? shortName(chosen.model.name) + tierSuffix(chosen) : '';
   const selectedShown = selectedSeries?.shown;
   if (!wireframe && chosen && selectedShown?.length) {
     const fallbackPoint = selectedShown.find(point => point.effort === referenceEffort(chosen));
@@ -420,7 +421,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const recommended = focus && point.effort === key.model.recommended;
       const current = focus && point.effort === key.current;
       const previewed = focus && preview === point.effort && !current;
-      const detail = key.model.name + ' · ' + point.label + ' · ' + point.ability + ' · ×' + number(point.cost / reference);
+      const text = pointText(locale, key, point, reference);
       const caption = (recommended ? '<tspan class="star">★</tspan>' : '') + html(effortMark(point.effort));
       const layout = focus ? tiersByPoint.get(point) : undefined;
       const selectedPoint = !wireframe && focus && comparison.used.some(entry => entry.key === key && entry.point.effort === point.effort);
@@ -433,9 +434,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const alone = wireframe && point !== tip && !runs(shown).some(run => run.includes(point));
       if (wireframe && !focus && !unused && !open && !alone) return '';
       const ring = wireframe ? previewed || unused : current || previewed || unused;
-      const said = open ? detail + ' · ' + words.noSpeed : detail;
+      const said = open ? text.open : text.detail;
       const solid = wireframe && !open;
-      return `<g ${focus ? levelPress(point.effort, detail, point.cost) : ''}><title>${html(said)}</title>
+      return `<g ${focus ? levelPress(point.effort, text.detail, point.cost) : ''}><title>${html(said)}</title>
         <circle cx="${number(x)}" cy="${number(y)}" r="${ring ? (wireframe ? 7 : 6.5) : open ? 3.5 : wireframe ? 2.2 : 2.7}"
           class="${current && !wireframe ? 'current' : previewed ? 'preview' : unused ? 'unused' : selectedPoint ? 'used-model' : ''}${open ? ' no-speed' : solid && !ring ? ' solid' : ''}"${selectedPoint ? ' data-role="te-selected-used-point"' : ''}${previewed ? ' data-role="te-preview-point"' : ''}/>${solid && ring ? `<circle cx="${number(x)}" cy="${number(y)}" r="2.2" class="solid"/>` : ''}
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
@@ -457,9 +458,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const lines = runs(shown).map(run => path(run.map(point => at(point)))).join('');
     if (!wireframe) return { rocket, body: `<g class="focus">${lines}${nodes}${name}</g>` };
     const target = tip ?? shown.find(point => point.effort === pointEffort(key)) ?? shown[shown.length - 1]!;
-    const description = key.model.name + ' · ' + words.ability + ' ' + target.ability + ' · ' +
-      words.costAxis + ' ×' + number(target.cost / reference) + ' · ' + words.speed + ' ' +
-      (target.speed === null ? words.noSpeed : number(target.speed * 60) + ' ' + words.speedUnit);
+    const { description } = pointText(locale, key, target, reference);
     const button = ` data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}"
       data-cost="${target.cost}" tabindex="${focus || !selectedSeries && key === seriesData[0]!.key ? 0 : -1}" role="button" aria-pressed="${focus}" aria-label="${html(description)}"`;
     return { rocket, body: `<g class="${focus ? 'focus' : 'secondary'}"${key.unused && !focus ? ' data-catalogue=""' : ''}${button}>${pole}${lines}${nodes}${name}</g>` };
@@ -483,7 +482,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const [x, y] = at(point);
     const font = entry && marker.lit ? LIT_NAME : 11;
     const captionAt = (width: number) => {
-      const short = fitName(shortModelName(key.model.name, peerNames), '', text => labelMetrics(text, true, font).width <= width);
+      const short = fitName(shortName(key.model.name), '', text => labelMetrics(text, true, font).width <= width);
       return !levels || key !== chosen ? short : marker.lit ? short + ' ' + tierCaption(marker) : tierCaption(marker);
     };
     let caption = captionAt(labelWidth);
@@ -533,15 +532,14 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const isLit = entry && marker.lit;
     const named = markerNames.get(marker);
     const level = levels && key === chosen;
-    const full = level ? key.model.name + ' ' + tierCaption(marker) : key.model.name;
+    const full = chartLabel(key, level ? tierCaption(marker) : '');
     // The ★ of a level takes the accent, as on the keys and the plate.
     const name = named ? leaderHTML(named.layout) + label(named.layout.x, named.layout.y,
       html(named.caption).replace('★', '<tspan class="star">★</tspan>') +
       // The lit name carries its full form for a pointer when it had to be shortened.
       (isLit && named.caption !== full ? `<title>${html(full)}</title>` : ''),
       'class="model-name" aria-label="' + html(full) + '" ' + (named.layout.forced ? 'data-forced="true" ' : '') + anchorHTML(named.layout)) : '';
-    const detail = (level ? key.model.name + ' · ' + tierCaption(marker) : full) +
-      (used ? ' · ' + words.used : facts?.read === false || key.useUnknown ? '' : ' · ' + words.unused) + ' · ' + words.ability + ' ' + point.ability + ' · ' + words.costAxis + ' ×' + number(point.cost / reference) + ' · ' + words.speed + ' ' + (point.speed === null ? '—' : number(point.speed * 60) + ' ' + words.speedUnit);
+    const detail = pointText(locale, key, point, reference).flat(level ? tierCaption(marker) : '', used, facts?.read === false || !!key.useUnknown);
     // A level of the lit model is pressable only where the knob can choose it.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail, point.cost) : '';

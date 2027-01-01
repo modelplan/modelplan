@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { memberName } from '../../display/messages.js';
 import { canPlayRefill, showFull } from './controls.js';
 import { planWide, type QuotaRow } from '../../display/quota.js';
 import type { TE } from './state.js';
@@ -34,7 +35,7 @@ export function animateReadings(c: TE, selected: QuotaRow | undefined, canShowFu
         segment.animate([{ opacity: 0 }, { opacity: 1 }], { duration: 60, delay: index * 30, fill: 'backwards' }));
       // Only a plan-wide window speaks for the whole subscription; a side window lights its new cells alone.
       const restarted = selected.windows.find(window => selected.id + ':' + window.wire.id === reading.dataset.reading);
-      if (next.remaining === 100 && canShowFull && restarted && planWide(restarted)) showFull(c, c.local(selected.row.name));
+      if (next.remaining === 100 && canShowFull && restarted && planWide(restarted)) showFull(c, memberName(selected, c.appearance.locale));
     }
     if (next.unit === undefined || previous.unit !== next.unit || previous.text === next.text ||
         previous.value === next.value || !Object.is(previous.reset, next.reset)) continue;

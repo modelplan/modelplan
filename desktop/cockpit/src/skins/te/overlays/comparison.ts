@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { comparableAcrossModels, displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
+import { comparableAcrossModels, displayEffort } from '../../../../shared/runtime/model-display.js';
+import { chartNames, comparisonReference } from '../../../display/model-text.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
@@ -99,8 +100,7 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
   const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
   // "Not used" is said only of a scope whose history was read.
   const unused = other.unused && !other.useUnknown && read ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
-  const provisional = comparableAcrossModels(baseline) ? '' : words.provisional;
-  const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + provisional + ' · ' + words.comparisonOnly;
+  const note = comparisonReference(c.appearance.locale, chartNames(c.chartModels)(selected.model.name), baseTier, !comparableAcrossModels(baseline));
   return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>
     <div class="te-comparison">${measures.map(([label, value, cells, baseCells], index) => {
       const needle = baseCells - 1;

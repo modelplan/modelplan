@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { memberName, consentTitle, consentReview } from '../../../display/messages.js';
 import { nameHTML } from '../label.js';
 import { teCommonWords } from '../../../strings/te/common.js';
 import { teConsentWords } from '../../../strings/te/consent.js';
@@ -12,7 +13,7 @@ import { escapeHTML as html } from '../tape.js';
 
 export function pendingTools(c: TE) {
   const list = c.rows.filter(row => row.consent).map(row => ({
-    id: row.row.id, name: c.local(row.row.name), detected: true,
+    id: row.row.id, name: memberName(row, c.appearance.locale), detected: true,
   }));
   return [...list, ...c.detected.filter(tool => tool.detected && !tool.historyConsentPending && !c.rows.some(row => row.row.id === tool.id))];
 }
@@ -76,7 +77,7 @@ export function consentPanel(c: TE) {
   if (!tool) {
     const words = teConsentWords[c.appearance.locale];
     const first = pendingTools(c)[c.page * PAGE_SIZE];
-    const primary = !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(words.reviewFirst(first.name))}</button>`;
+    const primary = !first ? '' : `<button type="button" data-primary data-act="consent-disclosure:${html(first.id)}">${html(consentReview(c.appearance.locale, first.name))}</button>`;
     return `<h2>${c.text('consentTitle')}</h2><p>${words.chooseDeck}</p>${primary}`;
   }
   const sources = c.managedSubscriptions ? [] : consentSources(c, tool.id);
@@ -93,7 +94,7 @@ export function consentPanel(c: TE) {
     '';
   const later = `<button type="button" class="te-outline" data-act="all">${c.text('notNow')} Esc</button>`;
   const actions = sources.length ? confirm + later + manage : manage + later;
-  return `<h2 data-role="consent-title" tabindex="-1">${nameHTML(tool.name + ' · ' + c.text('consentTitle'))}</h2><dl class="te-consent">
+  return `<h2 data-role="consent-title" tabindex="-1">${nameHTML(consentTitle(c.appearance.locale, tool.name))}</h2><dl class="te-consent">
       <dt>${teConsentWords[c.appearance.locale].reads}</dt><dd>${[teConsentWords[c.appearance.locale].quotaWindows, teConsentWords[c.appearance.locale].remainingAmounts, teConsentWords[c.appearance.locale].resetTimes].map(item =>
       `<div>${item}</div>`).join('')}</dd>
       <dt>${teConsentWords[c.appearance.locale].from}</dt><dd>${html(from)}</dd>
