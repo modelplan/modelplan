@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
-import { blob, designSource, designVerdict, orderedIssue, issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { blob, declaredSurfaces, designSource, designVerdict, orderedIssue, issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -1314,6 +1314,64 @@ test("#4554: #4126 flight replay uses the registered still, and a new still void
   assert.match(ambiguous.problems[0], /ambiguous reference/);
   assert.equal(source("ignition").digest, digest);
   assert.equal(source("widget#tile-prepaid").digest, source(`${widget}#tile-prepaid`).digest);
+});
+
+test("#4554: visual declarations require only the named surfaces", () => {
+  for (const [line, expected] of [
+    ["band, mfd, tape", ["deck"]],
+    ["mfd", ["deck"]],
+    ["hull", ["deck"]],
+    ["canopy", ["deck"]],
+    ["strip mfd", ["deck"]],
+    ["Settings window and Deck percentage scene", ["settings", "deck"]],
+    ["TE Deck model key order and the refused re-add row on the Subscriptions page; no cockpit scene is touched", ["deck", "settings"]],
+    ["widget, kept wallet tile", ["widget"]],
+    ["native widget hover card headlines", ["widget"]],
+    ["hover card", ["widget"]],
+    ["native-settings", ["settings"]],
+    ["yes, the hover card of an account whose reset has arrived", ["widget"]],
+    ["no", null],
+    ["Glance conclusion wording", ["glance"]],
+    ["TE Models comparison table", ["models"]],
+    ["Deck Quota spend notes and Usage links for the selected API account", ["deck", "quota", "usage"]],
+    ["quota widget, quota bar", ["widget"]],
+    ["quota, widget", ["quota", "widget"]],
+    ["grip, knob, base, session-lamps, session-cards", ["deck"]],
+    ["none", null],
+    ["", null],
+    ["none (the same picture, drawn when its first display pass is lost)", null],
+    ["none, widget unchanged", null],
+    ["no (Deck unchanged)", null],
+    ["none; order only", null],
+    ["none - the words stay", null],
+    ["no-balance widget hover card", ["widget"]],
+    ["no balance on the widget", ["widget"]],
+    ["noteworthy", []],
+    ["修改按钮颜色", []],
+    ["widget-card", ["widget"]],
+    ["session-cards", ["deck"]],
+    ["quota-widget", ["widget"]],
+    ["yes, wording only", []],
+  ]) assert.deepEqual(declaredSurfaces(`Visual-change: ${line}`), expected, line);
+});
+
+test("#4554: a page covers the Deck, but each named page needs its own source", () => {
+  const check = (line, design) => designSource([{ number: 5, body: `Design: ${design}` }],
+    "main", REPO, `Visual-change: ${line}`, (_, path) => read(path)).problems;
+  const quota = "quota#current-all";
+  assert.deepEqual(check("band, mfd, tape", quota), []);
+  assert.match(check("Deck Quota spend notes and Usage links", quota)[0], /missing.*usage/i);
+  assert.match(check("yes, wording only", "none, internal")[0], /registered source/);
+  assert.deepEqual(check("yes, wording only", quota), []);
+  assert.deepEqual(check("no", "none, internal"), []);
+  assert.deepEqual(check("hover card", "widget#tile-prepaid"), []);
+  assert.match(check("修改按钮颜色", "none, internal")[0], /registered source/);
+  assert.deepEqual(check("none (the same picture, drawn when its first display pass is lost)", "none, internal"), []);
+  assert.deepEqual(check("widget-card", "widget#tile-prepaid"), []);
+  assert.match(check("widget-card", quota)[0], /missing.*widget/i);
+  assert.match(check("no-balance widget hover card", "none, internal")[0], /registered source/);
+  assert.match(check("no-balance widget hover card", quota)[0], /missing.*widget/i);
+  assert.deepEqual(check("no-balance widget hover card", "widget#card-spend-no-balance"), []);
 });
 
 test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {

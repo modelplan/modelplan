@@ -248,6 +248,33 @@ async function update(d, row) {
   expect((await sent(d)).map(m => m.action)).toContain(known ? 'openSettingsUpdate' : 'teCheckUpdates');
 }
 
+async function quotaAlert(d, row) {
+  const data = teEdgeFixture('alerts-unread', NOW);
+  const [record] = data.projection.unread.records;
+  const button = key(d, 'alerts');
+  const alert = alerts(d).locator(`[data-unread-id="${record.id}"]`);
+  await d.open({ data, page: 'usage' });
+  await button.click();
+  await expect(alert).toBeVisible();
+  await alert.click();
+  await pressed(pageKey(d, 'quota'));
+  await pressed(key(d, '0'));
+  await expect(button).toHaveAttribute('aria-pressed', 'false');
+  await expect(alerts(d)).toHaveCount(0);
+
+  // The current Back key restores the origin. The table gives that job to Alerts.
+  await d.page.locator('[data-back]').click();
+  await pressed(pageKey(d, 'usage'));
+  await expect(alert).toBeFocused();
+  await alert.click();
+  expect(row.back).toEqual(['Alerts again']);
+  await button.click();
+  await expect(alert).toBeVisible();
+  differs(row);
+  await pressed(pageKey(d, 'usage'));
+  await expect(alert).toBeFocused();
+}
+
 async function acknowledge(d) {
   const data = teEdgeFixture('alerts-unread', NOW);
   const [record] = data.projection.unread.records;
@@ -346,6 +373,7 @@ const checks = {
   P33: async d => inert(d, (await where(d, { unknown: true })).locator('.te-where-tool')),
   P34: async d => inert(d, (await where(d, { scoped: true, unlisted: true })).locator('.te-where-model')),
   P35: update,
+  P39: quotaAlert,
 };
 
 for (const row of table) {
