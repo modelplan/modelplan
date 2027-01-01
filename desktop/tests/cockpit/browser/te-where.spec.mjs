@@ -530,6 +530,8 @@ test('MP1707-5 every Where subtotal identifies the listed-session fallback', asy
       expect(await receive('display', { data: projectProvenanceData(current, capped, true) })).toBe(true);
       await expect(row('Shared workshop')).toHaveText(capped ? '9K' : '10K');
       await expect(row('No project')).toHaveText(independentTokens);
+      await expect(projects.locator('h2')).toContainText('1 project ');
+      await expect(projects.locator('h2')).not.toContainText('2 projects');
       await expect.soft(label).toBeVisible({ timeout: 750 });
       if (capped) {
         const positions = await projects.locator('li').evaluateAll(rows => rows.map(row => ({
@@ -1014,6 +1016,16 @@ test('Where names unassigned tools in both languages', async ({ page }) => {
   for (const locale of ['en', 'zh-CN']) {
     expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
     await expect(sessions.locator('.te-where-tool')).toHaveText(['Codex', 'Claude Code', 'Claude Code', 'Unknown CLI']);
+  }
+});
+
+test('#4409 Where counts two projects and keeps the unassigned tokens in their own row', async ({ page }) => {
+  const { receive, projects } = await openWhere(page, teEdgeFixture('where-no-project'), new Date(edgeClock));
+  for (const [locale, heading, bucket] of [['en', '2 projects', 'No project'], ['zh-CN', '2 个项目', '没有项目']]) {
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    await expect(projects.locator('h2')).toContainText(heading);
+    await expect(projects.locator('li strong')).toHaveText(['8K', '7K', '6K']);
+    await expect(projects.locator('li').last()).toContainText(bucket);
   }
 });
 

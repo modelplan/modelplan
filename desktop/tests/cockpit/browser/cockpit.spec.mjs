@@ -91,9 +91,30 @@ test('real WebKit callback counts stay zero while idle and on every visibility g
     await page.evaluate(()=>window.__resetCounts());
     const before=await page.evaluate(()=>document.getAnimations().map(a=>a.currentTime));
     await sleep(250);
-    const actual=await page.evaluate(()=>({counts:{...window.__counts},animations:document.getAnimations().map(a=>({playState:a.playState,timing:a.effect.getTiming(),keyframes:a.effect.getKeyframes()}))}));
+    const actual=await page.evaluate(state=>{
+      const animations=document.getAnimations();
+      if(state==='document-hidden')window.__hiddenAnimations=new WeakSet(animations);
+      const visibleAt=window.__visibleAt;
+      return {counts:{...window.__counts},animations:animations.map(a=>{
+        const {effect,startTime,playbackRate}=a;
+        const keyframes=effect.getKeyframes();
+        const {endTime}=effect.getComputedTiming();
+        const target=effect.target;
+        const properties=[...new Set(keyframes.flatMap(frame=>Object.keys(frame)))]
+          .filter(key=>!['offset','computedOffset','easing','composite'].includes(key));
+        return {
+          playState:a.playState,timing:effect.getTiming(),keyframes,
+          element:target&&{tag:target.localName,id:target.id,class:target.getAttribute('class'),role:target.dataset?.role},
+          pseudo:effect.pseudoElement,properties,transitionProperty:a.transitionProperty,animationName:a.animationName,
+          listedWhileHidden:window.__hiddenAnimations?.has(a),
+          visibleAt,startTime,playbackRate,endTime,currentTime:a.currentTime,
+          startFromVisibleMs:startTime!=null&&visibleAt!=null?startTime-visibleAt:null,
+          endFromVisibleMs:startTime!=null&&visibleAt!=null&&playbackRate>0?startTime+endTime/playbackRate-visibleAt:null,
+        };
+      })};
+    },state);
     expect(actual.counts).toEqual({requests:0,callbacks:0,timeouts:0,intervals:0});
-    expect(actual.animations.map(a=>a.playState)).toEqual([]);
+    expect(actual.animations.map(a=>a.playState),state+' '+JSON.stringify(actual.animations)).toEqual([]);
     expect(await infiniteAnimations(page)).toEqual([]);
     evidence.push({state,currentTimeBefore:before,...actual});
   }
@@ -116,7 +137,11 @@ test('real WebKit callback counts stay zero while idle and on every visibility g
   }
   expect(await receive(page,send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
   await changed();await page.evaluate(()=>window.__setHidden(true));await count('document-hidden');
-  await page.evaluate(()=>window.__setHidden(false));await count('visible-again-no-replay');
+  await page.evaluate(()=>{
+    window.__visibleAt=document.timeline.currentTime;
+    window.__setHidden(false);
+  });
+  await count('visible-again-no-replay');
   await changed();expect(await receive(page,send('clear',{viewRevision:'4'}),'clear')).toBe(true);await count('cleared');
   expect(await receive(page,send('unload',{viewRevision:'4'}))).toBe(true);await count('unloaded');
   expect(await page.evaluate(()=>window.modelPlanCockpit)).toBeUndefined();expect(await page.locator('#cockpit').textContent()).toBe('');

@@ -139,6 +139,17 @@ import ModelPlanWire
                 }
                 check(id, language, holds)
             }
+            // #3744: the engine's kept wallet paints its amount, "old" and the balance word at every size.
+            let kept = try teWidgetScene("wallet_kept")
+            let wallet = try XCTUnwrap(kept.rows.first)
+            XCTAssertEqual(wallet.tile, .kept)
+            let words = language == .english ? ["old", "Balance"] : ["旧", "余额"]
+            for side in [48, 56, 64] as [CGFloat] {
+                let lines = try painted(kept, language, side: side)
+                for word in [wallet.value.en] + words {
+                    XCTAssertTrue(lines.contains(plain(word)), "\(word) \(side) \(language): \(lines)")
+                }
+            }
             let spent = try painted(teWidgetScene("spent_today"), language)
             XCTAssertTrue(spent.contains("—"))
             XCTAssertFalse(spent.contains(language == .chinese ? "今天" : "today"))
@@ -864,10 +875,12 @@ import ModelPlanWire
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
             }
             let old = try await launch("strip-old", language: language, autoHide: true)
-            check("strip-old", language,
-                  try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
-            XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
-            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
+            let strip = try sliver(old)
+            let state = language == .english ? "Widget (tucked away)" : "挂件（已收起）"
+            check("strip-old", language, strip.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil }
+                  && strip.accessibilityLabel() == state)
+            XCTAssertEqual(strip.teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(strip.teStrip?.unread, 0)
         }
     }
 
