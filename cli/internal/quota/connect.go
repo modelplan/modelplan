@@ -306,6 +306,8 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			switch {
 			case nativeOff():
 				x.Blocked = "native-off"
+			case p.diagnosticsOnly && x.KeyEnv != "" && knownUnusableKey(p.Cache, x.Provider):
+				x.Blocked = savedKeyRefusedCode
 			case x.KeyEnv != "" && !x.KeySet:
 				x.Blocked = "no-key"
 			}

@@ -87,6 +87,16 @@ for (const [key, locale] of locales) {
 }
 
 for (const [key, locale] of locales) {
+  test(`an unusable entry with permission shows the failure on first run (${locale})`, () => {
+    const { reason } = waiting['unusable-entry'].rows.find(row => row.id === 'opencodego');
+    const tool = { id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go', plan: '', last: '', location: '',
+      attached: true, status: 'failed', quotaConsent: 'allowed', routes: ['key'], actions: ['key', 'paths'],
+      reason: reason.code, reasonLabel: reason.text[key], keyRefused: true };
+    const list = firstRunPanel(() => {}).render({ subscriptionTools: [tool], firstRunEngine: 'ready' }, locale);
+    assert.ok(list.includes(reason.text[key]), list);
+    assert.doesNotMatch(list, /Waiting for consent|等你同意|data-first-action="ask"/);
+  });
+
   test(`a waiting saved key on the first run: its row does not say that a sign-in was found (${locale})`, () => {
     const place = key === 'en' ? 'A key saved earlier in ModelPlan, if there is one' : '以前在 ModelPlan 里保存的密钥（如有）';
     const tool = { id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go', plan: '', last: '', location: '', localLocation: place,

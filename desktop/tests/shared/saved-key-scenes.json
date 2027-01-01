@@ -546,9 +546,9 @@
       "route": "api-key",
       "scope": "opencodego.account_usage.api_key",
       "consent": "granted",
-      "presence": "present",
-      "admitted": true,
-      "reason": "ready"
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "not_verified"
      },
      {
       "route": "stored-key",

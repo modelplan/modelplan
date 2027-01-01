@@ -1098,9 +1098,12 @@ private actor SettingsSceneEngine: EngineClient {
                                 == (english ? line.english : line.chinese)
                     }
                 }
-                // GLM's key path has no verdict yet; the opened row says so.
+                // Both key paths must show their own unverified verdict.
                 let shown = self.seenWords(in: frame)
-                XCTAssertTrue(shown.contains { $0.contains(english ? "Not verified" : "尚未核实") }, "\(shown)")
+                for title in english ? ["Pasted API key", "OpenCode Go API key"] : ["手动输入的 API 密钥", "OpenCode Go API 密钥"] {
+                    let expected = title + (english ? " · Unknown · Permission granted · Not admitted · Not verified" : " · 未知 · 权限已授予 · 未准入 · 尚未核实")
+                    XCTAssertTrue(shown.contains(expected), "\(shown)")
+                }
             }, file: "unusable-entry-opened-\(suffix)", into: folder))
         return images
     }

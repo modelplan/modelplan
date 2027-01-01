@@ -168,6 +168,7 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 		// Providers without a manual key file never look at it: a bad file must not affect them.
 		return ManualKey{}, false, nil
 	}
+	revision := readerFileRevision(ManualKeyPath(dir))
 	b, err := manualKeyData(dir)
 	if b == nil || err != nil {
 		return ManualKey{}, false, err
@@ -187,10 +188,26 @@ func loadManualKeyChecked(dir, provider string) (ManualKey, bool, error) {
 	}
 	k, ok := storedManualKey(provider, entry)
 	if !ok {
+		if revision != "" && revision == readerFileRevision(ManualKeyPath(dir)) {
+			unusableManualKeys.Store(unusableKeyID{dir, provider}, revision)
+		}
 		// The user saved a key here. An entry nobody can use is not an absent one, and its save was counted too.
 		return ManualKey{Generation: entry.Generation}, false, errManualKeyUnusable
 	}
 	return k, true, nil
+}
+
+// Diagnostics can reuse an unusable verdict for the same provider and file revision
+// without opening the credential file. A replacement or removal invalidates it.
+type unusableKeyID struct {
+	dir, provider string
+}
+
+var unusableManualKeys sync.Map // unusableKeyID -> file revision
+
+func knownUnusableKey(dir, provider string) bool {
+	revision, ok := unusableManualKeys.Load(unusableKeyID{dir, provider})
+	return ok && revision == readerFileRevision(ManualKeyPath(dir))
 }
 
 var errManualKeyUnusable = errors.New("manual key entry unusable")

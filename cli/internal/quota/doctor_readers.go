@@ -387,6 +387,9 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 			row.State = "unavailable:policy_pending"
 		case !admitted:
 			row.State = diagnosticBlocked(x.Blocked)
+			if x.Blocked == savedKeyRefusedCode {
+				row.State = "unavailable:reader_error:" + savedKeyRefusedCode
+			}
 			if row.Consent == "denied" {
 				row.State = "unavailable:denied"
 			}
@@ -795,14 +798,18 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	keyScope, storeScope := consent.ScopeOpenCodeGoAccountUsageAPIKey, consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 	keyEnv := openCodeGoKeyEnv(p)
 	var saved string
+	var unusable bool
 	var keyPresent, storePresent bool
 	if e := hiddenOpenCodeGoProjection(p); e != nil {
 		storePresent = e.Admission != nil && e.Admission.Scope == storeScope
 		keyPresent = !storePresent
 	} else {
 		saved = ManualKeyPresence(p.Cache, "opencodego")
+		unusable = knownUnusableKey(p.Cache, toolid.OpenCodeGo)
 		keyPresent = saved != ""
-		if openCodeGoKeyScopeAllowed(state, mode) {
+		if unusable {
+			keyPresent = false
+		} else if openCodeGoKeyScopeAllowed(state, mode) {
 			keyPresent = keyPresent || os.Getenv(keyEnv) != ""
 		} else if keyEnv == opencodegoReader.KeyEnv {
 			keyPresent = keyPresent || detect.Local().OpenCodeKeySet
@@ -824,7 +831,7 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	// legacy counters alone cannot establish that the key is still present.
 	if saved == ManualKeyMigrationNeeded && key.Admitted {
 		key.Presence, key.Admitted, key.Reason = "unknown", false, "not_admitted"
-	} else if !keyPresent && (!openCodeGoKeyScopeAllowed(state, mode) ||
+	} else if unusable || !keyPresent && (!openCodeGoKeyScopeAllowed(state, mode) ||
 		manualKeyFileUnclassified(p.Cache) && !openCodeGoKeyConfirmedAbsent(p.Cache)) {
 		key.Presence = "unknown"
 	}
@@ -835,7 +842,10 @@ func OpenCodeGoRouteDiagnostics(p Paths) []ReaderRouteDiagnostic {
 	if mode == consent.Passive && store.Consent != "denied" {
 		store.Admitted, store.Reason = false, "privacy_passive"
 	}
-	source := openCodeGoSource(p, keyEnv)
+	var source string
+	if !unusable {
+		source = openCodeGoSource(p, keyEnv)
+	}
 	for _, fact := range []*ReaderRouteDiagnostic{&key, &store} {
 		switch {
 		case nativeOff():

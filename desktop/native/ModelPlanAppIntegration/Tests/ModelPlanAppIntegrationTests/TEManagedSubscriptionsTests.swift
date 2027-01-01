@@ -587,6 +587,42 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                 try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"]))))
     }
 
+    @MainActor func testUnusableEntryInTheManagerAndFirstRun() async throws {
+        let (rows, facts) = try Self.savedKeyScene("unusable-entry")
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, client) = try await Self.manager(.unset, language: language)
+            entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
+                XCTFail("Listing the entry must not ask for a key")
+                return false
+            }
+            entry.acceptedFacts(facts)
+            entry.acceptedRows(rows)
+            var context = manager.editor.context
+            context.subscriptions = rows.projection.rows.map { row in
+                SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), source: .unavailable,
+                                     cause: ReaderCause(row.reason, nextStep: row.nextStep), tool: row.id)
+            }
+            manager.editor.update(context: context)
+            let first = TEManagedSubscriptions(entry: entry, editor: manager.editor, focus: "opencodego", firstRun: true)
+            for page in [manager, first] {
+                let listed = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let row = try XCTUnwrap(listed.first { $0["id"] as? String == "opencodego" })
+                XCTAssertEqual(row["status"] as? String, "failed")
+                XCTAssertEqual(row["reason"] as? String, "saved_key_refused")
+                XCTAssertEqual(row["reasonLabel"] as? String, language == .english ? "Key no longer works" : "密钥已失效")
+                let actions = try XCTUnwrap(row["actions"] as? [String])
+                XCTAssertTrue(actions.contains("key"))
+                XCTAssertFalse(actions.contains("retry"))
+                XCTAssertFalse(actions.contains("allow"))
+                if page === first { XCTAssertEqual(row["quotaConsent"] as? String, "allowed") }
+                let paths = try XCTUnwrap(row["routeFacts"] as? [String])
+                XCTAssertTrue(paths.contains(language == .english
+                    ? "OpenCode Go API key · Unknown · Permission granted · Not admitted · Not verified"
+                    : "OpenCode Go API 密钥 · 未知 · 权限已授予 · 未准入 · 尚未核实"))
+            }
+        }
+    }
+
     /// #4291: the first run asks for the older key before anyone looked for it. Its place says "if there is one", and
     /// names what is read otherwise. OpenCode Go's variable is named only when the engine found it set.
     @MainActor func testTheFirstRunDoesNotSayThatAKeyWasSaved() async throws {

@@ -232,8 +232,27 @@ func Test4291UnusableSavedEntryBlocksUntilRemoved(t *testing.T) {
 			if len(ks.seen()) != 0 {
 				t.Fatal("an unusable saved entry let the environment key out")
 			}
+			for _, value := range []string{"", syntheticEnvKey} {
+				t.Setenv(c.keyEnv, value)
+				row := diagnosticRow(t, ReaderDiagnostics(p, now), c.provider)
+				if row.Admitted != "no" {
+					t.Errorf("doctor admitted an unusable entry: %+v", row)
+				}
+				if c.provider == "opencodego" {
+					for _, key := range []ReaderRouteDiagnostic{OpenCodeGoRouteDiagnostics(p)[0], row.Routes[0]} {
+						if key.Presence != "unknown" || key.Consent != "granted" || key.Admitted || key.Reason != "not_verified" {
+							t.Errorf("variable set=%t: key route = %+v", value != "", key)
+						}
+					}
+				}
+			}
 			if err := RemoveManualKey(p.Cache, c.provider); err != nil {
 				t.Fatal(err)
+			}
+			if c.provider == "opencodego" {
+				if key := OpenCodeGoRouteDiagnostics(p)[0]; !key.Admitted || key.Reason != "ready" {
+					t.Errorf("after removal: %+v", key)
+				}
 			}
 			_ = RefreshNative(context.Background(), p, now.Add(time.Hour))
 			if got := ks.seen(); !reflect.DeepEqual(got, []string{"Bearer " + syntheticEnvKey}) {
