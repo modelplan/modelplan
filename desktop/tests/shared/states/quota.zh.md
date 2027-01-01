@@ -762,7 +762,6 @@
 - 操作：Previous / next event
 - 不能出现：Weekday for today
 - 出处：#4288; #4374 #issuecomment-8248578470
-- 代码与设计不同处：The line names the weekday.
 
 ## 72. format-step-no-updater
 

@@ -1059,7 +1059,7 @@ const STATES = {
       const now = '2026-12-30T10:00:00Z';
       await d.open({ ...scene([], { now }), data: teEdgeFixture('capture-date-reset-today', now) });
       await d.says(words('date-reset-today', d.locale)[0], '.te-quota-conclusion [data-announced]');
-    }, both('#4288')),
+    }),
   ],
   'format-step-no-updater': [
     check('the manual step and the sole button', async d => {
