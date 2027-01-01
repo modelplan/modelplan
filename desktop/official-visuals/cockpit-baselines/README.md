@@ -3,8 +3,8 @@
 
 Copyright (c) 2026 ModelPlan. Reserved visual material; see ../LICENSE.md.
 
-`approved-4241/` holds the approved pictures of the beta.8 pages (#4241). They
-are a design reference, listed in the Look row of docs/design-reference.md; no
+`approved-4241/` holds the approved pictures of the beta.8 pages (#4241) and
+`approved-4058/` those of two Settings pages (#4058). They are a design reference, listed in the Look row of docs/design-reference.md; no
 test compares them and a run never writes them.
 
 This directory is also the Playwright snapshot path (playwright.config.mjs).
