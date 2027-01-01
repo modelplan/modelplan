@@ -2,7 +2,7 @@
 
 The [pull request Mac workflow](mac-ci.md#pull-request-mac-job-3032) starts `mac / pictures` on its own hosted
 Mac when the body declares `Design-captures:`. It builds the integration test target with the requested harnesses
-and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 35 minutes.
+and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 52 minutes.
 It uploads `design-captures-pr-<pr>-<full head sha>` (14 days) as soon as the scenes pass. The reviewer can read
 the artifact while `mac / build` runs its tests.
 
@@ -160,7 +160,7 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 ## When a run fails
 
 The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The capture step has 23 minutes for all scenes. The summary gives each scene's
+with the next requested scene. The capture step has 40 minutes for all scenes. The summary gives each scene's
 total elapsed time, SwiftPM build seconds, picture test seconds and picture coverage
 (complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
