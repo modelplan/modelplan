@@ -215,6 +215,17 @@ test("#4079: a scanned AppIntegration extension selects its declared owner and i
     cases: ["CommunityCockpitEntryTests/testOwnerTestBuildShowsItsCliVersionInAbout"] }]);
 });
 
+test("#4614: only the compiled test needs evidence beside a changed pilot capture", () => {
+  const capture = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3515.swift";
+  const compiled = "desktop/native/ShellTests/PulsePlacementTests.swift";
+  const changed = [capture, compiled];
+  const paths = ["desktop/native/Package.swift", ...changed];
+  const read = (f) => readFileSync(new URL(`../../${f}`, import.meta.url), "utf8");
+  const [row] = forHosted(plan(changed, paths, read));
+  assert.deepEqual(row.evidence, [{ file: compiled, classes: ["PulsePlacementTests"] }]);
+  assert.equal(row.filter, "PulsePlacementTests");
+});
+
 test("#4079: a changed test file with no selection fails even beside a selected class", () => {
   for (const pkg of [AI, "desktop/native/Sub"]) {
     const file = `${pkg}/Tests/EmptyTests.swift`;

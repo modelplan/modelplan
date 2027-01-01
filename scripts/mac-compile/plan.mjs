@@ -182,7 +182,9 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const sources = new Map();
     const changedTests = new Map();
     const evidence = [];
-    const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir);
+    // The root package has no target for the standalone design capture pilots.
+    const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir
+      && !(dir === ROOT && f.startsWith(`${ROOT}/tools/ci/design-capture-pilot/`)));
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
