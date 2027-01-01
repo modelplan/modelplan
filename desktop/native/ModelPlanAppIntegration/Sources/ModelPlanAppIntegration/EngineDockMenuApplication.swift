@@ -439,22 +439,13 @@ struct StatusNoticePresentation {
     /// Set by the cockpit factory: the page currently made, attached or not.
     var currentCockpitPage: (() -> CockpitWindowController?)?
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
-    private var updateReminder = AppUpdateReminder()
+    private(set) var updateReminder = AppUpdateReminder()
     private var updateReadMemory: AppUpdateReadMemory?
     private var updateOfferMemory: AppUpdateOfferMemory?
     private var updateOfferChannel: UpdateChannel?
     private let installedVersion: String
     /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
-    var teUpdateAlert: TEUpdateAlert? {
-        updateReminder.alert(language: settings.editor.snapshot?.preferences.language ?? .fallback)
-    }
-
-    func checkForUpdates() {
-        guard let updateService else { return }
-        if let id = teUpdateReminder { acknowledgeTEUpdate(id) }
-        updateService.checkNow()
-    }
     var onTEReminderChange: (() -> Void)?
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
@@ -1551,18 +1542,9 @@ struct StatusNoticePresentation {
         if let channel = updateOfferChannel, updateReminder.offer != previousOffer {
             updateOfferMemory?.save(updateReminder.offer, channel: channel)
         }
-        let offeredVersion = updateReminder.offer?.displayVersion
-        let checked = updateService?.lastUpdateCheckDate
-        let skipped = state == .skipped ? offer?.displayVersion : nil
-        let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
-            || context.skippedUpdateVersion != skipped
-            || context.lastUpdateCheckDate != checked
-        if settingsChanged {
-            context.updateState = state; context.availableUpdateVersion = offeredVersion
-            context.skippedUpdateVersion = skipped
-            context.lastUpdateCheckDate = checked
-            settings.update(context: context)
-        }
+        let settingsChanged = context.applyUpdate(state, offer: offer, available: updateReminder.offer,
+                                                  checked: updateService?.lastUpdateCheckDate)
+        if settingsChanged { settings.update(context: context) }
         let reminderChanged = previousAlert != teUpdateAlert
         if reminderChanged { publishUpdateReminder() }
         guard settingsChanged || reminderChanged else { return }

@@ -176,7 +176,31 @@ struct AppUpdateReminder {
     }
 }
 
+extension SettingsPageContext {
+    mutating func applyUpdate(_ state: SettingsUpdateState, offer: AppUpdateOffer?, available: AppUpdateOffer?,
+                              checked: Date?) -> Bool {
+        let skipped = state == .skipped ? offer?.displayVersion : nil
+        guard updateState != state || availableUpdateVersion != available?.displayVersion
+            || skippedUpdateVersion != skipped || lastUpdateCheckDate != checked else { return false }
+        updateState = state
+        availableUpdateVersion = available?.displayVersion
+        skippedUpdateVersion = skipped
+        lastUpdateCheckDate = checked
+        return true
+    }
+}
+
 extension EngineDockMenuApplication {
+    var teUpdateAlert: TEUpdateAlert? {
+        updateReminder.alert(language: settings.editor.snapshot?.preferences.language ?? .fallback)
+    }
+
+    func checkForUpdates() {
+        guard let updateService else { return }
+        if let id = teUpdateReminder { acknowledgeTEUpdate(id) }
+        updateService.checkNow()
+    }
+
     func publishUpdateReminder() {
         let lit = teUpdateReminder != nil
         if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
