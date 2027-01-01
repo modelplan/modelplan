@@ -276,7 +276,7 @@ import ModelPlanWire
         let (entry, removalNote) = configuration.keyEntry(row)
         let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         if row.showsStatus, let lineText {
-            let status = NSTextField(wrappingLabelWithString: text(lineText))
+            let status = NSTextField(wrappingLabelWithString: text(statusLine(lineText, for: row)))
             status.font = .systemFont(ofSize: SettingsGrid.statusFont); status.textColor = row.needsAttention ? UIToken.warn : (capability?.hasProblem == true ? .labelColor : .secondaryLabelColor)
             status.setAccessibilityIdentifier(prefix + "status." + row.id)
             var links: [NSButton] = []
@@ -472,6 +472,14 @@ import ModelPlanWire
     /// #3404: an API account's open key field is its "Add key"; the link above it would say it a second time.
     func keyFieldStandsIn(for row: SubscriptionRow, entry: NSView?) -> Bool {
         entry != nil && row.withCapabilityFix.fix?.target == .addKey && ReaderKeyProvider(rawValue: row.tool)?.isAPIAccount == true
+    }
+
+    /// #4288: when Settings cannot offer the update button, keep the recovery instruction in the row.
+    func statusLine(_ line: SettingsText, for row: SubscriptionRow) -> SettingsText {
+        guard row.withCapabilityFix.fix?.target == .checkUpdate, !configuration.fixAvailable(row),
+              configuration.management[row.id]?.actions.contains("update") != true else { return line }
+        let suffix = SettingsText(catalogue: { WireCatalogue.sentence("recovery.manualUpdateSuffix", locale: $0)! })
+        return .init(line.english + suffix.english, line.chinese + suffix.chinese)
     }
 
     func fixButton(_ row: SubscriptionRow, prefix: String, id: String = "fix.") -> ConnectionButton? {
