@@ -19,9 +19,13 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"reset.confirmed": {"extra reset (confirmed)"},
+		"reset.confirmedAt": {"extra reset ", "{time}", " (confirmed)"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"reset.confirmed": {"额外重置（已确认）"},
+		"reset.confirmedAt": {"{time}", " 额外重置（已确认）"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +54,16 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// ResetConfirmed is the message "reset.confirmed".
+func ResetConfirmed() Message {
+	return Message{Key: "reset.confirmed", Params: map[string]any{}}
+}
+
+// ResetConfirmedAt is the message "reset.confirmedAt".
+func ResetConfirmedAt(pTime string) Message {
+	return Message{Key: "reset.confirmedAt", Params: map[string]any{"time": pTime}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

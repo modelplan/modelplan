@@ -4,11 +4,32 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "reset.confirmed": [
+      "extra reset (confirmed)"
+    ],
+    "reset.confirmedAt": [
+      "extra reset ",
+      {
+        "name": "time",
+        "type": "text"
+      },
+      " (confirmed)"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "reset.confirmed": [
+      "额外重置（已确认）"
+    ],
+    "reset.confirmedAt": [
+      {
+        "name": "time",
+        "type": "text"
+      },
+      " 额外重置（已确认）"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +40,14 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function resetConfirmed(locale: string): string {
+  return format(patterns, locale, "reset.confirmed", {});
+}
+
+export function resetConfirmedAt(locale: string, params: { time: string }): string {
+  return format(patterns, locale, "reset.confirmedAt", params);
 }
 
 export function summaryReadersOff(locale: string): string {

@@ -1,6 +1,40 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "reset.confirmed": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "extra reset (confirmed)"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "额外重置（已确认）"
+          }
+        }
+      }
+    },
+    "reset.confirmedAt": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "extra reset %1$@ (confirmed)"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "%1$@ 额外重置（已确认）"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {

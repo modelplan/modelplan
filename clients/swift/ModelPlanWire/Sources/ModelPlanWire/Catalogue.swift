@@ -7,9 +7,13 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "reset.confirmed": ["extra reset (confirmed)"],
+            "reset.confirmedAt": ["extra reset ", "{time}", " (confirmed)"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "reset.confirmed": ["额外重置（已确认）"],
+            "reset.confirmedAt": ["{time}", " 额外重置（已确认）"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +31,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func resetConfirmed(locale: String) -> String {
+        sentence("reset.confirmed", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

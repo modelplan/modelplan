@@ -1,3 +1,5 @@
 {
-  "summary.readersOff": "读取已关闭"
+  "summary.readersOff": "读取已关闭",
+  "reset.confirmed": "额外重置（已确认）",
+  "reset.confirmedAt": "{time} 额外重置（已确认）"
 }

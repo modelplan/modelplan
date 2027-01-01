@@ -1,3 +1,5 @@
 {
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "reset.confirmed": "extra reset (confirmed)",
+  "reset.confirmedAt": "extra reset {time} (confirmed)"
 }

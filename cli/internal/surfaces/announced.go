@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -172,8 +173,12 @@ func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	if subject == nil {
 		return nil, rows.Text{}
 	}
-	if resetAt == nil || resetAt.After(b.in.Now) {
-		return subject, text("额外重置（已确认）", "extra reset (confirmed)")
+	en, zh := catalogue.ResetConfirmed(), catalogue.ResetConfirmed()
+	if resetAt != nil && !resetAt.After(b.in.Now) {
+		clock := b.glanceTime(*resetAt, false)
+		en, zh = catalogue.ResetConfirmedAt(clock.EN), catalogue.ResetConfirmedAt(clock.ZH)
 	}
-	return subject, wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(*resetAt, false))
+	english, _ := en.Text("en")
+	chinese, _ := zh.Text("zh-CN")
+	return subject, text(chinese, english)
 }
