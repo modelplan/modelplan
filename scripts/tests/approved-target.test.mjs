@@ -1266,7 +1266,7 @@ test("#4554: a target-only pull request can register the source before product w
 
 test("#4554: #4126 flight replay uses the registered still, and a new still voids the old pass", (t) => {
   const flight = "desktop/official-visuals/cockpit-baselines/launch/ignition.png";
-  const registered = read(DESIGN).replace(/No approved pictures registered yet[^|]*/, `models / ignition / silver \`${flight}\``);
+  const registered = read(DESIGN).replace(/(?<=^\| Look \| )[^|]*/m, `models / ignition / silver \`${flight}\``);
   const f = fixture(t, { files: { [DESIGN]: read(DESIGN), [flight]: "flight at ignition" } });
   const body = "Closes #4126\nVisual-change: Models";
   const order = issue(4126, { body: `## Done when\nThe App plays the launch flight module.\nDesign: ${flight}` });
@@ -1339,7 +1339,7 @@ test("#4554 B2: every declared surface needs a source and either selected row ca
 });
 
 test("#4554 B1: only a selected picture replacement in the first entry holds the second", t => {
-  const index = read(DESIGN).replace(/No approved pictures registered yet[^|]*/, `quota / calm / silver \`${PICTURE}\``);
+  const index = read(DESIGN).replace(/(?<=^\| Look \| )[^|]*/m, `quota / calm / silver \`${PICTURE}\``);
   const f = fixture(t, { files: { [DESIGN]: index } });
   const main = f.git("rev-parse", "main");
   f.git("update-ref", "refs/remotes/origin/main", main);
