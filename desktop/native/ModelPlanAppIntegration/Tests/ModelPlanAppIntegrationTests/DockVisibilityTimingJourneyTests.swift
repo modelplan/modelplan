@@ -47,7 +47,7 @@ import XCTest
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             activateSettings: {})
         EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
 
@@ -97,7 +97,7 @@ import XCTest
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             activateSettings: {})
         EngineRowsEntry.installDockVisibilityTimingForChecks(on: app, clock: { clock.now }, scheduler: clock)
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
 
         final class NoReader: ResourceReader { func read(uptime: TimeInterval, unixMs: Int64) -> ResourceSample? { nil } }

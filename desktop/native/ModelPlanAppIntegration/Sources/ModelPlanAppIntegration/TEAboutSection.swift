@@ -126,7 +126,7 @@ import ModelPlanTEShell
             version += t("（" + build + "）", " (" + build + ")")
         }
         let identity = TEWindowIdentity(version: version,
-            summary: t("一台看得见额度、转得动档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
+            summary: t("一台看得见额度、能比较档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
         switch update {
@@ -148,11 +148,13 @@ import ModelPlanTEShell
             updateNote = t("此版本不能自动更新", "This build cannot update itself")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
         case .latest, .notChecked:
-            // Every start reports "not checked"; a saved check date still says that a check happened.
+            // On restart the updater retains the time of the attempt alone.
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
-        if !checked.isEmpty && (update == .latest || update == .off || (update == .failed && !p.automaticUpdates)) {
+        let offered: Bool
+        if case .available = update { offered = true } else { offered = false }
+        if !checked.isEmpty && (update == .latest || update == .off || (!p.automaticUpdates && (offered || update == .failed))) {
             updateNote += " · " + checked
         }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
@@ -170,11 +172,17 @@ import ModelPlanTEShell
         var rows = linkRows.map { id, title, label, target in
             TESettingsRow(id: id, title: title, controls: [link(label, title, target)])
         }
-        let notices = TEWindowLink(t("第三方声明 ↗", "Third-party notices ↗"), finish: finish)
+        let notices = TEWindowLink(c.licenseNotices.isEmpty ? t("第三方声明", "Third-party notices")
+                                   : t("第三方声明 ↗", "Third-party notices ↗"), finish: finish)
         notices.setAccessibilityLabel(t("许可与商标", "Licences and trademarks"))
         notices.target = self
         notices.action = #selector(showNotices)
         notices.isEnabled = !c.licenseNotices.isEmpty
+        if !notices.isEnabled {
+            notices.attributedTitle = NSAttributedString(string: notices.title, attributes: [
+                .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.disabledControlTextColor,
+            ])
+        }
         rows.append(.init(id: "licenses", title: t("许可与商标", "Licences and trademarks"), controls: [notices], enabled: !c.licenseNotices.isEmpty))
         // #2997: after an export the row says where the file is and offers to show it.
         let saved = c.diagnosticsExportFile == nil ? nil
@@ -187,6 +195,11 @@ import ModelPlanTEShell
                                   action: #selector(showExport)), at: 0)
         }
         let chip = c.about.architecture == .intelUntested ? SettingsAbout.intelNote.value(p.language) : t("苹果芯片", "Apple silicon")
+        // This footer carries the credits, which need primary ink on both finishes.
+        let credits = TEWindowFooter(
+            Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
+                               " (\(Self.fontLicence)) · Vendor marks belong to their owners"), finish: finish)
+        (credits.subviews.first as? NSTextField)?.textColor = .labelColor
         page.setGroups([
             .init(id: "identity", content: identity),
             .init(id: "machine", title: "", rows: [
@@ -212,9 +225,7 @@ import ModelPlanTEShell
                       enabled: c.capabilities.diagnosticsExportAvailable),
             ]),
             // Font and licence names read the same in both languages, so they sit outside the translated pair.
-            .init(id: "credits", content: TEWindowFooter(
-                Self.fontNames + t("（\(Self.fontLicence)）· 厂商标志归各自所有",
-                                   " (\(Self.fontLicence)) · Vendor marks belong to their owners"), fine: true, finish: finish)),
+            .init(id: "credits", content: credits),
         ])
     }
 

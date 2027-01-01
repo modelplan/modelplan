@@ -16,20 +16,28 @@ import ModelPlanShellInterface
 /// - a focus directive outlives the frame that carried it and is handed over once, unless the user moved focus since.
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
-///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late. The focused part is
-///   state, so its last value is delivered late rather than never.
+///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late, and so does a knob
+///   preview, whose clock runs in the shell only (#4295). The focused part and launch display are state, so their last
+///   value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
   private weak var shell: (any HardwareShell)?
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
-  private struct Input { let event: HardwareInputEvent; var confirms = false }
+  /// `made`: its place in the order in which the shell made its inputs.
+  private struct Input {
+    let event: HardwareInputEvent
+    var confirms = false
+    var made = 0
+    var accepted = false
+  }
+  private var made = 0
   /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
-  /// What the page must still hear before the next input: cancels, and at most one focus change.
+  /// What the page must still hear before the next input: terminations, and at most one focus change and one display.
   private var owed: [Input] = []
   /// The newest frame, waiting for its turn, and the last one shown. Neither carries its focus.
   private var held: HardwareFrame?, shown: HardwareFrame?
@@ -51,7 +59,7 @@ import ModelPlanShellInterface
   }
 
   func deliveryAdvanced() {
-    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture }) else { return }
+    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture || $0.event.isLaunchDisplay }) else { return }
     sync()
     flush()
     guard !owed.contains(where: { $0.event.terminatesGesture }),
@@ -95,7 +103,8 @@ import ModelPlanShellInterface
     }
     sync()
     flush()
-    let made = Input(event: input.event, confirms: confirms(input.event))
+    made += 1
+    let made = Input(event: input.event, confirms: confirms(input.event), made: made)
     let isCurrent = view == .init(context: input.context, viewRevision: input.viewRevision)
     if owed.isEmpty, isCurrent, submit(made) { return }
     CockpitFailureLog.record("hardware-input skipped ready=\(bridge.ready) blocked=\(bridge.blocked) outstanding=\(delivery.outstanding)")
@@ -168,9 +177,16 @@ import ModelPlanShellInterface
 
   private func forgetCalls() {
     let dropped = calling.sorted { $0.key < $1.key }
+    let lastTurn = dropped.last { $0.value.event.turnsKnob }?.key
     calling = [:]
     unanswered = []
-    for (_, input) in dropped { lost(input) }
+    for (sequence, input) in dropped {
+      // An accepted exit has already taken effect. A later turn can still finish across
+      // invalidation, so replaying that exit could close the new preview. An undelivered
+      // exit still counts: a turn queued behind it was discarded too.
+      if input.event.endsPreview, input.accepted, let lastTurn, sequence < lastTurn { continue }
+      lost(input)
+    }
   }
 
   /// False: the page is not ready for input, or the queue is full. Nothing was sent.
@@ -203,11 +219,16 @@ import ModelPlanShellInterface
   /// threw, so nobody knows how far it got.
   private func called(_ sequence: UInt64, refused: Bool = false, unknown: Bool = false) {
     // An accepted termination must also be reflected in the page's frame before input resumes.
-    if !refused, calling[sequence]?.event.terminatesGesture == true { return }
+    if !refused, calling[sequence]?.event.terminatesGesture == true {
+      calling[sequence]?.accepted = true
+      return
+    }
     let input = calling.removeValue(forKey: sequence)
     // Calls complete in order, so a tape gesture still in `calling` began after this end. A second end would stop that
     // gesture; its own end releases the tape for both.
-    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }) { lost(input) }
+    // The same holds for a preview: a turn made after its end began a new one.
+    if unknown, let input, !(input.event.endsTape && calling.values.contains { $0.event.beginsTape }),
+       !(input.event.endsPreview && calling.values.contains { $0.event.turnsKnob }) { lost(input) }
     if refused, unanswered.remove(sequence) != nil { settle() }
     flush()
   }
@@ -218,6 +239,11 @@ import ModelPlanShellInterface
       if !input.confirms { focus = nil }
       owed.removeAll { $0.event.isFocusChange }
       owed.append(input)
+    case .launchDisplay:
+      // The newest value wins, on its way to the page or still owed. An older one on its way does not replace this one.
+      guard !(calling.values + owed).contains(where: { $0.event.isLaunchDisplay && $0.made > input.made }) else { return }
+      owed.removeAll { $0.event.isLaunchDisplay }
+      owed.append(input)
     case .cancel(let cancel): owe(cancel)
     case .knobDrag(let drag) where drag.phase == .ended || drag.phase == .cancelled:
       owe(.init(partId: drag.partId, pointerGen: drag.pointerGen, reason: .superseded))
@@ -226,6 +252,8 @@ import ModelPlanShellInterface
       owe(.init(partId: hold.partId, pointerGen: sentPointerGen, reason: .superseded))
     case .tapeScroll(let scroll) where scroll.phase == .ended:
       if !owed.contains(where: { $0.event.endsTape }) { owed.append(input) }
+    case .knobPreviewExit:
+      if !owed.contains(where: { $0.event.endsPreview }) { owed.append(input) }
     default: break
     }
   }
@@ -265,11 +293,20 @@ private extension HardwareInputEvent {
     case .cancel: return true
     case .knobDrag(let drag): return drag.phase == .ended || drag.phase == .cancelled
     case .knobHold(let hold): return hold.phase == .ended
-    default: return endsTape
+    default: return endsTape || endsPreview
     }
   }
   var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
   var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
+  var isLaunchDisplay: Bool { if case .launchDisplay = self { return true } else { return false } }
+  var endsPreview: Bool { if case .knobPreviewExit = self { return true } else { return false } }
+  var turnsKnob: Bool {
+    switch self {
+    case .knobStep, .knobScroll: return true
+    case .knobDrag(let drag): return drag.phase == .began || drag.phase == .changed
+    default: return false
+    }
+  }
   var isFocusChange: Bool { if case .focusChanged = self { return true } else { return false } }
   var pointerGen: Int? {
     switch self {
@@ -284,7 +321,7 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           knobLadder: knobLadder, currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          fallbackTier: fallbackTier,
+          fallbackTier: fallbackTier, knobFace: knobFace,
           sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

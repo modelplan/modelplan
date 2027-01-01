@@ -66,13 +66,14 @@ import ModelPlanWire
         XCTAssertFalse(surface.wantsVisible, "fixture: that close clears what the user wanted")
     }
     /// Main-actor work goes on while a question is open, so this sees it open and gone.
-    func waitForQuestion(open: Bool, within seconds: Double = 5) async throws -> Bool {
+    func waitForQuestion(open: Bool, within seconds: Double = 20) async throws -> Bool {
         let end = ContinuousClock.now + .seconds(seconds)
-        while ContinuousClock.now < end {
+        while true {
+            // The look comes before the clock: a sleep that ran past the limit still gets its last look (#4477).
             if (NSApplication.shared.modalWindow != nil) == open { return true }
+            guard ContinuousClock.now < end else { return false }
             try await Task.sleep(for: .milliseconds(10))
         }
-        return false
     }
     /// Presses a button of the open question. Outside an event the loop looks at its answer only after the next one.
     func answer(_ code: NSApplication.ModalResponse) {
@@ -155,7 +156,7 @@ extension CommunityCockpitEntryTests {
         rig.coordinator.onUnavailable?(.query("featureDecode"))
         rig.clock.advance(by: 4_000) // a different one, which would follow the answer
         await rig.deliverContext()
-        let closed = try await rig.waitForQuestion(open: false, within: 2)
+        let closed = try await rig.waitForQuestion(open: false)
         XCTAssertTrue(closed, "no modal window remains")
         let followed = try await rig.waitForQuestion(open: true, within: 0.5)
         XCTAssertFalse(followed, "no queued notice follows")
@@ -173,7 +174,7 @@ extension CommunityCockpitEntryTests {
         let opened = try await rig.waitForQuestion(open: true)
         XCTAssertTrue(opened, "fixture: the notice is open")
         rig.page?.onRenderVerified?()
-        let closed = try await rig.waitForQuestion(open: false, within: 2)
+        let closed = try await rig.waitForQuestion(open: false)
         XCTAssertTrue(closed, "the Deck shows readings, so the notice is over")
         XCTAssertTrue(rig.coordinator.presented)
         XCTAssertEqual([rig.feedbacks, rig.settings], [0, 0], "no button ran")
@@ -195,6 +196,12 @@ extension CommunityCockpitEntryTests {
                 rig.answer(button)
                 _ = try await rig.waitForQuestion(open: false)
                 try await Task.sleep(for: .milliseconds(200)) // the answer is followed in the notice's own job
+                let feedbacks = !quits && !history ? 1 : 0
+                let settings = !quits && history && button == .alertFirstButtonReturn ? 1 : 0
+                let fallback = !quits && history && button == .alertSecondButtonReturn
+                try? await g1Wait("\(name): the answer is followed", seconds: 10) { // late on a busy Mac (#4477)
+                    rig.feedbacks == feedbacks && rig.settings == settings && (rig.surface.fallback != nil) == fallback
+                }
                 XCTAssertEqual(rig.feedbacks, !quits && !history ? 1 : 0, name)
                 XCTAssertEqual(rig.settings, !quits && history && button == .alertFirstButtonReturn ? 1 : 0, name)
                 XCTAssertEqual(rig.surface.fallback != nil, !quits && history && button == .alertSecondButtonReturn, name)
@@ -224,25 +231,55 @@ extension CommunityCockpitEntryTests {
         rig.clock.advance(by: 4_000)
         let opened = try await rig.waitForQuestion(open: true)
         XCTAssertTrue(opened, "fixture: the notice is open")
-        try await Task.sleep(for: .milliseconds(200)) // AppKit sets its own level as the session starts
         let question = try XCTUnwrap(NSApplication.shared.modalWindow)
-        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        defer {
+            if NSApplication.shared.modalWindow === question { rig.answer(.abort) }
+        }
+        try await g1Wait("the modal question is above the spotlight", seconds: 0.2) {
+            question.isVisible && question.level == AppDialog.level
+        }
+        // Reproduce a late AppKit level reset after the initial modal placement has already run.
+        question.level = .modalPanel
+        try await g1Wait("the same question regains its level", seconds: 0.2) {
+            NSApplication.shared.modalWindow === question && question.level == AppDialog.level
+        }
+        let start = ContinuousClock.now
+        let deadline = start + .seconds(1)
         var later: [NSPanel] = []
+        defer { later.forEach { $0.close() } }
+        @MainActor func sample(_ order: [Int]) -> String {
+            let front = NSWorkspace.shared.frontmostApplication
+            let positions = later.map { "\($0.level.rawValue)=\(order.firstIndex(of: $0.windowNumber) ?? -1)" }
+            return "Question at \(ContinuousClock.now - start), "
+                + "NSApp.isActive=\(NSApp.isActive), frontmost=\(front?.bundleIdentifier ?? front?.localizedName ?? "none"), "
+                + "question.level=\(question.level.rawValue), NSApp.modalWindow === question: \(NSApp.modalWindow === question), "
+                + "index \(order.firstIndex(of: question.windowNumber) ?? -1), panel indices \(positions)"
+        }
         for level in [CockpitWindowController.widgetLevel, CockpitWindowController.aboveCockpitLevel, .statusBar, QuotaWidgetSpotlightStyle.level] {
             let panel = NSPanel(contentRect: question.frame, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             panel.isReleasedWhenClosed = false; panel.level = level
             panel.orderFrontRegardless()
             later.append(panel)
         }
-        let order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
-        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber))
+        // Keep sampling after the first correct order. A later activation can change it again.
+        var order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue) // front to back
+        var trace = sample(order)
+        while ContinuousClock.now < deadline {
+            try await Task.sleep(until: min(deadline, ContinuousClock.now + .milliseconds(100)), clock: .continuous)
+            order = (NSWindow.windowNumbers(options: []) ?? []).map(\.intValue)
+            trace = sample(order)
+        }
+        XCTAssertTrue(NSApplication.shared.modalWindow === question, trace)
+        XCTAssertEqual(question.level, AppDialog.level, trace)
+        XCTAssertGreaterThan(question.level.rawValue, CockpitWindowController.widgetLevel.rawValue, "the Quota Bar")
+        let place = try XCTUnwrap(order.firstIndex(of: question.windowNumber), trace)
         for panel in later {
             let index = try XCTUnwrap(order.firstIndex(of: panel.windowNumber), "level \(panel.level.rawValue) is on screen")
             XCTAssertGreaterThan(index, place, "a window at level \(panel.level.rawValue) stays behind the question")
         }
-        later.forEach { $0.close() }
         rig.answer(.alertFirstButtonReturn)
-        _ = try await rig.waitForQuestion(open: false)
+        let closed = try await rig.waitForQuestion(open: false)
+        XCTAssertTrue(closed, "the question closes")
         try await rig.finish()
     }
 }

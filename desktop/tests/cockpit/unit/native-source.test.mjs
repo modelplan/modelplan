@@ -7,9 +7,16 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
-import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps, retryAnswers } from '../native-values.mjs';
+import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
+
+test('the settings entry uses the running edition for legacy migration (#3840)', () => {
+  const entry = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift');
+  const factory = entry.split('func makeSettingsStore(')[1].split('func make(')[0];
+  assert.match(factory, /edition: ProductionEdition = \.current/);
+  assert.match(factory, /product: edition == \.official \? \.official : \.community/);
+});
 
 test('no one-time hint names a detach key on the TE Deck, which has none (#4332)', () => {
   const te = new URL('../../../cockpit/src/skins/te/', import.meta.url);
@@ -86,17 +93,21 @@ test('the copied count-only capture wait matches the Swift source (#2400)', () =
   assert.equal(/edgeCountsShown = """\n([\s\S]*?)\n"""/.exec(harness)?.[1], edgeCountsShown);
 });
 
-test('the copied short answers to Retry match the Swift source (#3344)', () => {
-  const swift = native('ModelPlanSettings/Sources/ModelPlanSettings/RetryNotice.swift');
-  const answers = [...swift.matchAll(/short: \.init\("([^"]+)", "([^"]+)"\)/g)].map(match => match.slice(1).map(text => text.replace('\\(at)', '{at}')));
-  assert.equal(answers.length, swift.match(/short: \.init\(/g).length, 'every short answer is two plain strings');
-  assert.deepEqual(answers, retryAnswers, 'copy the words to native-values.mjs, so that te-subscriptions.spec.mjs measures them');
+test('#3820 the first failed sign-in returns the bilingual cause without a last-read date', () => {
+  const card = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift');
+  assert.match(card, /let lastOK = \(observed \?\? row\.cardFailure\?\.lastSuccessfulReadAt\)\s*\.flatMap/);
+  assert.match(card, /lastOKText = lastOK\.map \{ \(english \? "last ok " : "上次成功 "\) \+ \$0 \}/);
+  const answers = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost+CardAnswers.swift');
+  const failure = answers.match(/func teFailureLines\([\s\S]*?\n    \}/)?.[0];
+  assert.ok(failure);
+  assert.match(failure, /let message = cause\.reason\.value\(language\) \+ \(lastOK\.map \{ " · " \+ \$0 \} \?\? ""\)/);
+  assert.match(failure, /return \("\? " \+ message, "", row\.nextStep\)/);
 });
 
 test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {
   const swift = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift');
   const cases = JSON.parse(readFileSync(new URL('../subscription-permission-cases.json', import.meta.url), 'utf8'));
-  for (const row of cases.filter(row => !['removed', 'stopped'].includes(row.id))) {
+  for (const row of cases) {
     assert.ok(swift.includes(`.init("${row.en}", "${row.zh}")`), row.id);
   }
 });

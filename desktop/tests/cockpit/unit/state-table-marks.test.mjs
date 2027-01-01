@@ -6,6 +6,7 @@
 //   - a row with an expected failure and no key has lost its mark in silence.
 // A change that repairs a difference deletes both. That the app now meets the row, and that an expected failure still
 // fails, is the spec's own proof: u11-cockpit runs it whenever the app, the specs or the tables change.
+// A table may have no mark at all, or a mark on every row: both pass here (#4249).
 // Playwright only lists the tests here, so no browser starts.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -16,8 +17,16 @@ import { fileURLToPath } from 'node:url';
 const TABLES = new URL('../../shared/states/', import.meta.url);
 const readTable = name => JSON.parse(readFileSync(new URL(`${name}.json`, TABLES), 'utf8'));
 // The title of each spec's tests: the row, and whether it is an expected failure.
+const ROW = /^state (\S+) \((?:en|zh-CN)\)/;
+const FAILS = /^state \S+ \((?:en|zh-CN)\), differs: /;
+// `view` writes the table's reading view, where it has one.
 const SPECS = {
-  quota: { file: 'quota-states.spec.mjs', view: 'quota-view.mjs', row: /^state (\S+) \((?:en|zh-CN)\)/, fails: /^state \S+ \((?:en|zh-CN)\), differs: / },
+  quota: { file: 'quota-states.spec.mjs', view: 'quota-view.mjs' },
+  where: { file: 'where-states.spec.mjs' },
+  usage: { file: 'usage-states.spec.mjs' },
+  models: { file: 'models-states.spec.mjs' },
+  alerts: { file: 'alerts-states.spec.mjs' },
+  presses: { file: 'te-presses.spec.mjs' },
 };
 // The Glance's and the widget's checks are native tests, which Linux cannot run: their marks are not judged here.
 // Glance marks written against the web page, which is gone (#2176), stay until a native check judges their row.
@@ -25,13 +34,13 @@ const NOT_JUDGED = ['glance', 'widget'];
 
 /** The marked rows with no expected failure, the marked rows that no check covers, and the rows with an expected failure
  *  and no key. A null says nothing, so it is no false mark; its key still has to stay while the row differs. */
-function falseMarks(rows, titles, { row, fails }) {
+function falseMarks(rows, titles) {
   const covered = new Set(), failing = new Set();
   for (const title of titles) {
-    const id = row.exec(title)?.[1];
+    const id = ROW.exec(title)?.[1];
     if (!id) continue;
     covered.add(id);
-    if (fails.test(title)) failing.add(id);
+    if (FAILS.test(title)) failing.add(id);
   }
   const marked = rows.filter(({ code_differs: mark }) => mark !== undefined && mark !== null).map(({ id }) => id);
   return { met: marked.filter(id => covered.has(id) && !failing.has(id)), unchecked: marked.filter(id => !covered.has(id)),
@@ -40,7 +49,8 @@ function falseMarks(rows, titles, { row, fails }) {
 
 /** What the rule says about one row. The two tests of the sides ask only about their own row, so a fault in a committed
  *  table turns the table's own test red, with its repair, and not these as well. */
-const about = (rows, titles, spec, id) => Object.entries(falseMarks(rows, titles, spec)).filter(([, ids]) => ids.includes(id)).map(([key]) => key);
+const about = (rows, titles, id) => Object.entries(falseMarks(rows, titles)).filter(([, ids]) => ids.includes(id)).map(([key]) => key);
+const fails = (titles, id) => titles.some(title => ROW.exec(title)?.[1] === id && FAILS.test(title));
 
 let listed;
 function titles(file) {
@@ -61,9 +71,9 @@ function titles(file) {
 
 for (const [name, spec] of Object.entries(SPECS)) {
   test(`#3052: every code_differs mark of the ${name} table is a difference the app shows`, () => {
-    const { met, unchecked, silent } = falseMarks(readTable(name), titles(spec.file), spec);
+    const { met, unchecked, silent } = falseMarks(readTable(name), titles(spec.file));
     assert.deepEqual(met, [], `${name}.json: the app meets every check of these rows, so their code_differs mark is false. `
-      + `Delete the key (never set it to null) and run node desktop/tests/shared/states/${spec.view}. `
+      + `Delete the key (never set it to null)${spec.view ? ` and run node desktop/tests/shared/states/${spec.view}` : ''}. `
       + `If the app does differ, add the check that shows it to desktop/tests/cockpit/browser/${spec.file}, as an expected failure`);
     assert.deepEqual(unchecked, [], `${name}.json: no check in ${spec.file} covers these marked rows. Add the row's check there, `
       + 'as an expected failure where the app differs, or delete the mark');
@@ -73,27 +83,77 @@ for (const [name, spec] of Object.entries(SPECS)) {
 
   // A repaired difference: the spec holds no expected failure for the row any more.
   test(`#3052: ${name}: a repaired row is red while it keeps its mark, and green once the key is deleted`, () => {
-    const rows = readTable(name), all = titles(spec.file);
-    const right = rows.find(row => !Object.hasOwn(row, 'code_differs') && !all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
-    const kept = rows.map(row => row === right ? { ...row, code_differs: 'Code writes other words.' } : row);
-    assert.deepEqual(about(kept, all, spec, right.id), ['met']);
-    assert.deepEqual(about(rows, all, spec, right.id), []);
-    assert.deepEqual(about([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, spec, 'new-row'), ['unchecked']);
+    let rows = readTable(name), all = titles(spec.file);
+    let right = rows.find(row => !Object.hasOwn(row, 'code_differs') && !fails(all, row.id));
+    // Every row may still wait for its change: then the repaired row is made up, with its passing test.
+    if (!right) [right, rows, all] = [{ id: 'repaired-row' }, [...rows, { id: 'repaired-row' }], [...all, 'state repaired-row (en)']];
+    const kept = rows.map(row => row.id === right.id ? { ...row, code_differs: 'Code writes other words.' } : row);
+    assert.deepEqual(about(kept, all, right.id), ['met']);
+    assert.deepEqual(about(rows, all, right.id), []);
+    assert.deepEqual(about([...rows, { id: 'new-row', code_differs: 'Code differs.' }], all, 'new-row'), ['unchecked']);
   });
 
   // A silent deletion: the key is gone and the spec still expects the difference.
   test(`#3052: ${name}: a key deleted while the spec still expects the difference is red`, () => {
-    const rows = readTable(name), all = titles(spec.file);
-    const differs = rows.find(row => row.code_differs && all.some(title => spec.row.exec(title)?.[1] === row.id && spec.fails.test(title)));
+    let rows = readTable(name), all = titles(spec.file);
+    let differs = rows.find(row => row.code_differs && fails(all, row.id));
+    // A table may have no mark: then the pending row is made up, with its expected failure.
+    if (!differs) {
+      differs = { id: 'pending-row', code_differs: 'Code differs.' };
+      [rows, all] = [[...rows, differs], [...all, 'state pending-row (en), differs: the words']];
+    }
     const { code_differs: _mark, ...bare } = differs;
-    const deleted = rows.map(row => row === differs ? bare : row);
-    assert.deepEqual(about(rows, all, spec, differs.id), []);
-    assert.deepEqual(about(deleted, all, spec, differs.id), ['silent']);
+    const deleted = rows.map(row => row.id === differs.id ? bare : row);
+    assert.deepEqual(about(rows, all, differs.id), []);
+    assert.deepEqual(about(deleted, all, differs.id), ['silent']);
   });
 }
 
+test('#4250: every press runs in the browser or the native suite', () => {
+  const rows = readTable('presses');
+  const ids = rows.map(row => row.id);
+  assert.ok(ids.length);
+  assert.equal(new Set(ids).size, ids.length, 'each press needs its own row number');
+  const browser = titles(SPECS.presses.file).flatMap(title => ROW.exec(title)?.[1] ?? []);
+  // The Swift test iterates Press.allCases and unwraps the corresponding row before running it.
+  const source = readFileSync(new URL('../../../native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/PressTableTests.swift',
+    import.meta.url), 'utf8');
+  const cases = source.match(/enum Press: String, CaseIterable\s*\{\s*case ([^\n]+)/);
+  assert.ok(cases, 'read the native press cases');
+  const native = cases[1].split(',').map(id => id.trim());
+  const covered = new Set([...browser, ...native]);
+  assert.deepEqual(ids.filter(id => !covered.has(id)), [], 'add a browser or native test for each uncovered press');
+  assert.deepEqual([...covered].filter(id => !ids.includes(id)), [], 'the test names a missing press');
+  for (const row of rows) {
+    assert.match(row.id, /^P\d+$/);
+    assert.ok(row.from && row.press && row.to && Array.isArray(row.back), row.id);
+    if (Object.hasOwn(row, 'code_differs')) assert.ok(row.code_differs?.trim(), row.id);
+  }
+});
+
+test('#4250: state actions cite existing press rows', () => {
+  const ids = new Set(readTable('presses').map(row => row.id));
+  for (const name of ['where', 'models', 'alerts', 'quota', 'glance', 'widget']) {
+    for (const row of readTable(name)) {
+      for (const id of row.action?.match(/\bP\d+\b/g) ?? []) {
+        assert.ok(ids.has(id), `${name} ${row.id} cites missing press ${id}`);
+      }
+    }
+  }
+});
+
+test('#3052: a table with no mark passes, and so does one whose rows all wait', () => {
+  const nothing = { met: [], unchecked: [], silent: [] };
+  const built = [{ id: 'first' }, { id: 'second' }];
+  assert.deepEqual(falseMarks(built, ['state first (en)', 'state second (zh-CN)']), nothing);
+  const pending = built.map(row => ({ ...row, code_differs: 'Code differs.' }));
+  assert.deepEqual(falseMarks(pending, ['state first (en), differs: a', 'state second (zh-CN), differs: b']), nothing);
+});
+
 test('#3052: every table with marks is judged here or named as not judged', () => {
-  const marked = readdirSync(TABLES).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5))
-    .filter(name => readTable(name).some(row => Object.hasOwn(row, 'code_differs')));
-  assert.deepEqual(marked.sort(), [...Object.keys(SPECS), ...NOT_JUDGED].sort());
+  const tables = readdirSync(TABLES).filter(name => name.endsWith('.json')).map(name => name.slice(0, -5));
+  const marked = tables.filter(name => readTable(name).some(row => Object.hasOwn(row, 'code_differs')));
+  assert.deepEqual(marked.filter(name => !Object.hasOwn(SPECS, name) && !NOT_JUDGED.includes(name)), []);
+  assert.deepEqual(NOT_JUDGED.filter(name => !marked.includes(name)), [], 'a table with no mark left is not named here');
+  assert.deepEqual(Object.keys(SPECS).filter(name => !tables.includes(name)), []);
 });

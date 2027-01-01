@@ -195,6 +195,7 @@ public enum EngineDeadlineFacts {
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var percentageMode: PercentageMode = .remaining
     var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
@@ -218,6 +219,10 @@ public enum EngineDeadlineFacts {
     /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
     /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
     private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
+    // #3820: a failed or waiting read can drop the entire observation. The card's date is kept with the record of
+    // subscriptions read on this Mac; without that record (previews, tests) only for as long as the app runs.
+    private let unsavedReadDates = DockSeenSubscriptionsStore()
+    private var readDates: DockSeenSubscriptionsStore { seenSubscriptions ?? unsavedReadDates }
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -305,11 +310,48 @@ public enum EngineDeadlineFacts {
     private func text(_ value:RowsName) -> String { english ? value.en : value.zh }
     private let liveMenus = LivePrivateMenus()
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
-    func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
+    func scrubInvalidatedMenus() {
+        guard source.dockContent.status == .cleared else { return }
+        // The saved dates go with their record (Forget, privacy clear); a quit or a lost engine clears the views only.
+        unsavedReadDates.clear()
+        liveMenus.scrubAll()
+    }
     public let source: EngineDockMenuProvider
     /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
+    /// #3820: the saved dates of the last successful reads, brought up to this pass from the rows of every surface. The
+    /// engine takes a subscription it cannot read off the widget (G3-38), and lists one without a reading without naming
+    /// it, so a subscription that is not named keeps its date. It loses it only when the rows show it is gone: its tool
+    /// names a subscription for every account it lists and not this one, or the tool's consent is withdrawn. A new date
+    /// comes from a row on the widget only. The tool is saved with the date, so a list without the subscription removes it
+    /// right after a reopen too.
+    private func lastReadDates(_ value: DockContentSnapshot, now: Date) -> (dates: [String: Date], tools: [String: String]) {
+        var dates = readDates.savedReads.filter { $0.value <= now }
+        var tools = readDates.savedReadTools
+        var passed = Set<String>()
+        for row in value.dockRows + value.menuRows + value.settingsRows where passed.insert(row.id).inserted {
+            let consented = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            let named = row.accounts.compactMap(\.subscriptionRef)
+            let allNamed = !named.isEmpty && named.count == row.accounts.count
+            for (ref, tool) in tools where tool == row.id && (!consented || (allNamed && !named.contains(ref))) {
+                dates[ref] = nil
+            }
+            guard consented else { continue }
+            let failedRow = row.state == .failed || row.state == .needsAction
+            for account in row.accounts {
+                guard let ref = account.subscriptionRef else { continue }
+                tools[ref] = row.id
+                let hasReading = account.valueState == .current || account.valueState == .retained
+                let failureCode = account.lastFailure?.code.rawValue
+                if row.surfaces.contains(.dock), hasReading || failedRow || (failureCode != nil && failureCode != "ok"),
+                   let observed = date(account.observedAt), observed <= now {
+                    dates[ref] = max(observed, dates[ref] ?? observed)
+                }
+            }
+        }
+        return (dates, tools)
+    }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
     }
@@ -347,6 +389,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
+        let (successfulReads, readTools) = lastReadDates(value, now: context.now)
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -369,6 +412,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
+            let failureCode = member.account.lastFailure?.code.rawValue
+            let readFailed = row.state == .failed || row.state == .needsAction ||
+                (failureCode != nil && failureCode != "ok")
+            // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
             // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
             let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
@@ -376,16 +423,15 @@ public enum EngineDeadlineFacts {
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
-                let lastFailure = member.account.lastFailure?.code.rawValue
-                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
-                    (lastFailure != nil && lastFailure != "ok")
+                let unreadable = readFailed || row.state == .needsKeychain
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
                 if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
                     (unreadable && !hasReading)) { continue }
             }
-            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
+            if let seen = seenSubscriptions, value.status == .ready,
+               !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
@@ -597,6 +643,9 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            if readFailed && !hasReading {
+                presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])
+            }
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
@@ -610,6 +659,15 @@ public enum EngineDeadlineFacts {
                 if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
                     presentation.paidToday = figures.cost
                 }
+                // A fresh API row can have no wallet for this member. Only its own priced
+                // history can fill the card, and only while the read is authorized and successful.
+                presentation.spendOnly = value.status == .ready && row.state == .fresh &&
+                    (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired) &&
+                    (row.reason.code == .usageNotReported || row.reason.code == .ok) &&
+                    account.valueState == .none && account.credits == nil && account.lastFailure == nil &&
+                    (date(row.expiresAt).map { context.now < $0 } ?? true) &&
+                    (date(account.freshUntil).map { context.now < $0 } ?? true) &&
+                    (presentation.paidToday != nil || presentation.paidWeek != nil)
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
                 presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
@@ -640,8 +698,11 @@ public enum EngineDeadlineFacts {
         }
         let lines = EngineAccountMemberCatalogue(rows: value.menuRows).members.map { member -> String in
             let row = member.row
-            let reading = try? DockInstrumentProjection.evaluate(makeInput(member, now: context.now), now: context.now)
-            let number = reading?.remainingPercent.map { " · \(Int($0.rounded()))%" } ?? ""
+            let input = makeInput(member, now: context.now)
+            let reading = try? DockInstrumentProjection.evaluate(input, now: context.now)
+            let number = reading?.remainingPercent.map { remaining in
+                " · " + EngineMenuBarTitle.menuPercentage(remaining: remaining, input: input)
+            } ?? ""
             let language: SettingsLanguage = english ? .english : .chinese
             let cause = cause(member, now: context.now)
             let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
@@ -721,6 +782,8 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
+        // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
+        if value.status == .ready { readDates.keepLastReads(successfulReads, tools: readTools) }
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()
         verifiedWindows = passWindows; retainedWindows = passRetained; recomputeDeadline = passDeadline
@@ -1011,6 +1074,7 @@ public enum EngineDeadlineFacts {
         input.duplicateAccountTag=member.duplicateTag
         // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
         input.englishLabels=english
+        input.showUsedPercent = percentageMode == .used
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired

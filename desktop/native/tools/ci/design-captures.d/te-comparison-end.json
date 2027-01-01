@@ -1,0 +1,41 @@
+{
+  "id": "te-comparison-end",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureComparisonEnd",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "contact-sheet.html",
+    "deck-comparison-resting-silver-en-US.png",
+    "deck-comparison-resting-silver-zh-CN.png",
+    "deck-comparison-resting-black-en-US.png",
+    "deck-comparison-resting-black-zh-CN.png",
+    "deck-comparison-after-cover-silver-en-US.png",
+    "deck-comparison-after-cover-silver-zh-CN.png",
+    "deck-comparison-after-cover-black-en-US.png",
+    "deck-comparison-after-cover-black-zh-CN.png",
+    "deck-comparison-after-alerts-silver-en-US.png",
+    "deck-comparison-after-alerts-silver-zh-CN.png",
+    "deck-comparison-after-alerts-black-en-US.png",
+    "deck-comparison-after-alerts-black-zh-CN.png",
+    "deck-comparison-other-tier-alerts-open-silver-en-US.png",
+    "deck-comparison-other-tier-alerts-open-silver-zh-CN.png",
+    "deck-comparison-other-tier-alerts-open-black-en-US.png",
+    "deck-comparison-other-tier-alerts-open-black-zh-CN.png",
+    "deck-comparison-other-tier-after-alerts-silver-en-US.png",
+    "deck-comparison-other-tier-after-alerts-silver-zh-CN.png",
+    "deck-comparison-other-tier-after-alerts-black-en-US.png",
+    "deck-comparison-other-tier-after-alerts-black-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -175,6 +175,33 @@ import ModelPlanEngineStore
         }
     }
 
+    func testExpiredSignInKeepsYesterdayTogetherBeforeTheStep() throws {
+        var style = DockCardStyle()
+        style.width = 240
+        style.teFont = StaticDockPreviewHost.teWidgetFont
+        let clock = "last ok yesterday"
+        let title = DockCardRow(id: "te.conclusion", kind: .event, label: "", value: "? Sign-in expired · " + clock)
+        let step = DockCardRow(id: "te.basis", kind: .footnote, label: "", value: "Sign in to Gemini again")
+        var card = DockCardContent(subscriptionID: "cause", name: "Tool", rows: [title, step])
+        card.teLastOK = clock
+        card.teWrapBasis = true
+        let view = DockCardView(frame: .zero)
+        try view.apply(card, style: style)
+        let heading = view.teLinesForChecks("te.conclusion")
+        let time = view.teLinesForChecks("lastOK")
+        let lines = heading + time
+        XCTAssertEqual(lines.map(\.text).joined(separator: " ").replacingOccurrences(of: " · ", with: " "),
+                       "Sign-in expired last ok yesterday")
+        XCTAssertTrue(lines.contains { $0.text.hasSuffix(clock) })
+        for (index, line) in lines.enumerated() {
+            XCTAssertLessThanOrEqual(line.width, index == 0 ? 197 : 212)
+        }
+        let fields = view.subviews.compactMap { $0 as? NSTextField }
+        let clockField = try XCTUnwrap(fields.first { $0.stringValue.hasSuffix(clock) })
+        let fix = try XCTUnwrap(fields.first { $0.stringValue == step.value })
+        XCTAssertLessThanOrEqual(clockField.frame.maxY, fix.frame.minY)
+    }
+
     func testEveryCauseFitsThreeUnscaledHeadlineLinesInBothLanguages() throws {
         var style = DockCardStyle()
         style.width = 240
