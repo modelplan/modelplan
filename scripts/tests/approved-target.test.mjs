@@ -1249,7 +1249,11 @@ test("#4554: issueProblems resolves only registered material on the supplied rev
   assert.ok(check("Design: target only", "Visual-change: deck").length);
   assert.deepEqual(check(`Design: ${TABLE}#calm,used`), []);
   assert.deepEqual(check("", "", "off"), []);
+  const stdout = t.mock.method(console, "log", () => {});
+  const stderr = t.mock.method(console, "error", () => {});
   assert.deepEqual(check("", "", "report"), []);
+  assert.equal(stdout.mock.callCount(), 0);
+  assert.match(stderr.mock.calls[0].arguments[0], /Design report: would refuse.*expected one Design:/);
 });
 
 test("#4554: a target-only pull request can register the source before product work starts", (t) => {

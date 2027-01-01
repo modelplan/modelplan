@@ -509,7 +509,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "scripts/catalogue/generate.mjs", // validates the native resources and builds the cockpit catalogue
   "scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
   "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
-  "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
+  "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/app-smoke/test_bundle_identity.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",
   "desktop/native/tools/distribution/source_cli.py", // builds the engine that owner packages ship.
   "desktop/native/tools/perf/perf_report.py", // its exit status decides a required train leg
