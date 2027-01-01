@@ -57,6 +57,7 @@ enum HostHeldContent {
                 windowObservations: row.windowObservations.map { $0.filter { shown.contains($0.key) } },
                 cardReadingState: shown.isEmpty ? .error : (row.cardReadingState == .errorLastGood ? .errorLastGood : .stale),
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
+            next.resetNoticeUntil = row.resetNoticeUntil
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
             next.cardFailure = row.cardFailure
             // A later recount of the held content writes its menu line again.
