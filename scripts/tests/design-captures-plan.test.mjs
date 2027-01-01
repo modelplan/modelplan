@@ -361,6 +361,20 @@ test("Where captures unassigned rows in both finishes and languages", () => {
     "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
 });
 
+test("the consent scene captures the first run, the tour and Quota in both finishes and languages", () => {
+  const p = plan("Design-captures: te-consent-location", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [s] = p.scenarios;
+  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\) async throws \\{\\s*try await edgeCaptures\\("te-consent-location"\\)`));
+  const pictures = ["first-run-mixed", "first-run-tour", "quota-consent"];
+  assert.match(harness, /for variant in \["first-run-mixed", "first-run-tour", "quota-consent"\]/);
+  for (const name of pictures) assert.match(harness, new RegExp(`case [^\n]*"${name}"[^\n]*:`));
+  assert.deepEqual(s.outputs, ["manifest.json", ...pictures.flatMap(name => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)))]);
+});
+
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
   const p = plan("Design-captures: 2400-te-quota-counts, 2400-te-local-counts", registry);
   assert.equal(p.error, undefined);

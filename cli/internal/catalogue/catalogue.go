@@ -20,6 +20,7 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"common.unknown": {"unknown"},
+		"consent.waiting": {"Waiting for consent"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
@@ -36,6 +37,7 @@ var patterns = []struct {
 	}},
 	{"zh-CN", map[string][]string{
 		"common.unknown": {"未知"},
+		"consent.waiting": {"等你同意"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
@@ -81,6 +83,11 @@ func (m Message) Text(locale string) (string, bool) {
 // CommonUnknown is the message "common.unknown".
 func CommonUnknown() Message {
 	return Message{Key: "common.unknown", Params: map[string]any{}}
+}
+
+// ConsentWaiting is the message "consent.waiting".
+func ConsentWaiting() Message {
+	return Message{Key: "consent.waiting", Params: map[string]any{}}
 }
 
 // GlanceAnnouncedReset is the message "glance.announcedReset".

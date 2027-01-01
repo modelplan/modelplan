@@ -18,6 +18,23 @@
         }
       }
     },
+    "consent.waiting": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Waiting for consent"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "等你同意"
+          }
+        }
+      }
+    },
     "glance.announcedReset": {
       "extractionState": "manual",
       "localizations": {

@@ -1,5 +1,6 @@
 {
   "common.unknown": "未知",
+  "consent.waiting": "等你同意",
   "glance.announcedReset": " 官方公告 ",
   "glance.conditionalResetSeparator": "，官方预告 ",
   "glance.extraReset": " 额外重置",

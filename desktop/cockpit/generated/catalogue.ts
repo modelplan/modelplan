@@ -7,6 +7,9 @@ const patterns = {
     "common.unknown": [
       "unknown"
     ],
+    "consent.waiting": [
+      "Waiting for consent"
+    ],
     "glance.announcedReset": [
       " announced reset "
     ],
@@ -85,6 +88,9 @@ const patterns = {
   "zh-CN": {
     "common.unknown": [
       "未知"
+    ],
+    "consent.waiting": [
+      "等你同意"
     ],
     "glance.announcedReset": [
       " 官方公告 "
@@ -172,6 +178,10 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function commonUnknown(locale: string): string {
   return format(patterns, locale, "common.unknown", {});
+}
+
+export function consentWaiting(locale: string): string {
+  return format(patterns, locale, "consent.waiting", {});
 }
 
 export function glanceAnnouncedReset(locale: string): string {

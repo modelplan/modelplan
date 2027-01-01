@@ -8,6 +8,7 @@ public enum WireCatalogue {
     private static let patterns: [String: [String: [String]]] = [
         "en": [
             "common.unknown": ["unknown"],
+            "consent.waiting": ["Waiting for consent"],
             "glance.announcedReset": [" announced reset "],
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
@@ -24,6 +25,7 @@ public enum WireCatalogue {
         ],
         "zh-cn": [
             "common.unknown": ["未知"],
+            "consent.waiting": ["等你同意"],
             "glance.announcedReset": [" 官方公告 "],
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
@@ -57,6 +59,10 @@ public enum WireCatalogue {
 
     public static func commonUnknown(locale: String) -> String {
         sentence("common.unknown", locale: locale)!
+    }
+
+    public static func consentWaiting(locale: String) -> String {
+        sentence("consent.waiting", locale: locale)!
     }
 
     public static func glanceAnnouncedReset(locale: String) -> String {
