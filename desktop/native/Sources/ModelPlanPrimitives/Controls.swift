@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanWire
 import QuartzCore
 
 /// Provisional reference values only. Task 38 revises these later; consumers/tests use this one source.
@@ -44,7 +45,10 @@ public struct DockTiming: Equatable, Sendable {
         let point = convert(event.locationInWindow, from: nil)
         choose(max(0, min(efforts.count - 1, Int((point.x - 12) / max(1, bounds.width - 24) * CGFloat(efforts.count)))))
     }
-    private func name(_ value: Int?) -> String { value.flatMap { efforts.indices.contains($0) ? efforts[$0] : nil } ?? (chinese ? "未知" : "unknown") }
+    private func name(_ value: Int?) -> String {
+        value.flatMap { efforts.indices.contains($0) ? efforts[$0] : nil }
+            ?? WireCatalogue.commonUnknown(locale: chinese ? "zh-CN" : "en")
+    }
     private func refreshSemantics() {
         setAccessibilityLabel(chinese ? "推理档位（仅本地试选）" : "Native effort (local trial only)")
         setAccessibilityValue((trial ?? current).map(NSNumber.init(value:))); setAccessibilityMinValue(0); setAccessibilityMaxValue(max(0, efforts.count - 1))
