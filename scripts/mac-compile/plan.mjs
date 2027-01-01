@@ -7,17 +7,17 @@
 //   build or a test (#3032: resources and fixtures too, not only sources; documents never);
 // - its package is the nearest ancestor directory with a Package.swift;
 // - the classes are every `class X: ... XCTestCase` declared in that package (not in a sub-package), attributes
-//   such as @MainActor allowed, minus NEVER_RUN and files bracketed by #if and #endif;
+//   such as @MainActor allowed, minus NEVER_RUN and classes disabled in the test build;
 // - a class list longer than FILTER_MAX runs the whole package minus NEVER_RUN; a package without XCTest classes
 //   only builds its tests.
 // - ModelPlanAppIntegration is the exception (it is ~540 window/GUI-style cases, over the compile Mac's time limit):
 //   it never runs whole. It builds its tests and runs only the classes declared in the test files the PR itself
-//   touches, and at most APP_INTEGRATION_MAX_CLASSES of them (more than that, or none, means build-tests only). The
-//   full suite is the GUI and headless legs' job (desktop.yml, native-test-partition.json).
+//   touches, and at most APP_INTEGRATION_MAX_CLASSES of them. Above that cap the full queue suite runs the tests.
+//   A changed test file with no selection fails planning unless its tests are explicitly excluded.
 // Rocket-only classes and cases listed in rocket-frozen.json at <base> (never at <head>) stay out of the required run (D709).
 // Usage: node scripts/mac-compile/plan.mjs <base> <head> (base: the merge base of main and the PR head), in a clone
 // that has both commits. Prints one TSV row per package:
-// dir, scratch name, mode (filter | skip | build-tests), filter pattern, skip pattern, extra swiftc flags (- for none).
+// dir, scratch, mode (filter | skip | build-tests), filter, skip, swiftc flags, optional changed-file evidence (JSON).
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import path from "node:path";
@@ -106,19 +106,57 @@ function optInClasses(classes, sources, skips) {
   return [...candidates].filter((c) => seen.has(c));
 }
 
-// The PR build leaves out files bracketed by a build guard. Only the two
-// boundary lines matter, regardless of the directives between them.
-function flaggedFile(source) {
-  const lines = source.replace(/\/\*[\s\S]*?\*\//g, "").split("\n")
-    .map((line) => line.trim()).filter((line) => line && !line.startsWith("//"));
-  return lines[0]?.startsWith("#if ") && lines.at(-1) === "#endif"
-    && !/^#if (?:DEBUG|canImport\((?:Darwin|AppKit)\)|os\(macOS\))$/.test(lines[0]);
+// null means possibly active. A false condition needs a trusted reason to excuse
+// a changed file. An empty list proves inactivity but grants no exemption.
+function disabled(condition, flags, spi) {
+  const reasons = [];
+  for (const clause of condition.split("||")) {
+    const terms = clause.split("&&").map((term) => term.trim());
+    const flag = terms.find((term) => Object.hasOwn(flags, term) && !(spi && term === "MODELPLAN_TEST_ONLY_SPI"));
+    if (flag) {
+      reasons.push(flag);
+    } else if (terms.some((term) => ["false", "!DEBUG", "!os(macOS)", "!canImport(AppKit)"].includes(term)
+      || /^os\((?:iOS|tvOS|watchOS|visionOS|Linux|Windows)\)$/.test(term)
+      || (!spi && term === "MODELPLAN_TEST_ONLY_SPI"))) {
+      reasons.push(null);
+    } else {
+      return null;
+    }
+  }
+  return reasons.includes(null) ? [] : reasons;
+}
+
+function runnableSource(source, flags, spi) {
+  if (!source.includes("#if")) return { active: source };
+  const branches = [];
+  const active = [];
+  // Ignore directives in comments and strings, including embedded scripts.
+  const code = source.replace(/"""[\s\S]*?"""|"(?:\\.|[^"\\\n])*"|\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+  if (code.includes("*/")) return { active: source }; // nested block comments
+  const exclusions = [];
+  for (const line of code.split("\n")) {
+    const directive = /^\s*#(if|elseif|else|endif)\b(.*)/.exec(line);
+    if (directive) {
+      const [, kind, condition] = directive;
+      if (kind !== "if") branches.pop();
+      if (kind !== "endif") branches.push(disabled(condition, flags, spi));
+    } else {
+      const disabledBy = branches.filter(Boolean);
+      if (!disabledBy.length) active.push(line);
+      else if (testClasses(line).length || /\bfunc\s+test\w*\s*\(\s*\)/.test(line)) {
+        exclusions.push(disabledBy.find((reason) => reason.length) ?? []);
+      }
+    }
+  }
+  const trustedFlags = exclusions.every((reason) => reason.length) ? [...new Set(exclusions.flat())] : [];
+  return { active: active.join("\n"), trustedFlags };
 }
 
 // changed: repo-relative paths the PR touches; files: every tracked path at the head; read(path) -> file text.
+// The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
+const trusted = () => JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8"));
 export function plan(changed, files, read, rocket = {}, affected = isInput,
-  // The hosted job runs this planner from its trusted main checkout. The CLI supplies its own base below.
-  skips = JSON.parse(readFileSync(new URL(`../../${LEFT_OUT}`, import.meta.url), "utf8")).skips) {
+  skips = trusted().skips, flags = trusted().buildFlags) {
   const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && /(^|\/)Package\.swift$/.test(f)).map((f) => path.posix.dirname(f)));
   const touched = new Set();
   const touchedFiles = new Map();
@@ -142,13 +180,53 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const limited = path.posix.basename(dir) === LIMITED_PACKAGE;
     const classes = new Set();
     const sources = new Map();
+    const changedTests = new Map();
+    const evidence = [];
     const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir);
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
       sources.set(f, read(f));
-      if (flaggedFile(sources.get(f))) continue;
-      for (const c of testClasses(sources.get(f))) {
-        if (!NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c))) classes.add(c);
+      const source = sources.get(f);
+      const { active, trustedFlags } = runnableSource(source, flags, NOT_STANDALONE.includes(dir));
+      const declared = testClasses(active);
+      const required = (c) => !NEVER_RUN.includes(c) && !(limited && frozenClasses.includes(c));
+      const candidates = declared.filter(required);
+      for (const c of candidates) classes.add(c);
+      if (!touchedFiles.get(dir).includes(f)) continue;
+      // A production method called test is not an XCTest declaration. A test
+      // file can also contribute methods through an extension of another class.
+      const named = declared.length ? declared : testClasses(source);
+      if (named.length && !named.some(required)) {
+        if (limited && named.every((name) => frozenClasses.includes(name))) {
+          evidence.push({ file: f, excluded: "trusted frozen classes " + named.join(", ") });
+        }
+        continue;
+      }
+      const testPath = /\/[^/]*Tests\//.test(f);
+      if (!named.length && !testPath) continue;
+      const extensions = !named.length && /\bextension\s+\w+/.test(active) ? testCases(active) : [];
+      if (extensions === null) {
+        // Unsupported literals leave the case names unknown. Only an already
+        // selected XCTest class can supply evidence for this extension.
+        for (const [, name] of active.matchAll(/\bextension\s+(\w+)/g)) candidates.push(name);
+      } else {
+        for (const [name] of extensions) if (required(name)) candidates.push(name);
+      }
+      if (named.length || /Tests\.swift$/.test(f) || extensions === null || extensions.length) {
+        changedTests.set(f, { candidates, trustedFlags, extensions });
+      }
+    }
+    // AppIntegration reads only touched files. A scanned extension with test
+    // methods touches its owning class even when the declaration is elsewhere.
+    if (limited) {
+      const owners = new Set([...changedTests.values()].filter((item) => item.extensions?.length)
+        .flatMap((item) => item.candidates.filter((name) => !classes.has(name))));
+      if (owners.size) {
+        for (const f of swift) {
+          if (sources.has(f)) continue;
+          const { active } = runnableSource(read(f), flags, false);
+          for (const name of testClasses(active)) if (owners.has(name)) classes.add(name);
+        }
       }
     }
     function* packageSources() {
@@ -160,10 +238,27 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     let mode = "filter";
     if (!filter || (limited && classes.size > APP_INTEGRATION_MAX_CLASSES)) mode = "build-tests";
     else if (!limited && filter.length > FILTER_MAX) mode = "skip";
+    for (const [file, { candidates, trustedFlags, extensions }] of changedTests) {
+      const selected = [...new Set(candidates.filter((c) => classes.has(c)))];
+      if (selected.length) {
+        // The class cap defers the whole run, never an empty file.
+        if (mode === "build-tests") continue;
+        const cases = extensions?.filter(([name]) => classes.has(name)).map(([name, method]) => `${name}/${method}`);
+        evidence.push({ file, classes: selected, ...(cases?.length ? { cases } : {}) });
+      } else if (extensions === null) {
+        evidence.push({ file, warning: "could not be scanned" });
+      } else if (candidates.length && candidates.every((c) => excluded.includes(c))) {
+        evidence.push({ file, excluded: "trusted capture skips" });
+      } else if (!candidates.length && trustedFlags?.length) {
+        evidence.push({ file, excluded: "trusted build flags " + trustedFlags.join(", ") });
+      } else {
+        throw new Error(`No tests selected from changed file ${file}`);
+      }
+    }
     const extraSkips = limited ? anchored : [];
     if (mode === "skip") extraSkips.push(...excluded);
     return { dir, scratch: dir.replaceAll("/", "_"), mode, filter: mode === "filter" ? filter : "",
-      skip: [skip, ...extraSkips].join("|") };
+      skip: [skip, ...extraSkips].join("|"), ...(evidence.length ? { evidence } : {}) };
   });
 }
 
@@ -185,7 +280,10 @@ export function seedPlan(files, read) {
     // Both: the root declares this directory's sources as its own targets, and the package depends on the root.
     return rootPaths.some((p) => p.startsWith(rel + "/")) && /\.package\([^)]*path:\s*"\.\."/.test(read(`${dir}/Package.swift`));
   };
-  return withTestTargets(plan(swift, files, read)
+  // A seed builds packages without selecting changed tests.
+  const packages = new Set(files.filter((f) => f.startsWith(ROOT + "/") && f.endsWith("/Package.swift")).map((f) => path.posix.dirname(f)));
+  const manifests = [...new Set(swift.map((f) => ownerPackage(f, packages)).filter(Boolean))].map((dir) => `${dir}/Package.swift`);
+  return withTestTargets(plan(manifests, files, read)
     .filter((r) => !embedded(r.dir))
     .map((r) => ({ ...r, mode: "build-tests", filter: "" })), files, swift, read, { seed: true });
 }
@@ -269,12 +367,24 @@ export function forHosted(rows) {
   return rows.map((r) => {
     const keep = r.filter && r.filter !== "-" ? r.filter.split("|").filter((c) => !HOSTED_NEVER_RUN.includes(c)).join("|") : r.filter;
     const mode = r.mode === "filter" && !keep ? "build-tests" : r.mode;
-    return { ...r, filter: keep, mode, skip: [...new Set([...String(r.skip).split("|").filter(Boolean), ...HOSTED_NEVER_RUN])].join("|") };
+    const evidence = r.evidence?.map((item) => {
+      if (!item.classes) return item;
+      const classes = item.classes.filter((c) => !HOSTED_NEVER_RUN.includes(c));
+      if (!classes.length) return { file: item.file, excluded: "hosted never-run list" };
+      const cases = item.cases?.filter((id) => classes.includes(id.split("/")[0]));
+      return { ...item, classes, ...(cases ? { cases } : {}) };
+    });
+    return { ...r, filter: keep, mode, ...(evidence ? { evidence } : {}),
+      skip: [...new Set([...String(r.skip).split("|").filter(Boolean), ...HOSTED_NEVER_RUN])].join("|") };
   });
 }
 
 export function toTsv(rows) {
-  return rows.map((r) => [r.dir, r.scratch, r.mode, r.filter || "-", r.skip, r.flags || "-"].join("\t")).join("\n");
+  return rows.map((r) => {
+    const fields = [r.dir, r.scratch, r.mode, r.filter || "-", r.skip, r.flags || "-"];
+    if (r.evidence) fields.push(JSON.stringify(r.evidence));
+    return fields.join("\t");
+  }).join("\n");
 }
 
 // Trees whose Package.swift files form the dependency graph (desktop/native packages depend on these).
@@ -302,9 +412,9 @@ function main(argv) {
   const rocketPath = "desktop/tests/cockpit/rocket-frozen.json";
   const rocket = list("ls-tree", "-z", "--name-only", base, "--", rocketPath).includes(rocketPath)
     ? JSON.parse(git("show", `${base}:${rocketPath}`)) : {};
-  const skips = list("ls-tree", "-z", "--name-only", base, "--", LEFT_OUT).includes(LEFT_OUT)
-    ? JSON.parse(git("show", `${base}:${LEFT_OUT}`)).skips : {};
-  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, skips), files, changed, read);
+  const leftOut = list("ls-tree", "-z", "--name-only", base, "--", LEFT_OUT).includes(LEFT_OUT)
+    ? JSON.parse(git("show", `${base}:${LEFT_OUT}`)) : {};
+  const owner = withTestTargets(plan(changed, files, read, rocket, isInput, leftOut.skips ?? {}, leftOut.buildFlags ?? {}), files, changed, read);
   const rows = hosted ? forHosted(owner) : owner;
   process.stdout.write(rows.length ? toTsv(rows) + "\n" : "");
 }

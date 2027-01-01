@@ -185,7 +185,7 @@ func TestProductionUnconsentedPOSTSuppressesRetainedRemoteCapture(t *testing.T) 
 			if err := os.WriteFile(file, data, 0600); err != nil {
 				t.Fatal(err)
 			}
-			for _, p := range []quota.Paths{paths, {Cache: paths.Cache, ConnectionsFile: paths.ConnectionsFile, CodexBarFile: paths.CodexBarFile}} {
+			for _, p := range []quota.Paths{paths, {Cache: paths.Cache, ConnectionsFile: paths.ConnectionsFile}} {
 				if report := quota.Read(p, now); len(report.Accounts) != 0 {
 					t.Errorf("disabled remote capture exposed: %+v", report.Accounts)
 				}

@@ -80,7 +80,7 @@ func TestKimiConnectionConsentAndDisclosures(t *testing.T) {
 	if strings.Contains(out.String(), "synthetic-secret-must-not-print") || !strings.Contains(out.String(), "endpointNotice") {
 		t.Fatal(out.String())
 	}
-	if code := run([]string{"connect", "kimi", "--backend", "codexbar", "--offline"}, nil, io.Discard, io.Discard); code != exitUsage {
+	if code := run([]string{"connect", "kimi", "--backend", "unsupported", "--offline"}, nil, io.Discard, io.Discard); code != exitUsage {
 		t.Fatal("credential backend accepted", code)
 	}
 	if code := run([]string{"disconnect", "kimi", "--offline"}, nil, io.Discard, io.Discard); code != 0 {

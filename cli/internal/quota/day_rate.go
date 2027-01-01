@@ -110,7 +110,7 @@ func (w Window) RunOutForecast() *rows.WindowForecast {
 		}
 		length := float64(w.WindowMinutes)
 		elapsed := length - w.ResetsAt.Sub(w.ObservedAt).Minutes()
-		if elapsed <= 0 || (elapsed < length/10 && *w.UsedPercent < 50) {
+		if elapsed <= 0 || rows.ForecastJustReset(elapsed/length, *w.UsedPercent) {
 			return nil
 		}
 		if *w.UsedPercent <= 0 || *w.UsedPercent <= 100*elapsed/length {

@@ -15,7 +15,7 @@ CLIJIT supplies the explicit shared saved-login grant and locally admitted profi
 roots through `quota.Paths.ReaderAccess`. Existing connection settings alone do
 not grant access. Consent: “Read Gemini CLI's saved access token and authenticate
 to Google Code Assist for its account/project and quota.” Passive-only/off blocks
-collection. Automatic CodexBar fallback remains off.
+collection.
 
 The file route reads only `~/.gemini/oauth_creds.json` and the selected auth type
 in `settings.json`. `GEMINI_CLI_HOME` replaces the home prefix, so its root is

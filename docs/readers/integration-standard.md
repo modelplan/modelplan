@@ -34,7 +34,7 @@ Classify each path on four axes:
 | runtime | The owning tool's runtime authenticates; ModelPlan never extracts a credential | Codex, Kiro, Copilot, Antigravity R paths |
 | O | The tool's own saved login (OAuth file, Keychain item or app sign-in store), sent by ModelPlan over H | Claude, Gemini, Grok, Kimi login route, Cursor |
 | K | An API key | Z.ai, OpenCode Go, MiniMax, Kimi key route |
-| C | A browser cookie or session | Web-only services; CodexBar browser-session class |
+| C | A browser cookie or session | Web-only services |
 
 **Method**: GET, or POST. A POST is allowed only through the gate below.
 
@@ -73,7 +73,7 @@ Each red line is defined by an **observable forbidden event**, a **place where i
 | Red line | Forbidden event | Enforced at | Test seam and failing example |
 |---|---|---|---|
 | Never refresh, rewrite or revoke another tool's tokens or config | Any write to the tool's credential stores, config or Keychain item; any refresh-grant request from ModelPlan; a runtime launched with flags that refresh, or a runtime call the card does not list as no-refresh | Reader capability set (no refresh function); filesystem, keychain and process fakes | Fake FS, keychain and process: a reader that writes `.credentials.json` or calls the token endpoint fails. Runtime R paths: recorded runtime calls checked against the reviewed method list for that runtime version |
-| Never persist or copy credentials | A token byte sequence outside `credentials/result` or in-memory request use, in anything ModelPlan writes | Store writers and log and diagnostics serializers | Canary tokens planted in fixtures. A scan of every ModelPlan cache file, log line, diagnostics output, error and cockpit message fails on a hit. The one bounded exception is the advanced browser-session class (C): CodexBar keeps a session cookie in its own Keychain item, never in a ModelPlan store. It exists only while C is granted for that subscription, and Forget clears it. A separate test checks the clearing |
+| Never persist or copy credentials | A token byte sequence outside `credentials/result` or in-memory request use, in anything ModelPlan writes | Store writers and log and diagnostics serializers | Canary tokens planted in fixtures. A scan of every ModelPlan cache file, log line, diagnostics output, error and cockpit message fails on a hit. |
 | No inference or paid calls | A request whose method, host, path or parameters are not on the reader's allow-list, or a request beyond the card's fixed request set for one read | HTTP client with a per-reader allow-list of (method, host, path, parameter schema) | Recording transport: a call to an official host's inference path fails, as does any request outside the card's set (for example a third call in a two-request read) |
 | Budget: at most one remote read per vendor every 5 minutes, with backoff, shared by the CLI, plugins and app. A read is the card's fixed set of at most two requests (`clients-and-readers.md` §4, unchanged), so Cursor's plan + period and Gemini's project + quota are one read | Two admitted reads for one vendor inside the window, from any process | Shared budget file and provider lock | Concurrent CLI, plugin and app-server runs on one home: the recording transport counts the calls |
 | Stop on 401 or 403 | Any further request after a 401 or 403 for that scope, with or without changed parameters | Reader classifier plus the HTTP client | Recording transport: MiniMax's legacy-endpoint retry after 401 or 403 fails this test and must be removed |
@@ -242,7 +242,7 @@ This is the state of the code on main `f830589`, checked in the Codex review of 
 | Grok Build | O+H: saved session, fixed **GET** billing endpoint. L: `.grok/sessions` history (`localusage/history_adapters.go`) | Card decides. Two scopes |
 | Kimi Code | O+H: login route. K: key route. L: `.kimi/sessions/*/*/wire.jsonl` token history | Card decides. Three scopes |
 | Kiro | R: `kiro-cli acp`, `initialize`, then only `_kiro/account/getUsage`; no prompt is sent (`quota/kiro.go:18–23, 63, 116–126`) | Runtime side-effect review; show the `runtime_missing` recovery step |
-| GitHub Copilot | R: the Copilot runtime RPC (`copilot.go`). L: `.copilot/session-state/*/events.jsonl`. CodexBar bridge only by explicit choice, never as an automatic fallback | Runtime review; `runtime_missing` recovery step |
+| GitHub Copilot | R: the Copilot runtime RPC (`copilot.go`). L: `.copilot/session-state/*/events.jsonl` | Runtime review; `runtime_missing` recovery step |
 | Z.ai | K: `Z_AI_API_KEY`, or the explicitly selected Claude Code settings source (`production.go:103–116`). An OpenCode provider/auth source exists in `zaiconfig.go:101–168` but is not admitted (`connect_provider.go:169`). ZCode's local usage (S) is a separate scope | Keep. The card confirms the endpoint and the OpenCode source decision |
 | OpenCode Go | K: `OPENCODE_API_KEY`, then a fixed usage GET. OpenCode's local S history is a separate scope | Keep |
 | MiniMax | K: `MINIMAX_CODING_API_KEY`. Retries a legacy endpoint after 401 or 403 (`minimax.go:44–57`) | Remove the retry (red line). Disabled until fixed |

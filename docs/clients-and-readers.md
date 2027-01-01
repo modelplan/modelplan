@@ -27,7 +27,7 @@ A machine may hold the plugin's copy (`~/.cache/modelplan-cli/<version>/`), the 
 
 1. `modelplan detect` checks local presence using the cached or built-in catalogue (section 5). For OpenCode Go it can query `opencode.db` read-only for an active `opencode-go` row or scan up to 64 KiB of `auth.json` for that top-level key. It selects no credential column, skips JSON values and makes no network call.
 2. Permissions apply to each read scope across the App, plugins and CLI copies on this user account. Automatic mode can read default scopes without asking. Other routes require a grant. See section 4 for the defaults and destinations.
-3. The App offers choices by scope. `modelplan connect --detected` offers available tools together for confirmation. Browser sessions require a separate choice per provider.
+3. The App offers choices by scope. `modelplan connect --detected` offers available tools together for confirmation.
 4. `modelplan disconnect <tool|--all>` revokes access and removes ModelPlan's cached readings and local history for each tool. The tool's own files stay intact.
 
 ### App–engine contract
@@ -104,7 +104,7 @@ fresh read for current host details.
 回环或未知目的地返回空数组。按范围授权返回回执，重新读取可获取当前主机信息。
 
 An online `desktop --json` call returns a snapshot and can schedule due Codex,
-native reader, CodexBar and publication refreshes in the background. `--offline` and
+native reader and publication refreshes in the background. `--offline` and
 `--read-only` suppress scheduling. The App uses its engine's scheduler.
 
 `modelplan consent grant --json` accepts one JSON object on stdin (at most 64 KiB):
@@ -144,13 +144,14 @@ that tool's local history, including derived usage and speed records. The
 App's `stopHistory` action stops new reads and keeps saved usage. Forget also
 requests erasure of the scope's identity records. Shared request budgets
 survive. A `cleanup_pending` receipt lists unfinished scopes in `cleanupPending`.
-Retry with `modelplan consent cleanup --json`. For a pending browser cookie
-clear, use explicit disconnect. Replaying a receipt does no cleanup.
+Retry with `modelplan consent cleanup --json`. Replaying a receipt does no
+cleanup. A browser-cookie marker from an earlier version stays pending, see
+[consent](cli-consent.md).
 
 CLI 使用 `consent --json` 读取授权文本、主机和各读取范围的状态。提交
 `consent grant --json` 时，复制 `storeEpoch` 到 `expectStoreEpoch`、
 `generation` 到 `expectGeneration`，并传入 `consentTextVersion`。
-同一存储周期内可用原 UUID 重放已保留的回执。浏览器会话须单独授权。
+同一存储周期内可用原 UUID 重放已保留的回执。
 撤销本地历史权限会清除该工具的本地历史。应用的 `stopHistory` 只停止新读取。
 清理未完成时返回 `cleanup_pending`，权限仍已撤销。
 
@@ -158,18 +159,11 @@ CLI 使用 `consent --json` 读取授权文本、主机和各读取范围的状�
 
 **Native readers** include Claude Code, Codex, ZCode / GLM, Cursor, Grok Build, GitHub Copilot, Gemini CLI, Kimi Code, Kiro, Antigravity, MiniMax, DeepSeek and OpenCode Go.
 
-**CodexBar CLI:** the engine can download the pinned release and check its SHA-256. The bridge lists Copilot, Cursor, Z.ai, Kiro and OpenCode Go. It runs one enabled provider per call, normally at least ten minutes apart. ModelPlan's `observed/codexbar.json` keeps sanitised readings, timestamps, status, source, plan, windows and any local subscription reference. It excludes credentials, raw account IDs and errors naming local paths.
-
-**CodexBar access classes** are recorded per provider in the catalogue.
-- **Standard:** audited local login or read-only CLI, with no token refresh. ModelPlan sets `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1` and turns cookie import off.
-- **Browser session:** off by default. Use `modelplan connect <provider> --browser-session` for separate consent. macOS may ask for the browser's Safe Storage key, which unlocks saved sign-ins. CodexBar keeps the session cookie in its own Keychain item. Explicit disconnect requests removal of that cache.
-- **Not read:** unaudited, unknown or blocked routes cannot run.
-
 **Automatic mode** admits undecided local history (except `opencode.local_history`), runtime usage, Claude Code and Codex saved logins, and the GLM key in ZCode's provider file without a confirmation. A refusal or a reset requiring fresh consent blocks these defaults. ZCode's QR sign-in, the OpenCode credential store, Gemini refresh and Keychain access require separate choices. Detection never scans browser data.
 
-**Routing**, per provider, from the catalogue: `preferred: native | codexbar | off`.
+**Routing**, per provider, from the catalogue: `preferred: native | off`.
 
-- **Route selection.** CodexBar requires an enabled connection, an audited access class and `preferred: codexbar`. Native failures trigger no automatic fallback. `off` blocks the route.
+- **Route selection.** Every reader is ModelPlan's own. A native failure starts no other reader. `off` blocks the route, and a helper route in an older publication is read as `off`.
 - **Account identity.** Cursor and Grok Build have no verified common seat ID for The X Subscription. Their references stay separate and their readings are never summed, even when usage or reset times match.
 
 **Safeguards**
@@ -205,13 +199,12 @@ CLI 使用 `consent --json` 读取授权文本、主机和各读取范围的状�
 
 The CLI normally checks the public pointer after ten minutes plus jitter, or after three minutes during a pending reset announcement. It uses the cached ETag only with a verified copy. Before switching, it checks the manifest's SHA-256 against the pointer, recomputes the publication ID and validates the graph. It checks the client component's SHA-256, size, schema and dependencies against the manifest and parses it. These checks establish consistency with the pointer.
 
-The client component supplies `detectors[]`. Each entry names a provider, reader, preferred route, CodexBar audit and access class, and minimum CLI version (`minCli`). Signals cover bundle IDs, safe relative paths, Keychain item names, command presence and the presence of `DEEPSEEK_API_KEY`. Unknown signal types are ignored. The engine implements the OpenCode Go entry check locally.
+The client component supplies `detectors[]`. Each entry names a provider, reader, preferred route and minimum CLI version (`minCli`). Signals cover bundle IDs, safe relative paths, Keychain item names, command presence and the presence of `DEEPSEEK_API_KEY`. Unknown signal types are ignored. The engine implements the OpenCode Go entry check locally.
 
-The catalogue supplies data only. Changes to native readers or the CodexBar pin require an engine release.
+The catalogue supplies data only. Changes to native readers require an engine release.
 
 ## 6. Keeping things current
 
-- **CodexBar:** the engine embeds [codexbar-pin.json](../cli/internal/quota/codexbar-pin.json) with the version and per-platform archive checksums. The weekly `codexbar-pin` workflow checks for a new release, tests JSON parsing without credentials and proposes a changed pin.
 - **CLI:** plugins update through `cli-pin.json` and the App updates its bundled engine. For a standalone or Skill-installed copy, explicit `modelplan update` reads the optional `cli` pin from the verified publication and checks the release archive's SHA-256.
 - **Compatibility:** below `minCli`, detection reports `update-required` and "update to read <tool>". The App says "Update ModelPlan to read this". There is no general new-version reminder.
 - **Diagnostics:** `modelplan doctor --share` prints a sanitised cache report without starting readers or contacting the network.

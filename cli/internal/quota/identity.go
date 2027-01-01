@@ -19,7 +19,7 @@ import (
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
-// belongs to (Codex's account reading, Claude Code's own account metadata, CodexBar's account id,
+// belongs to (Codex's account reading, Claude Code's own account metadata,
 // the API key of a native reader), the collecting run maps a keyed hash of that identity to a
 // reference in <cache>/observed/subscriptions.json, made at random the first time. The identity
 // itself is never stored, and the hash never leaves that file: the snapshot and the ledgers carry
@@ -27,7 +27,7 @@ import (
 // shows only references made before.
 
 // Binding: which subscription an account's meters belong to. Status is verified: the reader saw
-// the account. Basis names how: codex-account, claude-config, codexbar or api-key.
+// the account. Basis names how: codex-account, claude-config or api-key.
 type Binding struct {
 	Ref        string    `json:"subscriptionRef"`
 	Status     string    `json:"status"`
@@ -285,7 +285,7 @@ func openCodeStoreStampedRefs(cache string) []string {
 		return nil
 	}
 	var doc struct {
-		Providers []codexbarEntry `json:"providers"`
+		Providers []nativeCacheEntry `json:"providers"`
 	}
 	if json.Unmarshal(b, &doc) != nil {
 		return nil
@@ -491,7 +491,7 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 	state, mode := admission.State(), admission.Mode()
 	// ZC-2: the same configured-source veto production applies (applyZCodeLogin, defaultZCodeGrant):
 	// a GLM source chosen in ModelPlan's own connections file takes the route from ZCode.
-	files := Paths{Cache: cache, ConnectionsFile: profile.ConfigFile(home, "connections.json"), CodexBarFile: profile.ConfigFile(home, "codexbar.json")}
+	files := Paths{Cache: cache, ConnectionsFile: profile.ConfigFile(home, "connections.json")}
 	configured := home == "" || glmSourceConfigured(files)
 	claudeGivesWay := zcodeLoginReady(home, state, mode) && zaiClaudeKeyGivesWay(files, state, loadZaiRefusedKeys(cache))
 	if configured && !claudeGivesWay {
@@ -522,7 +522,7 @@ func zcodeBinding(cache string, admission consent.Admission, now time.Time) zcod
 // zcodeReadingCurrent (ZC-4): a reading binds only while it still says something now: at least one
 // of its windows has not reset yet. A reading without windows (a Start Plan balance) is current
 // within zcodeKeep, as the row shows it.
-func zcodeReadingCurrent(e *codexbarEntry, now time.Time) bool {
+func zcodeReadingCurrent(e *nativeCacheEntry, now time.Time) bool {
 	if len(e.Windows) == 0 {
 		return true
 	}

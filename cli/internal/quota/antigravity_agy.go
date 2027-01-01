@@ -304,15 +304,15 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 
 // fetchAntigravityAgy asks the standalone CLI for the signed-in account's quota. Errors carry fixed
 // codes only: no stderr, no vendor text.
-func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
-	fail := func(code string) codexbarEntry {
+func fetchAntigravityAgy(ctx context.Context, now time.Time) nativeCacheEntry {
+	fail := func(code string) nativeCacheEntry {
 		state := "not_detected"
 		if code == "not_signed_in" {
 			state = code
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(state)}
+		return nativeCacheEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(state)}
 	}
-	revoked := codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
+	revoked := nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	if _, blocked := antigravityAdmission(ctx); blocked != "" {
 		return revoked
 	}
@@ -393,8 +393,8 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 
 // parseAntigravityAgy reads the `agy usage --json` envelope. turn reports a reply that shows a model
 // turn or a conversation: it is never used, and that binary is not asked again.
-func parseAntigravityAgy(b []byte, now time.Time) (e codexbarEntry, turn bool) {
-	e = codexbarEntry{Status: "error", ErrorCode: "parse_error", ObservedAt: now.UTC(), Error: antigravityNext("not_detected")}
+func parseAntigravityAgy(b []byte, now time.Time) (e nativeCacheEntry, turn bool) {
+	e = nativeCacheEntry{Status: "error", ErrorCode: "parse_error", ObservedAt: now.UTC(), Error: antigravityNext("not_detected")}
 	var r struct {
 		Status         string           `json:"status"`
 		NumTurns       *json.Number     `json:"num_turns"`

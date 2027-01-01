@@ -19,7 +19,7 @@ test('P2-31: the Deck quota page reads the same subscriptions, numbers and marks
   const web=new Map(quotaRows({projection:scene.projection,subscriptions:[]},now).map(row=>[row.account?.subscriptionRef,row]));
   for(const native of [...scene.surfaces.glance.rows,...scene.surfaces.glance.restRows].filter(row=>row.kind==='subscription')){
    const row=web.get(native.memberId),where=scene.name+' '+native.memberId;
-   if(!native.value.en.match(/^\d+$|^used up$/i))continue;
+   if(!native.value.en.match(/^\d+$|^used$/i))continue;
    assert.ok(row,where);
    const shown=displayedWindow(row)??row.windows.find(w=>planWide(w)&&w.remaining!==null);
    assert.ok(shown,where);
@@ -58,7 +58,13 @@ test('#2967: the two quota columns of the native Glance hold the windows and tit
     const window=fields[column];
     assert.equal(!!cell,!!window&&window.remaining!==null,where);
     if(!cell)return;
-    assert.equal(cell.unit.en?Number(cell.value.en):0,Math.round(scene.basis==='used'?100-window.remaining:window.remaining),where);
+    if(window.remaining===0 && !window.full){
+     assert.deepEqual(cell.value,{en:'Used',zh:'用完'},where);
+     assert.deepEqual(cell.unit,{en:'',zh:''},where);
+    }else{
+     assert.equal(cell.unit.en,'%',where);
+     assert.equal(Number(cell.value.en),Math.round(scene.basis==='used'?100-window.remaining:window.remaining),where);
+    }
     assert.equal(cell.mark==='warning',window.runOut!==null,where);
     compared++;
    });

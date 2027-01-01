@@ -81,9 +81,9 @@ func declared(plan, gen string) quota.Account {
 	return quota.Account{Source: "user", Plan: plan, Generation: gen, Windows: []quota.Window{}}
 }
 
-// zaiReading: the Z.ai plan's five-hour window as CodexBar read it.
+// zaiReading: the Z.ai plan's five-hour window as the native reader reported it.
 func zaiReading(used float64, resetIn time.Duration) quota.Account {
-	a := quota.Account{Source: "codexbar:zai", ObservedAt: now.Add(-time.Minute), Via: "codexbar",
+	a := quota.Account{Source: "native:zai", ObservedAt: now.Add(-time.Minute), Via: "native",
 		Subscription: &quota.Binding{Ref: "fixture-subscription", Status: "verified"},
 		Windows:      []quota.Window{{Kind: "five_hour", UsedPercent: f(used), ResetsAt: at(resetIn), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now.Add(-time.Minute)}}}
 	quota.Evaluate(&a, now)

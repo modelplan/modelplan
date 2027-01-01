@@ -18,7 +18,7 @@ import (
 func TestKnownEmittingSitesAreRegistered(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../../.."))
-	files := []string{"cli/internal/quota/sources.go", "cli/internal/quota/readerstate.go", "cli/internal/quota/quota_native.go", "cli/internal/quota/claudeaccount.go", "cli/internal/quota/connect.go", "cli/internal/quota/codexbar.go", "cli/internal/detect/detect.go", "cli/internal/keychain/security.go"}
+	files := []string{"cli/internal/quota/sources.go", "cli/internal/quota/readerstate.go", "cli/internal/quota/quota_native.go", "cli/internal/quota/claudeaccount.go", "cli/internal/quota/connect.go", "cli/internal/detect/detect.go", "cli/internal/keychain/security.go"}
 	managed, err := filepath.Glob(filepath.Join(root, "cli/internal/quota/*_state.go"))
 	if err != nil {
 		t.Fatal(err)
