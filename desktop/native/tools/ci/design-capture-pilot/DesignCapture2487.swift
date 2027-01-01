@@ -376,7 +376,8 @@ extension G1SettingsJourneys {
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
-    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil) throws -> WireCockpitData {
+    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil,
+                              quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil) throws -> WireCockpitData {
         let bytes = try edgeOutput(["deck", clock])
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
@@ -388,7 +389,9 @@ extension G1SettingsJourneys {
                      "unread-keychain": "keychain_denied", "unread-network": "network",
                      "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
-        if given != nil || codes[area] != nil {
+        if let quotaRows {
+            rows = try quotaRows(clock, XCTUnwrap(projection["rows"] as? [[String: Any]]))
+        } else if given != nil || codes[area] != nil {
             let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
             let encoded = try JSONEncoder().encode(snapshot.projection.rows)
@@ -516,7 +519,7 @@ extension G1SettingsJourneys {
         data["subscriptions"] = subscriptions
         let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
         XCTAssertEqual(result.projection.invalidRowCount, 0)
-        XCTAssertEqual(result.projection.rows.count, 1)
+        XCTAssertEqual(result.projection.rows.count, quotaRows == nil ? 1 : rows.count)
         if area.hasPrefix("mcp-") {
             XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
         }
@@ -524,9 +527,11 @@ extension G1SettingsJourneys {
     }
 
     /// The Deck of one state, also for a scene with a file of its own, which stages this file beside it. `given` are
-    /// the engine rows of the state, and `steps` what such a file does on the Deck in place of a case below.
+    /// the engine rows of the state. `quotaRows` supplies a complete set of rows using the Deck clock and base fixture.
+    /// `steps` gives the scene's presses, waits and pictures in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false, reduceMotion: Bool? = nil,
+                  quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil,
                   detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
                   onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
@@ -541,13 +546,13 @@ extension G1SettingsJourneys {
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
-            || area.hasPrefix("mcp-") || area.hasPrefix("unread-")
+            || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || quotaRows != nil
             || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
             || area == "no-usage-source" || area == "quota-counted-used" || motion
         let fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
-        else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
+        else if quota { fixture = try quotaFixture(area, clock: clock, given: given, quotaRows: quotaRows) }
         // These states carry no record of the shown range, which `edgeData` asks for.
         else if first == "keys-no-history" {
             fixture = try WireDecoder.decode(WireCockpitData.self, from: edgeOutput([first, clock]))

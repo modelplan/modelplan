@@ -192,7 +192,7 @@ final class DiagnosticsBundleTests: XCTestCase {
                         "selected", "selected_unresolved"]
         let reasons = ["not_detected", "privacy_off", "cleanup_pending", "consent_denied", "consent_outdated", "privacy_passive",
                        "consent_required", "ready", "native_off", "not_selected", "file_unreadable", "keychain_required",
-                       "last_login_expired", "history_off"]
+                       "last_login_expired", "history_off", "not_verified"]
         for branch in branches {
             let output = try XCTUnwrap(DiagnosticsBundleFilter.doctor(#"{"readers":[{"zcodeLogin":"\#(branch)"}]}"#))
             XCTAssertTrue(output.contains("\"\(branch)\""), "\(branch) lost:\n\(output)")

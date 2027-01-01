@@ -78,6 +78,23 @@ func TestLegacyKeySelectionAndDoctorNeverOpenUndecidedKeys(t *testing.T) {
 	}
 }
 
+func Test4291UnusableKeyDiagnosticsNeverOpenTheFile(t *testing.T) {
+	p := connectedProfile(t, "opencodego", "OPENCODE_API_KEY")
+	d529Set(t, []string{consent.ScopeOpenCodeGoAccountUsageAPIKey}, nil, "OPENCODE_API_KEY")
+	legacyKeyFile(t, p.Cache, "")
+	path := ManualKeyPath(p.Cache)
+	if err := os.WriteFile(path, []byte(`{"schemaVersion":1,"providers":{"opencodego":{"key":"two words"}}}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !ManualKeyUnusable(p.Cache, "opencodego") {
+		t.Fatal("expected an unusable entry")
+	}
+	check := watchManualKeyOpens(t, path)
+	OpenCodeGoRouteDiagnostics(p)
+	ReaderDiagnostics(p, time.Now())
+	check("unusable entry")
+}
+
 func TestLegacyKeyDoctorWithZCodeLogin(t *testing.T) {
 	isolateHome(t)
 	t.Setenv("Z_AI_API_KEY", "")

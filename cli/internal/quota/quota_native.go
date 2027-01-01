@@ -763,6 +763,12 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 				// The saved key file is unsafe or unreadable: fail this provider closed. Neither the saved key
 				// nor a detected key is sent anywhere, so a different account's usage cannot be shown.
 				e = nativeCacheEntry{Status: "error", ErrorCode: "file_unreadable", ObservedAt: now.UTC()}
+				switch {
+				case errors.Is(manualErr, errManualKeyNeedsDecision):
+					e.ErrorCode = savedKeyWaitsCode
+				case errors.Is(manualErr, errManualKeyUnusable):
+					e.ErrorCode = savedKeyRefusedCode
+				}
 			} else if hasManual && !nativePastedKeyAdmitted(p, x.Provider) {
 				// A retained key needs its own scope even when another route admitted the provider.
 				e = nativeCacheEntry{Status: "error", ErrorCode: "consent_required", ObservedAt: now.UTC()}
@@ -940,7 +946,7 @@ func refreshNativeSelected(ctx context.Context, p Paths, now time.Time, diagnost
 			if !e.Withheld { // nothing of an earlier reading stays with a hidden account
 				e = decideNativeWindows(old, e, now, displayBoundary{
 					accountChanged: !sameAccount || len(old.Windows) > 0 && !captureAllowed(p, x.Provider, old.Admission),
-					consentRevoked: e.ErrorCode == "consent_required",
+					consentRevoked: e.ErrorCode == "consent_required" || e.ErrorCode == savedKeyWaitsCode,
 				})
 			}
 		}
@@ -1146,7 +1152,7 @@ func (r *roundReading) received(ctx context.Context, e nativeCacheEntry, now tim
 		return
 	}
 	stopped = stopped || e.ErrorCode != "" && errors.Is(ctx.Err(), context.Canceled) // a withdrawal cancels the read in flight
-	r.end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && !stopped
+	r.end.failed = e.Status != "ok" && e.ErrorCode != "consent_required" && e.ErrorCode != savedKeyWaitsCode && !stopped
 }
 
 // nativePublishHook is a test seam: it runs inside the publish write, after the generations were compared.
@@ -1505,7 +1511,7 @@ func zaiTransientFailure(code string) bool {
 // reading. Windows whose reset has passed still drop.
 func readingSurvivesFailure(code string) bool {
 	switch code {
-	case "", "not_signed_in", "file_missing", "unsupported_login", "schema_changed", "runtime_missing", "consent_required", "consent_denied", "consent_changed",
+	case "", "not_signed_in", "file_missing", "unsupported_login", "schema_changed", "runtime_missing", "consent_required", savedKeyWaitsCode, "consent_denied", "consent_changed",
 		"privacy_blocked", "off", "policy_pending", "not_admitted", "key_missing", "no_plan", "team_unsupported",
 		"codex_custom_provider", "region_refused", "unsupported_client", "option_rejected":
 		return false

@@ -268,7 +268,8 @@ func TestReaderKeyStatusNamesARefusedSavedKey(t *testing.T) {
 	if err := os.WriteFile(dir+"/observed/zai-refused-keys.json", []byte(verdict), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if refused, out := status(); !refused || strings.Contains(out, readerKeyFake) {
+	// The provider answered for this key, so it is a key that was sent and no unusable entry (#4291).
+	if refused, out := status(); !refused || strings.Contains(out, readerKeyFake) || strings.Contains(out, "unusable") {
 		t.Fatalf("the refused key is not named: %s", out)
 	}
 	if r, out, _ := callReaderKey(t, h, "readerkey/set", `{"provider":"zai","region":"global","key":"`+readerKeyFake+`-2"}`); r.Refused {

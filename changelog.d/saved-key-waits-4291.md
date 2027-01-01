@@ -1,0 +1,1 @@
+If ModelPlan may still hold an older saved key for OpenCode Go, GLM or DeepSeek, it no longer reads with another key in its place. The subscription says that the saved key needs permission and has a button that gives it, and a saved entry that holds no usable key now offers Replace and Remove.

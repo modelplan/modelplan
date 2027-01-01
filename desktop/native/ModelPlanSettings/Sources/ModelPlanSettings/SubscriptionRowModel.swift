@@ -255,7 +255,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let toolFacts = facts[tool.tool]
             let displayName = name(tool.tool)
             if tool.detected {
-                if tool.canRead && isReading(tool.tool) {
+                // #4291: a tool whose older key may be saved here was set up before. It asks for the decision in plain sight.
+                if tool.canRead && (isReading(tool.tool) || toolFacts?.code == "saved_key_waits") {
                     pending.append(pendingRow(tool.tool))
                     continue
                 }
