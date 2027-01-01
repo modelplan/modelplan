@@ -43,7 +43,8 @@ wanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "-
 unwanted = [re.compile(sys.argv[i + 1]) for i, a in enumerate(sys.argv) if a == "--skip"]
 status = 0
 for name, test in cases:
-    if any(u.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for u in unwanted) or not any(w.search(f"ModelPlanAppIntegrationTests.{name}/{test}") for w in wanted) or name in plan.get("silent", []):
+    test_id = f"ModelPlanAppIntegrationTests.{name}/{test}"
+    if any(u.search(test_id) for u in unwanted) or (wanted and not any(w.search(test_id) for w in wanted)) or name in plan.get("silent", []):
         continue
     said = lambda what: print(f"Test Case '-[ModelPlanAppIntegrationTests.{name} {test}]' {what}", flush=True)
     said("started.")
@@ -659,6 +660,32 @@ class JobStepTests(Repo):
         status, line, out = self.run_step()
         self.assertEqual(status, 0, out)
         self.assertIn("0 ran, 17 left out; 1 asked for but not run here: OwnerTests (second display)", line)
+
+    def test_qualified_new_class_triggers_whole_leg_and_its_failure_blocks(self):
+        self.write(f"{TESTS}/AddedWindowTests.swift",
+                   "import XCTest\nfinal class AddedWindowTests: XCTest.XCTestCase { func testAdded() { XCTFail() } }\n")
+        self.suite["AddedWindowTests"] = "testAdded"
+        status, line, out = self.run_step(fails=["AddedWindowTests"])
+        self.assertIn("whole hosted share required", line, out)
+        self.assertEqual(len(self.calls), 2, "listing and one XCTest process")
+        self.assertNotIn("--filter", self.calls[1])
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertIn("AddedWindowTests testAdded]' failed", out)
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("FAILED", line)
+        status, _, out = self.run_step(listed={c: t for c, t in self.suite.items() if c != "AddedWindowTests"})
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("absent from the built suite: AddedWindowTests", out)
+
+    def test_harness_change_requires_every_listed_hosted_class_in_the_log(self):
+        self.write(f"{TESTS}/MainTeardown.swift", "func tearDownOnMain() {}\n")
+        # Only the built suite knows this class. The source scan cannot define the expected share.
+        self.suite["ListedOnlyTests"] = "testWindow"
+        status, line, out = self.run_step(silent=["ListedOnlyTests"])
+        self.assertIn("whole hosted share required", line, out)
+        self.assertIn("BetaTests testB]' passed", out)
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("expected on the hosted-gui leg but not executed: ModelPlanAppIntegrationTests.ListedOnlyTests/testWindow", out)
 
     def test_new_class_runs_with_others_and_a_late_class_blocks(self):
         self.write(f"{TESTS}/NewTests.swift", "final class NewTests: XCTestCase { func testNew() {} }\n")

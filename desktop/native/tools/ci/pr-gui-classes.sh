@@ -105,9 +105,11 @@ while IFS= read -r batch <&3; do
     if [ "$idle" -ge "$idle_limit" ]; then
       echo "::error::the GUI classes hung: no output for ${idle} s before the time cap; last line: $(tail -n 1 "$log")"; failed=1
     fi
-    done_=$(python3 "$select_py" cut --unstable-ref "$main" --only "$batch" --log "$log") || failed=1
-    tr , '\n' <<< "$batch" | grep -vxF -f <(tr , '\n' <<< "$done_") >> "$late" || true
-    batch=$done_
+    if [ "$only" != whole ]; then
+      done_=$(python3 "$select_py" cut --unstable-ref "$main" --only "$batch" --log "$log") || failed=1
+      tr , '\n' <<< "$batch" | grep -vxF -f <(tr , '\n' <<< "$done_") >> "$late" || true
+      batch=$done_
+    fi
   elif [ "$status" != 0 ]; then
     failed=1
   fi

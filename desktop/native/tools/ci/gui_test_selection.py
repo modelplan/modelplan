@@ -639,10 +639,9 @@ def main(argv: list[str] | None = None) -> int:
         root = ns.root.resolve()
         whole = ns.only == "whole"
         unstable = {} if whole else unstable_now(root, ns.unstable_ref, datetime.datetime.now(datetime.timezone.utc).date())
-        only = "full" if whole else ns.only
         if ns.command == "batches":
-            selected = batches(only, unstable, ns.size, root)
-            print(",".join(selected) if whole else "\n".join(selected))
+            # Keep the hosted partition's complete Swift listing for both plan and verify.
+            print("full" if whole else "\n".join(batches(ns.only, unstable, ns.size, root)))
             return 0
         text = ns.log.read_text(errors="replace") if ns.log.is_file() else ""
         late = ns.late.read_text().split() if ns.late and ns.late.is_file() else []
