@@ -369,6 +369,7 @@ func (b *builder) readStamp(at time.Time) rows.Text {
 
 // readAt says how old a reading is: short for the plan line, long for VoiceOver.
 func (b *builder) readAt(m member) (short, long rows.Text) {
+	b = b.readingClock()
 	// #2592: the verdict keeps a reading as old although the last read failed, so it says that the read failed.
 	unread := m.keptAfterFailure()
 	at := m.readTime()

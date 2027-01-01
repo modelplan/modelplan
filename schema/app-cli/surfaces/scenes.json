@@ -4106,8 +4106,8 @@
     },
     "afterReset": {
       "headerAge": {
-        "en": "Updated 3 h ago",
-        "zh": "3 小时前更新"
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
       },
       "heldNote": {
         "en": "",
@@ -39261,8 +39261,8 @@
     },
     "modelsAfter": {
       "headerAge": {
-        "en": "Updated 2 d ago",
-        "zh": "2 天前更新"
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
       },
       "heldNote": {
         "en": "",
@@ -39385,8 +39385,8 @@
             "lit": 12
           },
           "tooltip": {
-            "en": "last ok 12/15 10:29",
-            "zh": "上次成功 12/15 10:29"
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
           }
         },
         {
@@ -39440,14 +39440,14 @@
             "lit": 12
           },
           "tooltip": {
-            "en": "last ok 12/15 10:29",
-            "zh": "上次成功 12/15 10:29"
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
           }
         }
       ],
       "lastOk": {
-        "en": "last ok 12/15",
-        "zh": "上次成功 12/15"
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
       },
       "cause": {
         "en": "",
@@ -39476,8 +39476,8 @@
     },
     "modelsBefore": {
       "headerAge": {
-        "en": "Updated 2 d ago",
-        "zh": "2 天前更新"
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
       },
       "heldNote": {
         "en": "",
@@ -39608,8 +39608,8 @@
             "needle": 0.006
           },
           "tooltip": {
-            "en": "last ok 12/15 10:29",
-            "zh": "上次成功 12/15 10:29"
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
           }
         },
         {
@@ -39671,14 +39671,14 @@
             "needle": 0.006
           },
           "tooltip": {
-            "en": "last ok 12/15 10:29",
-            "zh": "上次成功 12/15 10:29"
+            "en": "last ok 10:29",
+            "zh": "上次成功 10:29"
           }
         }
       ],
       "lastOk": {
-        "en": "last ok 12/15",
-        "zh": "上次成功 12/15"
+        "en": "last ok 10:29",
+        "zh": "上次成功 10:29"
       },
       "cause": {
         "en": "",
@@ -47058,8 +47058,8 @@
     },
     "native-forecast-20m": {
       "headerAge": {
-        "en": "Updated 22 min ago",
-        "zh": "22 分钟前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
       },
       "hoverReserve": {
         "name": {
@@ -47310,8 +47310,8 @@
     },
     "native-forecast-60m": {
       "headerAge": {
-        "en": "Updated 1 h ago",
-        "zh": "1 小时前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
       },
       "hoverReserve": {
         "name": {
@@ -56161,8 +56161,8 @@
     },
     "preview": {
       "headerAge": {
-        "en": "Updated 11 min ago",
-        "zh": "11 分钟前更新"
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
       },
       "heldNote": {
         "en": "",
@@ -56392,8 +56392,8 @@
     },
     "previewHour": {
       "headerAge": {
-        "en": "Updated 1 h ago",
-        "zh": "1 小时前更新"
+        "en": "Updated 1 min ago",
+        "zh": "1 分钟前更新"
       },
       "heldNote": {
         "en": "",

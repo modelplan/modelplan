@@ -307,6 +307,23 @@ func TestHoverEarlyGapAndReadingAgeWords(t *testing.T) {
 	}
 }
 
+func TestHoverPreviewKeepsLiveReadingTime(t *testing.T) {
+	p := project(sub{tool: "codex", age: time.Minute, windows: []rows.WindowInput{runsOut(five(9, 2*hour), 40*time.Minute)}})
+	card := provedAt(p, now, func(q *Input) {
+		q.Params.At = in(hour)
+		q.Zone = time.FixedZone("local", -3*3600) // The preview crosses midnight.
+	}).Widget.Rows[0].Card
+	if want := text("1 分钟前更新", "Updated 1 min ago"); card.HeaderAge != want {
+		t.Errorf("header: got %+v, want %+v", card.HeaderAge, want)
+	}
+	if want := text("上次成功 23:29", "last ok 23:29"); card.LastOK != want {
+		t.Errorf("last read: got %+v, want %+v", card.LastOK, want)
+	}
+	if want := text("5时额已用完，1时后恢复", "5-hour used up, back in 1h"); card.Conclusion != want {
+		t.Errorf("preview: got %+v, want %+v", card.Conclusion, want)
+	}
+}
+
 func TestHoverKeepsDuplicateNamesAndTheAccountsOwnReadingTime(t *testing.T) {
 	p := project(
 		sub{tool: "codex", age: 37 * time.Minute, windows: []rows.WindowInput{week(75, day)}},

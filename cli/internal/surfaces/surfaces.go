@@ -40,6 +40,14 @@ type builder struct {
 	live *builder
 }
 
+// readingClock dates observations and schedules their next age change on the live query.
+func (b *builder) readingClock() *builder {
+	if b.live != nil {
+		return b.live
+	}
+	return b
+}
+
 // reach is how far ahead the strip and the sentence look.
 func (b *builder) reach() time.Duration {
 	if b.monthly {
@@ -494,6 +502,7 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 
 // lastOK is the last good read: today its time, else its date, and in the long form both. Empty when it is not known.
 func (b *builder) lastOK(m member) (short, long rows.Text) {
+	b = b.readingClock()
 	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		return rows.Text{}, rows.Text{}

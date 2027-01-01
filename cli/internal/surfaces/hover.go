@@ -18,13 +18,14 @@ import (
 // hover uses the tile's member, including its preview instant and its own failure.
 // The card's large bar always counts what is left, even when the tile counts usage.
 func (b *builder) hover(m member, c *wire.SurfaceCard) {
+	live := b.readingClock()
 	c.KeptReason = c.Reason
 	c.HoverReserve = b.hoverReserve(m)
 	c.ReadingState = "ok"
 	switch {
 	case c.Cause != (rows.Text{}) && m.account.ValueState == rows.ValueStateRetained && m.account.ObservedAt != nil:
 		c.ReadingState = "errorLastGood"
-		c.KeptReason = b.keptReason(*m.account.ObservedAt, c.Cause)
+		c.KeptReason = live.keptReason(*m.account.ObservedAt, c.Cause)
 	case c.Cause != (rows.Text{}) || m.waiting:
 		c.ReadingState = "error"
 	case m.old():
@@ -80,7 +81,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		c.MainWindowID = ""
 	}
 	if !c.Dimmed && c.ReadingState == "ok" {
-		c.HeaderAge = b.hoverHeaderAge(b.hoverReadAt(m, w))
+		c.HeaderAge = live.hoverHeaderAge(live.hoverReadAt(m, w))
 	}
 	var amount, remaining, used rows.Text
 	if w != nil {
@@ -118,16 +119,16 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.ZH}},
 			catalogue.Message{Key: "hover.wallet", Params: map[string]any{"value": c.Balance.EN}},
 		)
-		c.Basis = b.hoverAge(m, w)
+		c.Basis = live.hoverAge(m, w)
 		if c.HeldNote != (rows.Text{}) {
-			c.Basis = b.walletAge(m, w)
+			c.Basis = live.walletAge(m, w)
 		}
 		c.MenuLine = joined(" · ", m.name, c.Balance, c.Cause)
 		c.UsedMenuLine = c.MenuLine
 		return
 	}
 	if c.Cause != (rows.Text{}) {
-		c.LastOK = b.hoverLastOK(m, w)
+		c.LastOK = live.hoverLastOK(m, w)
 		c.WrapBasis = true
 		c.Conclusion = joined(" · ", c.Cause, c.LastOK)
 		last := failure(m)
@@ -173,7 +174,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		)
 		c.Basis = message(catalogue.Message{Key: "hover.walletBasis"})
 		if c.HeldNote != (rows.Text{}) {
-			c.Basis = b.walletAge(m, w)
+			c.Basis = live.walletAge(m, w)
 		}
 	case m.api():
 		c.Conclusion = message(catalogue.Message{Key: "hover.payAsYouGo"})
@@ -202,7 +203,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		said := m.headline()
 		c.Conclusion = said.Text
 		if keptModel {
-			c.Basis = b.hoverAge(m, w)
+			c.Basis = live.hoverAge(m, w)
 		} else if w != nil && said.State == rows.QuotaStateUsedUp {
 			b.hoverReturn(c, w.ResetsAt)
 		} else if w != nil {
@@ -210,7 +211,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		}
 	case w == nil && (m.old() || m.withheld):
 		c.Conclusion = message(catalogue.Message{Key: "hover.lastReading"})
-		c.Basis = b.hoverAge(m, w)
+		c.Basis = live.hoverAge(m, w)
 	case w == nil:
 		c.Conclusion = message(catalogue.Message{Key: "hover.noReading"})
 		c.Basis = c.Reason
@@ -218,14 +219,14 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			// A successful read without a usable quota says when it was, not that it succeeded.
 			c.Basis = message(catalogue.Message{Key: "hover.notReadYet"})
 			c.HeaderAge = c.Basis
-			if at := b.hoverReadAt(m, w); at != nil {
-				c.Basis = b.hoverAge(m, w)
+			if at := live.hoverReadAt(m, w); at != nil {
+				c.Basis = live.hoverAge(m, w)
 			}
 		} else if c.ReadingState == "error" {
-			c.LastOK, c.WrapBasis = b.hoverLastOK(m, w), true
+			c.LastOK, c.WrapBasis = live.hoverLastOK(m, w), true
 			c.Basis = joined(" · ", c.Reason, c.LastOK)
-			if at := b.hoverReadAt(m, w); at != nil && b.in.Now.Sub(*at) < time.Hour {
-				c.Basis = joined(" · ", c.Reason, b.hoverAge(m, w))
+			if at := live.hoverReadAt(m, w); at != nil && live.in.Now.Sub(*at) < time.Hour {
+				c.Basis = joined(" · ", c.Reason, live.hoverAge(m, w))
 			}
 			c.Guidance = stepBeside(last, c.Reason)
 			c.CooldownGuidance = cooldownGuidance(last)
@@ -234,9 +235,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			}
 		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) {
 			// A call count alone is dated: "Reading available" would deny the line above it (#3278).
-			c.Basis = b.hoverHeaderAge(nil)
-			if b.hoverReadAt(m, w) != nil {
-				c.Basis = b.hoverAge(m, w)
+			c.Basis = live.hoverHeaderAge(nil)
+			if live.hoverReadAt(m, w) != nil {
+				c.Basis = live.hoverAge(m, w)
 			}
 		}
 	case m.old():
@@ -244,7 +245,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).ZH, "share": amount.ZH}},
 			catalogue.Message{Key: "hover.kept", Params: map[string]any{"name": hoverName(m, w).EN, "share": amount.EN}},
 		)
-		c.Basis = b.hoverAge(m, w)
+		c.Basis = live.hoverAge(m, w)
 	case m.blocker != nil:
 		value := hoverName(m, w)
 		c.Conclusion = localized(
@@ -298,7 +299,7 @@ func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWind
 	line := &wire.SurfaceHoverLine{Name: window.Name, Value: plus(window.Value, window.Unit)}
 	window.Hover = line
 	if m.old() {
-		age := b.hoverAge(m, w)
+		age := b.readingClock().hoverAge(m, w)
 		line.Age = &age
 	}
 	if planWindow(*w) && !furtherWindow(m, *w) {
@@ -345,9 +346,7 @@ func (b *builder) hoverWindow(m member, w *rows.Window, window *wire.SurfaceWind
 // hoverReserve is the card's one reserve line: the banked resets and the credits of a plan, whichever were read, then the
 // first expiry and what limits the figures. It counts from now, also on a card that previews a later instant.
 func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
-	if b.live != nil {
-		b = b.live
-	}
+	b = b.readingClock()
 	a, row := m.account, m.row
 	switch {
 	case m.api(), m.State == rows.QuotaStateFailed, m.keptAfterFailure(),
@@ -452,9 +451,7 @@ func (b *builder) hoverReserve(m member) *wire.SurfaceReserve {
 // lastKnown: the figures of this account are from before, even while the quota's verdict still counts them: the reading was
 // kept, or the row or the account passed its own end. A balance is then never shown as the current one.
 func (b *builder) lastKnown(m member) bool {
-	if b.live != nil {
-		b = b.live
-	}
+	b = b.readingClock()
 	a, row := m.account, m.row
 	if a.ValueState != rows.ValueStateCurrent && a.ValueState != rows.ValueStateRetained {
 		return false
