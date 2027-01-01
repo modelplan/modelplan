@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
-import { comparableAcrossModels, displayEffort, shortModelName } from '../../../../shared/runtime/model-display.js';
+import { comparableAcrossModels, displayEffort } from '../../../../shared/runtime/model-display.js';
+import { chartNames, comparisonReference, comparisonCaptions } from '../../../display/model-text.js';
 import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
@@ -64,13 +65,13 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', ch
   const base = html(effortMark(baseEffort));
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
-  const basis = baseEffort ? words.vs + (recommended ? '★' : '') + base + (provisional ? words.provisional : '') + ' · ' : '';
-  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, c.models?.map(entry => entry.model.name) ?? [], 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
+  const captions = comparisonCaptions(c.appearance.locale, baseEffort, recommended, provisional);
+  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>
           ${bar(cells / 12 * 100, 12, needle)}${needle === undefined ? '' : `<em data-role="comparison-now"${recommended ? ' class="te-recommended-basis"' : ''} data-now-left="${needle * 11 + 5}">${marker}${baseStar}${base}</em>`}
-          <small title="${html(basis + words.captions[index])}">${basis}${words.captions[index]}</small></div>`;
+          <small title="${html(captions[index])}">${captions[index]}</small></div>`;
     }).join('')}</div>`;
 }
 
@@ -93,14 +94,13 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
     [c.text('cost'), multiplier(costRatio), scale.cost(costRatio), scale.cost(1)],
     [c.text('speed'), multiplier(speedRatio), scale.speed(speedRatio), scale.speed(1)],
   ] as const;
-  const peers = c.chartModels.map(key => key.model.name);
+  const shortName = chartNames(c.chartModels);
   const baseTier = (reference.isStar ? '★' : '') + effortMark(baseline.effort);
   const star = comparison.isStar ? '<i class="star">★</i>' : '';
-  const title = modelNameHTML(other.model.name, peers, 'span', 'te-compare-name');
+  const title = modelNameHTML(other.model.name, shortName(other.model.name), 'span', 'te-compare-name');
   // "Not used" is said only of a scope whose history was read.
   const unused = other.unused && !other.useUnknown && read ? `<span class="te-compare-unused">${words.notUsed}</span>` : '';
-  const provisional = comparableAcrossModels(baseline) ? '' : words.provisional;
-  const note = words.vs + shortModelName(selected.model.name, peers) + ' ' + baseTier + provisional + ' · ' + words.comparisonOnly;
+  const note = comparisonReference(c.appearance.locale, shortName(selected.model.name), baseTier, !comparableAcrossModels(baseline));
   return `<h2 class="te-compare-head" data-role="te-model-comparison"><span class="te-badge">${star}${effortMark(target.effort)}</span> ${title}${unused}<small>${html(note)}</small></h2>
     <div class="te-comparison">${measures.map(([label, value, cells, baseCells], index) => {
       const needle = baseCells - 1;
@@ -113,9 +113,10 @@ export function compareModels(c: TE, selected: ModelKey, other: ModelKey, read =
 export function moreModelsHTML(c: TE) {
   const marker = teWhereWords[c.appearance.locale].unlistedModel;
   // The chart's overflow can include a name on one of the first three keys.
+  const shortName = chartNames(c.models);
   const choices = c.more === 'chart' ? c.models : c.models.slice(3);
   const heading = c.more === 'chart' ? tePageNames[c.appearance.locale][3] : c.text('moreModels');
   return `<h2>${heading}</h2>${choices.map((entry, index) =>
       `<button type="button" data-act="extra:${index}">${entry.unlisted ? unlistedNameHTML(entry.model.name, marker) + unlistedHTML(marker) :
-        modelNameHTML(entry.model.name, c.models.map(key => key.model.name))}</button>`).join('')}`;
+        modelNameHTML(entry.model.name, shortName(entry.model.name))}</button>`).join('')}`;
 }
