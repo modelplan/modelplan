@@ -3,7 +3,7 @@ import AppKit
 import ModelPlanCockpitWeb
 import QuartzCore
 
-/// A clear window that never takes the keyboard, on every Space and over a full-screen app.
+/// A clear window on every Space. Only an explicit click in Search may request the keyboard.
 @MainActor final class ModelsLaunchPanel: NSPanel {
     /// Before the page has a pointer handler, a second press cancels the load.
     var cancelLoading: (() -> Void)?
@@ -12,7 +12,8 @@ import QuartzCore
         super.sendEvent(event)
     }
 
-    override var canBecomeKey: Bool { false }
+    var searchRequested = false
+    override var canBecomeKey: Bool { searchRequested }
     override var canBecomeMain: Bool { false }
     // AppKit would move a display-sized window below the menu bar.
     override func constrainFrameRect(_ frameRect: NSRect, to screen: NSScreen?) -> NSRect { frameRect }

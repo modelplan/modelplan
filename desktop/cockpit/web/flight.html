@@ -6,14 +6,37 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
 <title>ModelPlan</title>
 <link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="runtime/field-scene/launch-field.css">
 <style>
 html,body,main{margin:0;height:100%;overflow:hidden;background:transparent;user-select:none}
-canvas{position:absolute;inset:0}
-button{position:absolute;z-index:3;padding:8px 18px;background:#202225;color:white;
+main canvas{position:absolute;inset:0}
+body>button{position:absolute;z-index:8;padding:8px 18px;background:#202225;color:white;
  border:1px solid #ffffff52;border-radius:24px;font:500 15px system-ui;cursor:pointer}
 button:hover{background:#34373b}
+#inspection{position:absolute;inset:0;opacity:0;pointer-events:none;transition:opacity .35s ease-in-out}
+#inspection.visible{opacity:1;pointer-events:auto}
+#models{top:var(--controls-top,48px);left:30px}
+aside.lfw-menu{top:calc(var(--controls-top,48px) + 56px);left:30px;width:min(300px,40vw);
+ max-height:calc(100vh - var(--controls-top,48px) - 92px);
+ color:white;font:14px system-ui;--lfw-text:white;--lfw-body:system-ui;--lfw-line:#ffffff40}
+aside section{overflow:auto;min-height:0}
+aside button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:9px;
+ color:inherit;font:inherit;padding:9px;cursor:pointer}
+aside button:disabled{opacity:.5;cursor:default}
+aside button[aria-pressed=true]{background:#ffffff15}
+aside button[aria-pressed=true]::after{content:"✓";float:right}
+aside header{display:flex;align-items:center;gap:8px;padding:8px 0}
+aside output{white-space:nowrap}
+@media(prefers-reduced-motion:reduce){#inspection{transition:none}}
 </style>
 <script type="module" src="flight.js"></script>
 </head>
-<body><main><canvas></canvas></main><button hidden></button></body>
+<body><main><canvas></canvas></main><div id="inspection"></div>
+<button id="return" hidden></button>
+<button id="models" aria-expanded="false" aria-controls="catalogue" hidden></button>
+<aside id="catalogue" class="lfw-menu" hidden>
+  <label class="lfw-search"><input type="search" autocomplete="off" spellcheck="false"></label>
+  <header><button></button><output></output></header>
+  <section></section>
+</aside></body>
 </html>

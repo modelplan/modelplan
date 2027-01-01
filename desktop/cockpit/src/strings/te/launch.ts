@@ -9,6 +9,7 @@ function launchWords(locale: string) {
     waiting: catalogue.launchWaiting(locale),
     counting: catalogue.launchCounting(locale),
     skip: catalogue.launchSkip(locale),
+    untickFirst: catalogue.launchUntickFirst(locale),
     back: catalogue.launchBack(locale),
     label: {
       preparing: catalogue.launchPreparingLabel(locale),

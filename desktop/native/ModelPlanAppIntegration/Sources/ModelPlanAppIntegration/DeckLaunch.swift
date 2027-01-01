@@ -54,7 +54,7 @@ extension DeckLaunchDelegate {
         let controller = ModelsLaunchController()
         self.controller = controller
         controller.onSkip = { [weak self] in self?.flight?.skip() }
-        controller.onReturn = { [weak self] in self?.returnToDeck() }
+        controller.onReturn = { [weak self] in self?.flight?.requestBack() }
         controller.onClosed = { [weak self] _ in
             guard let self else { return }
             disposeFlight()

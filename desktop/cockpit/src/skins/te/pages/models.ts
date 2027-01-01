@@ -87,7 +87,11 @@ export function createModelsPage(): ModelsPage {
           const used = rows.filter(row => !row.unused);
           const flies = (row: typeof rows[number]) => row.ability != null && row.cost != null && row.time != null;
           const fleet = used.some(flies) ? used : rows;
-          return fleet.filter(flies).concat(fleet.filter(row => !flies(row))).slice(0, 9);
+          return {
+            models: fleet.filter(flies).concat(fleet.filter(row => !flies(row))).slice(0, 9),
+            catalogue: [...published.values()].map(({ id, name, developerId, recommended, efforts }) =>
+              ({ id, name, developerId, recommended, efforts })),
+          };
         } });
       }
       if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true, offersHistory: true };

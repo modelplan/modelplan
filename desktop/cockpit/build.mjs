@@ -49,6 +49,7 @@ if (official) {
   await cp(resolve(assets,'runtime/launch-flight/launch-flight.js'),resolve(output,'launch-flight.js'));
   await cp(resolve(here,'web/flight.html'),resolve(output,'flight.html'));
   await cp(resolve(here,'web/flight.js'),resolve(output,'flight.js'));
+  await cp(resolve(here,'web/flight-inspection.js'),resolve(output,'flight-inspection.js'));
   await cp(resolve(here,'web/field.html'),resolve(output,'field.html'));
   // D207: the field's fleet r4 rockets read their albedo/material atlases under its asset base, ./assets/art/rockets/, and
   // (WP-22) the 2D fallback its sprites under ./assets/art/rockets/flat/. They move there from the copied pack (no second
