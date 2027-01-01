@@ -29,7 +29,15 @@
     "card-confirmed-cannot-tell-silver-en-US.png",
     "card-confirmed-cannot-tell-silver-zh-CN.png",
     "card-confirmed-cannot-tell-black-en-US.png",
-    "card-confirmed-cannot-tell-black-zh-CN.png"
+    "card-confirmed-cannot-tell-black-zh-CN.png",
+    "card-confirmed-reset-silver-en-US.png",
+    "card-confirmed-reset-silver-zh-CN.png",
+    "card-confirmed-reset-black-en-US.png",
+    "card-confirmed-reset-black-zh-CN.png",
+    "card-confirmed-reset-untimed-silver-en-US.png",
+    "card-confirmed-reset-untimed-silver-zh-CN.png",
+    "card-confirmed-reset-untimed-black-en-US.png",
+    "card-confirmed-reset-untimed-black-zh-CN.png"
   ],
   "verifier": null
 }

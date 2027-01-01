@@ -11,14 +11,22 @@ ROOT = Path(__file__).resolve().parents[4]
 sys.path.insert(0, str(ROOT / 'desktop/native/tools/distribution'))
 from test_package_neutral_hook import PackageNeutralFixture  # noqa: E402
 
-# The uses that an .app cannot reach: a command-line check tool, and the menu-bar image, which resolves an .app first.
+# The uses that an .app cannot reach: a command-line check tool, and the menu-bar image and the text catalogue, which
+# resolve an .app first. The catalogue reads a whole folder, and its package serves clients without ResourceLookup.
 MENU_BAR = 'desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityMenuBar.swift'
+CATALOGUE = 'clients/swift/ModelPlanWire/Sources/ModelPlanWire/Catalogue.swift'
 ALLOWED = {'desktop/native/ContractChecks/Checks.swift': ['let indexURL = Bundle.module.url('],
-           MENU_BAR: ['static var buildBundleURL: URL { Bundle.module.', 'packagedBundleURL(appURL: appURL) ?? Bundle.module.']}
+           MENU_BAR: ['static var buildBundleURL: URL { Bundle.module.', 'packagedBundleURL(appURL: appURL) ?? Bundle.module.'],
+           CATALOGUE: ['''if main.bundleURL.pathExtension == "app" {
+            let resources = main.resourceURL ?? main.bundleURL.appendingPathComponent("Contents/Resources")
+            root = resources.appendingPathComponent("ModelPlanWire_ModelPlanWire.bundle")
+        } else {
+            root = Bundle.module.bundleURL
+        }''']}
 # D57/D321: reserved artwork ships in the official edition only. #3274: the window layouts are MIT and place the
 # Settings window, which both editions open, so both carry them.
 OFFICIAL_ONLY = {'ModelPlanOfficialDock', 'ModelPlanTEShellVisuals', 'ModelPlanTEMarks'}
-BOTH_EDITIONS = {'ModelPlanAppIntegration', 'ModelPlanDockResources', 'ModelPlanTEWindowLayout'}
+BOTH_EDITIONS = {'ModelPlanAppIntegration', 'ModelPlanDockResources', 'ModelPlanTEWindowLayout', 'ModelPlanWire'}
 MODULE = re.compile(r'(?<!module: )(?:\bBundle)?\.module\b')
 ASKED = re.compile(r'ResourceLookup\.file\("(\w+)"|"(\w+)_\2\.bundle"')
 

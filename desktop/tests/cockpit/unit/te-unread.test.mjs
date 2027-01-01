@@ -189,6 +189,9 @@ test('#4347 a quota between 25 and 50 % is listed as read beside an unread one',
     legends: new Map(), rows: [], model: { data }, redBelow: 25 };
   const { reminders, unreadCount } = paintReminderKey(c, now);
   assert.equal(unreadCount, 1);
-  assert.deepEqual(reminders.filter(item => item.member === account.subscriptionRef && item.quota)
-    .map(item => [item.quota.remaining, item.unreadID]), [[20, id], [41, undefined]]);
+  assert.deepEqual(reminders.filter(item => item.member === account.subscriptionRef)
+    .map(item => [item.sentence, item.unreadID]), [
+    ['Codex 5-hour quota down to 20% · back in 30m', id],
+    ['Codex 5-hour quota down to 41% · back in 30m', undefined],
+  ]);
 });
