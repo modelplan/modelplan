@@ -30,11 +30,10 @@ public struct EngineResetEventWording: Sendable {
     }
 
     func confirmedNotice(_ event: EngineResetEvent, now: Date) -> String {
-        guard let at = confirmationTime(event, now: now) else {
-            return english ? "extra reset (confirmed)" : "额外重置（已确认）"
-        }
-        let clock = TEWidgetCardWords.resetClock(at, now: now, chinese: !english, calendar: calendar)
-        return english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+        let clock = confirmationTime(event, now: now).map {
+            TEWidgetCardWords.resetClock($0, now: now, chinese: !english, calendar: calendar) + " "
+        } ?? ""
+        return english ? "extra reset \(clock)(confirmed)" : "\(clock)额外重置（已确认）"
     }
 
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
@@ -45,10 +44,10 @@ public struct EngineResetEventWording: Sendable {
         }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
-            guard let at = event.isResetCredit ? event.confirmedAt : confirmationTime(event, now: now) else {
-                return english ? "Confirmation received" : "收到确认"
-            }
-            return english ? "Confirmation received " + time(at, now: now) : time(at, now: now) + " 收到确认"
+            let at = event.isResetCredit ? event.confirmedAt : confirmationTime(event, now: now)
+            let clock = at.map { time($0, now: now) } ?? ""
+            return english ? "Confirmation received" + (clock.isEmpty ? "" : " " + clock)
+                           : (clock.isEmpty ? "" : clock + " ") + "收到确认"
         }
         guard let from = event.scheduledFrom, let through = event.scheduledThrough else {
             // 12-03 design: no schedule at all says "time to be set"; the line's label already names the kind.
