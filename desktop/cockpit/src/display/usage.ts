@@ -299,6 +299,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   // stand in for a missing binding: a positive reading could add tokens outside the engine's denominator.
   const readings = selected ? quotaUsageView(data, rows, currentDay, range, retained).values :
     subscriptionUsageTotals(data, rows, range, instant, locale, currentDay, deliveredAt);
+  // A summary can replace a bucket count without carrying its price coverage.
+  const bucketTotals = !bindingRows && cost ? new Map(totals) : undefined;
   const bound = new Map(bindingRows ? totals : []);
   if (!selected && !engineShares) totals.clear();
   for (const [id, value] of readings) {
@@ -573,7 +575,11 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const pricedScope = bindingRows?.filter(binding => !selected || binding.subscriptionRef === selected.id);
   const noPrice = pricedScope ? pricedScope.some(binding => binding.tokens.total > 0) &&
     pricedScope.every(binding => binding.pricedTokens === 0) &&
-    (selected || withheld || !usage?.costState || usage.costState === 'unpriced') : !!cost && !total.priced;
+    (selected || withheld || !usage?.costState || usage.costState === 'unpriced') : !total.priced &&
+    [...totals].every(([id, count]) => {
+      const bucket = bucketTotals?.get(id);
+      return !count.tokens || (bucket?.tokens === count.tokens && bucket.priced === 0);
+    });
   const priceNote = usageUnit === 'total' && total.tokens > 0 && noPrice ? catalogue.usageNoPrice(locale) : '';
   return {
     offerHistory, entries, settingsNotice: lower === 'settings' ? lowerReason : undefined,

@@ -1121,7 +1121,7 @@ test('D36 Today with a waiting tool or unattributed use', async ({ page }, testI
   data.history.usage = { measure: 'total-tokens', today: window, recent7d: window, recent30d: window };
   expect(await receive('display', { data })).toBe(true);
   await expect(rows.getByText('No record')).toHaveCount(2);
-  await captureToday(page, testInfo, receive, 'unattributed', 'Today 9K tokens', '今天 9K token');
+  await captureToday(page, testInfo, receive, 'unattributed', 'Today 9K tokens No published price', '今天 9K token 没有公布价格');
 
   first.usage.today = { ...zero, state: 'not-reported' };
   window.bindings.push({ source: codex.id, subscriptionRef: first.subscriptionRef, state: 'bound', sessions: 1,
@@ -1129,7 +1129,7 @@ test('D36 Today with a waiting tool or unattributed use', async ({ page }, testI
   window.tokens = { ...tokens, total: 9500, input: 7300, output: 2200 };
   window.sessionCount = 2;
   expect(await receive('display', { data })).toBe(true);
-  await captureToday(page, testInfo, receive, 'unreported', 'Today 9K tokens · Incomplete', '今天 9K token · 不完整');
+  await captureToday(page, testInfo, receive, 'unreported', 'Today 9K tokens · Incomplete No published price', '今天 9K token · 不完整 没有公布价格');
 });
 
 test('CKP-04 / CKP-07: a measured zero is a reading, and retained unassigned totals say their day', async ({ page }) => {

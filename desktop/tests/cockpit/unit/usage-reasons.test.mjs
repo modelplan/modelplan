@@ -49,3 +49,14 @@ test('#4258 use binding price coverage even when the engine supplies no daily co
   assert.equal(view(rows[0]).priceNote, '');
   assert.equal(view().priceNote, '');
 });
+
+test('#4258 a measured summary without price coverage is not evidence of an unpublished price', () => {
+  const { history, view } = scene();
+  history.subscriptions[0].usage = { today: { state: 'measured', tokens: 500, unit: 'total' } };
+  history.cost = { basis: 'api-list-price', currency: 'USD', daily: [], hourly: [], models: { today: [] } };
+  assert.equal(view().priceNote, '');
+  assert.equal(view(rows[0]).priceNote, '');
+  history.cost.daily.push({ source: 'codex', at: '2026-12-20', pricedTokens: 0, unpricedTokens: 500, estimatedUsd: 0 });
+  assert.equal(view().priceNote, 'No published price');
+  assert.equal(view(rows[0]).priceNote, 'No published price');
+});
