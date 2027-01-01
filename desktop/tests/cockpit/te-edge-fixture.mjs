@@ -35,11 +35,33 @@ const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWr
 const all = selector => `document.querySelectorAll('${selector}').length`;
 const shownColumns = (unconfirmed, own) => `${all('[data-role=te-usage-unconfirmed]')} === ${unconfirmed} && ` +
   `${all('[data-role=te-usage-bar]')} === ${own} && ${all('[data-role=te-usage-key]')} === 1`;
+// The rows grow to fit their contents. The upper glass scrolls, and a redraw can reset its offset.
+// Resolve the live elements on every poll and check the result on the next pass after scrolling.
+const usageNoticeReady = `(() => {
+  const list = document.querySelector('[data-role=te-usage-rows]');
+  const glass = list?.closest('.te-top');
+  const notice = list?.lastElementChild;
+  if (!glass?.clientHeight || !notice?.matches('[data-role=te-usage-unbound]') ||
+      !notice.querySelector('b')?.textContent.trim() || !notice.querySelector('br')?.nextSibling?.textContent.trim()) return false;
+  const end = glass.scrollHeight - glass.clientHeight;
+  if (end > 0 && (glass.scrollTop <= 0 || Math.abs(end - glass.scrollTop) >= 2)) {
+    glass.scrollTop = glass.scrollHeight;
+    return false;
+  }
+  const box = notice.getBoundingClientRect();
+  const clip = glass.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && getComputedStyle(notice).visibility === 'visible' &&
+    box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right &&
+    notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
+})()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
 export const unconfirmedScenes = {
-  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6) },
-  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) },
+  'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
+    " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
+    " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
+  'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
+  'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0), ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
@@ -53,15 +75,28 @@ export const unconfirmedScenes = {
 
 /** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
 function unconfirmedRecords(data, scenario, at, seed) {
-  data.projection.rows = data.projection.rows.slice(0, 2);
-  data.subscriptions = data.subscriptions.slice(0, 2);
-  const tools = data.projection.rows.map((row, index) => ({ source: row.id, ref: data.subscriptions[index].subscriptionRef }));
+  const key = scenario === 'usage-unconfirmed-zcode-key';
+  if (key) {
+    const plan = sub('zai', { ref: '0000000000000036', observed: at(-2), windows: [win('week', { reset: at(120) })] });
+    const quota = scene([plan], { now: at(0) }).data;
+    const row = quota.projection.rows[0];
+    row.vendorKey = 'glm';
+    row.accounts[0].route = 'api_key_api';
+    data.projection.rows = quota.projection.rows;
+    data.subscriptions = quota.subscriptions;
+    data.details.forecasts = [];
+    data.details.subscriptions = [];
+  } else {
+    data.projection.rows = data.projection.rows.slice(0, 2);
+    data.subscriptions = data.subscriptions.slice(0, 2);
+  }
+  const tools = data.projection.rows.map((row, index) => ({ source: key ? 'zcode' : row.id, ref: data.subscriptions[index].subscriptionRef }));
   const [codex, claude] = tools;
   const onToday = thousands => [0, 0, 0, 0, 0, 0, thousands];
   const bound = (tool, sessions, days) => ({ ...tool, state: 'bound', sessions, days });
   const unbound = ({ source }, sessions, days, reason) => ({ source, ref: null, state: 'unbound', sessions, days, ...reason && { reason } });
   const own = [500, 500, 5000, 0, 3300, 1200, 800];
-  const records = {
+  const records = key ? [unbound(tools[0], 1, [300, 2000, 1000, 3000, 3000, 0, 400], 'before_cutoff')] : {
     'usage-unbound-name': [bound(codex, 0, own), unbound(codex, 0, onToday(400), 'imported_without_session')],
     'usage-unconfirmed-mixed': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'signed_out_at_read')],
     'usage-unconfirmed-only': [unbound(codex, 2, [300, 2000, 1000, 3000, 3000, 0, 400], 'signed_out_at_read')],

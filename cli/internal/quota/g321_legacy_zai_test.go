@@ -62,18 +62,33 @@ func TestLegacyGLMDecisionsKeepZCodeUnread(t *testing.T) {
 	}
 }
 
-// A GLM selection of the removed helper, with no consent record, grants nothing: ZCode's default
-// key is neither read nor sent, and GLM waits for consent like a new profile (#2539).
+// A dropped helper leaves GLM waiting for a source choice, even with a bare tool grant.
 func TestDroppedGLMHelperSelectionWaitsForConsent(t *testing.T) {
-	// ZCode's provider file holds its Coding Plan key; the second case adds its sign-in files.
-	for name, signedIn := range map[string]bool{"key": false, "key and sign-in": true} {
-		t.Run(name, func(t *testing.T) {
+	for _, tc := range []struct {
+		name, file                 string
+		signedIn, legacy, migrated bool
+	}{
+		{name: "key"},
+		{name: "key and sign-in", signedIn: true},
+		{name: "bare allow with connections", file: "connections.json", legacy: true},
+		{name: "bare allow with helper settings", file: "codexbar.json", legacy: true},
+		{name: "migrated bare allow", file: "connections.json", legacy: true, migrated: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
 			home, _ := os.UserHomeDir()
-			if signedIn {
+			if tc.signedIn {
 				writeZCodeLogin(t, home, zcodeFixture{family: "zai", kind: "individual", accountKey: true})
 			}
 			writeZCodeProviders(t, home, zcodeTemplateProvider)
+			if tc.legacy {
+				writeLegacyConsent(t, `"zai":{"allowed":true,`+legacyAt+`,"readerId":"native:zai","backend":"native"}`)
+			}
+			if tc.migrated {
+				if _, err := consent.Load(consent.Path()); err != nil {
+					t.Fatal(err)
+				}
+			}
 			if err := os.MkdirAll(filepath.Dir(consent.Path()), 0o700); err != nil {
 				t.Fatal(err)
 			}
@@ -81,6 +96,9 @@ func TestDroppedGLMHelperSelectionWaitsForConsent(t *testing.T) {
 				"connections.json": `{"schemaVersion":1,"quotaSources":[{"provider":"zai","enabled":true,"backend":"codexbar-compat"}]}`,
 				"codexbar.json":    `{"schemaVersion":1,"providers":["zai"]}`,
 			} {
+				if tc.file != "" && file != tc.file {
+					continue
+				}
 				if err := os.WriteFile(filepath.Join(filepath.Dir(consent.Path()), file), []byte(body), 0o600); err != nil {
 					t.Fatal(err)
 				}
@@ -96,16 +114,30 @@ func TestDroppedGLMHelperSelectionWaitsForConsent(t *testing.T) {
 			nativeClient = readerFixtureClient(t, server, "api.z.ai", "open.bigmodel.cn", "zcode.z.ai")
 
 			cache := t.TempDir()
+			var reads atomic.Int32
+			oldRead := zcodeProviderRead
+			t.Cleanup(func() { zcodeProviderRead = oldRead })
+			zcodeProviderRead = func(path string) ([]byte, error) {
+				reads.Add(1)
+				return oldRead(path)
+			}
 			p := ProductionPathsWithAdmission(cache, "1.0.0", consent.Capture())
 			if _, ok := p.ReaderAccessGrant("zai"); ok {
-				t.Fatal("GLM has a reader route without consent")
+				t.Error("GLM admitted a reader that could open the provider file")
 			}
 			_ = ExecuteScopeRefresh(context.Background(), p, consent.ScopeZaiAccountUsageAPIKey, now)
+			if reads.Load() != 0 {
+				t.Errorf("read the provider file %d times before a source choice", reads.Load())
+			}
 			if calls.Load() != 0 {
-				t.Fatalf("sent %d requests without consent", calls.Load())
+				t.Errorf("sent %d requests before a source choice", calls.Load())
 			}
 			// The card is built from these records: none for GLM means it still asks.
-			for _, record := range consent.NewAdmission(consent.Current()).RowsInput(now).Consents {
+			admission := consent.NewAdmission(consent.Current())
+			if tc.migrated && !admission.Allows("zai", consent.Local) {
+				t.Fatal("the helper choice removed the existing local history permission")
+			}
+			for _, record := range admission.RowsInput(now).Consents {
 				if record.ToolID == "zai" {
 					t.Fatalf("GLM card consent = %q", record.State)
 				}
@@ -128,6 +160,9 @@ func TestDroppedGLMHelperSelectionWaitsForConsent(t *testing.T) {
 			}
 			if calls.Load() != 1 {
 				t.Fatalf("quota endpoint calls after consent = %d", calls.Load())
+			}
+			if reads.Load() == 0 {
+				t.Fatal("provider file was never read after consent")
 			}
 		})
 	}

@@ -2,7 +2,7 @@
 import { summaryReadersOff } from '../../generated/catalogue.js';
 import { teCommonWords, teRangeNames } from '../strings/te/common.js';
 import { teEdgeWords, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReturnWindow, teTapeLegend, teTapeWords, teWindowWord, teQuotaNoun, teSelectedQuotaHeading } from '../strings/te/quota.js';
-import { isTapeEstimate, keptAfterFailure, quotaEvents, tapeConclusion } from './events.js';
+import { confirmedReset, isTapeEstimate, keptAfterFailure, quotaEvents, tapeConclusion } from './events.js';
 import { expiredHeading, tapeEventMark } from './quota-events.js';
 import { consentPanel } from './quota-consent.js';
 import { projectFailure } from './quota-failure.js';
@@ -130,14 +130,17 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   if (gap) return gap;
   const scope = c.rows.find(row => row.id === c.scope);
   const list = quotaEvents({ model: c.pages }, scope ? [scope] : c.rows, now).ordered;
-  const { next, unreadable, old, headline, notice, named, event, unavailable } =
+  const { next, unreadable, old, headline, notice, named, event: upcoming, unavailable } =
     tapeConclusion(list, c.rows, selected, now, c.tapeOffset);
   const words = teQuotaWords[locale], events = teGlanceConclusion[locale];
+  const reset = !c.tapeOffset && !unreadable && !notice && !headline && (!upcoming || upcoming.kind === 'reset')
+    ? confirmedReset(c.pages.tape, selected ? [selected] : c.rows, now) : undefined;
+  const event = reset ? undefined : upcoming;
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(selected ? teSelectedQuotaHeading(notice.heading) : notice.heading));
   const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
-  const eventName = event && c.local(event.row.row.name);
+  const eventName = reset ? c.local(reset.row.row.name) : event && c.local(event.row.row.name);
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
@@ -177,7 +180,8 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   const state = moment && !event ? momentLine(c, moment.facts, selected, now) : undefined;
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const factName = state ? c.local(state.row.row.name) : eventName;
-  const factText = state ? state.full : eventText;
+  const factText = reset ? lead(events.confirmed(reset.at === null ? '' : tapeEventTime(locale, reset.at, now).text))
+    : state ? state.full : eventText;
   const fullEvent = factText ? pace + [selected ? '' : factName, factText].filter(Boolean).join(' ') : '';
   const heading = stamp ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
   // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
@@ -187,7 +191,7 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   const note = c.note ? tapeNoteText(locale, c.note, c.local) : '';
   const title = [heading, note || noticeLine].filter(Boolean).join(' · ');
   // #4237: a line with a fact can give up the plate's day, then the plate, which the title and the ruler say (fitQuotaConclusion).
-  const member = state?.row ?? (eventText ? event?.row : undefined);
+  const member = state?.row ?? reset?.row ?? (eventText ? event?.row : undefined);
   const eventLine = event && eventText ? {
     mark: tapeEventMark(event.kind), pace, text: eventText, compact: compact && lead(compact), tight: tight && lead(tight),
     estimate: isTapeEstimate(event), forecast: event.kind === 'forecast', announced: event.kind === 'announced',
