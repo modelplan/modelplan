@@ -342,9 +342,9 @@ extension G1SettingsJourneys {
         let key = "document.querySelector('[data-role=te-alert]')"
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let root = "document.querySelector('[data-role=te-deck]')"
-        let label = WireCatalogue.alertsUpdateAvailable(locale: variant.locale)
+        let label = WireCatalogue.sentence("alerts.updateAvailable", locale: variant.locale)!
         let allRead = variant.words("All read", "全部已读")
-        let button = WireCatalogue.alertsViewUpdate(locale: variant.locale)
+        let button = WireCatalogue.sentence("alerts.viewUpdate", locale: variant.locale)!
         let offer = "\(list)?.querySelector('li[data-update-offer]')"
         let details = "\(offer)?.querySelector('small')?.textContent === '9.8.7' && "
             + "\(offer)?.querySelectorAll('button').length === 1 && \(offer)?.querySelector('button')?.textContent === '\(button)'"

@@ -67,7 +67,8 @@ struct TEGlanceAlerts: Equatable {
         let offer = update.flatMap { $0.read ? nil : $0.id }
         var rows: [Row] = []
         if let update {
-            let line = WireCatalogue.sentence("glance.updateAvailable", locale: chinese ? "zh-CN" : "en",
+            let language: SettingsLanguage = chinese ? .chinese : .english
+            let line = WireCatalogue.sentence("glance.updateAvailable", locale: language.rawValue,
                                               params: ["version": update.version]) ?? update.version
             rows.append(Row(id: update.id.uuidString, memberID: "", name: "", message: line, time: ""))
         }

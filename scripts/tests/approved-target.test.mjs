@@ -1376,6 +1376,14 @@ test("#4554: a page covers the Deck, but each named page needs its own source", 
   assert.deepEqual(check("no-balance widget hover card", "widget#card-spend-no-balance"), []);
 });
 
+test("#4611: only an About row naming the Deck covers the Deck", () => {
+  const check = id => designSource([{ number: 5, body: `Design: about#${id}` }],
+    "main", REPO, "Visual-change: deck", (_, path) => read(path)).problems;
+  assert.deepEqual(check("about-description"), []);
+  assert.match(check("about-credits")[0], /Missing registered sources for deck/);
+  assert.match(check("about-older-cli")[0], /Missing registered sources for deck/);
+});
+
 test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {
   const quota = { number: 5, body: "Design: quota#current-all" };
   const models = { number: 6, body: "Design: models#models-teaching" };

@@ -119,7 +119,8 @@ public struct SettingsAbout: Sendable {
         guard parts.count == 2, Int(parts[1]) != nil else { return safe }
         let base = parts[0].hasSuffix(".0") && parts[0].split(separator: ".").count == 3
             ? String(parts[0].dropLast(2)) : parts[0]
-        return base + (language == .english ? " Beta " : " 测试版 ") + parts[1]
+        return WireCatalogue.sentence("about.betaVersion", locale: language.rawValue,
+                                      params: ["base": base, "number": parts[1]]) ?? safe
     }
     private func diagnosticVersion(_ value: String) -> String {
         guard value.utf8.count <= 64, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),

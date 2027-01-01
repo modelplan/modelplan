@@ -37,7 +37,7 @@ const COCKPIT_UNIT = "desktop/tests/cockpit/unit/";
 const LANGUAGE_AUDIT = `${COCKPIT_UNIT}host-strings.test.mjs`;
 const BROWSER = "desktop/tests/cockpit/browser/";
 // Many cockpit unit tests read files outside desktop/cockpit (#2933), so any change here runs all of them.
-const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata)\//;
+const COCKPIT_SUITE_INPUTS = /^(desktop|schema|testdata|cli\/internal\/catalogue\/i18n|scripts\/catalogue)\//;
 export const WEBKIT_CAP = 3;
 export const NODE_TEST_CONCURRENCY = 4;
 export const ROUTE_CAP = 3;
@@ -227,6 +227,7 @@ export function selectChecks({ changed, cockpitTests = [], scriptTests = {}, goA
     if (!cockpitDepsInstalled) checks.push({ name: "cockpit dependencies", kind: "run", cmd: "npm", args: ["ci", "--ignore-scripts"], cwd: cockpit });
     checks.push({ name: "cockpit wire check", kind: "run", cmd: "node", args: ["generate-wire.mjs", "--check"], cwd: cockpit });
     checks.push({ name: "cockpit livery check", kind: "run", cmd: "node", args: ["sync-livery.mjs", "--check"], cwd: cockpit });
+    checks.push({ name: "cockpit catalogue", kind: "run", cmd: "node", args: ["scripts/catalogue/generate.mjs", "--cockpit"] });
     checks.push({ name: "cockpit compile", kind: "run", cmd: "node", args: ["node_modules/typescript/bin/tsc"], cwd: cockpit, clean: `${cockpit}/.tmp/compiled` });
     checks.push({ name: "cockpit language audit", kind: "run", cmd: "node", args: ["--test", LANGUAGE_AUDIT] });
     nodeTest("cockpit unit tests (whole suite)", cockpitTests.filter((t) => t !== LANGUAGE_AUDIT).sort(), {

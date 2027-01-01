@@ -180,7 +180,7 @@ import ModelPlanWire
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
             .init(id: "updates", title: t("更新", "UPDATES"), rows: [
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: updatesAvailable ? WireCatalogue.generalUpdateNote(locale: p.language.rawValue) : unavailable,
+                      note: updatesAvailable ? WireCatalogue.sentence("general.updateNote", locale: p.language.rawValue)! : unavailable,
                       controls: [updates], enabled: updatesAvailable),
                 .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                       note: updatesAvailable ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
