@@ -15,8 +15,8 @@ test('a measured wallet replaces the balance-only reason in both languages (#437
   assert.match(provider, /input\.startingBalanceText = Self\.apiMoneyText\(credits, baseline, english: english\)/);
   assert.match(provider, /cause\.code == RowsCode\.usageNotReported\.rawValue, input\.startingBalanceText != nil/);
   assert.match(menu, /let shown = percentage\(remaining: remaining, used: input\.showUsedPercent\)\s+if let balance = input\.balanceReadout, let amount = input\.startingBalanceText/);
-  assert.match(menu, /let key = input\.showUsedPercent \? "wallet\.startingBalanceUsed" : "wallet\.startingBalance"/);
-  assert.match(menu, /WireCatalogue\.sentence\(key, locale: input\.englishLabels \? "en" : "zh-CN",\s+params: \["balance": balance, "percent": shown, "amount": amount\]\)/);
+  assert.match(menu, /let locale = input\.englishLabels \? "en" : "zh-CN"\s+let detail = input\.showUsedPercent\s+\? WireCatalogue\.sentence\("wallet\.startingBalanceUsed", locale: locale,\s+params: \["balance": balance, "percent": shown, "amount": amount\]\)\s+: WireCatalogue\.sentence\("wallet\.startingBalance", locale: locale,\s+params: \["balance": balance, "percent": shown, "amount": amount\]\)/);
+  assert.match(menu, /: WireCatalogue\.sentence\("wallet\.startingBalance",[^\n]+\n[^\n]+\n\s+if let detail \{ return detail \}/);
   const wallet = JSON.parse(readFileSync(new URL(
     '../../shared/surface-figures.generated.json', import.meta.url), 'utf8')).cases.find(entry => entry.id === 'wallet-cny');
   const remaining = wallet.projection.rows[0].accounts[0].credits.balance / 2000 * 100;
