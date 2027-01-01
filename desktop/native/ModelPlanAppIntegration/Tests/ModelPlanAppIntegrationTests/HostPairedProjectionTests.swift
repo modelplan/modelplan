@@ -503,7 +503,8 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
         tearDownOnMain { await app.composition.stop() }
-        try teAnswerCards(app.composition)
+        // The account reports a quota, so a spend card is refused here: answer with its own 75 % week.
+        try teAnswerCards(app.composition, ["native-deadline"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa"
         let composition = app.composition, dock = composition.dock
