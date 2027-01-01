@@ -12,10 +12,12 @@ import ModelPlanWire
 @MainActor final class MenuBarRangeSelectorTests: XCTestCase {
     private func launch(_ root: URL) throws -> EngineDockMenuApplication {
         let rows = try HostPairedProjectionTests.rows(weekly: 40, sequence: 1)
+        // The synthetic row expires on 2027-01-01. Exercise the stale menu independent of the host clock.
+        let clock = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-06-01T00:00:00Z"))
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: root, preferredLanguages: ["zh-CN"])
         return EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
-            dockEnvironment: normalEntryTestEnvironment,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { clock },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: rows) }, activateSettings: {})
     }
     /// The schema's cockpit capture with today 33.9M, 7d 212M and 30d 788M output tokens.
@@ -86,6 +88,10 @@ import ModelPlanWire
         tearDownOnMain { again.removeStatusItem(); await again.composition.stop(); again.composition.dock.close() }
         XCTAssertEqual(again.cockpitRange.value, .thirtyDays, "CKP-SHELL-50: the range outlives a restart")
         await again.prepare(); again.installStatusItem(); again.renderMenu()
+        XCTAssertNotNil(again.statusMenuForTesting)
+        // Compare the diagnostic and commands after both launches have received the same rows.
+        again.allowDockPresentation(); await again.composition.start()
+        again.renderMenu()
         XCTAssertEqual(try XCTUnwrap(again.statusMenuForTesting).items.map(\.title), titles)
     }
 }

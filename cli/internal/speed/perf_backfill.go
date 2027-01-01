@@ -1,32 +1,25 @@
 package speed
 
-import "strings"
-
 // A recorded session gets its title and project when its turns are read. A session read before titles existed, one
 // whose Codex rollout was only read from its tail (a long first read starts near the end, so the session's first
 // record, which names the folder, was never seen) or one that no new turn has touched since keeps neither, so the
 // 30-day 去向 sessions view listed "Codex · no project" rows with no title next to a session strip that had both
 // (b11-owner-16). Both views read the same stored sessions; the gap is only that nothing asked the tool's own store
 // again. The backfill does: it fills only an empty title or a missing project from what the tool itself keeps
-// (Codex threads, ZCode and OpenCode sessions), never replaces one, reads nothing from a log's text and only asks
-// for a title while project labels are on (a stored title and label are cleared when they are off).
+// (Codex threads for both; ZCode and OpenCode sessions for the project, as their titles state no origin, titleorigin.go),
+// never replaces one, reads nothing from a log's text and only asks for a title while project labels are on (a stored
+// title and label are cleared when they are off).
 
 // sessionHint is what a tool's own store says about one session.
 type sessionHint struct {
-	cwd   string
-	np    nativeProject
-	title string
+	cwd    string
+	np     nativeProject
+	origin TitleOrigin // of np.Title
 }
 
-// openCodePlaceholder: the titles OpenCode gives a session before it has named it.
-func openCodePlaceholder(t string) bool {
-	t = strings.ToLower(strings.TrimSpace(t))
-	return strings.HasPrefix(t, "new session - ") || strings.HasPrefix(t, "child session - ")
-}
-
-// needsBackfill: the session lacks a title (while labels are on) or a project.
+// needsBackfill: the session lacks a title its tool's store can state (while labels are on) or a project.
 func (l *PerfLedger) needsBackfill(s *PerfSession) bool {
-	return l.titles && (s.Title == "" || s.ProjectLabel == "" && s.namedProject()) || s.ProjectRef == "" || s.ProjectKind == KindNone
+	return l.titles && (s.Title == "" && titleOriginOf(s.Source) == TitleNamed || s.ProjectLabel == "" && s.namedProject()) || s.ProjectRef == "" || s.ProjectKind == KindNone
 }
 
 // namedProject: the project is a folder with a name of its own, which a label can then show.
@@ -41,9 +34,7 @@ func (l *PerfLedger) backfillSession(s *PerfSession, h sessionHint) bool {
 	}
 	changed := false
 	if l.titles && s.Title == "" {
-		if t := cleanTitle(h.title); t != "" {
-			s.Title, changed = t, true
-		}
+		changed = s.noteTitle(h.np.Title, h.origin)
 	}
 	fill := s.ProjectRef == "" || s.ProjectKind == KindNone
 	relabel := l.titles && s.ProjectLabel == "" && s.namedProject()
