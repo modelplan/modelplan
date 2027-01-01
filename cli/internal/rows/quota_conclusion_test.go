@@ -120,6 +120,19 @@ func TestQuotaConclusionStates(t *testing.T) {
 			mcp.LimitKey, grant.OneTime = "mcp", true
 			a.Windows = append(a.Windows, mcp, grant)
 		}, lasts()},
+		{"separate pools: one spent, the other lasts", func(_ *Row, a *Account) {
+			a.Windows = []Window{scopedWindow("review", 0, 24*time.Hour), scopedWindow("build", 50, 48*time.Hour)}
+			for i := range a.Windows {
+				a.Windows[i].ModelScope, a.Windows[i].PoolKey = nil, a.Windows[i].ID
+			}
+		}, &QuotaConclusion{State: QuotaConclusionLasts, WindowID: "build", ReturnsAt: q2In(48 * time.Hour)}},
+		{"separate pools: one billed, the other unknown", func(_ *Row, a *Account) {
+			a.Windows = []Window{scopedWindow("review", 0, 24*time.Hour), scopedWindow("build", 50, 48*time.Hour)}
+			for i := range a.Windows {
+				a.Windows[i].ModelScope, a.Windows[i].PoolKey = nil, a.Windows[i].ID
+			}
+			a.Windows[0].Full, a.Windows[1].Forecast = true, nil
+		}, cannot},
 		{"only pools: one used up", func(_ *Row, a *Account) {
 			a.Windows = []Window{scopedWindow("a", 0, 24*time.Hour), scopedWindow("b", 50, 48*time.Hour)}
 		}, &QuotaConclusion{State: QuotaConclusionModelUsedUp, ModelCount: 1, WindowID: "a", ReturnsAt: q2In(24 * time.Hour)}},

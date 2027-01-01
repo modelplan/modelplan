@@ -119767,11 +119767,20 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -119802,11 +119811,20 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -119837,11 +119855,20 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -119877,7 +119904,12 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -120697,11 +120729,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -120725,11 +120767,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -120753,11 +120803,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -120793,7 +120851,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -120965,11 +121027,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -120993,11 +121065,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -121021,11 +121101,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121061,7 +121149,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121233,11 +121325,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -121261,11 +121363,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -121289,11 +121399,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121329,7 +121447,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121479,7 +121601,12 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main",
+                          "returnsAt": "2026-12-27T05:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121508,7 +121635,12 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main",
+                          "returnsAt": "2026-12-27T05:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121537,7 +121669,12 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main",
+                          "returnsAt": "2026-12-27T05:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121709,11 +121846,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -121737,11 +121884,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -121765,11 +121920,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121805,7 +121968,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -121977,11 +122144,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -122005,11 +122182,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -122033,11 +122218,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -122073,7 +122266,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124298,11 +124495,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -124326,11 +124533,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -124354,11 +124569,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124394,7 +124617,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124564,11 +124791,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124599,11 +124834,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124634,11 +124877,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124674,7 +124925,11 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124821,11 +125076,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -124849,11 +125114,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -124877,11 +125150,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -124917,7 +125198,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125065,7 +125350,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125094,7 +125383,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125123,7 +125416,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125270,11 +125567,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -125298,11 +125605,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -125326,11 +125641,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125366,7 +125689,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125538,11 +125865,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -125566,11 +125903,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -125594,11 +125939,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -125634,7 +125987,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -127839,11 +128196,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T05:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "lasts",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-19T02:30:00Z"
+                        }
                       }
                     ]
                   },
@@ -127867,11 +128234,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ]
                   },
@@ -127895,11 +128270,19 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -127935,7 +128318,11 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128105,11 +128492,19 @@
                     "windows": [
                       {
                         "id": "daily:86400:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "daily:86400:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "normal"
+                        "state": "normal",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128140,11 +128535,19 @@
                     "windows": [
                       {
                         "id": "daily:86400:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "daily:86400:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128175,11 +128578,19 @@
                     "windows": [
                       {
                         "id": "daily:86400:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "daily:86400:main:main"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "cannot_tell",
+                          "reason": "too_few_readings"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128215,7 +128626,11 @@
                     "windows": [
                       {
                         "id": "daily:86400:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "daily:86400:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128346,7 +128761,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128375,7 +128794,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -128404,7 +128827,11 @@
                     "windows": [
                       {
                         "id": "monthly:2592000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "monthly:2592000:main:main"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -129616,11 +130043,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T04:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "used_up"
+                        "state": "used_up",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -129651,11 +130088,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T04:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -129686,11 +130133,21 @@
                     "windows": [
                       {
                         "id": "session:18000:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "session:18000:main:main",
+                          "returnsAt": "2026-12-15T04:30:00Z"
+                        }
                       },
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {
@@ -129726,7 +130183,12 @@
                     "windows": [
                       {
                         "id": "weekly:604800:main:main",
-                        "state": "stale"
+                        "state": "stale",
+                        "conclusion": {
+                          "state": "used_up",
+                          "windowId": "weekly:604800:main:main",
+                          "returnsAt": "2026-12-16T04:30:00Z"
+                        }
                       }
                     ],
                     "availabilityNotice": {

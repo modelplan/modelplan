@@ -147,11 +147,12 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 	if spent := pick(func(c claim) bool { return c.plan && c.spent && !c.Full }); len(spent) > 0 {
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
-	if spent := pick(func(c claim) bool { return c.spent && !c.Full }); !hasPlan && len(spent) == len(all) {
+	allPoolsSpent := !hasPlan && !slices.ContainsFunc(all, func(c claim) bool { return !c.spent })
+	if spent := pick(func(c claim) bool { return c.spent && !c.Full }); allPoolsSpent && len(spent) == len(all) {
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
 	// What is left to say of a used-up window of the plan, or of pools without one, is an overage: further use is billed.
-	if spent := pick(func(c claim) bool { return c.spent && (c.plan || !hasPlan && c.Full) }); len(spent) > 0 {
+	if spent := pick(func(c claim) bool { return c.spent && (c.plan || allPoolsSpent && c.Full) }); len(spent) > 0 {
 		out := said(QuotaConclusionUsedUp, returnsLast(spent))
 		out.PayAsYouGo = true
 		return out
@@ -180,8 +181,8 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 		return first.statement(current, at)
 	}
 
-	// What must be judged: the quotas of the plan, else those there are. An overage stops nobody.
-	base := pick(func(c claim) bool { return c.plan == hasPlan })
+	// Without a plan-wide limit, judge the remaining pools. A spent pool cannot speak for the others.
+	base := pick(func(c claim) bool { return c.plan == hasPlan && !c.spent })
 	if limits := slices.DeleteFunc(slices.Clone(base), func(c claim) bool { return c.Full }); len(limits) > 0 {
 		base = limits
 	}
