@@ -2,7 +2,9 @@
 package main
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os"
@@ -13,6 +15,8 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/appserver"
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/consent"
+	"github.com/modelplan/modelplan/cli/internal/detect"
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/speed"
@@ -210,15 +214,10 @@ func (j *bindingJourney) usage(refs ...string) journeyUsage {
 
 // One account, verified shortly before and shortly after its sign-in file was rewritten. The work
 // between belongs to that account.
-//
-// Expected failure, #4325 (work observed inside the gap). Go's test runner has no such mark, so the row carries it the way
-// test.fail and XCTExpectFailure do elsewhere in this repository, and it is strict: the case must
-// fail with exactly this wrong assignment, and once it is right the test fails until fault is removed.
 func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
-		run   func(*bindingJourney)
-		fault speed.BindingReason // #4325: the reason under which today's rule leaves everything unassigned
+		name string
+		run  func(*bindingJourney)
 	}{
 		{"a turn between the rewrite and the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
@@ -230,7 +229,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, ""},
+		}},
 		{"a session that began between the rewrite and the next reading", func(j *bindingJourney) {
 			j.verify(58, accountA)
 			j.rewriteLogin(60)
@@ -239,7 +238,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.observe(66)
 			j.turn("long", 120)
 			j.observe(121)
-		}, ""},
+		}},
 		{"a turn observed before the next reading", func(j *bindingJourney) {
 			j.turn("long", 10)
 			j.observe(11)
@@ -250,7 +249,7 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 			j.verify(65, accountA)
 			j.turn("long", 120)
 			j.observe(121)
-		}, speed.SignedOutAtRead},
+		}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := newBindingJourney(t)
@@ -261,15 +260,299 @@ func TestCodexSessionAcrossInterruptedVerification(t *testing.T) {
 				t.Fatalf("the account after the interruption is %q, want %q", after, ref)
 			}
 			got := j.usage(ref)
-			wrong := fmt.Sprintf("the account verified on both sides has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
-			switch {
-			case got.accounts[ref] == got.total && tc.fault == "":
-			case got.accounts[ref] == got.total:
-				t.Fatal("#4325 is repaired for this case: remove its fault")
-			case tc.fault != "" && got.accounts[ref] == 0 && got.reasons[tc.fault] == got.total:
-				t.Logf("expected failure, #4325: %s", wrong)
-			default:
-				t.Fatal(wrong)
+			if got.accounts[ref] != got.total {
+				t.Fatalf("the account verified on both sides has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
+			}
+		})
+	}
+}
+
+func (j *bindingJourney) holdTwo() string {
+	j.t.Helper()
+	j.rewriteLogin(0)
+	ref := j.verify(0, accountA)
+	j.rewriteLogin(2)
+	j.turn("first", 3)
+	j.turn("second", 3)
+	j.observe(4)
+	if got := j.usage(ref); len(got.accounts) != 0 || got.reasons[speed.SignedOutAtRead] != got.total {
+		j.t.Fatal("held work reached the account")
+	}
+	ledger, _ := speed.LoadPerf(j.st.Dir)
+	for _, s := range ledger.Sessions {
+		if s.Held == nil || s.Held.Ref != ref || !s.Unbound || s.SubscriptionRef != "" {
+			j.t.Fatal("missing hold or assigned session")
+		}
+	}
+	return ref
+}
+
+func TestCodexHeldSessionsSettleWithoutAnotherTurn(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		account  string
+		gap      time.Duration
+		assigned bool
+	}{
+		{"inclusive limit", accountA, 10*time.Minute + 30*time.Second, true},
+		{"one second late", accountA, 10*time.Minute + 31*time.Second, false},
+		{"different account", accountB, 10 * time.Minute, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			j.failedReading(5)
+			j.restart()
+			after := j.verifyAt(j.start.Add(tc.gap), tc.account)
+			j.last = j.at(12)
+			got := j.usage(ref, after)
+			if tc.assigned && got.accounts[ref] != got.total || !tc.assigned && len(got.accounts) != 0 {
+				t.Fatalf("accounts %v, total %d", got.accounts, got.total)
+			}
+			ledger, _ := speed.LoadPerf(j.st.Dir)
+			for _, s := range ledger.Sessions {
+				if s.Held != nil || s.Unbound == tc.assigned {
+					t.Fatal("session did not settle")
+				}
+			}
+		})
+	}
+}
+
+func (j *bindingJourney) readWhileBusy(email string) {
+	j.t.Helper()
+	j.write(j.bin+".account", fmt.Sprintf(`{"type":"chatgpt","email":%q}`, email), j.at(5))
+	unlock, ok := speed.LockLedgersForCleanup(j.st.Dir)
+	if !ok {
+		j.t.Fatal("could not hold the ledger lock")
+	}
+	defer unlock()
+	err := quota.RefreshCodexAccount(context.Background(), j.st.Dir, j.bin, j.at(5))
+	if err == nil || !strings.Contains(err.Error(), "performance ledger busy") {
+		j.t.Fatalf("expected ledger contention, got %v", err)
+	}
+}
+
+func TestCodexHeldSessionsBusyLedgerCannotPublishEarly(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	cache := j.st.Dir
+	path := filepath.Join(cache, "observed", "codex-account.json")
+	before, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// An independent writer owns the ledger while the account answers.
+	j.readWhileBusy(accountA)
+	after, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(before, after) {
+		t.Fatal("the busy ledger left a new account snapshot on disk")
+	}
+	j.turn("first", 6)
+	j.observe(7)
+	if got := j.usage(ref); len(got.accounts) != 0 {
+		t.Fatal("work reached the account before publication")
+	}
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the retry changed the reference")
+	}
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestCodexHeldSessionsBusyLedgerAccountSwitch(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	j.readWhileBusy(accountB)
+	j.restart()
+	j.rewriteLogin(8)
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); len(got.accounts) != 0 || got.reasons[speed.SignedOutAtRead] != got.total {
+		t.Fatalf("the intervening account change must leave all %d tokens unassigned, got %v", got.total, got.accounts)
+	}
+	ledger, _ := speed.LoadPerf(j.st.Dir)
+	for _, s := range ledger.Sessions {
+		if s.Held != nil || !s.Unbound || s.SubscriptionRef != "" {
+			t.Fatal("a conflicting reading must end the hold")
+		}
+	}
+}
+
+func TestDetectIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"detect", "--json"}, nil, &out, &stderr); code != 0 {
+		t.Fatalf("detect exit %d: %s", code, stderr.String())
+	}
+	var report detect.Report
+	if err := json.Unmarshal(out.Bytes(), &report); err != nil || len(report.Tools) == 0 || strings.Contains(out.String(), ref) {
+		t.Fatal("invalid detection or account reference exposed while identity is off")
+	}
+	if !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatal("detect changed the cache")
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestIdentityOffReadOnlyCommandsKeepCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	for _, args := range [][]string{
+		{"agent-quota"},
+		{"consent", "--json"},
+		{"connect", "--detected", "--json"},
+		{"connections", "--json"},
+		{"connections", "refresh", "--offline"},
+		{"doctor", "readers", "--json"},
+		{"project-labels", "status"},
+		{"statusline", "--preview", "--offline"},
+		{"usage", "gemini", "status"},
+		{"qwen-usage", "--json"},
+		{"quota", "--offline", "--json"},
+		{"version"},
+		{"windows", "--json"},
+		{"publication", "--offline", "--json"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			before := tree(t, j.st.Dir)
+			var out, stderr bytes.Buffer
+			code := run(args, strings.NewReader("{}"), &out, &stderr)
+			// A fresh profile has no cached publication for these two queries.
+			if code != 0 && !(code == exitNoData && (args[0] == "windows" || args[0] == "publication")) {
+				t.Fatalf("exit %d: %s", code, stderr.String())
+			}
+			if !maps.Equal(before, tree(t, j.st.Dir)) {
+				t.Fatal("read-only command changed the cache")
+			}
+		})
+	}
+}
+
+// A preview with the publication due must not start the sync, which would erase the holds.
+func TestPreviewIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	started := []string{}
+	old := startDetached
+	t.Cleanup(func() { startDetached = old })
+	startDetached = func(args ...string) error { started = append(started, strings.Join(args, " ")); return nil }
+	line := func(args ...string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"statusline"}, args...), strings.NewReader("{}"), &out, &stderr); code != 0 {
+			t.Fatalf("statusline %v exit %d: %s", args, code, stderr.String())
+		}
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	line("--preview")
+	if len(started) != 0 || !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatalf("the preview started %q or changed the cache", started)
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	line()
+	if len(started) == 0 {
+		t.Fatal("the publication was not due: the preview proved nothing")
+	}
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
+func TestDesktopReadOnlyIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	// Keep a verified session beside the holds to check the returned rankings too.
+	j.verify(5, accountA)
+	j.rewriteLogin(7)
+	j.turn("third", 8)
+	j.observe(9)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	var out, stderr bytes.Buffer
+	if code := run([]string{"desktop", "--json", "--read-only"}, nil, &out, &stderr); code != 0 {
+		t.Fatalf("read-only exit %d: %s", code, stderr.String())
+	}
+	if !json.Valid(out.Bytes()) || strings.Contains(out.String(), ref) {
+		t.Fatal("invalid snapshot or account reference exposed while identity is off")
+	}
+	if !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatal("read-only snapshot changed the cache")
+	}
+}
+
+func TestCodexHeldSessionsOlderEngine(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	// Schema 4 before #4325 ignores unknown fields and returns immediately
+	// from bindSession for an unbound session.
+	var older struct {
+		SchemaVersion int
+		Sessions      []struct {
+			Unbound         bool
+			SubscriptionRef string
+			BindingReason   speed.BindingReason
+		}
+	}
+	data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(data, &older); err != nil || older.SchemaVersion != 4 || len(older.Sessions) != 2 {
+		t.Fatalf("older ledger read failed: %v", err)
+	}
+	for _, s := range older.Sessions {
+		if !s.Unbound || s.SubscriptionRef != "" || s.BindingReason != speed.SignedOutAtRead {
+			t.Fatal("older engine could assign held work")
+		}
+	}
+}
+
+func TestCodexHeldSessionsErase(t *testing.T) {
+	for _, action := range []string{"withdraw", "forget", "identity off"} {
+		t.Run(action, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			if action == "identity off" {
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+				j.observe(5)
+			} else {
+				scope := consent.ScopeCodexRuntimeUsage
+				if err := consent.Change(consent.Path(), func(s *consent.State) error {
+					s.RevokeScope(scope)
+					return nil
+				}); err != nil {
+					t.Fatal(err)
+				}
+				if err := quota.EraseScope(quota.Paths{Cache: j.st.Dir}, scope, action == "forget"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+			if err != nil || strings.Contains(string(data), ref) {
+				t.Fatalf("held reference survived cleanup or read failed: %v", err)
+			}
+			if got := j.usage(ref); len(got.accounts) != 0 {
+				t.Fatal("erased work reached an account")
 			}
 		})
 	}
@@ -516,5 +799,283 @@ func TestCodexSessionUnderOneVerificationIsAssigned(t *testing.T) {
 	j.observe(121)
 	if got := j.usage(ref); got.accounts[ref] != got.total {
 		t.Fatalf("the account has %d of %d tokens; without an account, by reason: %v", got.accounts[ref], got.total, got.reasons)
+	}
+}
+
+// Simulate a newer writer and a later compatible reader without changing the held evidence.
+func (j *bindingJourney) hideHeldLedger() func() {
+	j.t.Helper()
+	path := speed.PerfPath(j.st.Dir)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		j.t.Fatal(err)
+	}
+	hidden := bytes.Replace(original, []byte(`"schemaVersion":4`), []byte(`"schemaVersion":99`), 1)
+	if bytes.Equal(hidden, original) {
+		j.t.Fatal("expected schema 4")
+	}
+	j.write(path, string(hidden), j.at(4))
+	return func() {
+		j.t.Helper()
+		if got, err := os.ReadFile(path); err != nil || !bytes.Equal(got, hidden) {
+			j.t.Fatalf("unreadable ledger changed: %v", err)
+		}
+		j.write(path, string(original), j.at(6))
+		j.restart()
+	}
+}
+
+func (j *bindingJourney) checkSettledHolds(wantRef string) {
+	j.t.Helper()
+	l, ok := speed.LoadPerf(j.st.Dir)
+	if !ok || len(l.Sessions) != 2 {
+		j.t.Fatal("missing restored sessions")
+	}
+	for _, s := range l.Sessions {
+		if s.Held != nil || s.SubscriptionRef != wantRef || s.Unbound != (wantRef == "") {
+			j.t.Fatalf("unexpected settlement: %+v", s)
+		}
+	}
+	for _, live := range l.Live {
+		if live.SubscriptionRef != wantRef {
+			j.t.Fatal("live record disagrees with settlement")
+		}
+	}
+}
+
+func TestCodexHeldSessionsUnreadableLedger(t *testing.T) {
+	for _, scenario := range []string{"renewal", "switch", "away and back"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			restore := j.hideHeldLedger()
+			last, want := accountA, ""
+			switch scenario {
+			case "renewal":
+				j.verify(5, accountA)
+				want = ref
+			case "switch":
+				j.verify(5, accountB)
+				last = accountB
+			case "away and back":
+				j.verify(5, accountB)
+			}
+			restore()
+			// The next read is due at minute 10, still inside the renewal gap.
+			after := j.verify(10, last)
+			if scenario == "away and back" {
+				_, since := quota.CodexSessionBinding(j.st.Dir, j.at(10))
+				if after != ref || !since.Equal(j.at(10)) {
+					t.Fatal("expected the original account in a new verification period")
+				}
+			}
+			j.checkSettledHolds(want)
+		})
+	}
+}
+
+func TestCodexHeldSessionsUnreadableCleanup(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scope  string
+		forget bool
+	}{
+		{"runtime revoke", consent.ScopeCodexRuntimeUsage, false},
+		{"runtime forget", consent.ScopeCodexRuntimeUsage, true},
+		{"saved login revoke", consent.ScopeCodexAccountUsageSavedLogin, false},
+		{"saved login forget", consent.ScopeCodexAccountUsageSavedLogin, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			hold := quota.CodexSessionIngest(j.st.Dir, j.at(4)).CodexHold
+			if hold == nil {
+				t.Fatal("missing original hold")
+			}
+			restore := j.hideHeldLedger()
+			state, err := consent.Load(consent.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			grant := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch,
+				ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion}
+			if tc.forget {
+				grant.Forget = []string{tc.scope}
+			} else {
+				grant.Deny = []string{tc.scope}
+			}
+			receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{
+				Cleanup: func(scope string, forget bool) error { return cleanupScope(j.st, scope, forget) },
+			})
+			admission := consent.Capture()
+			if err != nil || !receipt.Committed || receipt.Code != "cleanup_pending" || !admission.CleanupPending(tc.scope) ||
+				admission.State().AllowsScope(tc.scope, admission.Mode()) {
+				t.Fatalf("expected withdrawal with cleanup owed: %+v, %v", receipt, err)
+			}
+			current := quota.CodexSessionIngest(j.st.Dir, j.at(5)).CodexHold
+			if tc.scope == consent.ScopeCodexRuntimeUsage && current != nil {
+				t.Fatal("withdrawn runtime still supplies a hold")
+			}
+			if tc.scope == consent.ScopeCodexAccountUsageSavedLogin && (current == nil || current.Period == hold.Period) {
+				t.Fatal("withdrawal left the original period usable")
+			}
+			restore()
+			if err := consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+				return cleanupScopeGuarded(j.st, scope, forget, guard)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			admission = consent.Capture()
+			if admission.CleanupPending(tc.scope) {
+				t.Fatal("cleanup still pending after retry")
+			}
+			if admission.State().AllowsScope(tc.scope, admission.Mode()) {
+				t.Fatal("retry restored the withdrawn permission")
+			}
+			data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+			if err != nil || bytes.Contains(data, []byte(ref)) {
+				t.Fatalf("held reference survived retry: %v", err)
+			}
+			j.checkSettledHolds("")
+		})
+	}
+}
+
+func TestCodexHeldSessionsUnreadableIdentityOff(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	hold := quota.CodexSessionIngest(j.st.Dir, j.at(4)).CodexHold
+	restore := j.hideHeldLedger()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	if err := quota.EraseCodexHolds(j.st.Dir); err != speed.ErrCodexHoldsUnreadable {
+		t.Fatalf("expected pending cleanup, got %v", err)
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	current := quota.CodexSessionIngest(j.st.Dir, j.at(5)).CodexHold
+	if hold == nil || current == nil || current.Period == hold.Period {
+		t.Fatal("identity off did not invalidate the old hold")
+	}
+	restore()
+	if err := quota.EraseCodexHolds(j.st.Dir); err != nil {
+		t.Fatal(err)
+	}
+	j.checkSettledHolds("")
+}
+
+func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
+	for _, scenario := range []string{"renewal", "failed refresh", "later refresh", "other account", "changed period", "disconnect"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			restore := j.hideHeldLedger()
+			login := accountA
+			if scenario == "other account" {
+				login = accountB
+			}
+			verified := j.verify(5, login)
+			if scenario == "changed period" {
+				// End the period without changing the runtime account or its cutoff.
+				if err := quota.EraseScope(quota.Paths{Cache: j.st.Dir}, consent.ScopeCodexAccountUsageSavedLogin, false); err != speed.ErrCodexHoldsUnreadable {
+					t.Fatalf("expected pending cleanup: %v", err)
+				}
+			}
+			next := 6
+			if scenario == "failed refresh" {
+				// Late enough that the app reads the account again.
+				j.failedReading(15)
+				next = 16
+			}
+			if scenario == "later refresh" {
+				// A second good reading, later than the limit of a renewal, while nothing could settle.
+				if j.verify(15, login) != verified {
+					t.Fatal("the later reading changed accounts")
+				}
+				next = 16
+			}
+			restore()
+			j.turn("first", next)
+			j.observe(next + 1)
+			// Only one session has another turn. The idle one settles with it.
+			observed := j.usage(ref, verified)
+			if scenario == "renewal" || scenario == "failed refresh" || scenario == "later refresh" || scenario == "disconnect" {
+				if observed.accounts[ref] != 3*turnTokens {
+					t.Fatalf("the held sessions did not settle: %+v", observed)
+				}
+			} else if len(observed.accounts) != 0 {
+				t.Fatalf("an ended hold reached an account during observation: %+v", observed)
+			}
+			if scenario == "disconnect" {
+				if err := quota.ForgetTool(quota.Paths{Cache: j.st.Dir}, "codex"); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+				if err != nil || bytes.Contains(data, []byte(ref)) || bytes.Contains(data, []byte(`"held"`)) {
+					t.Fatalf("disconnect left account evidence: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(j.st.Dir, "observed", "codex-account.json")); !os.IsNotExist(err) {
+					t.Fatalf("disconnect left the account snapshot: %v", err)
+				}
+				return
+			}
+			if j.verify(next+20, login) != verified {
+				t.Fatal("the next verification changed accounts")
+			}
+			got := j.usage(ref, verified)
+			want := ""
+			if scenario == "renewal" || scenario == "failed refresh" || scenario == "later refresh" {
+				want = ref
+				if got.accounts[ref] != 3*turnTokens || got.total != 3*turnTokens {
+					t.Fatalf("want all three turns once under A, got %+v", got)
+				}
+			} else if len(got.accounts) != 0 {
+				t.Fatalf("an ended hold reached an account: %+v", got)
+			}
+			j.checkSettledHolds(want)
+		})
+	}
+}
+
+// A busy ledger must not stop a withdrawal: it is saved first, and a later command erases what is left (#4398).
+func TestIdentityOffSavesAWithdrawalBesideABusyLedger(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	grant := func(n int, allow, deny []string) (uint64, string) {
+		t.Helper()
+		before, err := consent.EnsureStore(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, out, stderr := consentRun([]string{"consent", "grant", "--json"}, apiRequest(t, n, before.Generation, allow, deny, nil))
+		after, err := consent.Load(consent.Path())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after.Generation <= before.Generation {
+			t.Fatalf("the choice was not saved: %s %s", out, stderr)
+		}
+		return after.Generation, out
+	}
+	held := func() bool {
+		data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return bytes.Contains(data, []byte(ref))
+	}
+	grant(1, []string{"codex"}, nil)
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	busy := filepath.Join(j.st.Dir, "observed", "perf.lock")
+	if err := os.WriteFile(busy, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, out := grant(2, nil, []string{"codex"}); !strings.HasPrefix(strings.TrimSpace(out), "{") || !held() {
+		t.Fatalf("no answer, or the busy ledger was written: %s", out)
+	}
+	if err := os.Remove(busy); err != nil {
+		t.Fatal(err)
+	}
+	grant(3, []string{"codex"}, nil)
+	if held() {
+		t.Fatal("the held reference survived the next command")
 	}
 }

@@ -2,7 +2,7 @@
 
 The [pull request Mac workflow](mac-ci.md#pull-request-mac-job-3032) starts `mac / pictures` on its own hosted
 Mac when the body declares `Design-captures:`. It builds the integration test target with the requested harnesses
-and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 35 minutes.
+and cockpit assets. Scenes with their own compile flags use separate scratch directories. The job has 52 minutes.
 It uploads `design-captures-pr-<pr>-<full head sha>` (14 days) as soon as the scenes pass. The reviewer can read
 the artifact while `mac / build` runs its tests.
 
@@ -106,6 +106,7 @@ registered ids. An empty line fails too.
 | `4126-te-launch-flight` | Launch from Models on the Deck and picture the settled flight, the open picker, then the field after removing a model with the picker open and folded. Pick ten models and fold the picker, drag left to turn the field, tap a rocket for a close-up and press Return for the fleet. A second press returns to the Deck. Silver and black, English and Chinese at 2x. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
+| `te-deck-key-press` | The live Deck window at 2x in silver and black, en-US and zh-CN. Each page has `usage-rest`, `usage-half-down` (29 ms), `usage-held`, `usage-half-up` (25 ms after release) and `usage-released`. The suffix gives the page, finish and locale. Quota keeps the Usage lamp off and Usage lights it. | same |
 | `4042-te-deck-consent-sign-in` | `deck-consent-sign-in-*`, the Deck's consent for a tool read with its saved sign-in (Cursor), before reading is allowed (#4042) | same |
 | `te-comparison-end` | Quota after turning from H to XH and back, at release and after a cover longer than four seconds. Alerts closes after the same interval on H and on XH. On XH the Deck is also pictured with Alerts still open. The five pictures show the LCD, needle, tier lamps and selected model key in silver and black, en-US and zh-CN, 1x. | none |
 | `4207-te-deck-range` | Quota overview in silver and black, English and zh-CN, at 1x and 2x. The whole Deck shows each range, a halfway drag, keyboard focus and focus with increased contrast. The preview mark sits on the field for Today and on the floor for 30d. | same |
@@ -160,7 +161,7 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 ## When a run fails
 
 The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The capture step has 23 minutes for all scenes. The summary gives each scene's
+with the next requested scene. The capture step has 40 minutes for all scenes. The summary gives each scene's
 total elapsed time, SwiftPM build seconds, picture test seconds and picture coverage
 (complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload

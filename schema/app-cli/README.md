@@ -528,8 +528,11 @@ short form, with the time of its last good read. A row without a `memberId` open
 nothing. These fields are optional as well.
 The `label` of a widget tile is the decided word of
 `desktop/tests/shared/states/widget.json`.
-Scenes: `surfaces/scenes.json`, written by `go test ./internal/surfaces -args
--update-surfaces`. Its `noticeScenes` are the states of the Settings
+The engine writes one file per named scene in `surfaces/scenes/` and a file for each shared key.
+During a merge from main, keep either side's old `surfaces/scenes.json` and run `node scripts/surfaces/split.mjs` from the root.
+Resolve the generator changes, then run `go test ./internal/surfaces -args -update-surfaces` in `cli/` and stage the directory and deletion.
+
+The `noticeScenes` are the states of the Settings
 notifications section: the macOS permission (`authorized`, `notDetermined`,
 `denied`), the user's switch, and the notice policy the app sends in that state.
 Which scene shows each row of the Glance state table, and what the

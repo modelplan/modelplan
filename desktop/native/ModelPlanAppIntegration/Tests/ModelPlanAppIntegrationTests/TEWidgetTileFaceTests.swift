@@ -10,7 +10,7 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 /// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
-/// (schema/app-cli/surfaces/scenes.json), and its slots under the pointer and VoiceOver. Headless: no window.
+/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Headless: no window.
 @MainActor final class TEWidgetTileFaceTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
@@ -19,11 +19,9 @@ import XCTest
     }
 
     private static func fixture() throws -> Fixture {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json")))
+        return try decoder.decode(Fixture.self, from: SurfaceScenes.data())
     }
 
     private static func widget(_ id: String) throws -> (WireSurface, Date) {
