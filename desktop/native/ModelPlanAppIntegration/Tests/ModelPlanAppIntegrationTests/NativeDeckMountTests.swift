@@ -2,7 +2,7 @@
 import AppKit
 @testable import ModelPlanCockpitWeb
 import ModelPlanEngineClient
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
 import XCTest
@@ -1289,6 +1289,141 @@ extension NativeDeckMountTests {
         clock.advance(1200)
         XCTAssertTrue(fresh.isBreathing)
         XCTAssertEqual(try XCTUnwrap(fresh.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
+    }
+
+    func testRestingUsageBaselineMatchesTheSameLegendDrawnDirectlyByTheView() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        for english in [true, false] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                    locale: english ? .en : .zhCN, profile: .full, skin: dark ? .teBlack : .teSilver))
+                let controls = deck.controls
+                controls.frame = deck.surfaceBounds
+                let ids = [TEKeyTravel.pilot, "key-page-where"]
+                controls.legends = ids.map { .init(partId: $0, text: english ? "Usage" : "用量", icon: "usage") }
+                let boxes = try ids.map { id in
+                    let r = try XCTUnwrap(deck.surface.parts.first { $0.id == id }).rect
+                    return CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
+                }
+                for scale in [1, 2] {
+                    let width = Int(controls.bounds.width) * scale, height = Int(controls.bounds.height) * scale
+                    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                    let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    ctx.translateBy(x: 0, y: CGFloat(height))
+                    ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                    controls.draw(controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+                    let ink = try boxes.map { box -> (top: Int, bottom: Int, left: Int, right: Int) in
+                        let baseline = controls.pageKeyBaseline(in: box, context: ctx) * CGFloat(scale)
+                        XCTAssertEqual(baseline, baseline.rounded())
+                        // Start in the gap after the icon, as in the handover test.
+                        let start = (Int(box.minX) + (english ? 24 : 34)) * scale
+                        let end = Int(box.maxX) * scale
+                        var rows = IndexSet(), columns = IndexSet()
+                        let top = Int(box.minY) * scale
+                        for y in top..<Int(box.maxY) * scale {
+                            for x in start..<end where pixels[(y * width + x) * 4 + 3] != 0 {
+                                rows.insert(y - top)
+                                columns.insert(x - start)
+                            }
+                        }
+                        return (try XCTUnwrap(rows.first), try XCTUnwrap(rows.last),
+                                try XCTUnwrap(columns.first), try XCTUnwrap(columns.last))
+                    }
+                    let label = "English=\(english) dark=\(dark) \(scale)x"
+                    // The word stands on the neighbour's pixel rows, with no allowance.
+                    XCTAssertEqual(ink[0].top, ink[1].top, label)
+                    XCTAssertEqual(ink[0].bottom, ink[1].bottom, label)
+                    // The blitted print and the view's own text smooth a glyph's side edges
+                    // differently. Any coverage counts as ink here, so a faint edge pixel can
+                    // move the first or last column by one picture pixel, and no further.
+                    XCTAssertLessThanOrEqual(abs(ink[0].left - ink[1].left), 1, label)
+                    XCTAssertLessThanOrEqual(abs(ink[0].right - ink[1].right), 1, label)
+                }
+            }
+        }
+    }
+
+    func testUsageWordAndIconStayOnTheSamePixelsThroughThePrintHandover() throws {
+        _ = NSApplication.shared
+        XCTAssertTrue(StaticDockPreviewHost.hasTEFont)
+        let ink = try TEShellRenderer()
+        let bare = try TEShellRenderer(device: ink.device)
+        let id = TEKeyTravel.pilot
+        for english in [true, false] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: .init(theme: dark ? .night : .day,
+                    locale: english ? .en : .zhCN, profile: .full, skin: dark ? .teBlack : .teSilver))
+                deck.controls.frame = deck.surfaceBounds
+                deck.controls.legends = [.init(partId: id, text: english ? "Usage" : "用量", icon: "usage")]
+                let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == id }).rect
+                let scene = deck.metal.scene
+                let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+                ink.printKey = try XCTUnwrap(deck.metal.drawKeyPrint)
+                ink.invalidatePrint()
+                for scale in [1, 2] {
+                    let width = Int(rect.w) * scale, height = Int(rect.h) * scale
+                    let space = try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB))
+                    let ctx = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                        bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+                    ctx.clear(CGRect(x: 0, y: 0, width: width, height: height))
+                    ctx.translateBy(x: 0, y: CGFloat(height))
+                    ctx.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+                    ctx.translateBy(x: -rect.x, y: -rect.y)
+                    NSGraphicsContext.saveGraphicsState()
+                    NSGraphicsContext.current = NSGraphicsContext(cgContext: ctx, flipped: true)
+                    deck.controls.draw(deck.controls.bounds)
+                    NSGraphicsContext.restoreGraphicsState()
+                    let pixels = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+                    let left = Int(origin[0] + rect.x) * scale, top = Int(origin[1] + rect.y) * scale
+                    // The gap between the icon and word is clear in both languages.
+                    let split = (english ? 24 : 34) * scale
+                    func centre(_ columns: Range<Int>, weight: (Int, Int) -> Double) -> CGPoint {
+                        var sum = 0.0, xSum = 0.0, ySum = 0.0
+                        for y in 0..<height {
+                            for x in columns {
+                                let w = weight(x, y)
+                                sum += w
+                                xSum += w * Double(x)
+                                ySum += w * Double(y)
+                            }
+                        }
+                        XCTAssertGreaterThan(sum, 0, "missing Usage ink")
+                        return CGPoint(x: xSum / sum, y: ySum / sum)
+                    }
+                    let clock = TEManualClock()
+                    let animator = TEShellAnimator(clock: clock)
+                    func press(_ down: Bool) {
+                        animator.setControls(pressed: down ? [id: .light] : [:], knobAngle: nil, leverPosition: nil, focus: nil)
+                    }
+                    press(true)
+                    for ms in [29.0, 29.0, 25.0] {
+                        if ms == 25 { press(false) }
+                        clock.advance(ms)
+                        let frame = try XCTUnwrap(animator.nextFrame())
+                        let moving = try ink.render(scene, dpr: Double(scale), frame: frame, layout: deck.surface)
+                        let background = try bare.render(scene, dpr: Double(scale), frame: frame, layout: deck.surface)
+                        for columns in [0..<split, split..<width] {
+                            let rest = centre(columns) { x, y in Double(pixels[(y * width + x) * 4 + 3]) }
+                            let travel = centre(columns) { x, y in
+                                let a = moving.pixel(left + x, top + y)
+                                let b = background.pixel(left + x, top + y)
+                                return Double(abs(Int(a.g) - Int(b.g)))
+                            }
+                            let label = "\(scene.theme) \(english ? "en" : "zh") \(scale)x at \(clock.nowMs) ms"
+                            XCTAssertEqual(travel.x, rest.x, accuracy: 0.2, label)
+                            XCTAssertEqual(travel.y, rest.y, accuracy: 0.2, label)
+                        }
+                    }
+                }
+            }
+        }
     }
 
     func testPageKeyInkClearsTheLampInBothLanguagesAndFinishes() throws {

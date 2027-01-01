@@ -6,6 +6,117 @@ import XCTest
 @testable import ModelPlanTEShell
 
 final class TEShellDynamicRenderTests: XCTestCase {
+  func testUsagePrintIsCachedAcrossPressAndReleaseAtBothScales() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    var prints = 0
+    renderer.printKey = { box, context in
+      prints += 1
+      context.setFillColor(gray: 0, alpha: 1)
+      context.fill(box.insetBy(dx: 30, dy: 15))
+    }
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      for scale in [1.0, 2.0] {
+        let before = prints
+        let rest = try renderer.render(scene, dpr: scale, layout: layout)
+        _ = try renderer.render(scene, dpr: scale, layout: layout, lamp: .init(left: 440, up: 560))
+        XCTAssertEqual(prints, before, "even a moving lamp needs no cap at rest")
+        let clock = TEManualClock()
+        let animator = TEShellAnimator(clock: clock)
+        animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(29)
+        let half = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        clock.advance(29)
+        let held = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        let x = Int(206 * scale), y = Int(504 * scale)
+        XCTAssertEqual(held.pixel(x, y).r, 0)
+        XCTAssertEqual(half.pixel(x, y).r, 0)
+        XCTAssertGreaterThan(rest.pixel(x, y).r, 0)
+        XCTAssertEqual(held.pixel(x - Int(84 * scale), y).r, rest.pixel(x - Int(84 * scale), y).r)
+        animator.setControls(pressed: [:], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(50)
+        let released = try renderer.render(scene, dpr: scale, frame: XCTUnwrap(animator.nextFrame()), layout: layout)
+        XCTAssertTrue(rest.rgba == released.rgba)
+        XCTAssertEqual(prints, before + 1)
+      }
+    }
+  }
+
+  func testUsagePrintStaysNativeWhenTheSceneHasNoMatchingCap() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    let scene = try TEShellScene.bundled("silver")
+    let animator = TEShellAnimator(clock: TEManualClock())
+    animator.reduceMotion = true
+    animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+    let frame = try XCTUnwrap(animator.nextFrame())
+    let descriptor = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm,
+        width: scene.pixels[0], height: scene.pixels[1], mipmapped: false)
+    descriptor.usage = .renderTarget
+    let pass = MTLRenderPassDescriptor()
+    pass.colorAttachments[0].texture = try XCTUnwrap(device.makeTexture(descriptor: descriptor))
+    func takesPrint(_ scene: TEShellScene) throws -> Bool {
+      let command = try XCTUnwrap(renderer.queue.makeCommandBuffer())
+      let moving = try renderer.encode(scene, dpr: scene.dpr, into: pass, commandBuffer: command,
+                                       frame: frame, layout: layout, lamp: .rest, compact: nil)
+      command.commit()
+      command.waitUntilCompleted()
+      XCTAssertNil(command.error)
+      return moving
+    }
+    XCTAssertFalse(try takesPrint(scene), "no print supplied")
+    renderer.printKey = { box, context in context.fill(box) }
+    renderer.invalidatePrint()
+    XCTAssertTrue(try takesPrint(scene))
+    var uniforms = scene.uniforms
+    let key = try XCTUnwrap(layout.parts.first { $0.id == TEKeyTravel.pilot }).rect
+    var boxes = try XCTUnwrap(uniforms["uB"])
+    let index = try XCTUnwrap(stride(from: 0, to: boxes.count, by: 4).first {
+      boxes[$0] == key.x && boxes[$0 + 1] == key.y
+    })
+    boxes[index] += 1
+    uniforms["uB"] = boxes
+    let unmatched = TEShellScene(theme: scene.theme, source: scene.source, browser: scene.browser, size: scene.size,
+                                 pixels: scene.pixels, dpr: scene.dpr, uniforms: uniforms, params: scene.params)
+    XCTAssertFalse(try takesPrint(unmatched), "a cached tile from a previous frame cannot take the print")
+  }
+
+  func testUsageSeamMatchesRestAtTheStartOfTravel() throws {
+    guard let device = MTLCreateSystemDefaultDevice() else { throw XCTSkip("no Metal device on this runner") }
+    let renderer = try TEShellRenderer(device: device)
+    let layout = try deck()
+    for theme in TEShellScene.themes {
+      let scene = try TEShellScene.bundled(theme)
+      for scale in [1.0, 2.0] {
+        let clock = TEManualClock()
+        let animator = TEShellAnimator(clock: clock)
+        let rest = try renderer.render(scene, dpr: scale, layout: layout)
+        animator.setControls(pressed: [TEKeyTravel.pilot: .light], knobAngle: nil, leverPosition: nil, focus: nil)
+        clock.advance(0.001)
+        let frame = try XCTUnwrap(animator.nextFrame())
+        XCTAssertGreaterThan(try XCTUnwrap(frame.pressDepth[TEKeyTravel.pilot]), 0)
+        let moving = try renderer.render(scene, dpr: scale, frame: frame, layout: layout)
+        let key = try XCTUnwrap(layout.parts.first { $0.id == TEKeyTravel.pilot }).rect
+        let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+        let left = Int((origin[0] + key.x) * scale), top = Int((origin[1] + key.y) * scale)
+        let width = Int(key.w * scale), height = Int(key.h * scale), margin = Int(6 * scale)
+        var largest = 0
+        for y in -margin..<(height + margin) {
+          for x in -margin..<(width + margin) where x < 0 || x >= width || y < 0 || y >= height {
+            let offset = ((top + y) * rest.width + left + x) * 4
+            for channel in offset..<(offset + 3) {
+              largest = max(largest, abs(Int(rest.rgba[channel]) - Int(moving.rgba[channel])))
+            }
+          }
+        }
+        XCTAssertLessThanOrEqual(largest, 1, "\(theme) at \(scale)x, including the lip and seam")
+      }
+    }
+  }
+
   func testPageAndModelLampUniformsUseKeyCoordinatesAndOneSplitSlot() throws {
     let layout = try deck()
     let clock = TEManualClock()
