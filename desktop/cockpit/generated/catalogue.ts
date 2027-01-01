@@ -7,6 +7,15 @@ const patterns = {
     "alerts.updateAvailable": [
       "A ModelPlan update is available"
     ],
+    "glance.announcedReset": [
+      " announced reset "
+    ],
+    "glance.conditionalResetSeparator": [
+      ", announced reset by "
+    ],
+    "glance.extraReset": [
+      " extra reset "
+    ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
@@ -17,6 +26,15 @@ const patterns = {
   "zh-CN": {
     "alerts.updateAvailable": [
       "ModelPlan 有新版本"
+    ],
+    "glance.announcedReset": [
+      " 官方公告 "
+    ],
+    "glance.conditionalResetSeparator": [
+      "，官方预告 "
+    ],
+    "glance.extraReset": [
+      " 额外重置"
     ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
@@ -35,6 +53,18 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function alertsUpdateAvailable(locale: string): string {
   return format(patterns, locale, "alerts.updateAvailable", {});
+}
+
+export function glanceAnnouncedReset(locale: string): string {
+  return format(patterns, locale, "glance.announcedReset", {});
+}
+
+export function glanceConditionalResetSeparator(locale: string): string {
+  return format(patterns, locale, "glance.conditionalResetSeparator", {});
+}
+
+export function glanceExtraReset(locale: string): string {
+  return format(patterns, locale, "glance.extraReset", {});
 }
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {

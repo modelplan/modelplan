@@ -32,6 +32,16 @@ extension EngineDockMenuApplication {
             },
             zaiMarkEnabled: Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false,
             now: { [weak self] in self?.composition.currentDate() ?? Date() },
+            retiredReset: { [weak self] subject, now in
+                guard let composition = self?.composition, case .available(let events) = composition.rowEvents else { return false }
+                let members = EngineAccountMemberCatalogue(rows: composition.provider.dockContent.dockRows).members
+                guard let member = members.first(where: { $0.id == subject.memberId }) else { return false }
+                let matching = events.filter {
+                    !$0.isResetCredit && $0.rowID == member.rowID && $0.expiresAt > now &&
+                    ($0.planIDs?.contains(member.account.plan.id) ?? true)
+                }
+                return TEGlanceFace.isRetiredReset(subject, events: matching, clock: composition.contentProvider.newsClock, now: now)
+            },
             // #3188: Settings follows the Glance this press closes.
             addSubscription: { [weak self] in self?.teGlance?.surfaceFollows(); addSubscription() },
             manageSubscriptions: { [weak self] in
@@ -51,6 +61,9 @@ extension EngineDockMenuApplication {
         // The medium widget listens to the same rows (#2971).
         let widget = surfaces.onChange
         surfaces.onChange = { [weak content] in widget?(); content?.refresh() }
+        let provider = composition.contentProvider
+        let news = provider.onNewsTick
+        provider.onNewsTick = { [weak content] in news?(); content?.refresh() }
         teGlanceContent = content
     }
 

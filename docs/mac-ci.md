@@ -342,7 +342,7 @@ ref exactly (expressions ignore case) and stops a hosted fallback.
 
 No train asks for the owner GUI Mac (#3250, #4336). In every train the hosted `train-native` starts after
 `hosted-u11-native`, even if U11 failed or got no runner. The measurement of an `owner_gui` train starts after the plan. Neither leg reads inventory.
-At 04:41 UTC daily, `desktop-perf-daily.yml` dispatches `desktop.yml` with `perf=true` on the current `green` branch (#3757).
+The daily candidate uses the performance result of the full train. A manual desktop dispatch can still measure performance.
 
 A commit that is to be released needs a passing performance measurement. The input `owner_gui` of `train.yml` (default false)
 adds it to that one train, on a hosted Mac, and again in a rerun. The GUI tests run on a hosted Mac too (#4336), so no train
@@ -358,7 +358,7 @@ A release reservation (below) dispatches the same train. Recovery from hosted mi
 | Leg | On a hosted Mac | Owed before a public release |
 | --- | --- | --- |
 | `train-native` | `native-hosted-gui` on `macos-15`: native XCTests, Settings, Dock, AppKit, window/input and primitive checks, and every app-integration GUI class except those in `ownerGui` | The `ownerGui` classes of the judged commit; none since #4336 |
-| `train-perf` | The WP-17 measurement on `macos-15` in an `owner_gui` train; other trains leave it to the daily report | A passing measurement at the commit |
+| `train-perf` | The WP-17 measurement on `macos-15` in an `owner_gui` train | A passing measurement at the commit |
 
 The result of the performance measurement is a report on every pool (#3250): a failed, timed out or cancelled job fails no
 train and holds `green` back from no commit. Only the ordinary plan step permits an absent report. Trains with `owner_gui` and older
@@ -472,10 +472,9 @@ the incident opens at once (#2555).
 
 Owner-approved train rule (2026-12-21), `scripts/train/busy.mjs`. If the API cannot be read, the job or the train runs as before.
 
-- **Scheduled macOS jobs.** The scheduled `test-build-walkthrough` skips a day while a main train
-  is queued or running. The log says why. A dispatched walkthrough is release evidence and always
-  runs. A scheduled walkthrough also runs one leg at a time, `notch-geometry` beside it (#3091); a dispatched one
-  is not limited. The pull request Mac job does not wait: the merge gate needs its verdict.
+- **Scheduled macOS jobs.** The daily candidate skips dispatch while a main train is queued or running.
+  The daily walkthrough runs one leg at a time with geometry beside it. Manual main dispatches run all legs.
+  The pull request Mac job does not wait: the merge gate needs its verdict.
 
 ### First unattended red
 
@@ -557,13 +556,46 @@ verified commit, and builds use only that commit or hold.
 ## Test build walkthrough
 
 `test-build-walkthrough.yml` is a separate workflow on a hosted `macos-15`: it never uses the
-pinned reusable workflow or the dedicated group. It runs daily (TG-05) at main's head, binding its title and the packaged
-app to the commit it was triggered at, and by manual dispatch with a full candidate sha (the fallback for a commit with no
-scheduled run of its own). A scheduled run that left the Macs to a waiting train is green without a walk, so `build-check` also reads its jobs.
-Either way it accepts only a green main run titled with exactly the build's sha; a
-scheduled run must also have been triggered at that sha. It walks a packaged owner test app with synthetic
+pinned reusable workflow or the dedicated group. The daily candidate and manual dispatches name the full
+candidate SHA. The title binds the subject and build-check reads the jobs to prove the walk ran.
+It walks a packaged owner test app with synthetic
 data and uploads screenshots and a manifest (45-minute cap). See
 [WALKTHROUGH.md](../desktop/native/verification/walkthrough/WALKTHROUGH.md).
+
+## Daily tested candidate
+
+The daily candidate requires version 1.0.0-beta.8 with committed English and Chinese notes.
+Set `DAILY_CANDIDATE=enabled` to enable the candidate, alarm and watchdog on protected main. At 10:17 UTC the daily
+workflow checks the first-parent green commit. It waits for another day while a main train is active.
+It dispatches only after an app change since the last candidate or published Mac release.
+App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
+required route cases, the updater key and both notes before checking the full train.
+The daily planner skips the pinned engine comparison. The release build compiles the engine from the app commit
+and verifies the bundled helper against that commit before signing.
+If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
+a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
+The next daily run checks the result. A running train holds dispatch. A failed measurement stays in
+the readiness record and prevents delivery. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
+
+The candidate dispatch names the SHA, version and train and walkthrough run attempts.
+The release job checks the evidence again before signing. Existing environment approvals apply.
+Daily candidates use a separate queue and stop at the private draft before the feed job.
+The readiness record includes the SHA-256 of each note at the candidate commit. A daily summary and 14-day readiness artifact report
+the newest complete candidate, missing evidence at green and the oldest first-parent app change
+since the highest published Mac build receipt. Ages use commit times. Without a published Mac release
+the range starts at the root. The record uses the last 1,000 release workflow runs.
+
+Every three hours the alarm checks the daily artifacts separately, even if the daily workflow never
+started. It reuses one bot issue for a candidate older than 48 hours or a record gap of 30 hours.
+The clock starts with the first enabled monitor run if there is no record. At 72 hours it adds `maintainer`.
+Recovery closes the issue and removes that label.
+
+The separate read-only `candidate-watchdog.yml` runs at minute 53 every three hours. It fails its own
+Actions run if the last completed alarm failed, including an issue write refusal, or six hours pass
+without a successful alarm. Its first enabled run starts that clock if the alarm never starts.
+GitHub sends scheduled workflow failure notifications to the schedule actor. The maintainer needs to
+own that schedule and enable GitHub Actions failure notifications. This channel works independently
+of issue permissions.
 
 ## Cockpit perf measurement
 

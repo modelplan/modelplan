@@ -19,6 +19,7 @@ import ModelPlanWire
         var dark: @MainActor () -> Bool
         var zaiMarkEnabled: Bool
         var now: @MainActor () -> Date
+        var retiredReset: @MainActor (WireSurfaceSubject, Date) -> Bool = { _, _ in false }
         var addSubscription: @MainActor () -> Void
         var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
@@ -111,6 +112,7 @@ import ModelPlanWire
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
                                 countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
+        if let subject = surface.subject { next.retiredReset = environment.retiredReset(subject, now) }
         interaction.show(next.elements.compactMap { element in
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
