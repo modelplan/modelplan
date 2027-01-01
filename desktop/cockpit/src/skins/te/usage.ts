@@ -17,7 +17,7 @@ export const usageHTML = standaloneUsage(renderUsage);
 export function renderUsage(view: UsagePageModel, brand: RowLabel, shareBar: (value: number) => string,
     lowerCovered = false) {
   const { range, locale, selected, scopeLabel, retained, usageUnit, maximum,
-    greyBars, greyDrawn, trendSize, modelNames, start, recordedSince, conclusion } = view;
+    greyBars, greyDrawn, trendSize, start, recordedSince, conclusion } = view;
   const presentation = presentUsage(view, lowerCovered);
   const { date, dateAbove, unboundHeading, unboundRows, chartSlots, estimate, allTotal } = presentation;
   const waiting = historyNoticeHTML(view.waiting);
@@ -47,7 +47,7 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, shareBar: (va
       `<span class="te-muted"${missing?.title ? ` title="${html(missing.title)}"` : ''}>${html(missing?.text)}</span>${
         missing?.sourceTitle ? `<small class="te-usage-caption" title="${html(missing.sourceTitle)}">${html(entry.missingSource)}</small>` : ''}`;
     const title = marker ? unlistedNameHTML(name, marker, 'b') :
-      entry.published ? modelNameHTML(name, modelNames, 'b') : nameHTML(name, 'b');
+      entry.published ? modelNameHTML(name, entry.shortName, 'b') : nameHTML(name, 'b');
     const detail = marker ? unlistedHTML(marker, tier) : tier ?
       `<small data-role="te-usage-effort">${recommended ? '<i class="star">★</i>' : ''}${html(tier)}</small>` :
       entry.detail === undefined ? '' : nameHTML(entry.detail, 'small');
@@ -122,7 +122,7 @@ export function renderUsage(view: UsagePageModel, brand: RowLabel, shareBar: (va
     scopeLabel,
     labels: `<div class="te-usage-labels"><span></span><small>${html(presentation.interval)}</small>
       <small>${html(view.columnUnit)}</small>${dateAbove ?
-        `<small class="te-usage-date">${retainedLabel}</small>` : lastColumnHTML(presentation.priceLabel, selected, locale)}</div>`,
+        `<small class="te-usage-date">${retainedLabel}</small>` : lastColumnHTML(presentation.priceLabel, view.plan)}</div>`,
     top: `<div role="rowgroup" data-role="te-usage-rows" class="te-usage-rows">${entries.join('') ||
       (view.emptyRows ? `<p>${html(view.emptyRows)}</p>` : '')}</div>`,
     lower: `<section class="te-usage-chart" data-role="te-usage-chart" data-range="${range}"${foot ? footLines.length > 1 ? ' data-foot="2"' : ' data-foot' : ''}>

@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: MIT
 import * as catalogue from '../../generated/catalogue.js';
-import { observedModelName } from '../../shared/runtime/model-display.js';
+import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
 import type { WireCockpitData } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
-import { unconfirmedReason } from '../strings/te/where.js';
+import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { teHomeQuotaWords } from '../strings/te/quota.js';
+import { planLabel, retainedDate, memberName } from './messages.js';
+import { estCostText } from '../prototype-cost.js';
 import { observation } from './observation.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup, type ModelKey } from './models.js';
@@ -28,6 +30,9 @@ type UsageLine = {
 } & ({
   kind: 'reading';
   stale: boolean;
+  shortName: string;
+  price: string;
+  shareLabel: string;
   published: boolean;
   unlisted: boolean;
   observedEffort?: string | null;
@@ -54,6 +59,8 @@ const add = (a: UsageCount, b: UsageCount) => {
 function localDay(now: Date, offset: number) {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + offset);
 }
+
+const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
 
 /** Q16: the whole percent; above zero but under half a percent is "<1%". Shares are not forced to add up to 100. */
 export const shareText = (share: number) => share > 0 && share < 0.5 ? '<1%' : Math.round(share) + '%';
@@ -238,7 +245,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   observe = (row: QuotaRow) => observation(locale, row, instant, true)) {
   const words = teUsageWords[locale], now = new Date(instant), delivery = new Date(deliveredAt);
   const pagedAll = !selected && rows.length > PAGE_SIZE;
-  const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
+  const scopeLabel = selected ? memberName(selected, locale) :
     pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
   const bindings = usageSourceBindings(data, rows);
   const { cost } = bindings;
@@ -470,8 +477,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     partial: incompleteTotal || !!localEntries.length || !!omittedModels || !!usage?.otherSubscriptionProjects || !!usage?.otherUnboundModels,
   } as const;
   const entries: UsageLine[] = [];
-  const rowName = (row: QuotaRow) => row.row.name[locale === 'en' ? 'en' : 'zh'];
-  const plan = (row: QuotaRow) => observe(row) || row.account?.plan.name?.[locale === 'en' ? 'en' : 'zh'] || '';
+  const rowName = (row: QuotaRow) => memberName(row, locale);
+  const plan = (row: QuotaRow) => observe(row) || planLabel(locale, row) || '';
   const linkedModel = (id: string) => names.has(id) && efforts.has(id) ? id : undefined;
   const reading = (row: QuotaRow, key: string, name: string, counted: UsageCount | undefined, share: number | null, model?: string) => {
     const value = displayedCount(row, counted);
@@ -483,7 +490,10 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     // A subscription's trend must account for the whole reading.
     const complete = model || trend?.reduce((sum, tokens) => sum + tokens, 0) === (value?.tokens ?? 0);
     entries.push({
-      kind: 'reading', key, name, brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
+      kind: 'reading', key, name, shortName: shortModelName(name, modelNames),
+      price: value ? usagePrice(value) : '',
+      shareLabel: share === null ? '' : catalogue.whereShareRow(locale, { share: shareText(share) }),
+      brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
       member: !row.consent && !selected ? row.id : undefined,
       modelID: !row.consent && model ? linkedModel(model) : undefined,
       stale: row.stale, current: currentReading(row, retained), value, share,
@@ -538,17 +548,27 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const emptyPage = unsubscribed && !entries.length && !unboundBySource.size ?
     (range === 'today' ? words.noToday : words.noFigures) : undefined;
   const unboundRows = selected ? [] : [...unboundBySource].map(([source, value]) => ({
-    source, value, name: unsubscribed ? sourceNames.get(source) ?? source : source, current: !retained,
+    source, value, price: usagePrice(value), name: unsubscribed ? sourceNames.get(source) ?? source : source, current: !retained,
   }));
   const showChart = hasTotals || split;
   const emptyChart = single.length ? words.noTimeBreakdown : uncounted.notice ? words.historyNotCounted :
     nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty);
-  const chartSlots = slots.map((slot, index) => ({
-    ...slot, peak: overlapsPeak(slot), bar: bars[index], unconfirmed: grey[index],
-    showBar: !split || !!bars[index].tokens,
-    description: bars[index].tokens || (measuredRange && !slot.future) ? amount(bars[index]) + ' ' + unit :
-      waiting.notice || uncounted.notice || nothing || words.empty,
-  }));
+  const unboundLabel = teWhereWords[locale].unboundHistory;
+  const unboundText = (value: UsageCount) => unboundLabel + ' · ' + amount(value) + ' ' + greyUnit;
+  const unboundAmount = unboundText(unbound);
+  const chartSlots = slots.map((slot, index) => {
+    const bar = bars[index];
+    const measured = bar.tokens || (measuredRange && !slot.future);
+    const figure = measured ? amount(bar) : '';
+    return {
+      ...slot, peak: overlapsPeak(slot), bar, unconfirmed: grey[index],
+      showBar: !split || !!bar.tokens,
+      amount: range !== 'today' && bar.tokens ? figure : '',
+      description: slot.name + ' · ' + (measured ? figure + ' ' + unit :
+        waiting.notice || uncounted.notice || nothing || words.empty),
+      unconfirmedTitle: slot.name + ' · ' + unboundText(grey[index]),
+    };
+  });
   // The chart and its empty state use the same coverage decision as the heading.
   const lower = showChart ? (scoped ? 'chart' : 'no-breakdown') :
     notice === words.historyConsent ? 'settings' : localEntries.length ? 'local' :
@@ -581,7 +601,12 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
       return !count.tokens || (bucket?.tokens === count.tokens && bucket.priced === 0);
     });
   const priceNote = usageUnit === 'total' && total.tokens > 0 && noPrice ? catalogue.usageNoPrice(locale) : '';
+  const price = usagePrice(total);
+  const showDate = retained && !!(totals.size || hasTotals || split || single.length || localEntries.length);
   return {
+    price, estimate: price ? price + ' ' + words.estimate : '',
+    plan: planLabel(locale, selected), date: showDate ? retainedDate(locale, delivery) : undefined,
+    unboundAmount, unboundNotice: unboundLabel + ' · ' + reason, unboundKey: unboundAmount + ' · ' + words.notInTotal,
     offerHistory, entries, settingsNotice: lower === 'settings' ? lowerReason : undefined,
     lowerReason, permission, permissionTitle, priceNote,
     range, locale, selected, unsubscribed, delivery, scopeLabel, retained, hasTotals, total, totals,
@@ -592,7 +617,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     maximum, greyBars, greyDrawn, scoped, trendSize, current, split,
     showLocalExclusion: hasTotals && !!localEntries.length, showUnboundKey: split && !!unbound.tokens,
     emptyPage, emptyRows: totals.size && selected ? words.noModels : '',
-    showDate: retained && !!(totals.size || hasTotals || split || single.length || localEntries.length),
+    showDate,
     columnUnit: hasTotals && !(bindingRows && selected) ? unit : words.tokens,
     modelNames, someModelsMissing, coverage,
     elsewhere, waiting, uncounted, notice, start, recordedSince,

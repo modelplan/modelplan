@@ -1718,11 +1718,10 @@ class RecordedPageTrees(unittest.TestCase):
             self.assertIn(zh_entry, source[name], english)
             self.assertEqual(zh[english].split(":", 1)[1], chinese, english)
         # Where takes its empty-project message from the shared catalogue.
-        catalogue = ROOT.parents[3] / "scripts/catalogue"
-        en, zh_cn = (json.loads((catalogue / f"{locale}.json").read_text(encoding="utf-8"))
-                     for locale in ("en", "zh-CN"))
-        self.assertEqual(en["where.noProjects"], "No projects recorded")
-        self.assertEqual(zh["value:No projects recorded"], "value:" + zh_cn["where.noProjects"])
+        message = ROOT.parents[3] / "cli/internal/catalogue/i18n/messages/where/where.noProjects.json"
+        no_projects = json.loads(message.read_text(encoding="utf-8"))
+        self.assertEqual(no_projects["en"], "No projects recorded")
+        self.assertEqual(zh["value:No projects recorded"], "value:" + no_projects["zh-CN"])
         # The zh legs ask for Chinese words: no English witness text is left in the retargeted page steps.
         for step_id in PAGE_STEPS.values():
             retargeted = json.dumps(d.retarget(self.STEPS[step_id]["checks"], zh), ensure_ascii=False)

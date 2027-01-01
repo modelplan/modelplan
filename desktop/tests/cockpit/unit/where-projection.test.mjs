@@ -5,6 +5,7 @@ import { linkCompiledStudy } from "../compiled-study-link.mjs";
 
 linkCompiledStudy();
 const { projectWhere } = await import("../../../cockpit/.tmp/compiled/src/display/where.js");
+const { renderWhere } = await import("../../../cockpit/.tmp/compiled/src/skins/te/where.js");
 
 const now = new Date(2026, 11, 29, 12).getTime();
 const first = new Date(2026, 11, 28, 9, 10).toISOString();
@@ -73,6 +74,10 @@ test('Where uses the Chinese token, date and range words, including the under-on
   assert.equal(view.columnLabel, 'token 占比');
   const { prefix, figure, suffix } = view.listedRows[0].share;
   assert.equal(prefix + figure + suffix, '占 <1%');
+  const { top, lower } = renderWhere(view, () => '', tiny.sessionRef);
+  assert.match(top, /<strong>&lt;1<\/strong>%/);
+  assert.match(lower, /&lt;1%/);
+  assert.doesNotMatch(top + lower, /&amp;lt;|<1/);
   assert.equal(page([session()], { locale: 'zh-CN', selected: row }).listedRows[0].share.detail, '占本订阅近 7 天 token 的 45%');
 });
 

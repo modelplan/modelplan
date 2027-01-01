@@ -78,17 +78,17 @@ function detailsHTML(session: Session, words: Words, locale: string) {
 }
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string, chosen?: string) {
-  const { range, asOf, selected, modelNames, listedRows, permission,
+  const { range, date, selected, listedRows, permission,
     shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine, emptyProjects,
     overflow, fixedNotice, listText, showsDate, conclusion, listedSubtotal, scrollScope,
-    scopeLabel, noticeOnly, accountHeading, words, projectSessionLabel } = appearance;
+    scopeLabel, noticeOnly, accountHeading, words } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
   let details = '';
   const renderSession = (session: Session) => {
-    const { observed, row, title, titleParts, tool, elapsed, running, recommended, speed, share, sessionRef } = session;
+    const { observed, row, title, titleParts, tool, running, recommended, speed, share, sessionRef } = session;
     const pressed = chosen === sessionRef;
     if (pressed) details = detailsHTML(session, words, appearance.locale);
-    const model = observed.kind === 'published' ? modelNameHTML(observed.name, modelNames) :
+    const model = observed.kind === 'published' ? modelNameHTML(observed.name, session.shortName) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) : nameHTML(words.unknownModel, 'span', 'te-muted');
     const mark = observed.kind === 'unlisted' ? html(words.unlistedModel) : !session.details.effort ? '' :
       (recommended ? '<i class="star">★</i>' : '') + html(session.details.effort);
@@ -104,7 +104,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     return `<div class="te-where-session" role="row" data-session="${html(sessionRef)}" tabindex="-1" aria-label="${html(session.spokenTitle)}" aria-selected="${pressed}">
       <span role="rowheader">${selected || !row ? '' : brand(row)}<b><button data-session-title tabindex="-1" aria-pressed="${pressed}" title="${html(title)}" aria-label="${html(session.openSession)}">${caption}</button></b>
       <small class="te-where-tool"${session.unknownAccount ? ' data-where-inert' : ''}>${destination(session, 'tool', toolName)}</small></span>
-      <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + dot + rate : html(elapsed)}</small>
+      <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + dot + rate : html(session.last)}</small>
       <small class="te-where-model" role="cell"${observed.kind === 'unlisted' ? ' data-where-inert' : ''}>${destination(session, 'model', model)}${mark ? `<span>${mark}</span>` : ''}</small>
       <span class="te-where-reading" role="cell">${reading}</span></div>`;
   };
@@ -116,14 +116,14 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
   const projectTokens = (total: number) => `<div><strong>${tokenHTML(total)}</strong> ${html(words.tokenUnit)}</div>`;
   const projects = shownProjects.map(project =>
-    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(projectSessionLabel(project.sessions))}</small>
+    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(project.sessionLabel)}</small>
       ${projectTokens(project.tokens)}</li>`);
   if (remainder) projects.push(`<li class="te-where-rest">${nameHTML(remainder.label, 'b')}${
-    remainder.totals ? `<small>${html(projectSessionLabel(remainder.totals.sessions))}</small>
+    remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
       ${projectTokens(remainder.totals.tokens)}` : ''}</li>`);
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${html(words.listed)}</span>` : '';
   const account = accountHeading ? `<small data-role="te-where-account" title="${html(accountHeading.full)}" aria-label="${html(accountHeading.full)}">${html(accountHeading.line)}</small>` : '';
-  const retainedLabel = asOf ? `<span data-role="te-where-retained" title="${html(asOf.full)}">${html(asOf.short)}</span>` : '';
+  const retainedLabel = date ? `<span data-role="te-where-retained" title="${html(date.full)}">${html(date.short)}</span>` : '';
   // Both lines of every row now carry data. The list notice stays below the column heading.
   const floating = fixedNotice ? `<p class="te-muted te-where-more" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p>` : '';
   // The lines under the projects stack up from the glass's foot, the waiting tools last.
@@ -143,6 +143,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
       ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
         `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
-    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(appearance.columnLabel, overflow || fixedNotice ? undefined : selected, appearance.locale)}</div>`,
+    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(appearance.columnLabel, appearance.plan)}</div>`,
   };
 }
