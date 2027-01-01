@@ -10,7 +10,7 @@ import type { TEPage } from '../page.js';
 import type { QuotaPage } from '../../../display/quota-page.js';
 import type { Conclusion } from '../../../display/quota-conclusion.js';
 import type { projectWindow, QuotaLine, Reading } from '../../../display/quota-rows.js';
-import { usageColumn, usageDetail } from '../quota-home-usage.js';
+import { historyRows } from '../quota-home-usage.js';
 import type { TE } from '../state.js';
 import { renderTape } from '../tape.js';
 import { quotaScale } from '../tape-input.js';
@@ -38,7 +38,7 @@ function detailHTML(detail: NonNullable<Reading>['detail']) {
 
 export function readingHTML(value: Reading) {
   if (!value) return '<span class="te-missing"></span>';
-  const { owner, id, unit, number, gap, basis, compactWindow, remaining, reset, current, secondary, muted, warning, needle, detail } = value;
+  const { owner, id, unit, number, gap, prefix, basis, compactWindow, remaining, reset, current, secondary, muted, warning, needle, detail } = value;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const button = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
     data-gap-row="${html(owner)}" data-gap-window="${html(id)}"
@@ -46,7 +46,7 @@ export function readingHTML(value: Reading) {
   return `<span class="te-value${secondary ? ' te-secondary' : ''}${muted ? ' te-muted' : ''}" data-role="quota-value" data-reading="${html(owner + ':' + id)}"
       ${current !== undefined ? `data-reading-value="${current}" ${unit ? 'data-reading-unit="%"' : ''}` : ''}
       data-remaining="${remaining}" data-reset="${reset}" data-reading-owner="${html(owner)}">
-      <span class="te-reading-clip">${button}${basis ? `<span class="te-used-percent">${html(basis)}</span>` : ''}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
+      <span class="te-reading-clip">${prefix ? `<span class="te-used-percent">${html(prefix)} </span>` : ''}${button}${basis ? `<span class="te-used-percent"> ${html(basis)}</span>` : ''}${compactWindow ? `<small class="te-window-name" title="${html(compactWindow)}">${html(compactWindow)}</small>` : ''}
       ${warning ? '<i class="te-badge te-warning">!</i>' : ''}</span>
       ${bar(remaining, 12, needle)}
       ${detailHTML(detail)}</span>`;
@@ -64,12 +64,16 @@ export function windowRow(line: ReturnType<typeof projectWindow>) {
 }
 
 function singleHTML(line: Extract<QuotaLine, { kind: 'single' }>) {
-  const { windows, reserve, balance, scrolls, label } = line.detail;
-  const rows = windows.map(window => `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
+  const { windows, reserve, balance, scrolls, label, history } = line.detail;
+  const rows = windows.map(window => {
+    const weeks = history.weeks?.windowId === window.reading?.id ? history.weeks : undefined;
+    return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
       <b class="te-home-line-one">${rowName(window)}</b><small class="te-home-line-two" title="${html(window.period)}">${html(window.period)}</small>
       </span><span role="cell">${readingHTML(window.reading)}</span>
-      <span class="te-home-window-note" role="cell"><small class="te-home-line-one${window.basis ? ' te-home-fact' : ''}">${html(window.note)}</small>${
-        window.basis ? ` <small class="te-home-line-two">${html(window.basis)}</small>` : ''}</span></div>`);
+      <span class="te-home-window-note" role="cell"><small class="te-home-line-one${window.basis || window.verdict && !window.verdict.muted ? ' te-home-fact' : ''}">${html(window.note)}</small>${
+        weeks ? ` <small data-role="quota-weeks" class="te-home-line-two" title="${html(weeks.title)}">${html(weeks.text)}</small>` :
+        window.basis ? ` <small class="te-home-line-two">${html(window.basis)}</small>` : ''}</span></div>`;
+  });
   if (reserve) rows.push(`<div class="te-home-window-row" role="row">
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${reserve.label}</b></span>
     <span class="te-home-reserve" role="cell">${reserve.count === null ? '' : `<b class="te-home-line-one">${reserve.count}<sup>${reserve.unit}</sup></b>`}</span>
@@ -78,10 +82,11 @@ function singleHTML(line: Extract<QuotaLine, { kind: 'single' }>) {
     <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(balance.label)}</b></span>
     <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(balance.amount)}</b></span>${balance.billing ? `<small>${html(balance.billing)}</small>` : ''}</span>
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(balance.read)}</small></span></div>`);
+  rows.push(...historyRows(history));
   const readings = scrolls ? rows.map((row, index) => row.replace('role="row"', `role="row" data-reading-row="window:${index}" tabindex="-1"`)) : rows;
   return `<div class="te-home-single te-home-window-scroll${line.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(line.id)}" aria-label="${html(label)}"
-        ${scrolls ? ' tabindex="0"' : ''}>${readings.join('')}${line.usage.map(usageDetail).join('')}</div>`;
+        ${scrolls ? ' tabindex="0"' : ''}>${readings.join('')}</div>`;
 }
 
 const neverReadMark = '<span class="te-value te-secondary" data-role="never-read"><span class="te-reading-clip"><b><i class="te-badge" aria-hidden="true">?</i></b></span></span>';
@@ -95,8 +100,12 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
       `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(line.amount)}</b></span><small>${html(line.label)}</small></span>`;
     return `<div class="te-home-quota-cell" role="cell">${balance}</div><div class="te-home-quota-cell" role="cell"><span class="te-missing"></span></div><div class="te-home-usage-value" role="cell" data-role="quota-home-usage"><span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${line.billing}</b></span><small>${line.reset}</small></span></div>`;
   }
+  const verdict = line.verdict;
+  const answer = verdict ? `<span title="${html(verdict.title)}"><small class="te-home-line-one${verdict.muted ? '' : ' te-home-fact'}"${verdict.compact ?
+    ` data-short="${html(verdict.compact)}" data-full="${html(verdict.text)}"` : ''}>${html(verdict.text)}</small>
+    <small class="te-home-line-two">${html(verdict.detail)}</small></span>` : readingHTML(line.extra);
   return line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}</div>`).join('') +
-    (line.usage ? usageColumn(line.usage) : `<div class="te-home-usage-value" role="cell">${readingHTML(line.extra)}</div>`);
+    `<div class="te-home-usage-value" role="cell" data-role="quota-verdict">${answer}</div>`;
 }
 
 export function rowsHTML(lines: QuotaLine[]) {
@@ -179,7 +188,7 @@ export function renderQuota(c: TE, page: QuotaPage) {
       return forms.length ? `data-forms="${html(JSON.stringify(forms))}"${named ? ` data-name="${html(named)}"` : ''}` : '';
     },
     labels: labels ? `<div class="te-column-labels te-quota-home-labels"><span></span><small>${labels.short}</small><small>${labels.long}</small>
-            <small data-role="quota-home-usage-header">${labels.usage}</small></div>` : '',
+            <small data-role="quota-home-usage-header" title="${html(labels.title)}">${html(labels.verdict)}</small></div>` : '',
     header: busy || plan ? () => busy ? `<small class="te-home-plan" role="status">${busy}</small>` : nameHTML(plan, 'small', 'te-home-plan') : undefined,
     get top() { return rowsHTML(page.rows); },
     get lower() { return renderConclusion(c, page.conclusion); },

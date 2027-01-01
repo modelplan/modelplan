@@ -2,17 +2,19 @@
 import { providerMarkFile } from '../provider-marks.js';
 import { dayOffset } from '../calendar-time.js';
 import { moneyText } from '../prototype-data-adapter.js';
-import { tePageNames, teRangeNames } from '../strings/te/common.js';
+
 import { teEdgeWords, teExpiryText, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teShortReserveText, teTapeWords, teWindowPeriod, teSpelledDuration, teGlanceWords } from '../strings/te/quota.js';
 import { keptAfterFailure, projectedRemaining } from './events.js';
 import { observation } from './observation.js';
 import { expiredStatus, sharedKeySuffix } from './quota-events.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
-import { detailWindows, gapStart, overviewSlots } from './quota-preview.js';
+import { previewConclusion, detailWindows, gapStart, overviewSlots } from './quota-preview.js';
 import { readEmpty, tapeEventTime } from './tape.js';
 import type { QuotaDisplayContext } from './quota-context.js';
-import { projectUsageLines } from './quota-usage.js';
-import { sameLocalDay } from './usage.js';
+import { projectQuotaHistory } from './quota-history.js';
+import { quotaVerdict } from './quota-verdict.js';
+import * as words from '../../generated/catalogue.js';
+
 import { consentLocations } from './quota-consent.js';
 
 const observe = (c: QuotaDisplayContext, row: QuotaRow, now: number, narrow = false) =>
@@ -36,13 +38,14 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
     showLabel: boolean | string, emphasized: boolean, compactWindow = '', narrow = false) {
   if (!window || window.remaining === null) return undefined;
   // A one-time grant ends at its expiry and never resets: a scrubbed moment past it shows no quota.
-  const expiry = lapsesAt(window) - now - c.readingOffset;
+  const expiry = lapsesAt(window) - now - (row.display.conclusion && planWide(window) ? 0 : c.readingOffset);
   if (expiry <= 0) return undefined;
   const stale = row.stale || window.stale;
   const keptWindow = window.stale && !row.stale;
   // #2914: the failed subscription's page keeps the reading and its bar. The cause below gives the only time, the last good read.
   const failedDetail = c.scope === row.id && (row.failed || keptAfterFailure(row));
-  const remaining = projectedRemaining(window, stale ? now : now + c.readingOffset, now)!;
+  const remaining = row.display.conclusion ? window.remaining :
+    projectedRemaining(window, stale ? now : now + c.readingOffset, now)!;
   // #3229: only the number follows the basis. The bar shows quota left and the tick shows time left.
   const amount = c.showUsed ? 100 - remaining : remaining;
   // #4311: a row the line only calls likely used up says so in the line's own words, under either basis.
@@ -64,15 +67,16 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
   // Design review #1716 r3 (AUD-07): at the limit but able to run over reads 0%, with "超额按量 · …后恢复" below.
   const overage = window.full && remaining <= 0;
   // #4237: at a chosen moment each remaining time has its verb, and a used-up window says it under any label.
-  const verb = !!c.tapeOffset;
-  const sentence = overage && (reset || failedDetail) ? teOverageReset(c.appearance.locale, reset, narrow, verb) :
+  const verb = row.id === c.scope;
+  const sentence = overage && (reset || failedDetail) && !row.display.conclusion ? teOverageReset(c.appearance.locale, reset, narrow, verb) :
     !reset ? '' :
-    teResetText(c.appearance.locale, reset, remaining === 0 && (verb || !showLabel), verb);
+    verb ? (remaining === 0 ? words.quotaReturn : words.quotaReset)(c.appearance.locale, { time: reset }) :
+    words.quotaCountdown(c.appearance.locale, { time: reset });
   const description = monthPrefix ? sentence.replace(/^(In|Resets) /, word => word.toLowerCase()) : sentence;
-  const words = teQuotaWords[c.appearance.locale];
-  const unknownWords = monthPrefix ? words.unknownAfterLabel : words.unknownReset;
+  const labels = teQuotaWords[c.appearance.locale];
+  const unknownWords = monthPrefix ? labels.unknownAfterLabel : labels.unknownReset;
   // Beside a window label the longer sentence cuts the label, so that line keeps the shorter words.
-  const besideLabel = monthPrefix ? words.unknownAfterLabel : words.unknownBesideLabel;
+  const besideLabel = monthPrefix ? labels.unknownAfterLabel : labels.unknownBesideLabel;
   // A line in a narrow column says itself in full on pointing.
   const whole = (text: string) => narrow ? text : '';
   const joined = (...parts: string[]) => parts.filter(Boolean).join(' · ');
@@ -90,10 +94,13 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
   // #3028: a kept MCP count is an old figure in its row's name, so that row's line also says when it was read.
   const keptCount = showLabel === false && !narrow && keptWindow && !!callsLeft(c, window, row, now);
   const keptLine = !keptWindow ? '' : narrow ? joined(label, readWords()) :
-    joined(label, words.noNewReading, keptCount ? readWords() : '');
+    joined(label, labels.noNewReading, keptCount ? readWords() : '');
   const unknownReset = !Number.isFinite(window.reset);
   const unit = /^\d+$/.test(number) ? '%' : '';
-  const basis = c.showUsed && unit ? words.usedPercent : '';
+  const single = row.id === c.scope;
+  const basis = unit && single ? (c.showUsed ? words.quotaDeckUsed(c.appearance.locale, { figure: '' }).trim() : words.quotaDeckLeft(c.appearance.locale, { figure: '' }).trim()) :
+    c.showUsed && unit ? labels.usedPercent : '';
+  const prefix = single && c.appearance.locale === 'zh-CN' ? basis : '';
   const gap = !c.tapeOffset && gapStart(window, row, now) !== null;
   const recoveredOverage = !row.stale && window.full && window.remaining === 0 && remaining === 100;
   const detail = (() => {
@@ -113,9 +120,10 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
     return { kind: 'line', text: joined(label, description), overage, title, forms: overage ? atRest() : undefined } as const;
   })();
   const id = window.wire.id;
-  return { id, owner: row.id, number, unit, basis, compactWindow, remaining, reset: window.reset, needle, detail,
+  return { id, owner: row.id, number, unit, prefix, basis: prefix ? '' : basis, compactWindow, remaining, reset: window.reset, needle, detail,
     current: !stale && !row.failed ? Math.round(amount) : undefined,
-    secondary: stale || !(emphasized || recoveredOverage), muted: keptWindow, warning: !!window.runOut && !c.tapeOffset,
+    secondary: stale || !(emphasized || recoveredOverage), muted: keptWindow, warning: c.tapeOffset ? previewConclusion(row, now + c.readingOffset)?.runsOutAt != null &&
+      previewConclusion(row, now + c.readingOffset)?.windowId === id : !!window.runOut,
     gap: gap ? { pressed: c.gap?.row === row.id && c.gap.window === id,
       label: teEdgeWords[c.appearance.locale].inspect + ' · ' + c.local(row.row.name) + ' · ' + c.local(window.wire.label) + ' · ' + number + unit + (basis ? ' ' + basis : '') } : undefined };
 }
@@ -131,16 +139,16 @@ export function quotaPace(c: QuotaDisplayContext, window: QuotaWindow, row: Quot
   const until = window.reset - now - c.readingOffset;
   const duration = (window.wire.durationSeconds ?? 0) * 1000;
   if (remaining === null || !(until > 0 && until <= duration)) return '';
-  const words = teQuotaWords[c.appearance.locale];
+  const labels = teQuotaWords[c.appearance.locale];
   // #4311: only a window read as empty is waited for; one that is only forecast to be empty says so in its number.
-  if (remaining === 0) return readEmpty(window) ? words.waitForReset : '';
+  if (remaining === 0) return readEmpty(window) ? labels.waitForReset : '';
   // A trusted early run-out replaces the comparison with the one number the conclusion line also states.
   if (window.runOut && !c.tapeOffset) {
     const locale = c.appearance.locale;
     return teRunsOutAt(locale, tapeEventTime(locale, window.runOut, now, true), basis);
   }
   const difference = (100 - remaining) - 100 * (duration - until) / duration;
-  return difference > PACE_MARGIN ? words.fasterPace : difference < -PACE_MARGIN ? words.slowerPace : '';
+  return difference > PACE_MARGIN ? labels.fasterPace : difference < -PACE_MARGIN ? labels.slowerPace : '';
 }
 
 /** The note beside a window's reading: its pace, or why the number's place is empty (#2988). */
@@ -160,10 +168,13 @@ export function quotaPlan(c: QuotaDisplayContext, row: QuotaRow, now: number) {
 export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: QuotaRow, now: number, emphasized: boolean) {
   const count = callsLeft(c, window, row, now);
   const label = c.local(window.wire.label);
-  const pace = windowNote(c, window, row, now);
+  const verdict = quotaVerdict(c, row, now, window.wire.id);
+  const pace = verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now));
   const [note, basis = ''] = pace.split(/ ?[（(]/);
-  return { name: count ?? label, muted: !!count && (row.stale || window.stale),
-    period: teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label), pace, note, basis: basis.replace(/[）)]$/, ''),
+  return { name: count ?? (window.wire.durationSeconds === 18000 && planWide(window) && window.wire.role === 'session' && ['5 小时', '5 hours'].includes(label) ? words.quotaFive(c.appearance.locale) : label),
+    verdict, muted: !!count && (row.stale || window.stale),
+    period: window.wire.durationSeconds === 2592000 ? words.quotaMonthPeriod(c.appearance.locale) :
+      teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, verdict ? undefined : label), pace, note, basis: basis.replace(/[）)]$/, ''),
     reading: projectValue(c, window, row, now, false, emphasized) };
 }
 
@@ -173,16 +184,15 @@ function singleWindows(c: QuotaDisplayContext, row: QuotaRow, now: number, reser
   const deadline = expiry ? words.reserveExpires.replace('{when}', c.since((expiry - now) / 60_000)) : '';
   const tightest = displayedWindow(row);
   const windows = detailWindows(row).map(window => projectWindow(c, window, row, now, window === tightest));
+  const history = projectQuotaHistory(c, row);
   const wallet = row.display.balance;
-  return { windows, label: words.windows, scrolls: windows.length + Number(!!reserve) + Number(!!wallet) + 2 > 4,
+  return { windows, history, label: words.windows, scrolls: windows.length + Number(!!reserve) + Number(!!wallet) + Number(!!history.today) + Number(!!history.days) > 4,
     reserve: reserve && { label: words.reserve, count: reserve.count, unit: words.reserveUnit, deadline },
     balance: wallet && { label: c.local(wallet.label), amount: c.local(wallet.amount), read: c.local(wallet.read),
       billing: c.readingIndicator || !quotaPlan(c, row, now).includes(c.text('payAsYouGo')) ? c.text('payAsYouGo') : '' } };
 }
 
-export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number,
-    currentDay = sameLocalDay(new Date(now), new Date(c.pages.deliveredAt)), countedAt = c.pages.deliveredAt) {
-  const usage = projectUsageLines(c, currentDay, countedAt, now);
+export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | undefined, visible: readonly QuotaRow[], now: number) {
   const long = longColumn(visible, columnCells);
   // The column title names a window that belongs there; any other one names itself. A month beside weeks is "月 · …".
   const cellLabel = (window: QuotaWindow | undefined, index: number): boolean | string => !!window && (
@@ -205,17 +215,18 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
       spare: shortReserve ? spare : '', stale: row.stale, linked: !selected && !row.consent, index: selected ? undefined : index };
     if (selected && lostReading(row)) return { ...summary, kind: 'lost' } as const;
     if (row.consent) return { ...summary, kind: 'consent', hint: c.text('consentHint'), locations: consentLocations(c, row.row.id) } as const;
-    if (selected) return { ...summary, kind: 'single', detail: singleWindows(c, row, now, reserve), usage: usage.detailRows(row) } as const;
+    if (selected) return { ...summary, kind: 'single', detail: singleWindows(c, row, now, reserve) } as const;
     // F05: a PAYG row shows its verified wallet and never spend it cannot attribute.
     if (row.account?.kind === 'api' && row.account.credits) return { ...summary, kind: 'wallet',
       amount: moneyText(row.account.credits, c.appearance.locale), label: c.text('walletBalance'),
       billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
-    const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, true);
+    const verdict = quotaVerdict(c, row, now);
+    const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, !verdict);
     return { ...summary, kind: 'overview', lost: lostReading(row),
       cells: slots.map((window, index) => projectValue(c, window, row, now, cellLabel(window, index), window === tightest,
         '', index === 1 || (!!slots[1] && slots[1].remaining !== null))),
       extra: extra ? projectValue(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true) : undefined,
-      usage: extra ? undefined : usage.column(row) } as const;
+      verdict } as const;
   });
 }
 
@@ -225,5 +236,5 @@ export function quotaLabels(c: QuotaDisplayContext, visible: readonly QuotaRow[]
   const locale = c.appearance.locale;
   return { short: columnRead(visible, 0, columnCells) ? c.text('fiveHours') : '',
     long: teLongColumn[locale][longColumn(visible, columnCells)],
-    usage: tePageNames[locale][1] + ' · ' + teRangeNames[locale][c.tapeHome ?? c.range] };
+    verdict: words.quotaQuestion(locale), title: words.quotaQuestionTitle(locale) };
 }

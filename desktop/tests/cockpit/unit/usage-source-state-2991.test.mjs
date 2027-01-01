@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-// #2991: Quota, Usage and Settings name one local usage state: read and empty, not counted, not offered or not allowed yet.
+// #2991: Usage and Settings name one local usage state: read and empty, not counted, not offered or not allowed yet.
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
@@ -8,7 +8,6 @@ import { linkCompiledStudy } from '../compiled-study-link.mjs';
 linkCompiledStudy();
 globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
 const { usageHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
-const { renderHomeUsage } = await import('../quota-page-fixture.mjs');
 const { teUsageWords } = await import('../../../cockpit/.tmp/compiled/src/strings/te/usage.js');
 
 const now = Date.parse('2026-12-18T12:00:00Z');
@@ -17,42 +16,29 @@ const row = { id: 'fixture', account: { subscriptionRef: 'fixture', plan: {} }, 
 const none = () => '';
 const data = availability => ({ subscriptions: [], history: { coverage: 'local-history', subscriptions: [], daily: [], hourly: [],
   providerHistory: availability ? [{ tool: 'grok', availability }] : [] } });
-const home = (availability, locale, currentDay = true) => renderHomeUsage({ tapeHome: null, range: '30d', appearance: { locale },
-  model: { data: data(availability) }, rows: [row], models: [], text: key => key }, currentDay, now).column(row);
 const page = (availability, locale, selected) => usageHTML(data(availability), [row], [row], selected, [], now, now, '30d', locale, none, none, none);
-const lines = markup => [...markup.matchAll(/<small[^>]*>([^<]*)<\/small>/g)].map(match => match[1].replaceAll('&#39;', "'"));
 const rowWord = markup => /<span class="te-muted"[^>]*>([^<]*)</.exec(markup.top)[1].replaceAll('&#39;', "'");
 
 const states = {
-  en: { consent_required: ['Not allowed yet', 'Allow in Settings'], empty: ['No record', 'None in 30 days'],
-    not_counted: ['Not counted', 'Has records'], not_offered: ['Not provided', 'Not reported'],
+  en: { consent_required: ['Not allowed yet'], empty: ['No record'],
+    not_counted: ['Not counted'], not_offered: ['Not provided'],
     partial: ['Incomplete'], off: ['Off'], privacy_blocked: ['Off'], denied: ["Can't read"] },
-  'zh-CN': { consent_required: ['还没允许', '在设置里允许'], empty: ['没有记录', '近 30 天没有记录'],
-    not_counted: ['未计入', '本机有记录'], not_offered: ['不提供', '不提供用量'],
+  'zh-CN': { consent_required: ['还没允许'], empty: ['没有记录'],
+    not_counted: ['未计入'], not_offered: ['不提供'],
     partial: ['不完整'], off: ['已关闭'], privacy_blocked: ['已关闭'], denied: ['读不到'] },
 };
 for (const [locale, table] of Object.entries(states)) {
-  test(`the quota column tells the states apart (${locale})`, () => {
-    for (const [state, expected] of Object.entries(table)) assert.deepEqual(lines(home(state, locale)), expected, state);
-  });
-  test(`the Usage page says the same, with a whole sentence for one tool (${locale})`, () => {
+  test(`Usage names the state and gives a whole sentence for one tool (${locale})`, () => {
     const words = teUsageWords[locale];
     const waiting = page('consent_required', locale);
     assert.ok(waiting.top.includes(words.waiting));
     for (const [state, sentence] of [['empty', words.historyEmpty], ['not_counted', words.historyNotCounted], ['not_offered', words.historyNotOffered]]) {
       assert.ok(page(state, locale).top.includes(`title="${sentence}">${table[state][0]}<`), state);
-      assert.ok(home(state, locale).includes(`title="${sentence}"`), state);
       assert.ok(page(state, locale, row).lower.includes(sentence), state);
       assert.ok(!page(state, locale, row).lower.includes(words.empty), state);
     }
   });
 }
-
-test('midnight keeps the state, and a tool without a state names the gap only', () => {
-  assert.deepEqual(lines(home('not_counted', 'en', false)), ['Not counted', 'Has records']);
-  // #2590: without a state the catalogue decides, and Grok Build has a source of its own.
-  assert.deepEqual(lines(home(undefined, 'en')), ['No record']);
-});
 
 test('the Usage row shows the vendor caption only for a tool without a source, by the engine\'s state first', () => {
   for (const [locale, caption] of [['en', 'Not reported'], ['zh-CN', '不提供用量']]) {
@@ -72,12 +58,11 @@ for (const [locale, table] of Object.entries(states)) {
   const words = teUsageWords[locale];
   test(`review 1: "empty" names the 30 days the engine looked at (${locale})`, () => {
     assert.match(words.historyEmpty, /30/);
-    assert.match(lines(home('empty', locale))[1], /30/);
     assert.ok(page('empty', locale, row).lower.includes(words.historyEmpty));
   });
   test(`review 2: a partial read is incomplete, never without a record (${locale})`, () => {
     assert.equal(rowWord(page('partial', locale)), table.partial[0]);
-    assert.ok(!(home('partial', locale) + page('partial', locale).top).includes(words.noRecord));
+    assert.ok(!page('partial', locale).top.includes(words.noRecord));
   });
   test(`review 3: turned off is not a failed read (${locale})`, () => {
     for (const state of ['off', 'privacy_blocked', 'denied']) assert.equal(rowWord(page(state, locale)), table[state][0], state);

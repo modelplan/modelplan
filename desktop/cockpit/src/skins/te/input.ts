@@ -193,7 +193,6 @@ export function openHostDisclosure(c: TE, tool: string, resetDial: () => void) {
 
 /** A row has one action for the whole hit area. Its accessible name also gives the page. */
 export function rowDestination(c: TE, row: HTMLElement) {
-  if (row.dataset.role === 'quota-home-single-usage') return { action: 'page1', page: 1 };
   if (row.dataset.model) return { action: 'page3', page: 3 };
   const quota = row.dataset.lead === 'conclusion' || c.lower.contains(row);
   return { action: 'member', page: quota ? 0 : c.screenPage };
@@ -286,13 +285,6 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
-    if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
-      const range = button.dataset.range;
-      if (range === 'today' || range === '7d') {
-        pickRange(c, range);
-        c.actions.action('rangeSelect', range);
-      }
-    }
   } else if (action === 'alerts') {
     if (c.alerts) closeAlerts(c);
     else {

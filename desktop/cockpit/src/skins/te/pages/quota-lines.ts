@@ -28,6 +28,10 @@ function cut(line: Element) {
 }
 
 export function fitQuotaLines(top: HTMLElement) {
+  for (const line of top.querySelectorAll<HTMLElement>('[data-role=quota-verdict] [data-short]')) {
+    line.textContent = line.dataset.full!;
+    if (cut(line)) line.textContent = line.dataset.short!;
+  }
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;

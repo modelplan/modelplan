@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireDisplayEventCandidate, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
+import { quotaHistoryFacts } from './quota-history.js';
 import { teMonth } from '../strings/te/quota.js';
 import { cockpitMembers, isHiddenTool, memberOrder, unavailableMember } from '../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
@@ -48,6 +49,9 @@ type DisplayEvent = Pick<WireDisplayEventCandidate, 'kind' | 'status' | 'priorit
 
 export interface QuotaRow {
   id: string;
+  readonly history?: ReturnType<typeof quotaHistoryFacts>;
+  readonly preview?: WireAccount['quotaConclusionPreview'];
+  readonly initialConclusion?: WireQuotaDisplay['conclusion'];
   unstable: boolean;
   reserve: ReturnType<typeof cardFacts>;
   row: DisplayTool;
@@ -181,7 +185,9 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     reason: { code: row.reason.code, class: row.reason.class, text: row.reason.text },
     nextStep: row.nextStep && { action: row.nextStep.action, text: row.nextStep.text } };
   const toolDeadlines = admitted ? [] : (row.quotaDisplay ?? []).map(entry => time(entry.from));
-  return { id, row: tool, unstable, reserve, account: admitted && displayAccount(admitted), toolDeadlines,
+  return { id, row: tool, unstable, reserve,
+    history: admitted && quotaHistoryFacts(data, admitted.subscriptionRef, now),
+    preview: admitted?.quotaConclusionPreview, initialConclusion: admitted?.quotaDisplay?.[0]?.conclusion, account: admitted && displayAccount(admitted), toolDeadlines,
     walletUntil: time(account?.credits?.displayUntil),
     workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline),
     display, eventCandidates, consent, failed, stale, observed, windows };

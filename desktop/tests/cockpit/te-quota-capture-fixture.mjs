@@ -15,7 +15,13 @@ export function quotaCapture(clock) {
   ];
   const { data } = scene(plans, { now: clock, history: true, forecasts: { codex: { five: null, week: runsOutAt },
     cursor: { week: null } } });
-  data.calculatedOn = clock.slice(0, 10);
+  data.projection.forecasts = data.details.forecasts;
+  const day = offset => {
+    const date = new Date(clock);
+    date.setDate(date.getDate() + offset);
+    return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+  };
+  data.calculatedOn = day(0);
   const result = withQuotaDisplay(data);
   const [codex, claude, cursor, gemini] = result.projection.rows.map(row => row.accounts[0].quotaDisplay[0]);
   const lasts = { state: 'lasts', windowId: 'week', returnsAt: week };
@@ -27,15 +33,14 @@ export function quotaCapture(clock) {
   cursor.windows[0].conclusion = cursor.conclusion = lasts;
   gemini.windows[0].conclusion = gemini.conclusion = unknown;
 
-  // The hosted capture can run at any hour. Keep its first reading within the local day.
+  // The Deck freezes the local clock at 10:00, so the late reading is always at 09:10.
   const subscriptionRef = plans[0].ref;
-  const day = result.calculatedOn;
-  const since = [day + 'T09:10:00Z', observed].sort()[0];
+  const since = new Date(result.calculatedOn + 'T09:10:00').toISOString();
   result.history.quotaDays = [{ subscriptionRef, kind: 'weekly', windowId: 'week', usedPercent: 48, days: [
-    { day: at(-3 * 1440).slice(0, 10), state: 'complete', usedPercent: 6 },
-    { day: at(-2 * 1440).slice(0, 10), state: 'complete', usedPercent: 21 },
-    { day: at(-1440).slice(0, 10), state: 'complete', usedPercent: 9 },
-    { day, state: 'since', since, today: true, usedPercent: 12 },
+    { day: day(-3), state: 'complete', usedPercent: 6 },
+    { day: day(-2), state: 'complete', usedPercent: 21 },
+    { day: day(-1), state: 'complete', usedPercent: 9 },
+    { day: day(0), state: 'since', since, today: true, usedPercent: 12 },
   ] }];
   result.history.cycles = [{ subscriptionRef, kind: 'weekly', attribution: 'source',
     pastQuotaWeeks: { state: 'some_ran_out', counted: 8, ranOut: 3, lasted: 5, averageLeft: 35 },

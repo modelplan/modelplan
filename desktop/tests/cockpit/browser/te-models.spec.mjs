@@ -2306,17 +2306,6 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
       expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
       const pageKeys = deck.locator('[data-role=te-page-key]');
 
-      await pageKeys.nth(0).click();
-      const home = deck.locator('.te-home-usage-detail');
-      await expect(home).toHaveCount(2);
-      for (const detail of await home.all()) {
-        await expect(detail.locator('.te-unlisted')).toHaveText(marker);
-        expect(await detail.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-        await expect(detail.locator('.te-home-line-one .te-name')).toHaveText(new RegExp('Aurora$'));
-        expect(await detail.locator('.te-home-line-two').evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-        await expect(detail.locator('.te-home-line-one')).toHaveAttribute('title', 'Aurora ' + marker);
-      }
-
       await pageKeys.nth(1).click();
       const rows = deck.locator('[data-role=te-usage-rows]');
       for (const name of ['Aurora', 'Aurora Frontier']) {
@@ -2353,26 +2342,13 @@ test('#2118: the Unlisted marker stays whole on every surface and only the name 
   }
 });
 
-test('#2490 only the long unlisted name truncates on Home and the dot, and Usage keeps its level', async ({ page }) => {
+test('#2490 only the long unlisted name truncates on the dot, and Usage keeps its level', async ({ page }) => {
   await openOwnerModels(page, unlistedScreens(true));
   await page.getByRole('button', { name: '1 · ZCode / GLM' }).click();
   const deck = page.locator('[data-role=te-deck]');
   const pages = deck.locator('[data-role=te-page-key]');
   await pages.nth(0).click();
   await page.evaluate(() => document.fonts.ready);
-  const home = deck.locator('.te-home-usage-detail');
-  await expect(home).toHaveCount(2);
-  for (const detail of await home.all()) {
-    const line = detail.locator('.te-home-line-one');
-    await expect(line).toHaveAttribute('title', longUnlisted + ' · Unlisted');
-    const name = line.locator('.te-name');
-    await expect(name).toHaveCSS('text-overflow', 'ellipsis');
-    expect(await name.evaluate(node => node.scrollWidth > node.clientWidth)).toBe(true);
-    await expect(line.locator('.te-unlisted')).toHaveText('· Unlisted');
-    expect(await line.locator('.te-unlisted').evaluate(markerStyle)).toEqual(mutedMarker);
-    for (const row of [line, detail.locator('.te-home-line-two')])
-      expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-  }
   await pages.nth(1).click();
   const header = deck.getByRole('rowheader').filter({ hasText: longUnlisted });
   await expect(header.locator('.te-unlisted')).toHaveText('H · Unlisted');
@@ -2411,10 +2387,6 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
       await expect(deck).toHaveAttribute('data-finish', finish);
       const pageKeys = deck.locator('[data-role=te-page-key]');
-      await pageKeys.nth(0).click();
-      await expect(deck.locator('.te-home-usage-detail .te-unlisted')).toHaveCount(2);
-      for (const marker of await deck.locator('.te-home-usage-detail .te-unlisted').all()) await expect(marker).toBeVisible();
-      await shoot(`home-${finish}-${locale}`);
       await pageKeys.nth(1).click();
       await expect(deck.locator('.te-screen > .te-top .te-screen-title > b')).toHaveAttribute('title', heading);
       await expect(deck.locator('[data-role=te-usage-rows] .te-unlisted')).toHaveCount(2);
@@ -2426,9 +2398,6 @@ test('TE display visual evidence: unlisted models and long names', async ({ page
       await shoot(`more-${finish}-${locale}`);
       await deck.getByRole('button', { name: /^(More|更多)/ }).click();
       expect(await receive('display', { data: unlistedScreens(true) })).toBe(true);
-      await pageKeys.nth(0).click();
-      await expect(deck.locator('.te-home-usage-detail .te-name').first()).toContainText(longUnlisted);
-      await shoot(`home-long-${finish}-${locale}`);
       await pageKeys.nth(1).click();
       await expect(deck.locator('[data-role=te-usage-rows] .te-unlisted').first()).toContainText('H ·');
       await shoot(`usage-high-${finish}-${locale}`);

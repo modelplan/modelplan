@@ -61,7 +61,7 @@ const LOCALES = [
       full: 'Codex likely used up until Mon 10:40' }, billed: /^PAYG · in \d+d \d+h$/,
     from: { earlier: 'Peak hours from Tue 10:00', sameDay: 'Peak hours from 10:00' },
     peak: { one: 'Peak hours 10:00–18:00', tentative: 'Peak hours 10:00–18:00 (tentative)', all: 'Claude Code peak hours 10:00–18:00' },
-    reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^In / },
+    reset: /^Resets in /, returns: /Resets in /, restore: 'resets', hover: 'Week · Available', atRest: /^Resets in / },
   { locale: 'zh-CN', preview: '预演', available: '有额度', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
     row: { used: '用完', likely: '预计已用完', wait: '等它恢复' },
     back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
@@ -80,7 +80,7 @@ const LOCALES = [
     chain: { stamp: '周五 10:40', drawn: 'Codex 预计周一 10:40 才恢复', full: 'Codex 预计已用完，周一 10:40 恢复（估算）' }, billed: /^按量 · \d+天\d+时后$/,
     from: { earlier: '高峰时段 周二 10:00 起', sameDay: '高峰时段 10:00 起' },
     peak: { one: '高峰时段 10:00–18:00', tentative: '高峰时段 10:00–18:00（暂定）', all: 'Claude Code 高峰时段 10:00–18:00' },
-    reset: /后重置$/, returns: /后恢复$/, restore: '恢复', hover: '周 · 额度内可用', atRest: /后$/ },
+    reset: /后重置$/, returns: /后恢复$/, restore: '恢复', hover: '周 · 额度内可用', atRest: /后重置$/ },
 ];
 
 const line = page => page.locator('.te-quota-conclusion');
@@ -228,7 +228,7 @@ for (const words of LOCALES) {
   test(`a row is as certain as the line: used up, or only likely (${locale})`, async ({ page }) => {
     const readings = page.locator('.te-top [data-role=reading-number]');
     const saying = word => readings.evaluateAll((nodes, text) => nodes.filter(node => node.textContent === text).length, word);
-    // One subscription's page has two row layouts, without and with the usage rows.
+    // The same forecast holds with and without the engine's local history.
     for (const options of [{}, { scope: 'codex' }, { scope: 'codex', history: true }, { showUsed: true }]) {
       await open(page, scene(usual(), { forecasts, ...options }), locale);
       await choose(page, 48);
@@ -386,16 +386,16 @@ for (const words of LOCALES) {
   test(`a narrow billed cell keeps its mark at a chosen moment (${locale})`, async ({ page }) => {
     await open(page, scene(billed()), locale);
     await choose(page, 3);
-    const cell = page.locator('.te-overage-reset[data-bare]');
+    const cell = page.locator('.te-overage-reset');
     await expect(cell).toHaveText(words.billed);
     expect(await cell.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
-    await expect(cell).toHaveAttribute('title', locale === 'en' ? /^Overage · resets in / : /^超额按量 · .*后恢复$/);
+    await expect(cell).toHaveAttribute('title', locale === 'en' ? /^Overage · in / : /^超额按量 · .*后$/);
   });
 
   test(`a narrow billed line stays clear of the next column (${locale})`, async ({ page }) => {
     await open(page, scene(billed(after(52 * 60))), locale);
     await choose(page, 3);
-    const cell = page.locator('.te-overage-reset[data-bare]');
+    const cell = page.locator('.te-overage-reset');
     await expect(cell).toContainText(locale === 'en' ? 'PAYG' : '按量');
     expect(await cell.evaluate(node => {
       const range = document.createRange();
@@ -442,7 +442,7 @@ for (const words of LOCALES) {
     await open(page, scene([sub('codex'), sub('cursor', { windows: [win('month')] })]), locale);
     await choose(page, 72);
     const times = page.locator('.te-top .te-value small');
-    for (const time of await times.allTextContents()) expect(time).toMatch(locale === 'en' ? /[Rr]esets in / : /后重置$/);
+    for (const time of await times.allTextContents()) expect(time).toMatch(locale === 'en' ? /in / : /后$/);
     for (const time of await times.all()) expect(await time.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 
@@ -648,7 +648,7 @@ const PICTURES = {
   'paged-30d-long-date': { what: () => scene(six(), { range: '30d' }), at: 204 * 168 / 720,
     title: words => new RegExp(`(^| )${words.longDate}$`) },
   monthly: { what: () => scene([sub('codex'), sub('cursor', { windows: [win('month')] })]), at: 72,
-    cells: locale => locale === 'en' ? /[Rr]esets in / : /后重置$/ },
+    cells: locale => locale === 'en' ? /in / : /后$/ },
   overage: { what: () => scene(billed()), at: 3, billed: words => words.billed },
   'expected-one': { what: () => scene(usual(), { scope: 'codex', forecasts }), at: 48, line: words => words.expected.one },
   'expected-used-basis': { what: () => scene(usual(), { forecasts, showUsed: true }), at: 48,
@@ -694,7 +694,7 @@ for (const words of LOCALES) for (const finish of ['silver', 'black']) {
         expect(await fits(time)).toBe(true);
       }
       if (shot.billed) {
-        const cell = page.locator('.te-overage-reset[data-bare]');
+        const cell = page.locator('.te-overage-reset');
         await expect(cell).toHaveText(shot.billed(words));
         expect(await fits(cell)).toBe(true);
       }

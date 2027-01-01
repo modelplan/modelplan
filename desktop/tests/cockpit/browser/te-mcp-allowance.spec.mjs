@@ -101,18 +101,18 @@ test('#3028 an old or kept MCP count takes the grey of its percentage', async ({
   }
 });
 
-test('#3028 the All view keeps the plain MCP name whole in the usage column', async ({ page }) => {
-  // A used-up window stands in the usage column when another used-up one comes back later, so it can be a kept one there.
+test('#3028 the All view keeps the plain MCP name whole in the fourth column on older engines', async ({ page }) => {
+  // A used-up window stands in the fourth column on older engines when another used-up one comes back later, so it can be a kept one there.
   const keptWindow = count => {
     const what = zcodeQuota(0, count, {}, { allView: true, week: win('week', { left: 0, reset: after(13 * 1440) }) });
     Object.assign(what.data.projection.rows[0].accounts[0].windows[2], { observedAt: after(-12), current: false });
     return what;
   };
   const cases = [3, 1000].flatMap(count => [
-    { name: 'fresh ' + count, fixture: zcodeQuota(30, count, {}, { allView: true }), en: 'MCP · In 12d', zh: 'MCP · 12 天后' },
+    { name: 'fresh ' + count, fixture: zcodeQuota(30, count, {}, { allView: true }), en: 'MCP · in 12d', zh: 'MCP · 12 天后' },
     { name: 'kept after a failed read ' + count,
       fixture: zcodeQuota(30, count, { observed: SEEN_0920, failure: 'network' }, { allView: true }),
-      en: 'MCP · In 12d', zh: 'MCP · 12 天后' },
+      en: 'MCP · in 12d', zh: 'MCP · 12 天后' },
     { name: 'kept window ' + count, fixture: keptWindow(count), en: 'MCP · read 10:28', zh: 'MCP · 10:28 读到' },
   ]);
   const { receive, settings } = await openDeck(page, cases[0].fixture, 'en', { expect });

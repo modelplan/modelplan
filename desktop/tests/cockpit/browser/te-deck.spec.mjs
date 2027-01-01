@@ -147,173 +147,6 @@ test('F02: a mixed-model recent session cannot outrank its scoped model totals',
   assertChartOrder(drawn, ['Alpha', 'Bravo'], 'TE Deck scoped model keys');
 });
 
-test.describe('Quota ranges in local time', () => {
-  test.use({ timezoneId: 'America/Los_Angeles' });
-
-  test('F06 + Q20: D794 Deck clears today at local midnight and dates the 7 and 30 day figures until a new display', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
-    const data = quotaHomeDesignFixture();
-    const { expected } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8')).window;
-    const scope = data.history.subscriptions[0];
-    const measured = ({ tokens, usd }) => ({ state: 'measured', tokens, unit: 'total', estimatedUsd: usd });
-    scope.usage = { today: measured(expected.today), recent7d: measured(expected.last7d), recent30d: measured(expected.last30d) };
-    const midnight = new Date('2026-11-05T08:00:00Z');
-    await page.clock.setFixedTime(new Date(midnight.getTime() - 60_000));
-    expect(await receive('display', { data })).toBe(true);
-    const reading = page.locator('[data-role=quota-home-usage]').first();
-    await expect(reading).toContainText('561 K tokens');
-    await expect(reading).toContainText('≈$1.1 est.');
-
-    await page.clock.setFixedTime(midnight);
-    expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
-    // D895 Q20, B1: "Nothing recorded" / "today yet" in the narrow Quota column.
-    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
-    await expect(reading).not.toContainText('Not reported');
-    await expect(reading).not.toContainText('est.');
-    // D895 Q20 keeps the old figures and B2 specifies "As of Nov 4" with the full date on hover.
-    for (const [range, tokens] of [['7d', '691 K tokens'], ['30d', '851 K tokens']]) {
-      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
-      await expect(reading.locator('b')).toHaveText(tokens);
-      const stamp = reading.locator('[data-role=quota-home-as-of]');
-      await expect(stamp).toHaveText('As of Nov 4');
-      await expect(stamp).toHaveAttribute('title', 'As of Nov 4, 2026');
-      const lines = await reading.locator('b, [data-role=quota-home-as-of]').evaluateAll(nodes =>
-        nodes.map(node => ({ id: node.textContent, pos: node.getBoundingClientRect().y })));
-      assertChartOrder(lines, [tokens, 'As of Nov 4'], `Quota ${range} retained value and date`);
-      await expect(reading).not.toContainText('Not reported');
-      await expect(reading).not.toContainText('est.');
-    }
-
-    // AUD-02: yesterday's kept reply drawn again after midnight is still yesterday's, and a reply that does not say
-    // its day (an older engine) is not known to be today's.
-    expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
-    await expect(reading.locator('b')).toHaveText('851 K tokens');
-    await expect(reading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
-    expect(await receive('display', { data: { ...data, calculatedOn: undefined } })).toBe(true);
-    // D895 Q20 permits retained ranges with an as-of date. D794 still withholds undated figures.
-    await expect(reading.locator('b')).toHaveCount(0);
-    await expect(reading.locator('small')).toHaveText(['No record']);
-    await expect(reading).not.toContainText('est.');
-    await page.locator('[data-role=te-subscription]').first().press('Enter');
-    const scopedReading = page.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value');
-    await expect(scopedReading.locator('b')).toHaveCount(0);
-    await expect(scopedReading.locator('small')).toHaveText(['No record']);
-    expect(await receive('display', { data: { ...data, calculatedOn: '2026-11-04' } })).toBe(true);
-    await expect(scopedReading.locator('b')).toHaveText('691K');
-    await expect(scopedReading.locator('[data-role=quota-home-as-of]')).toHaveText('As of Nov 4');
-    await page.locator('[data-role=te-all]').press('Enter');
-
-    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
-    for (const calculatedOn of ['2026-11-04', undefined]) {
-      expect(await receive('display', { data: { ...data, calculatedOn } })).toBe(true);
-      await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
-      await expect(reading.locator('b')).toHaveCount(0);
-      await expect(reading).not.toContainText('est.');
-    }
-
-    scope.usage.today = measured({ tokens: 0, usd: 0 });
-    data.calculatedOn = '2026-11-05';
-    expect(await receive('display', { data })).toBe(true);
-    await page.locator('[data-role=te-range-key][data-act="30d"]').press('Enter');
-    await expect(reading).toContainText('851 K tokens');
-    await expect(reading).toContainText('≈$1.7 est.');
-    await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
-    await expect(reading).toContainText('0 tokens');
-    await expect(reading).toContainText('≈$0 est.');
-  });
-});
-
-test.describe('D895 B1 and B2: the Quota usage column on a new day', () => {
-  test.use({ timezoneId: 'America/Los_Angeles' });
-
-  const setup = async page => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
-    const data = quotaHomeDesignFixture();
-    const scope = data.history.subscriptions[0];
-    const measured = ({ tokens, usd }) => ({ state: 'measured', tokens, unit: 'total', estimatedUsd: usd });
-    scope.usage = { today: measured({ tokens: 1000, usd: 1 }), recent7d: measured({ tokens: 2000, usd: 2 }), recent30d: measured({ tokens: 3000, usd: 3 }) };
-    const midnight = new Date('2026-11-05T08:00:00Z');
-    await page.clock.setFixedTime(new Date(midnight.getTime() - 60_000));
-    expect(await receive('display', { data })).toBe(true);
-    await page.clock.setFixedTime(midnight);
-    expect(await receive('tick', { nowUnixMs: String(midnight.getTime()), reason: 'deadline' })).toBe(true);
-    return { receive };
-  };
-
-  test('B1: English splits "Nothing recorded" and "today yet" into two 11/500 #959592 lines, Chinese is one line', async ({ page }) => {
-    const { receive } = await setup(page);
-    const lines = () => page.locator('[data-role=quota-home-usage]').first().locator('small').evaluateAll(nodes =>
-      nodes.map(node => { const s = getComputedStyle(node), r = node.getBoundingClientRect(); return { text: node.textContent, size: s.fontSize, weight: s.fontWeight, color: s.color, top: Math.round(r.top) }; }));
-    const en = await lines();
-    expect(en.map(line => line.text)).toEqual(['Nothing recorded', 'today yet']);
-    for (const line of en) expect([line.size, line.weight, line.color]).toEqual(['11px', '500', 'rgb(149, 149, 146)']);
-    expect(en[1].top).toBeGreaterThan(en[0].top);
-    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-    expect((await lines()).map(line => line.text)).toEqual(['还没有今天的记录']);
-  });
-
-  test('B2: this column dates the 7 and 30 day figures without the year ("As of Nov 4", "截至 11月4日"); the hover text keeps it', async ({ page }) => {
-    const { receive } = await setup(page);
-    const stamp = page.locator('[data-role=quota-home-as-of]').first();
-    for (const range of ['7d', '30d']) {
-      await page.locator(`[data-role=te-range-key][data-act="${range}"]`).press('Enter');
-      await expect(stamp).toHaveText('As of Nov 4');
-      await expect(stamp).toHaveAttribute('title', 'As of Nov 4, 2026');
-    }
-    expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true, })).toBe(true);
-    await expect(stamp).toHaveText('截至 11月4日');
-    await expect(stamp).toHaveAttribute('title', /^截至 2026年11月4日$/);
-  });
-});
-
-test.describe('AUD-02 after a change of time zone', () => {
-  test.use({ timezoneId: 'Asia/Tokyo' });
-
-  test('D794: a reply counted on the old zone’s day is not today’s', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
-    const data = quotaHomeDesignFixture();
-    const reading = page.locator('[data-role=quota-home-usage]').first();
-    // 09:00 on the 5th in Tokyo is still the 4th where the engine counted.
-    await page.clock.setFixedTime(new Date('2026-11-05T00:00:00Z'));
-    expect(await receive('display', { data })).toBe(true);
-    // D895 Q20/B1 uses the new-day copy when the engine day does not match the local day.
-    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
-    await expect(reading.locator('b')).toHaveCount(0);
-    data.calculatedOn = '2026-11-05';
-    expect(await receive('display', { data })).toBe(true);
-    await expect(reading).toContainText('300 M tokens');
-  });
-
-  test('D794: a drawn reply keeps its day when the clock moves to the day before', async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true }, shell: { ...shell, range: 'today' } });
-    const data = quotaHomeDesignFixture();
-    data.calculatedOn = '2026-11-05';
-    const reading = page.locator('[data-role=quota-home-usage]').first();
-    const now = Date.parse('2026-11-04T15:30:00Z'); // 00:30 on the 5th in Tokyo
-    await page.clock.setFixedTime(new Date(now));
-    expect(await receive('display', { data })).toBe(true);
-    await expect(reading).toContainText('300 M tokens');
-    // Los Angeles is 17 hours behind: 07:30 on the 4th. WebKit cannot change a page's zone, so its local dates are moved.
-    expect(await page.evaluate(() => {
-      const Local = Date, behind = 17 * 3_600_000;
-      globalThis.Date = class extends Local {
-        constructor(...parts) { super(...parts.length > 1 ? [new Local(...parts).getTime() + behind] : parts); Object.setPrototypeOf(this, new.target.prototype); }
-        getFullYear() { return new Local(this.getTime() - behind).getFullYear(); }
-        getMonth() { return new Local(this.getTime() - behind).getMonth(); }
-        getDate() { return new Local(this.getTime() - behind).getDate(); }
-        getDay() { return new Local(this.getTime() - behind).getDay(); }
-        getHours() { return new Local(this.getTime() - behind).getHours(); }
-      };
-      const day = new Date();
-      return [day.getMonth() + 1, day.getDate(), day.getHours(), new Date(2026, 10, 5).toISOString()];
-    })).toEqual([11, 4, 7, '2026-11-05T08:00:00.000Z']);
-    expect(await receive('tick', { nowUnixMs: String(now), reason: 'deadline' })).toBe(true);
-    // D895 Q20/B1 also applies when the local day moves backward.
-    await expect(reading.locator('small')).toHaveText(['Nothing recorded', 'today yet']);
-    await expect(reading.locator('b')).toHaveCount(0);
-  });
-});
-
 test('AUD-05: a hidden subscription never supplies the Deck model keys through the engine all-scope ranking', async ({ page }) => {
   const hidden = readings().subscriptions[0].subscriptionRef;
   const keys = page.locator('[data-role=te-model-key]:enabled');
@@ -444,221 +277,22 @@ test('AUD-08: a knob drag ends when the range changes by keyboard, and one witho
   await expect(preview).toHaveCount(0);
 });
 
-test('te-small-web-fixes-1215: an output figure reads "12.3 M output" with the whole text in the title', async ({ page }) => {
+test('#4205: token figures and links belong to Usage', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
   const data = quotaHomeDesignFixture();
-  const figureUsage = { state: 'measured', tokens: 12_300_000, unit: 'output' };
-  Object.assign(data.history.subscriptions[0].usage, { today: figureUsage, recent7d: figureUsage, recent30d: figureUsage });
   expect(await receive('display', { data })).toBe(true);
-  const figure = page.locator('[data-role=quota-home-usage] b').first();
-  await expect(figure).toHaveText('12.3 M output');
-  await expect(figure).toHaveAttribute('title', '12.3 M output tokens');
-  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
-  await expect(figure).toHaveText('12.3 M 输出');
-  await expect(figure).toHaveAttribute('title', '12.3 M 输出 token');
+  const top = page.locator('.te-screen > .te-top');
+  await expect(top.locator('[data-role=quota-verdict]')).toHaveCount(4);
+  await expect(top).not.toContainText('3.9B');
+  await page.locator('[data-role=te-subscription]').first().click();
+  await expect(top.locator('[data-reading-row]')).toHaveCount(3);
+  await expect(top.locator('[data-lead]')).toHaveCount(0);
+  await expect(top).not.toContainText(/300M|3.9B/);
+  await page.locator('[data-role=te-page-key][data-act=page1]').click();
+  await expect(top.locator('.te-screen-title')).toContainText('Usage · Codex');
 });
 
-test('F08: Deck share counts only subscriptions with measured usage', async ({ page }) => {
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
-  const data = quotaHomeDesignFixture();
-  data.projection.rows = data.projection.rows.slice(0, 2);
-  data.subscriptions = data.subscriptions.slice(0, 2);
-  data.history.subscriptions = data.history.subscriptions.slice(0, 2);
-  const other = data.history.subscriptions[1].usage;
-  other.recent7d = { state: 'not-reported', tokens: 0, unit: 'total' };
-  expect(await receive('display', { data })).toBe(true);
-  await expect(page.locator('[data-role=quota-home-usage]').nth(1).locator('small')).toHaveText(['No record']);
-  await page.locator('[data-role=te-subscription]').first().press('Enter');
-  const detail = page.locator('[data-role=quota-home-single-usage][data-range="7d"]');
-  // #3192: the only subscription with use would read 100%, so no share is drawn.
-  await expect(detail).not.toContainText('100%');
-
-  other.recent7d.state = 'measured';
-  expect(await receive('display', { data })).toBe(true);
-  await expect(detail).toContainText('100% of all subscriptions');
-});
-
-for (const locale of ['en', 'zh-CN']) {
-  test(`#3295 scoped Quota opens Usage at the row range and restores its place in ${locale}`, async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
-    expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
-    await page.keyboard.press('1');
-    await page.keyboard.press('Meta+1');
-    const screen = page.locator('.te-screen'), title = screen.locator('.te-screen-title b');
-    const quota = await title.innerText();
-    const list = screen.locator('[data-role=quota-home-window-scroll]');
-    const rows = list.locator('[data-role=quota-home-single-usage]');
-    const range = page.locator('[data-role=te-range-key][aria-pressed=true]');
-    const back = screen.locator('[data-back]');
-    for (const [index, target] of ['today', '7d'].entries()) {
-      const row = rows.nth(index);
-      await expect(row.locator('.te-home-window-label .te-lead-mark')).toBeVisible();
-      // The list scrolls, so its quota readings come first and the two usage links last.
-      await page.keyboard.press('End');
-      if (!index) await page.keyboard.press('ArrowUp');
-      await expect(row).toBeFocused();
-      const offset = await list.evaluate(node => node.scrollTop);
-      await page.keyboard.press('Enter');
-      await expect(page.locator('[data-role=te-page-key][data-act=page1]')).toHaveAttribute('aria-pressed', 'true');
-      await expect(title).toContainText('Codex');
-      await expect(range).toHaveAttribute('data-act', target);
-      await page.keyboard.press('Escape');
-      await expect(title).toHaveText(quota);
-      await expect(range).toHaveAttribute('data-act', '7d');
-      await expect(row).toBeFocused();
-      expect(await list.evaluate(node => node.scrollTop)).toBe(offset);
-      await row.click({ position: { x: 350, y: 20 } });
-      await expect(range).toHaveAttribute('data-act', target);
-      await expect(title).toContainText('Codex');
-      await back.click();
-      await expect(row).toBeFocused();
-      await expect(title).toHaveText(quota);
-      await expect(range).toHaveAttribute('data-act', '7d');
-    }
-  });
-}
-
-test('Single Quota ranks each usage row by its own range and shows effort only for Today', async ({ page }) => {
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, reduceMotion: true } });
-  const data = quotaHomeDesignFixture();
-  const { subscriptionRef } = data.history.subscriptions[0];
-  const [alpha, bravo] = data.details.publication.models;
-  const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
-  const none = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
-  // Alpha leads today, Bravo the week and Alpha the month, there last at another effort.
-  const leaders = { today: [alpha, bravo, 'medium'], recent7d: [bravo, alpha, 'medium'], recent30d: [alpha, bravo, 'low'] };
-  const observed = ([first, second, effort]) => [[first, 200], [second, 100]].map(([model, count]) =>
-    ({ model: model.id, tokens: count, effort: model === alpha ? effort : 'high', lastObservedAt: '2026-11-04T11:00:00Z' }));
-  const range = leading => ({ tokens: tokens(300), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
-    projects: [], sessions: [], otherProjects: none, otherSessions: none, backgroundReview: null,
-    subscriptionProjects: [{ subscriptionRef, sessionCount: 1, projects: [], otherProjects: 0, models: observed(leading) }] });
-  data.history.usage = { measure: 'total-tokens' };
-  for (const [id, leading] of Object.entries(leaders)) data.history.usage[id] = range(leading);
-  data.details.recentSessions = [];
-  // The engine's own ranking carries the efforts; an older snapshot without one still ranks the models.
-  const ranked = structuredClone(data), ladders = new Map();
-  for (const [id, leading] of Object.entries(leaders)) {
-    const { effortComparisons } = withEffortComparisons(structuredClone(data), observed(leading).map(entry => ({ ...entry,
-      subscriptionRef, source: 'codex', totalTokens: entry.tokens }))).details;
-    for (const ladder of effortComparisons.ladders) ladders.set(ladder.model + ':' + ladder.current, ladder);
-    ranked.details.effortComparisons = { ...effortComparisons, ...ranked.details.effortComparisons, [id]: effortComparisons[id] };
-  }
-  ranked.details.effortComparisons.ladders = [...ladders.values()];
-  expect(await receive('display', { data })).toBe(true);
-  await page.locator('[data-role=te-subscription]').first().press('Enter');
-  const top = id => page.locator(`[data-role=quota-home-single-usage][data-range="${id}"] .te-home-usage-detail .te-home-line-one`);
-  const leading = page.locator('[data-role=te-model-key]').first();
-  for (const [shown, today] of [[data, 'Top model Alpha'], [ranked, 'Top model Alpha ★M']]) {
-    expect(await receive('display', { data: shown })).toBe(true);
-    for (const [lever, key] of [[0, 'Alpha'], [1, 'Bravo'], [2, 'Alpha']]) {
-      await page.locator('[data-role=te-range-key]').nth(lever).press('Enter');
-      // The model keys follow the lever; the two rows keep the range they name.
-      await expect(leading).toHaveAttribute('title', key);
-      await expect.soft(top('today')).toHaveText(new RegExp('^' + today + '\\s*$'));
-      await expect.soft(top('7d')).toHaveText('Top model Bravo');
-    }
-  }
-});
-
-test('Signed Deck redesign: overview usage follows the range and distinguishes zero from no record', async ({ page }) => {
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'zh-CN', reduceMotion: true } });
-  const data = quotaHomeDesignFixture();
-  data.projection.rows[0].accounts[0].windows = data.projection.rows[0].accounts[0].windows.filter(window => window.role === 'weekly');
-  expect(await receive('display', { data })).toBe(true);
-  const header = page.locator('[data-role=quota-home-usage-header]');
-  const cells = page.locator('[data-role=quota-home-usage]');
-  await expect(header).toHaveText('用量 · 7天');
-  await expect(cells.nth(0)).toContainText('3.9 B token');
-  const [labelBox, readBox] = await Promise.all([header.boundingBox(), cells.nth(0).boundingBox()]);
-  expect(readBox.x).toBe(labelBox.x);
-  await expect(cells.nth(0)).toContainText('≈$410 估算');
-  await expect(cells.nth(2)).toContainText('0 token');
-  await expect(cells.nth(2)).toContainText('本机未用');
-  await expect(cells.nth(3).locator('small')).toHaveText(['没有记录']);
-  await expect(cells.locator('.te-bar')).toHaveCount(0);
-  await page.locator('[data-role=te-range-key][data-act=today]').press('Enter');
-  await expect(header).toHaveText('用量 · 今天');
-  await expect(cells.nth(0)).toContainText('300 M token');
-  await page.locator('[data-role=te-range-key][data-act="30d"]').press('Enter');
-  await expect(header).toHaveText('用量 · 30天');
-  await expect(cells.nth(0)).toContainText('4 B token');
-
-  const ambiguous = quotaHomeDesignFixture();
-  // Go withholds a source bound to two subscriptions: its subscription is not reported, never a zero.
-  ambiguous.history.subscriptions[0].usage = Object.fromEntries(['today', 'recent7d', 'recent30d'].map(key => [key, { state: 'not-reported', tokens: 0, unit: 'total' }]));
-  expect(await receive('display', { data: ambiguous })).toBe(true);
-  await expect(cells.nth(0)).toContainText('没有记录');
-  await expect(cells.nth(1)).toContainText('1 B token');
-});
-
-test('macrevb-1775-1: Go-shaped history with a covered, unused, uniquely bound range shows 0 token and no use', async ({ page }) => {
-  const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale: 'en', reduceMotion: true } });
-  const data = quotaHomeDesignFixture();
-  expect(data.history.sources).toEqual(['local-history']);
-  expect(await receive('display', { data })).toBe(true);
-  const cells = page.locator('[data-role=quota-home-usage]');
-  await expect(cells.nth(2)).toContainText('0 token');
-  const emptyLabel = cells.nth(2).locator('small');
-  await expect(emptyLabel).toHaveText('None on this Mac');
-  await expect(emptyLabel).toHaveAttribute('title', 'No use on this Mac in this range');
-  // A subscription Go does not report stays unavailable, and the page never turns it into a zero.
-  await expect(cells.nth(3)).toContainText('No record');
-  await expect(cells.nth(3)).not.toContainText('0 token');
-});
-
-for (const [locale, label, title] of [
-  ['en', 'Unassigned history', 'History can’t be linked to an account'],
-  ['zh-CN', '记录未归到账号', '分不清历史属于哪个账号'],
-]) {
-  test(`#2609: unassigned history is not called unused on this Mac (${locale})`, async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
-    const data = quotaHomeDesignFixture();
-    const [, claude] = data.history.subscriptions;
-    claude.usage.recent7d = { state: 'measured', tokens: 0, unit: 'total' };
-    const tokens = total => ({ total, input: total, output: 0, cacheRead: 0, cacheWrite: 0, complete: true });
-    const other = { tokens: tokens(0), costUsd: null, costState: 'unpriced', count: 0, share: 0 };
-    const empty = { tokens: tokens(0), costUsd: null, costState: 'unpriced', projectCount: 0, sessionCount: 0,
-      projects: [], sessions: [], otherProjects: other, otherSessions: other, backgroundReview: null };
-    const recent7d = { ...empty, bindings: [{ source: 'claude-code', state: 'unbound', subscriptionRef: null, sessions: 2,
-      reason: 'before_cutoff', pricedTokens: 0, tokens: tokens(12_000), costUsd: null }] };
-    data.history.usage = { measure: 'total-tokens', today: empty, recent7d, recent30d: empty };
-    expect(await receive('display', { data })).toBe(true);
-
-    const check = async line => {
-      await expect(line).toHaveText(label);
-      await expect(line).toHaveAttribute('title', title);
-      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
-    };
-    await check(page.locator('[data-role=quota-home-usage]').nth(1).locator('small'));
-    expect(await receive('shell', { ...shell, scope: claude.subscriptionRef, scopeRevision: 1 })).toBe(true);
-    const rows = page.locator('[data-role=quota-home-single-usage]');
-    await check(rows.and(page.locator('[data-range="7d"]')).locator('.te-home-usage-value small'));
-    // The history is in the seven days only, so the Today row says nothing of it.
-    await expect(rows.and(page.locator('[data-range=today]'))).not.toContainText(label);
-  });
-}
-
-for (const locale of ['en', 'zh-CN']) {
-  test(`#2991: every local usage state fits the narrow usage column (${locale})`, async ({ page }) => {
-    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } });
-    const data = quotaHomeDesignFixture();
-    const tool = data.projection.rows[3].id;
-    const cell = page.locator('[data-role=quota-home-usage]').nth(3);
-    const seen = new Set();
-    for (const availability of ['consent_required', 'empty', 'not_counted', 'not_offered', 'not_detected', 'not_supported_yet', 'partial', 'stale', 'denied', 'off', 'privacy_blocked']) {
-      data.history.providerHistory = [{ tool, availability }];
-      expect(await receive('display', { data })).toBe(true);
-      const lines = cell.locator('small');
-      await expect(lines.first()).toHaveAttribute('title', /.+/);
-      seen.add(await cell.textContent());
-      expect(await lines.evaluateAll(nodes => nodes.every(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)), availability).toBe(true);
-    }
-    // The last two are one state for the reader: off.
-    expect(seen.size).toBe(10);
-  });
-}
-
-test('Signed Deck redesign: keep the plan in its two columns and every specialty in detail', async ({ page }) => {
+test('Signed Deck redesign: keep the plan in its two columns and every specialty in detail on older engines', async ({ page }) => {
   const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', reduceMotion: true } });
   const data = quotaHomeDesignFixture();
   const [account] = data.projection.rows[0].accounts;
@@ -672,12 +306,12 @@ test('Signed Deck redesign: keep the plan in its two columns and every specialty
   expect(await receive('display', { data })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Codex' });
   const quotas = row.locator('[data-role=quota-value]');
-  await expect(quotas).toHaveCount(2);
+  await expect(quotas).toHaveCount(3);
   await expect(quotas.nth(0)).toHaveAttribute('data-reading', account.subscriptionRef + ':five');
   await expect(quotas.nth(1)).toHaveAttribute('data-reading', account.subscriptionRef + ':week');
   await expect(row.locator('[data-role=quota-verdict]')).toHaveCount(1);
   await expect(row).not.toContainText('MCP');
-  await expect(row).not.toContainText('Credit pool');
+  await expect(quotas.nth(2)).toContainText('Credit pool');
   await expect(row).not.toContainText('Opus weekly');
 
   await page.locator('[data-role=te-subscription]').first().press('Enter');
@@ -711,9 +345,9 @@ test('Signed Deck redesign: keep the plan in its two columns and every specialty
   expect(await whole(stops.first())).toBe(true);
 });
 
-// #3104: a one-time grant that has lapsed at the previewed instant is not chosen for the Usage column.
+// #3104: a one-time grant that has lapsed at the previewed instant leaves the fourth column.
 for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, 'zh-CN': { bonus: '赠送积分' } })) {
-  test(`#3104: a preview past a one-time grant's expiry keeps the Usage column (${locale})`, async ({ page }) => {
+  test(`#3104: a preview past a one-time grant's expiry clears the fourth column (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true },
       shell: { ...shell, range: 'today' } });
     const data = quotaHomeDesignFixture();
@@ -732,7 +366,7 @@ for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, '
     const tape = page.locator('[data-role=quota-tape]');
     for (let i = 0; i < 2; i++) await tape.press('Shift+ArrowRight');
     await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:00');
-    await expect(row.locator('[data-role=quota-home-usage]')).toContainText('300');
+    await expect(row.locator('[data-role=quota-verdict]')).toBeEmpty();
     await expect(row).not.toContainText(words.bonus);
   });
 }
@@ -742,7 +376,7 @@ const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
 
 for (const [locale, words] of Object.entries({
-  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5h', small: 'mo · in 11d 20h', alone: 'In 11d 20h', unknown: 'mo · unknown' },
+  en: { both: 'Week / Month', month: 'Month', week: 'Week', short: '5h', small: 'mo · in 11d 20h', alone: 'in 11d 20h', unknown: 'mo · unknown' },
   'zh-CN': { both: '周 / 月', month: '月', week: '周', short: '5时', small: '月 · 11天20时后', alone: '11 天 20 小时后', unknown: '月 · 时间未知' },
 })) {
   test(`#2644: a monthly quota shares the second Deck column with the week (${locale})`, async ({ page }, testInfo) => {
@@ -764,7 +398,7 @@ for (const [locale, words] of Object.entries({
     await page.evaluate(() => document.fonts.ready);
     await page.screenshot({ path: testInfo.outputPath(`deck-week-month-${locale}.png`) });
 
-    // The line ends where its bar ends, clear of the cost beside it.
+    // The line ends where its bar ends, clear of the next column.
     const past = () => cell.evaluate(node => {
       const range = document.createRange(); range.selectNodeContents(node.querySelector('small'));
       return range.getBoundingClientRect().right - node.querySelector('.te-bar').getBoundingClientRect().right;
@@ -779,9 +413,9 @@ for (const [locale, words] of Object.entries({
     claude.accounts[0].windows = [week, { ...monthOf(week, 1, '2026-11-16T08:00:00Z'), limitKey: 'mcp', label: { en: 'MCP', zh: 'MCP' } }];
     expect(await receive('display', { data })).toBe(true);
     await expect(header).toHaveText(words.week);
-    // #2607: the count takes neither quota column and does not speak for the subscription.
+    // #2607: the count takes neither plan column.
     for (const quota of await page.locator('.te-quota-home-row').nth(1).locator('.te-home-quota-cell').all()) await expect(quota).not.toContainText('MCP');
-    await expect(page.locator('.te-quota-home-row').nth(1).locator('[data-role=quota-verdict]')).not.toContainText('MCP');
+    await expect(page.locator('.te-quota-home-row').nth(1).locator('[data-role=quota-verdict]')).toContainText('MCP');
 
     // All monthly: the title says it, so the small text does not.
     claude.accounts[0].windows = [monthOf(week, 72, '2026-11-16T08:00:00Z')];
@@ -1388,7 +1022,6 @@ test('D700: a full window that allows overage leaves the subscription available'
   data.projection.rows = [copilot];
   expect(await receive('display', { data })).toBe(true);
   await expect(page.locator('[data-role=tape-lane]').filter({ hasText: 'Copilot' }).locator('.te-tape-metered').first()).toBeVisible();
-  // #2501: where the whole sentence is wider than the line, the short form stands and the hover keeps the rest.
   await expect(page.locator('.te-quota-conclusion')).toContainText('quota resets 13:00');
   await expect(page.locator('.te-quota-conclusion')).toHaveAttribute('title', /quota resets 13:00 \(now pay as you go\)$/);
 });
@@ -2812,8 +2445,6 @@ test.describe('P2-58 Deck forecasts', () => {
     const captureDir = process.env.DECK_FACTS_CAPTURE_DIR;
     if (captureDir) test.setTimeout(120_000);
     const data = runOutReadings();
-    const { expected } = JSON.parse(readFileSync(new URL('../../../../testdata/cost-fixture/independent-cost.json', import.meta.url), 'utf8')).window;
-    data.history.subscriptions[0].usage.today = { state: 'measured', unit: 'total', tokens: expected.today.tokens, estimatedUsd: expected.today.usd };
     const { receive } = await open(page, 'day', { shell: { ...shell, range: 'today' } });
     expect(await receive('display', { data })).toBe(true);
     const conclusion = page.locator('.te-lower h2');
@@ -2829,10 +2460,6 @@ test.describe('P2-58 Deck forecasts', () => {
         pos: node.getBoundingClientRect().left,
       })));
     assertChartOrder(parts, ['name', 'event', 'basis'], 'D759 run-out line');
-    const usage = page.getByRole('row').filter({ hasText: 'Codex' }).locator('[data-role=quota-home-usage]');
-    await expect(usage).toContainText('561 K tokens');
-    await expect(usage).toContainText('≈$1.1 est.');
-
     const longName = structuredClone(data);
     longName.projection.rows[0].name.en = 'Codex ' + 'Workspace '.repeat(12).trim();
     expect(await receive('display', { data: longName })).toBe(true);
@@ -2890,7 +2517,7 @@ test.describe('P2-58 Deck forecasts', () => {
     }
   }
 
-  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'Resets in 2h 22m'], ['zh-CN', '预演', '用完', '2 小时 22 分后恢复']]) {
+  for (const [locale, badge, runsOut, left] of [['en', 'Preview', 'runs out', 'in 2h 22m'], ['zh-CN', '预演', '用完', '2 小时 22 分后']]) {
   test(`D759 #2629: a preview on a forecast reads it down to the quarter hour; an exact reset keeps its minutes (${locale})`, async ({ page }) => {
     const data = runOutReadings();
     data.details.forecasts[0].runsOutAt = '2026-11-04T14:52:00Z';
@@ -2906,7 +2533,7 @@ test.describe('P2-58 Deck forecasts', () => {
     const addsUpToReset = async () => {
       await expect.soft(codex).toContainText(left);
       const [, hour, minute] = (await plate.textContent()).match(/^(\d\d):(\d\d)$/);
-      const [, hours, minutes] = (await codex.textContent()).match(/(\d+)(?:h | 小时 )(\d+)(?:m| 分后恢复)/);
+      const [, hours, minutes] = (await codex.locator('[data-reading$=":five"] small').textContent()).match(/(\d+)(?:h | 小时 )(\d+)(?:m| 分后)/);
       expect.soft((+hour + +hours) * 60 + +minute + +minutes).toBe(17 * 60 + 7);
     };
     for (let count = 0; count < 8 && !(await conclusion.textContent()).includes(badge); count++) await step('next');
@@ -2938,7 +2565,7 @@ test.describe('P2-58 Deck forecasts', () => {
   });
   }
 
-  for (const [locale, badge, left] of [['en', 'Preview', 'Resets in 3h 8m'], ['zh-CN', '预演', '3 小时 8 分后恢复']]) {
+  for (const [locale, badge, left] of [['en', 'Preview', 'in 3h 8m'], ['zh-CN', '预演', '3 小时 8 分后']]) {
     test(`D759 #2629: a forecast less than a quarter hour ahead keeps its own minute in the preview (${locale})`, async ({ page }) => {
       // The fixture's readings, moved so that they are still current at 14:50.
       const data = JSON.parse(JSON.stringify(runOutReadings())
@@ -2963,7 +2590,7 @@ test.describe('P2-58 Deck forecasts', () => {
 
   for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
     for (const [locale, language] of [['zh-CN', 'zh'], ['en', 'en']]) {
-      test(`D895 x51: weekly run-out and empty usage fit (${finish}, ${language})`, async ({ page }) => {
+      test(`D895 x51: weekly run-out fits (${finish}, ${language})`, async ({ page }) => {
         const captureDir = process.env.RULINGS_TEXT_CAPTURE_DIR;
         if (captureDir) test.setTimeout(120_000);
         const data = quotaHomeDesignFixture();
@@ -2972,7 +2599,6 @@ test.describe('P2-58 Deck forecasts', () => {
         week.resetsAt = '2026-11-11T12:00:00Z';
         account.windows[2].remainingPercent = 100;
         data.calculatedOn = '2026-11-04';
-        data.history.subscriptions[0].usage.recent7d = { state: 'measured', unit: 'total', tokens: 0 };
         const forecast = { source: 'codex', subscriptionRef: account.subscriptionRef, windowId: week.id,
           runsOutAt: '2026-11-05T04:07:00Z', pace: 'tight', basis: 'recent-rate', observedAt: account.observedAt };
         data.details.forecasts = [forecast];
@@ -2981,16 +2607,7 @@ test.describe('P2-58 Deck forecasts', () => {
           appearance: { ...appearance, theme, locale, reduceMotion: true }, shell: { ...shell, range: '7d' },
         });
         expect(await receive('display', { data })).toBe(true);
-        const emptyText = language === 'zh' ? '本机未用' : 'None on this Mac';
-        const title = language === 'zh' ? '本机在此范围内未用' : 'No use on this Mac in this range';
-        const allUsage = page.locator('[data-role=quota-home-usage]').first();
-        await expect(allUsage.locator('b')).toHaveText(language === 'zh' ? /0/ : '0 tokens');
-        const emptyLabel = allUsage.locator('small');
-        await expect.soft(emptyLabel).toHaveText(emptyText, { timeout: 2000 });
-        await expect.soft(emptyLabel).toHaveAttribute('title', title);
-
         const fits = locator => locator.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight);
-        expect.soft(await fits(emptyLabel)).toBe(true);
         const capture = async name => {
           if (!captureDir) return;
           await page.evaluate(async () => {
@@ -3002,14 +2619,10 @@ test.describe('P2-58 Deck forecasts', () => {
           await expect(page.locator('[data-role=te-deck]')).toHaveCSS('opacity', '1');
           await page.screenshot({ animations: 'disabled', path: `${captureDir}/${name}-${finish}-${language}@2x.png` });
         };
-        await capture('empty-usage');
 
         expect(await receive('shell', { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 })).toBe(true);
         const note = page.getByRole('row').filter({ hasText: language === 'zh' ? '每 7 天' : 'Every 7 days' }).locator('.te-home-window-note');
         // The run-out stands on the first line and its basis under it.
-        const singleUsage = page.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value small');
-        await expect.soft(singleUsage).toHaveText(emptyText, { timeout: 2000 });
-        expect(await fits(singleUsage)).toBe(true);
         await expect(note).toHaveText(language === 'zh' ? '约 周四 04:00 用完 按当前速度' : 'Out ~Thu 04:00 at current pace', { timeout: 2000 });
         for (const line of await note.locator('small').all()) expect(await fits(line)).toBe(true);
         await capture('weekly-run-out');
@@ -3412,30 +3025,26 @@ for (const finish of ['silver', 'black']) for (const locale of ['en', 'zh-CN']) 
 test.describe('#2086 Deck Quota layout', () => {
   test.use({ deviceScaleFactor: 2, timezoneId: 'UTC' });
 
-  test('single quota packs weekly, 5-hour and both usage rows on the signed grid', async ({ page }) => {
+  test('single quota packs weekly and 5-hour rows on the signed grid', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
     const data = quotaHomeDesignFixture();
     const { accounts: [account] } = data.projection.rows[0];
     account.windows.length = 2;
     account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
-    data.history.subscriptions[0].usage.today = { state: 'measured', tokens: 550_000_000, unit: 'total', estimatedUsd: 58 };
     expect(await receive('display', { data })).toBe(true);
     await page.locator('[data-role=te-subscription]').first().press('Enter');
     const glass = page.locator('.te-screen');
     if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-single.png' });
     const title = glass.locator('.te-screen-title b');
     const rows = glass.getByRole('row');
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['5 小时', '周', '今天', '7天']);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['5时', '周']);
     const grid = await rows.evaluateAll(nodes => nodes.map(row => {
       const glass = row.closest('.te-top').getBoundingClientRect();
       return Array.from(row.children, cell => [cell.getBoundingClientRect().x - glass.x, cell.getBoundingClientRect().y - glass.y]);
     }));
-    expect(grid).toEqual([40, 88, 136, 184].map(y => [[30, y], [150, y], [246, y]]));
+    expect(grid).toEqual([40, 88].map(y => [[30, y], [150, y], [246, y]]));
     const origin = await glass.locator('.te-top').boundingBox();
     expect((await title.boundingBox()).x - origin.x).toBe(30);
-    await expect(rows.nth(2).getByRole('rowheader').locator('small')).toHaveText('用量');
-    await expect(rows.nth(2).getByRole('cell').first().locator('b')).toHaveText('550M');
-    await expect(rows.nth(2).getByRole('cell').first().locator('small')).toHaveText('≈$58');
     await expect(glass.locator('.te-home-plan')).toHaveText('Pro 200');
     await expect(glass.locator('.te-home-plan')).toHaveCSS('font-size', '11px');
     account.windows[0].resetsAt = '2026-11-07T12:00:00Z';
@@ -3449,9 +3058,10 @@ test.describe('#2086 Deck Quota layout', () => {
     const copy = conclusion.locator('[data-role=deck-run-out]');
     expect((await marker.boundingBox()).x - origin.x).toBe(30);
     // #4205: the basis follows the forecast.
-    const lead = await conclusion.locator('[data-role=pace-basis]').boundingBox();
-    expect((await copy.boundingBox()).x - origin.x).toBe(46);
-    expect(Math.abs(lead.x - (await copy.boundingBox()).x - (await copy.boundingBox()).width)).toBeLessThan(1);
+    const basis = await conclusion.locator('[data-role=pace-basis]').boundingBox();
+    const forecast = await copy.boundingBox();
+    expect(forecast.x - origin.x).toBe(46);
+    expect(Math.abs(basis.x - forecast.x - forecast.width)).toBeLessThan(1);
     await expect(conclusion.locator('small')).toHaveCSS('font-weight', '500');
 
     const selected = { ...shell, range: '7d', scope: account.subscriptionRef, scopeRevision: 1 };
@@ -3462,13 +3072,13 @@ test.describe('#2086 Deck Quota layout', () => {
 
     account.windows.shift();
     expect(await receive('display', { data })).toBe(true);
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '今天', '7天']);
-    expect(await rows.evaluateAll(nodes => nodes.map(row => row.offsetTop))).toEqual([40, 88, 136]);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周']);
+    expect(await rows.evaluateAll(nodes => nodes.map(row => row.offsetTop))).toEqual([40]);
     data.details.subscriptions.push({ subscriptionRef: account.subscriptionRef, credits: null, resetCounts: [], today: [],
       resetCards: { state: 'complete', count: 1, truncated: false, sources: [],
         items: [{ id: '1'.padStart(64, '0'), expiresAt: '2026-11-04T15:00:00Z' }] } });
     expect(await receive('display', { data })).toBe(true);
-    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '可重置', '今天', '7天']);
+    await expect(rows.getByRole('rowheader').locator('b')).toHaveText(['周', '可重置']);
     await expect(rows.nth(1).getByRole('cell').first()).toHaveText('1 次');
   });
 
@@ -3490,7 +3100,7 @@ test.describe('#2086 Deck Quota layout', () => {
     expect(await cutLines(line.locator(':scope > span'))).toEqual([]);
   });
 
-  test('fourth overview column replaces usage only for the strictly most used extra window or an exhausted extra', async ({ page }) => {
+  test('older engines show the strictly most used extra window or an exhausted extra in column four', async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN', reduceMotion: true } });
     const data = quotaHomeDesignFixture();
     const [codex, zcode] = data.projection.rows;
@@ -3502,7 +3112,7 @@ test.describe('#2086 Deck Quota layout', () => {
     expect(await receive('display', { data })).toBe(true);
     const glass = page.locator('.te-screen');
     if (process.env.DECK_LAYOUT_CAPTURE_DIR) await glass.screenshot({ path: process.env.DECK_LAYOUT_CAPTURE_DIR + '/quota-all.png' });
-    await expect(glass.locator('[data-role=quota-home-usage-header]')).toHaveText('用量 · 7天');
+    await expect(glass.locator('[data-role=quota-home-usage-header]')).toHaveText('能撑到重置吗');
     const labelColumns = await glass.locator('.te-quota-home-labels small').evaluateAll(columns => {
       const x = columns[0].closest('.te-top').getBoundingClientRect().x;
       return columns.map(column => column.getBoundingClientRect().x - x);
@@ -3522,11 +3132,11 @@ test.describe('#2086 Deck Quota layout', () => {
     await expect(line).toHaveAttribute('title', 'MCP · 3 天 20 小时后恢复');
     expect(await cutLines(line.locator('.te-label-time'))).toEqual([]);
     expect(await line.evaluate(node => node.querySelector('.te-label-time').getBoundingClientRect().right <= node.getBoundingClientRect().right)).toBe(true);
-    await expect(fourth('Codex')).toHaveAttribute('data-role', 'quota-home-usage');
+    await expect(fourth('Codex')).toBeEmpty();
     const extra = zcode.accounts[0].windows[2];
     extra.remainingPercent = main.remainingPercent;
     expect(await receive('display', { data })).toBe(true);
-    await expect(fourth('ZCode')).toHaveAttribute('data-role', 'quota-home-usage');
+    await expect(fourth('ZCode')).toBeEmpty();
     extra.remainingPercent -= 1;
     expect(await receive('display', { data })).toBe(true);
     await expect(fourth('ZCode')).toContainText('MCP');
@@ -3534,17 +3144,17 @@ test.describe('#2086 Deck Quota layout', () => {
 });
 
 // #2501 design review, items 1 and 2.
-test.describe('#2501 Quota All: the usage period and a used-up extra window', () => {
+test.describe('#4205 Quota All: the question and a legacy extra window', () => {
   test.use({ timezoneId: 'UTC' });
-  test('the fourth heading names the period in all three ranges and both languages', async ({ page }) => {
+  test('the fourth heading stays fixed in all three ranges and both languages', async ({ page }) => {
     const { receive } = await open(page);
     expect(await receive('display', { data: quotaHomeDesignFixture() })).toBe(true);
     const header = page.locator('[data-role=quota-home-usage-header]');
-    for (const [locale, names] of [['en', ['Usage · Today', 'Usage · 7 days', 'Usage · 30 days']], ['zh-CN', ['用量 · 今天', '用量 · 7天', '用量 · 30天']]]) {
+    for (const [locale, question] of [['en', 'Will it last?'], ['zh-CN', '能撑到重置吗']]) {
       expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
-      for (const [lever, name] of names.entries()) {
+      for (const lever of [0, 1, 2]) {
         await page.locator('[data-role=te-range-key]').nth(lever).click();
-        await expect(header).toHaveText(name);
+        await expect(header).toHaveText(question);
         expect(await header.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
       }
     }
@@ -3846,8 +3456,6 @@ test.describe('#2087 Deck page details', () => {
   for (const [locale, none, unreported] of [['zh-CN', '没有记录', '不提供用量'], ['en', 'No record', 'Not reported']]) test(`no history distinguishes a vendor without usage from a supported subscription (${locale})`, async ({ page }) => {
     const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
     const name = row => row.name[locale === 'en' ? 'en' : 'zh'];
-    // #2501: both sentences are whole where they stand.
-    const whole = lines => lines.evaluateAll(nodes => nodes.map(node => node.scrollWidth - node.clientWidth));
     const data = quotaHomeDesignFixture();
     delete data.history;
     const [codexRow, , , walletRow] = data.projection.rows;
@@ -3859,21 +3467,9 @@ test.describe('#2087 Deck page details', () => {
     expect(await receive('display', { data })).toBe(true);
     const codex = page.getByRole('row').filter({ hasText: name(codexRow) });
     const deepseek = page.getByRole('row').filter({ hasText: name(walletRow) });
-    await expect.soft(codex.locator('[data-role=quota-home-usage] small')).toHaveText([none]);
-    await expect.soft(deepseek.locator('[data-role=quota-home-usage] small')).toHaveText([none, unreported]);
-    expect(await whole(deepseek.locator('[data-role=quota-home-usage] small')), 'All').toEqual([0, 0]);
-    // #3192: the whole sentence names the tool; it does not fit the cell, so it is the cell's hover text.
-    await expect(deepseek.locator('[data-role=quota-home-usage] small').nth(1))
-      .toHaveAttribute('title', locale === 'en' ? 'DeepSeek does not report usage' : 'DeepSeek 不提供用量数据');
     await page.locator('[data-role=te-page-key][data-act=page1]').click();
     await expect.soft(codex.getByRole('cell').nth(1)).toHaveText(none);
     await expect(deepseek.getByRole('cell').nth(1)).toHaveText(none + unreported);
-    // The vendor's own Quota page draws the same two sentences in its Today and 7 days rows.
-    await page.locator('[data-role=te-page-key][data-act=page0]').click();
-    await deepseek.click();
-    const own = page.locator('[data-role=quota-home-single-usage] .te-home-usage-value small');
-    await expect(own).toHaveText([none, unreported, none, unreported]);
-    expect(await whole(own), 'own page').toEqual([0, 0, 0, 0]);
   });
 
   test('the Deck has no pointing-hand cursor and Esc leaves an unfocused strip alone', async ({ page }) => {

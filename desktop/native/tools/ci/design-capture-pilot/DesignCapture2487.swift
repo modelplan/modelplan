@@ -270,7 +270,7 @@ extension G1SettingsJourneys {
         }
         for (const [position, window] of windows.entries()) {
           const extra = position === 2;
-          const reset = at(extra && index === 1 ? 92 * 60 : position === 1 ? 7 * 1440 : 120);
+          const reset = at(extra && index === 1 ? 92 * 60 : position === 1 ? (single ? 4 : 7) * 1440 : 120);
           Object.assign(window, { remainingPercent: extra && !single ? 0 : [75, 60, 35][position],
             observedAt: observed, current: !kept, resetsAt: reset, validUntil: reset, displayUntil: reset });
           delete window.expiresAt;
@@ -298,10 +298,15 @@ extension G1SettingsJourneys {
           Object.assign(display.windows[1], { state: 'runs_out', runsOutAt: forecast.runsOutAt });
         }
         if (single && !kept) {
+          const day = offset => {
+            const date = new Date(now);
+            date.setDate(date.getDate() + offset);
+            return new Date(date.getTime() - date.getTimezoneOffset() * 60000).toISOString().slice(0, 10);
+          };
           data.history.quotaDays = [{ subscriptionRef: account.subscriptionRef, windowId: windows[1].id,
             kind: 'weekly', usedPercent: 40, days: [
-              { day: at(-1440).slice(0, 10), state: 'complete', usedPercent: 25 },
-              { day: clock.slice(0, 10), state: 'complete', today: true, usedPercent: 15 },
+              { day: day(-1), state: 'complete', usedPercent: 25 },
+              { day: day(0), state: 'complete', today: true, usedPercent: 15 },
             ] }];
         }
         if (reserve) {
@@ -535,9 +540,9 @@ extension G1SettingsJourneys {
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false,
                   detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
-                  onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
+                  freezeClock: Bool = false, onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
+        let fixedClock = freezeClock || dateReset || area == "usage-kept" || area == "usage-unbound-name"
         let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)

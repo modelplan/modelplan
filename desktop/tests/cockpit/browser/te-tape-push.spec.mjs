@@ -824,9 +824,9 @@ test('P2-49 across both banks a fact wins only within fifteen minutes, and its n
   const reset = row.accounts[0].windows.find(window => window.id === 'week');
   reset.resetsAt = new Date(+now + 46 * 60_000).toISOString();
   expect(await deck.receive('display', { data: deck.data })).toBe(true);
-  await expect(heading.getByRole('link')).toHaveText('Codex');
+  await expect(heading.getByRole('link')).toHaveText('Codex ›');
   await expect(heading.locator('[data-estimate=true]')).toContainText('runs out ~12:30');
-  await heading.getByRole('link', { name: 'Codex · Quota', exact: true }).click();
+  await heading.getByRole('link', { name: 'Codex › · Quota', exact: true }).click();
   await expect(page.locator('[data-role=te-subscription]').first()).toHaveAttribute('aria-pressed', 'true');
 });
 

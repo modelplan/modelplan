@@ -12,8 +12,8 @@ const src = new URL('.tmp/compiled/src/', cockpit);
 const { deckModel } = await import(new URL('deck-model.js', src));
 const { teCopy, teCountdown } = await import(new URL('strings/te/common.js', src));
 const { teQuotaWords } = await import(new URL('strings/te/quota.js', src));
-const { teUsageWords } = await import(new URL('strings/te/usage.js', src));
 const { renderQuota } = await import(new URL('skins/te/pages/quota.js', src));
+const { previewConclusion } = await import(new URL('display/quota-preview.js', src));
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
 const example = name => structuredClone(table.cases.find(entry => entry.name === name));
@@ -111,7 +111,7 @@ test('An unknown return has a label and no guessed countdown in either language'
   }
 });
 
-test('Local midnight replaces Today with the new-day message and dates the retained week', () => {
+test('Token usage stays off Quota on both sides of midnight', () => {
   const entry = example('the cells hold the short and the long window');
   const row = tool(entry, [account(entry, 'one', 'Pro')]);
   const day = new Date(2026, 11, 15, 23, 59, 59);
@@ -121,15 +121,10 @@ test('Local midnight replaces Today with the new-day message and dates the retai
       recent7d: { state: 'measured', unit: 'total', tokens: 400 },
     } }] } };
   const model = deckModel(data, +day);
-  const before = page(model, 'one');
-  assert.deepEqual(before.projected.rows[0].usage.map(line => line.reading.amount), ['200', '400']);
-  const after = page(model.at(day.setHours(24, 0, 0, 0)), 'one');
-  const [today, week] = after.projected.rows[0].usage;
-  assert.deepEqual(today.reading.lines, teUsageWords.en.noTodayHome);
-  assert.equal(week.reading.amount, '400');
-  assert.equal(week.reading.second.dated, true);
-  assert.match(after.drawn.top, /data-role="quota-home-as-of"/);
-  assert.doesNotMatch(after.drawn.top, />200</);
+  for (const current of [model, model.at(day.setHours(24, 0, 0, 0))]) {
+    const { drawn } = page(current, 'one');
+    assert.doesNotMatch(drawn.top, /quota-home-single-usage|data-act="page1"|>200<|>400</);
+  }
 });
 
 test('The number of quota derivations in the skin is zero', () => {
@@ -150,4 +145,25 @@ test('The number of quota derivations in the skin is zero', () => {
     visit(tree);
   }
   assert.deepEqual(violations, []);
+});
+
+test('#4205: one engine verdict survives range changes, and a preview changes only the forecast', () => {
+  const entry = example('the cells hold the short and the long window');
+  const source = account(entry, 'one', 'Pro');
+  const windowId = source.quotaDisplay[0].windows[0].id;
+  const forecast = { state: 'runs_out', windowId, span: { count: 18, unit: 'hours' } };
+  source.quotaDisplay[0].conclusion = forecast;
+  source.quotaDisplay[0].windows[0].conclusion = { state: 'lasts', windowId };
+  source.quotaConclusionPreview = [{ from: new Date(now + 1000).toISOString(),
+    conclusion: { state: 'cannot_tell', reason: 'too_few_readings' } }];
+  const model = deck(tool(entry, [source]));
+  for (const range of ['today', '7d', '30d']) {
+    const all = page(model, 'all', 'en', range).projected;
+    assert.equal(all.labels.verdict, 'Will it last?');
+    assert.equal(all.rows[0].verdict.text, 'May run out');
+    assert.equal(page(model, 'one', 'en', range).projected.rows[0].detail.windows[0].note, 'Should last until the reset');
+  }
+  const { rows, selected } = model.quota(false, 'one');
+  assert.equal(previewConclusion(selected, now + 999).state, 'runs_out');
+  assert.equal(previewConclusion(rows[0], now + 1000).state, 'cannot_tell');
 });
