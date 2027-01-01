@@ -83,7 +83,7 @@ def child_environment(home):
             'MODELPLAN_CACHE': str(home/'cache'), 'XDG_CONFIG_HOME': str(home/'.config'),
             'XDG_DATA_HOME': str(home/'.local/share'), 'PATH': str(home/'bin')+':/usr/bin:/bin',
             'MODELPLAN_READERS': 'off', 'MODELPLAN_NATIVE': 'off', 'MODELPLAN_HISTORY': 'off',
-            'MODELPLAN_CODEX_ACCOUNT': 'off', 'MODELPLAN_CODEXBAR': 'off',
+            'MODELPLAN_CODEX_ACCOUNT': 'off',
             'MODELPLAN_TASK_BRIEF': 'off', 'NO_COLOR': '1', 'LANG': 'en_US.UTF-8'}
 
 

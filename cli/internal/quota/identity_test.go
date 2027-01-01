@@ -2,9 +2,9 @@ package quota
 
 import (
 	"context"
-	"strconv"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -22,9 +22,9 @@ func TestCodexBindingRequiresVerifiedEvidence(t *testing.T) {
 	stamp := consent.Capture().State().CaptureStamp(consent.ScopeCodexRuntimeUsage)
 	at := acctNow.Add(time.Hour)
 	for _, tc := range []struct {
-		name string
+		name   string
 		change func(*accountSnap)
-		want bool
+		want   bool
 	}{
 		{"timeout", func(s *accountSnap) { s.ErrorCode = "timeout" }, true},
 		{"transport", func(s *accountSnap) { s.ErrorCode = "network" }, true},
@@ -167,7 +167,7 @@ func TestSubscriptionsMap(t *testing.T) {
 	}
 }
 
-func TestNativeAndCodexBarSubscriptions(t *testing.T) {
+func TestNativeSubscriptions(t *testing.T) {
 	isolateHome(t)
 	_, done := zaiServer(t)
 	defer done()
@@ -187,16 +187,6 @@ func TestNativeAndCodexBarSubscriptions(t *testing.T) {
 	if got == nil || got.Basis != "api-key" || len(got.Ref) != 16 {
 		t.Fatalf("native binding = %+v", got)
 	}
-	b, _ := os.ReadFile(filepath.Join(testdataDir(t), "codexbar", "zai.json"))
-	e := parseCodexBar(b, "zai", "", now)
-	if e.identity == "" || e.SubscriptionRef != "" {
-		t.Fatalf("codexbar identity = %+v", e)
-	}
-}
-
-func testdataDir(t *testing.T) string {
-	wd, _ := os.Getwd()
-	return filepath.Join(wd, "testdata")
 }
 
 func TestPublishSubscriptionKeepsKnownReferencesDuringContention(t *testing.T) {

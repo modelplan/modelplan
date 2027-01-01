@@ -36,7 +36,7 @@ func TestShareOnlyEmitsAllowlistedSourcesAndStatuses(t *testing.T) {
 			t.Fatalf("private value %q in share report: %s", private, b)
 		}
 	}
-	want := map[string]string{"claude-code": "cached", "codex-account": "missing", "native": "cached", "native:cursor": "error", "native:zai": "unknown", "codexbar": "unsupported_schema"}
+	want := map[string]string{"claude-code": "cached", "codex-account": "missing", "native": "cached", "native:cursor": "error", "native:zai": "unknown"}
 	if len(r.Sources) != len(want) || r.Publication.Status != "cached" || r.ReaderMode != "passive" {
 		t.Fatalf("unexpected report: %+v", r)
 	}

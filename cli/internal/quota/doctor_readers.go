@@ -333,7 +333,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 	for _, x := range selections {
 		selected[x.Provider] = x
 	}
-	old := map[string]codexbarEntry{}
+	old := map[string]nativeCacheEntry{}
 	native := loadNative(p.Cache)
 	if native != nil {
 		for _, e := range native.Providers {
@@ -425,7 +425,7 @@ func ReaderDiagnostics(p Paths, now time.Time) []ReaderDiagnostic {
 				if state != "ok" {
 					failure = state
 				}
-				if e.Account != nil && captureAllowed(p, id, e.Admission, false) {
+				if e.Account != nil && captureAllowed(p, id, e.Admission) {
 					row.Windows += diagnosticWindows(e.Account.Windows, e.Account.ObservedAt, now)
 					if e.Account.ObservedAt.After(last) {
 						last = e.Account.ObservedAt

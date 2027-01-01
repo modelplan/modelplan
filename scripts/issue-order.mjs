@@ -27,7 +27,7 @@ export function needsOrder(issue, mode = process.env.DESIGN_SOURCE_CHECK) {
   if (!hasDoneWhen(body)) return true;
   if (mode === "off") return false;
   const { problems: [problem] } = designSource([issue], main, repo, undefined, read);
-  if (problem && mode !== "on") console.log(`Design report: would refuse. ${problem}`);
+  if (problem && mode !== "on") console.error(`Design report: would refuse. ${problem}`);
   return mode === "on" && Boolean(problem);
 }
 

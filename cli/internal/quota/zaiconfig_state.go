@@ -75,7 +75,7 @@ type zaiConfigState struct {
 	// AttemptRoute: the configured route AttemptAt was made for (zaiSelectedSource); "" for an earlier version.
 	AttemptRoute   string                `json:"attemptRoute,omitempty"`
 	GoodGeneration string                `json:"goodGeneration,omitempty"`
-	Good           *codexbarEntry        `json:"lastGood,omitempty"`
+	Good           *nativeCacheEntry     `json:"lastGood,omitempty"`
 	Refresh        *ZaiRefreshDiagnostic `json:"refresh,omitempty"`
 }
 
@@ -240,10 +240,10 @@ func ReadZaiConfigCache(ctx context.Context, cache string, now time.Time) ZaiCon
 	}
 	return r
 }
-func zaiConfigCachedEntry(s zaiConfigState, now time.Time, generation string) codexbarEntry {
+func zaiConfigCachedEntry(s zaiConfigState, now time.Time, generation string) nativeCacheEntry {
 	return zaiConfigCachedEntryScope(s, now, generation, consent.ScopeZaiAccountUsageAPIKey)
 }
-func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scope string) codexbarEntry {
+func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scope string) nativeCacheEntry {
 	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, scope, nil) {
 		s.Good = nil
 	}
@@ -255,10 +255,10 @@ func zaiConfigCachedEntryScope(s zaiConfigState, now time.Time, generation, scop
 		if availability == "ok" {
 			availability = "stale"
 		}
-		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: zaiConfigNext(availability)}
+		return nativeCacheEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: zaiConfigNext(availability)}
 	}
 	if s.Good == nil {
-		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: zaiConfigNext(s.Availability)}
+		return nativeCacheEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: zaiConfigNext(s.Availability)}
 	}
 	e := *s.Good
 	if scope == consent.ScopeZaiAccountUsageSavedLogin {
@@ -335,7 +335,7 @@ func zaiDeferredAt(cache, source string) time.Time {
 	return n.At
 }
 
-func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) (result codexbarEntry) {
+func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now time.Time) (result nativeCacheEntry) {
 	access, blocked := zaiConfigAdmission(ctx)
 	source := zaiProviderFile
 	if zaiConfigScope(ctx) == consent.ScopeZaiAccountUsageSavedLogin {
@@ -346,10 +346,10 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		access.Admission = state.CaptureStamp(zaiConfigScope(ctx))
 	}
 	if blocked != "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext(blocked)}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext(blocked)}
 	}
 	if cache == "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig cache unavailable"}
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "zai.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
@@ -384,7 +384,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		lease = leaseReading(cache, "zai", now)
 		ctx, err = startReaderAttempt(ctx, cache, "zai", source, now, now.Add(5*time.Minute))
 		if err != nil {
-			return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
+			return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 		}
 		lease.hold()
 	}
@@ -415,7 +415,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	s.AttemptRoute = source
 	undo = restoreUnsentCheckpoint(zaiConfigStatePath(cache), 128<<10, &zaiConfigAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 	}
 	zaiConfigAttempts.Store(cache, now)
 	readCtx, observation := observeZaiRead(ctx)
@@ -430,7 +430,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 		if sent.Load() && blocked != "" {
 			code = ""
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: zaiConfigNext(reason)}
+		return nativeCacheEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: zaiConfigNext(reason)}
 	}
 	if zaiConfigAfterAdmission != nil {
 		zaiConfigAfterAdmission()
@@ -439,7 +439,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	// opened, never under whatever the files say by now. A read that opened another account than
 	// the one this attempt was admitted for publishes nothing.
 	if e.zcodeMismatch {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: zaiConfigNext("consent_required")}
 	}
 	if e.zcodeGeneration != "" {
 		access.LoginGeneration = e.zcodeGeneration
@@ -450,7 +450,7 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	s.LoginGeneration = access.LoginGeneration
 	s.Refresh = observation.result(e, source, now)
-	var old codexbarEntry
+	var old nativeCacheEntry
 	if s.Good != nil {
 		old = *s.Good
 	}
@@ -512,12 +512,12 @@ func collectZaiConfig(ctx context.Context, _ *http.Client, cache string, now tim
 	}
 	if standalone {
 		if finishReaderAttempt(ctx, cache, "zai", s.ErrorCode, s.NextAt) != nil {
-			return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
+			return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig attempt gate unavailable"}
 		}
 		lease.hold()
 	}
 	if !publishReaderCache(access.Publish, func() bool { return saveZaiConfigState(cache, s) }) {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig result cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "ZaiConfig result cache unavailable"}
 	}
 	end.published = true
 	return zaiConfigCachedEntryScope(s, now, access.LoginGeneration, zaiConfigScope(ctx))

@@ -94,7 +94,7 @@ func TestDoctorZaiReservationAfterAKeyRemovalIsAnUnfinishedAttempt(t *testing.T)
 			}
 			// The snapshot began before the reservation that its reading answered.
 			b, _ := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: now.Add(-10 * time.Minute),
-				Providers: []codexbarEntry{{Provider: "zai", Status: "ok", ObservedAt: now.Add(-8 * time.Minute)}}})
+				Providers: []nativeCacheEntry{{Provider: "zai", Status: "ok", ObservedAt: now.Add(-8 * time.Minute)}}})
 			if err := writeAtomic(nativePath(cache), b); err != nil {
 				t.Fatal(err)
 			}
@@ -226,7 +226,7 @@ func TestB15ManualRefreshBlockedByLockRecordsCause(t *testing.T) {
 func TestB15DoctorZaiBackoffShowsCodeAndNextRetry(t *testing.T) {
 	p, cache := b15ZaiAdmitted(t)
 	now := time.Now()
-	good := &codexbarEntry{Status: "ok", ObservedAt: now.Add(-30 * time.Minute)}
+	good := &nativeCacheEntry{Status: "ok", ObservedAt: now.Add(-30 * time.Minute)}
 	access, blocked := zaiConfigAdmission(productionReaderContext(context.Background(), p, "zai"))
 	if blocked != "" || access.LoginGeneration == "" {
 		t.Fatalf("fixture requires an admitted ZCode route with a known generation (blocked=%q)", blocked)
@@ -316,7 +316,7 @@ func TestReview1794BlockedRefreshPreservesConcurrentSuccess(t *testing.T) {
 	access, _ := zaiConfigAdmission(ctx)
 	winner := zaiConfigState{SchemaVersion: 1, LoginGeneration: access.LoginGeneration, GoodGeneration: access.LoginGeneration,
 		AttemptGeneration: access.LoginGeneration, AttemptAt: now.UTC(), NextAt: now.Add(5 * time.Minute).UTC(), Availability: "ok",
-		Good: &codexbarEntry{Status: "ok", ObservedAt: now.UTC()}}
+		Good: &nativeCacheEntry{Status: "ok", ObservedAt: now.UTC()}}
 	// The lock holder publishes its completed read inside the deferred refresh's window: after the
 	// deferred refresh decided no read had finished yet, before it records its deferral.
 	zaiDeferredBeforeWrite = func() {

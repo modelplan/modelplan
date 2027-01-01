@@ -47,6 +47,8 @@ func tableScenes() []scene {
 		return append(out, last)
 	}
 	ref := func(n int) string { return []string{"0000000000000001", "0000000000000002"}[n] }
+	unknown := six(plan("grok", noReturn(month(0, day))))
+	unknown[0] = plan("codex", noReturn(five(0, hour)), week(40, 4*day))
 	reset := func(id, status string, when time.Time) rows.ResetEvent {
 		return rows.ResetEvent{Version: 1, ID: id, RowID: "codex", Status: status, PublishedAt: now.Add(-time.Hour), ExpiresAt: when.Add(day),
 			Schedule: &rows.ResetSchedule{Precision: "deadline", From: when, Through: when}, Source: rows.ResetSource{Kind: "publication"}}
@@ -150,5 +152,12 @@ func tableScenes() []scene {
 		{Name: "peak_one", input: two[:1], peaks: weekdayPeaks("codex", "confirmed")},
 		{Name: "peak_tentative", input: []sub{lasting("zai")}, peaks: weekdayPeaks("zai", "tentative")},
 		{Name: "peak_unavailable", input: []sub{lasting("zai")}},
+		{Name: "glance_used_one", Basis: wire.SurfaceBasisUsed, input: []sub{codexOut}},
+		{Name: "dense_used_up_month", input: six(plan("grok", month(0, 12*day+3*hour)))},
+		{Name: "dense_used_up_unknown", input: unknown},
+		// The same two used-up windows in three rows, where each cell names its window and marks the unknown return.
+		{Name: "used_up_unknown_named", input: []sub{{tool: "gemini", windows: []rows.WindowInput{noReturn(window("daily", day, 0, hour)), week(40, 4*day)}},
+			plan("grok", noReturn(month(0, day))), lasting("claude")}},
+		{Name: "card_counted_used_up", Basis: wire.SurfaceBasisUsed, input: []sub{plan("codex", five(0, 2*hour), week(0, 26*hour))}},
 	}
 }

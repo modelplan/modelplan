@@ -19,9 +19,13 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"common.unknown": {"unknown"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
+		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
+		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
+		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"rows.savedKeyStep": {"An older saved key may be here. Allow API key reading to show the quota."},
 		"rows.savedKeyWaits": {"Saved key needs permission"},
@@ -39,9 +43,13 @@ var patterns = []struct {
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"common.unknown": {"未知"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
+		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
+		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
+		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"rows.savedKeyStep": {"可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"},
 		"rows.savedKeyWaits": {"保存的密钥需要授权"},
@@ -86,6 +94,11 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// CommonUnknown is the message "common.unknown".
+func CommonUnknown() Message {
+	return Message{Key: "common.unknown", Params: map[string]any{}}
+}
+
 // GlanceAnnouncedReset is the message "glance.announcedReset".
 func GlanceAnnouncedReset() Message {
 	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
@@ -99,6 +112,21 @@ func GlanceConditionalResetSeparator() Message {
 // GlanceExtraReset is the message "glance.extraReset".
 func GlanceExtraReset() Message {
 	return Message{Key: "glance.extraReset", Params: map[string]any{}}
+}
+
+// GlanceFailedReadingDate is the message "glance.failedReadingDate".
+func GlanceFailedReadingDate(pDate string) Message {
+	return Message{Key: "glance.failedReadingDate", Params: map[string]any{"date": pDate}}
+}
+
+// GlanceOneLasts is the message "glance.oneLasts".
+func GlanceOneLasts(pAll string, pSome string) Message {
+	return Message{Key: "glance.oneLasts", Params: map[string]any{"all": pAll, "some": pSome}}
+}
+
+// GlanceWaitingForConsent is the message "glance.waitingForConsent".
+func GlanceWaitingForConsent() Message {
+	return Message{Key: "glance.waitingForConsent", Params: map[string]any{}}
 }
 
 // RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".

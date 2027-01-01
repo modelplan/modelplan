@@ -2,6 +2,7 @@
 """Real identity-writer CLI gates with synthetic files; no helper, signing or Swift execution."""
 import hashlib
 import importlib.util
+import json
 from pathlib import Path
 import plistlib
 import shlex
@@ -15,6 +16,8 @@ WRITER = ROOT / 'desktop/native/tools/write-consent-bundle-identity.py'
 spec = importlib.util.spec_from_file_location('smoke_identity_writer', WRITER)
 writer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(writer)
+sys.path.insert(0, str(WRITER.parent / 'distribution'))
+from source_cli import app_version
 
 
 class BundleIdentityModeTests(unittest.TestCase):
@@ -43,10 +46,18 @@ class BundleIdentityModeTests(unittest.TestCase):
                                '--x86-64-input', str(self.intel), *mode], capture_output=True, text=True)
 
     def test_default_and_explicit_release_reject_unverified_identity_without_writing(self):
+        # Match the requested source and version so the writer has to check the raw inputs.
+        source = 'b' * 40
+        engine = self.root / 'engine.json'
+        engine.write_text(json.dumps({
+            'sourceCommit': source,
+            'version': app_version(source),
+            'sourceSHA256ByArchitecture': writer.SOURCE,
+        }))
         before = self.info_path.read_bytes(), self.pin.read_bytes()
         for mode in [(), ('--mode', 'release')]:
             with self.subTest(mode=mode):
-                result = self.run_writer(*mode)
+                result = self.run_writer(*mode, '--engine', str(engine), source=source)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn('unverified release/source identity', result.stderr)
                 self.assertEqual((self.info_path.read_bytes(), self.pin.read_bytes()), before)
@@ -99,14 +110,19 @@ class BundleIdentityModeTests(unittest.TestCase):
         # dispatch (D112) builds the resolved refs/pull/<N>/merge commit and is labelled with that.
         smoke = (ROOT / '.github/workflows/desktop.yml').read_text().split('  app-smoke:', 1)[1].split('  native:', 1)[0]
         head = '${{ inputs.pr && needs.pr-ref.outputs.sha || github.event.pull_request.head.sha || github.sha }}'
+        job = smoke.split('    steps:', 1)[0]
+        self.assertIn('      SOURCE_SHA: ' + head + '\n', job)
         checkout = smoke.split('- uses: actions/checkout@v4', 1)[1].split('- uses:', 1)[0]
         self.assertIn('ref: ' + head, checkout)
         zipping = smoke.split('Zip the packaged native app', 1)[1].split('- uses:', 1)[0]
-        self.assertIn('SOURCE_SHA: ' + head, zipping)
-        self.assertIn('Print :ModelPlanPublicSource', zipping)
-        self.assertIn('git rev-parse HEAD', zipping)
-        guard = zipping.index('"$SOURCE_SHA" ]')
-        self.assertLess(guard, zipping.index('ditto -c'))  # refused before anything is zipped
+        self.assertNotIn('SOURCE_SHA:', zipping)
+        before_zip = zipping.split('ditto -c', 1)[0]
+        self.assertIn('ditto -c', zipping)
+        self.assertIn("""built=$(/usr/libexec/PlistBuddy -c 'Print :ModelPlanPublicSource' "$app/Contents/Info.plist")""",
+                      before_zip)
+        self.assertIn('head=$(git rev-parse HEAD)', before_zip)
+        self.assertRegex(before_zip, r'if \[ "\$built" != "\$SOURCE_SHA" \] \|\| \[ "\$head" != "\$SOURCE_SHA" \]; then\n'
+                                     r' +echo .* >&2; exit 1\n +fi')
         # #1594 / D665: only an unverified build is ever uploaded here. An owner test build (cockpit entry open)
         # must not become an artifact readable by any signed-in reader of this public repository.
         self.assertIn('name: native-app-unverified-' + head, smoke)

@@ -470,8 +470,8 @@ func TestHiddenToolWithoutAnAccountNameIsNotRead(t *testing.T) {
 			at := time.Now().UTC()
 			reader := *nativeFor(provider)
 			reads := 0
-			answer := codexbarEntry{Status: "error", ErrorCode: "network", ObservedAt: at}
-			reader.Collect = func(context.Context, *http.Client, string, time.Time) codexbarEntry { reads++; return answer }
+			answer := nativeCacheEntry{Status: "error", ErrorCode: "network", ObservedAt: at}
+			reader.Collect = func(context.Context, *http.Client, string, time.Time) nativeCacheEntry { reads++; return answer }
 			installFixtureReader(t, provider, &reader)
 			if err := RefreshNativeProviders(hiding(p.Cache, provider+"#runtime_rpc"), p, at, []string{provider}); err != nil {
 				t.Fatal(err)

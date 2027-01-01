@@ -22,22 +22,12 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
-// Which reader serves each optional quota provider. ~/.config/modelplan/connections.json (optional,
-// schema 1) names a backend per provider: native (this client's own reader, quota_native.go) or
-// codexbar-compat (CodexBar's CLI, codexbar.go), or turns the provider off. A provider it does not
-// list keeps its legacy setting: enabled in codexbar.json means CodexBar. There is never a silent
-// fallback from one backend to the other, and an entry naming a native reader that does not exist
-// reads nothing. MODELPLAN_CODEXBAR=off stops the CodexBar backend only; MODELPLAN_NATIVE=off stops
-// the native one only.
-
+// connections.json (schema 1) selects the native reader or disables it per provider.
 const (
-	BackendNative   = "native"
-	BackendCodexBar = "codexbar-compat"
-	BackendOff      = "off"
+	BackendNative = "native"
+	BackendOff    = "off"
 )
 
-// QuotaSource is one entry of connections.json. KeyEnv names the environment variable that holds
-// the API key; the key itself is never written anywhere.
 type QuotaSource struct {
 	Provider string `json:"provider"`
 	Backend  string `json:"backend"`
@@ -57,8 +47,8 @@ type Selection struct {
 	EndpointNotice string `json:"endpointNotice,omitempty"`
 	Provider       string `json:"provider"`
 	Name           string `json:"name"`
-	Backend        string `json:"backend"` // native | codexbar-compat | off
-	Origin         string `json:"origin"`  // connections.json | codexbar.json
+	Backend        string `json:"backend"` // native | off
+	Origin         string `json:"origin"`  // connections.json | consent.json
 	Region         string `json:"region,omitempty"`
 	KeyEnv         string `json:"keyEnv,omitempty"`
 	// KeySet: the variable is set and not empty in this process's environment.
@@ -66,10 +56,9 @@ type Selection struct {
 	Read         string   `json:"read,omitempty"`
 	Hosts        []string `json:"hosts,omitempty"`
 	SecretPolicy string   `json:"secretPolicy,omitempty"`
-	// Blocked: why the selected backend does not run: codexbar-off, native-off, no-native-reader,
+	// Blocked: why the selected backend does not run: native-off, no-native-reader,
 	// no-key.
 	Blocked     string `json:"blocked,omitempty"`
-	AccessClass string `json:"accessClass,omitempty"`
 	// SavedKeyWaits: nothing is read and no other source is used until the user decides about a possible older saved key.
 	SavedKeyWaits bool `json:"-"`
 }
@@ -79,7 +68,7 @@ var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
 func ValidateSource(s QuotaSource) error { return s.check() }
 
 // LoadConnections reads connections.json. A missing file is no entries; an unusable one is an
-// error, and then no provider is read through it (nor through a legacy setting it may override).
+// error, and then no provider is read through it.
 func LoadConnections(file string) ([]QuotaSource, error) {
 	if file == "" {
 		return nil, nil
@@ -96,33 +85,31 @@ func LoadConnections(file string) ([]QuotaSource, error) {
 		return nil, fmt.Errorf("connections.json: not schema 1")
 	}
 	seen := map[string]bool{}
+	var sources []QuotaSource
 	for _, s := range c.QuotaSources {
-		if err := s.check(); err != nil {
-			return nil, err
-		}
 		if seen[s.Provider] {
 			return nil, fmt.Errorf("connections.json: %s listed twice", s.Provider)
 		}
 		seen[s.Provider] = true
+		// Drop retired selections on read. Check duplicates across both formats
+		// so an ambiguous file cannot enable a native reader.
+		if s.Backend == "codexbar-compat" || s.Backend == "codexbar" {
+			continue
+		}
+		if err := s.check(); err != nil {
+			return nil, err
+		}
+		sources = append(sources, s)
 	}
-	return c.QuotaSources, nil
+	return sources, nil
 }
 
 func (s QuotaSource) check() error {
 	if ProviderName(s.Provider) == "" {
 		return fmt.Errorf("connections.json: unknown provider %q", s.Provider)
 	}
-	if s.Backend != BackendNative && s.Backend != BackendCodexBar {
-		return fmt.Errorf("connections.json: %s: backend must be native or codexbar-compat", s.Provider)
-	}
-	if s.Backend == BackendCodexBar && s.Provider == "kimi" {
-		return fmt.Errorf("connections.json: Kimi uses only the native environment-key reader")
-	}
-	if s.Backend == BackendCodexBar && s.Provider == "minimax" {
-		return fmt.Errorf("connections.json: MiniMax uses only the native environment-key reader")
-	}
-	if s.Backend == BackendCodexBar && s.Provider == "deepseek" {
-		return fmt.Errorf("connections.json: DeepSeek uses only the native environment-key reader")
+	if s.Backend != BackendNative {
+		return fmt.Errorf("connections.json: %s: backend must be native", s.Provider)
 	}
 	if s.KeyEnv != "" && !envName.MatchString(s.KeyEnv) {
 		return fmt.Errorf("connections.json: %s: keyEnv is not an environment variable name", s.Provider)
@@ -165,9 +152,6 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 		return nil, err
 	}
 	by := map[string]Selection{}
-	for _, prov := range legacyCodexBar(p.CodexBarFile) {
-		by[prov] = Selection{Provider: prov, Backend: BackendCodexBar, Origin: "codexbar.json"}
-	}
 	for _, s := range entries {
 		x := Selection{Provider: s.Provider, Backend: s.Backend, Origin: "connections.json", Region: s.Region, KeyEnv: s.KeyEnv}
 		if !s.Enabled {
@@ -193,16 +177,12 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			}
 			continue
 		}
-		backend := r.Backend
-		if backend == "codexbar" {
-			backend = BackendCodexBar
-		}
-		if backend != BackendNative && backend != BackendCodexBar {
+		if r.Backend != BackendNative {
 			continue
 		}
 		x := by[id]
 		x.Provider = id
-		x.Backend = backend
+		x.Backend = BackendNative
 		x.Origin = "consent.json"
 		x.Region = r.Region
 		x.KeyEnv = r.KeyEnv
@@ -235,10 +215,6 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 		}
 		x.Name = ProviderName(x.Provider)
 		switch x.Backend {
-		case BackendCodexBar:
-			if codexbarOff() {
-				x.Blocked = "codexbar-off"
-			}
 		case BackendNative:
 			if x.Provider == "copilot" {
 				x.Read = "copilot --headless --no-auto-update --stdio: account.getQuota; Copilot-managed sign-in, no credential file opened by modelplan (MODELPLAN_COPILOT selects executable)"
@@ -313,9 +289,7 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			}
 		}
 		class := consent.Credential
-		if x.Backend == BackendCodexBar {
-			class = consent.Bridge
-		} else if x.Provider == "copilot" || x.Provider == "kiro" {
+		if x.Provider == "copilot" || x.Provider == "kiro" {
 			class = consent.Runtime
 		} else if n := nativeFor(x.Provider); n != nil && n.KeyEnv != "" {
 			class = consent.ExplicitKey
@@ -325,7 +299,7 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 			// D369: ZCode's sign-in is read only under its own saved-login scope.
 			allowed = policy.AllowsScope(consent.ScopeZaiAccountUsageSavedLogin, mode)
 		}
-		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && mode == consent.Automatic && (x.Origin == "connections.json" || x.Origin == "codexbar.json") {
+		if _, decided := policy.Tools[x.Provider]; !decided && !policy.ScopeDecided(x.Provider, class) && !policy.RequireConsent && !policy.NeedsConsent[x.Provider] && mode == consent.Automatic && x.Origin == "connections.json" {
 			allowed = true
 		}
 		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
@@ -345,24 +319,6 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 		if route, ok := publishedRoutes[x.Provider]; ok {
 			if route.Preferred == "off" {
 				x.Blocked = "catalogue-off"
-			}
-		}
-		if x.Backend == BackendCodexBar {
-			// No automatic native-to-helper fallback. A helper is selected only
-			// by an audited catalogue route explicitly accepted by the user.
-			route, ok := publishedRoutes[x.Provider]
-			if !ok {
-				x.Blocked = "codexbar-not-audited"
-			} else if reason := route.HelperStatus(); reason != "" {
-				x.Blocked = reason
-			} else {
-				x.AccessClass = route.CodexBar.AccessClass
-				if route.Preferred != "codexbar" {
-					x.Blocked = "catalogue-off"
-				}
-				if x.AccessClass == "browser-session" && !policy.Tools[x.Provider].BrowserSession {
-					x.Blocked = "browser-session-consent-required"
-				}
 			}
 		}
 		if n := nativeFor(x.Provider); p.ReaderAccess != nil && x.Backend == BackendNative && n != nil && n.Managed == nil && n.KeyEnv == "" {
@@ -421,7 +377,6 @@ func ReadPermitted(p Paths, now time.Time) Report {
 	}
 	readPermittedCodex(&r, p, admission, codexFence, now)
 	add(readLocal(p.LocalFile, now))
-	applyCodexBar(&r, p, now)
 	applyNative(&r, p, now)
 	for i := range r.Accounts {
 		Evaluate(&r.Accounts[i], now)
@@ -598,7 +553,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	native := nativeFor(tool)
 	readerFile := readerPath(p.Cache, tool)
 	removeReader := false
-	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey && scopeClass != consent.Bridge {
+	if (native == nil || native.Managed != nil) && scopeClass != consent.ExplicitKey {
 		if _, err := os.Stat(readerFile); err == nil {
 			unlock, ok := consent.TryCacheLock(readerFile + ".lock")
 			if !ok {
@@ -677,7 +632,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			return err
 		}
 	}
-	if scopeClass != consent.Bridge && tool != "claude" {
+	if tool != "claude" {
 		if err := forgetProductionReaderState(p.Cache, tool, scope); err != nil {
 			return err
 		}
@@ -687,7 +642,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if tool == "claude" && (history || quotaOnly) {
 		files = append(files, "claude-code.json")
 	}
-	if tool == "codex" && scopeClass != consent.Bridge {
+	if tool == "codex" {
 		files = append(files, "codex-account.json")
 	}
 	if tool == "deepseek" {
@@ -740,7 +695,7 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 			}
 			continue
 		}
-		if scopeClass == consent.Bridge && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
+		if scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
 			continue
 		}
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, history, legacy); err != nil {
@@ -779,7 +734,7 @@ func forgetZaiAccountNative(cache, scope string) error {
 		}
 	}
 	for i, raw := range entries {
-		var e codexbarEntry
+		var e nativeCacheEntry
 		if json.Unmarshal(raw, &e) != nil {
 			return errors.New("cached readings invalid")
 		}
@@ -823,7 +778,7 @@ func forgetScopedNative(cache, tool, scope string) error {
 	}
 	kept := make([]json.RawMessage, 0, len(entries))
 	for _, raw := range entries {
-		var e codexbarEntry
+		var e nativeCacheEntry
 		if json.Unmarshal(raw, &e) != nil {
 			return errors.New("cached readings invalid")
 		}
@@ -1059,16 +1014,7 @@ func active(p Paths, backend string) []Selection {
 	return out
 }
 
-// CodexBarActive: the providers read through CodexBar now.
-func CodexBarActive(p Paths) []string {
-	var out []string
-	for _, s := range active(p, BackendCodexBar) {
-		out = append(out, s.Provider)
-	}
-	return out
-}
-
-// Overridden: connections.json decides the provider, so codexbar.json no longer does.
+// Overridden reports an explicit connections.json choice.
 func Overridden(p Paths, provider string) (Selection, bool) {
 	entries, err := LoadConnections(p.ConnectionsFile)
 	if err != nil {
@@ -1119,5 +1065,5 @@ func ProviderName(provider string) string {
 	if n := nativeFor(provider); n != nil && n.Name != "" {
 		return n.Name
 	}
-	return CodexBarProviders[provider].Name
+	return ""
 }
