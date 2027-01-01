@@ -328,16 +328,21 @@ test("the 2404 Settings pages run from the head's harness and require their pict
 test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
   const scenes = [
     ["4409-te-deck-no-tool", ["deck-no-tool"]],
-    ["4409-te-where-no-project", ["where-no-project", "where-no-project-rest"]],
+    // One press of Where draws the first fixture, then refreshes it to draw the rest row.
+    ["4409-te-where-no-project", ["where-no-project"], ["where-no-project", "where-no-project-rest"]],
     ["4409-te-setup-menu-tip", []],
   ];
-  for (const [id, stems] of scenes) {
+  for (const [id, states, stems = states] of scenes) {
     const result = plan("Design-captures: " + id, registry);
     assert.equal(result.error, undefined);
     const [scene] = result.scenarios;
     const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
     assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
-    if (stems.length) assertListed(scene, stems);
+    if (states.length) assertListed(scene, states);
+    if (id === "4409-te-where-no-project") {
+      const branch = source.split('case "where-no-project":')[1].split(/\n        (?:case|default)/)[0];
+      assert.match(branch, /image\(area\).*edgeData\("where-no-project-rest".*coordinator\.refresh\(\).*image\("where-no-project-rest"\)/s);
+    }
     const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
       ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
     assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
