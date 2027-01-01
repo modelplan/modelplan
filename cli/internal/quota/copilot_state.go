@@ -50,15 +50,15 @@ type CopilotResult struct {
 	Reading       *Account  `json:"reading,omitempty"`
 }
 type copilotState struct {
-	ErrorCode       string         `json:"errorCode,omitempty"`
-	SchemaVersion   int            `json:"schemaVersion"`
-	AttemptAt       time.Time      `json:"attemptAt"`
-	NextAt          time.Time      `json:"nextAt"`
-	Failures        int            `json:"failures"`
-	Availability    string         `json:"availability"`
-	LoginGeneration string         `json:"loginGeneration,omitempty"`
-	GoodGeneration  string         `json:"goodGeneration,omitempty"`
-	Good            *codexbarEntry `json:"lastGood,omitempty"`
+	ErrorCode       string            `json:"errorCode,omitempty"`
+	SchemaVersion   int               `json:"schemaVersion"`
+	AttemptAt       time.Time         `json:"attemptAt"`
+	NextAt          time.Time         `json:"nextAt"`
+	Failures        int               `json:"failures"`
+	Availability    string            `json:"availability"`
+	LoginGeneration string            `json:"loginGeneration,omitempty"`
+	GoodGeneration  string            `json:"goodGeneration,omitempty"`
+	Good            *nativeCacheEntry `json:"lastGood,omitempty"`
 	// GoodAccount is the keyed hash of the sign-in that Good belongs to; "" when it is not known.
 	GoodAccount string `json:"goodAccount,omitempty"`
 }
@@ -232,7 +232,7 @@ func ReadCopilotCache(ctx context.Context, cache string, now time.Time) CopilotR
 	}
 	return r
 }
-func copilotCachedEntry(s copilotState, now time.Time, generation string) codexbarEntry {
+func copilotCachedEntry(s copilotState, now time.Time, generation string) nativeCacheEntry {
 	if s.Good != nil && !typedCaptureAllowed(s.Good.Admission, consent.ScopeCopilotRuntimeUsage, nil) {
 		s.Good = nil
 	}
@@ -244,14 +244,14 @@ func copilotCachedEntry(s copilotState, now time.Time, generation string) codexb
 		if availability == "ok" {
 			availability = "stale"
 		}
-		return codexbarEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: copilotNext(availability)}
+		return nativeCacheEntry{Status: "error", ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: copilotNext(availability)}
 	}
 	if s.Good == nil {
 		status := "error"
 		if availability == toolcli.RuntimeMissing {
 			status = toolcli.RuntimeMissing
 		}
-		return codexbarEntry{Status: status, ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: copilotNext(availability)}
+		return nativeCacheEntry{Status: status, ErrorCode: s.ErrorCode, ObservedAt: now.UTC(), Error: copilotNext(availability)}
 	}
 	e := *s.Good
 	// The native dispatcher must receive the latest attempt's availability,
@@ -273,17 +273,17 @@ func copilotCachedEntry(s copilotState, now time.Time, generation string) codexb
 // gates cover restart and rollback. Never reset this gate on consent changes.
 var copilotAttempts sync.Map
 
-func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.Time) codexbarEntry {
+func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.Time) nativeCacheEntry {
 	access, blocked := copilotAdmission(ctx)
 	if access.Admission == nil {
 		state, _ := consent.Current()
 		access.Admission = state.CaptureStamp(consent.ScopeCopilotRuntimeUsage)
 	}
 	if blocked != "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: copilotNext(blocked)}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: copilotNext(blocked)}
 	}
 	if cache == "" {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot cache unavailable"}
 	}
 	unlock, ok := lockFile(filepath.Join(cache, "observed", "copilot.lock"), time.Now(), 2*nativeTimeout)
 	if !ok {
@@ -311,14 +311,14 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 	s.LoginGeneration = access.LoginGeneration
 	undo := restoreUnsentCheckpoint(copilotStatePath(cache), 128<<10, &copilotAttempts, cache, now, s)
 	if !publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) }) {
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot attempt gate unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot attempt gate unavailable"}
 	}
 	copilotAttempts.Store(cache, now)
 	ctx, sent := trackReadingDispatch(ctx)
 	if _, blocked := copilotAdmission(ctx); blocked != "" || ctx.Err() != nil {
 		undo()
 		reason := runtimeReadStopReason(ctx, blocked)
-		return codexbarEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
+		return nativeCacheEntry{Status: "error", ErrorCode: reason, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	ctx, who := trackCopilotSignIn(readers.WithLiveAdmission(ctx, access.StillValid))
 	e := fetchCopilot(ctx, nil, "local", "", now)
@@ -336,7 +336,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 			s.ErrorCode, s.Availability = ReaderErrorCode(code), "stale"
 			_ = publishReaderCache(access.Publish, func() bool { return saveCopilotState(cache, s) })
 		}
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext(reason)}
+		return nativeCacheEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: copilotNext(reason)}
 	}
 	if e.Status == "ok" {
 		// A successful reply replaces the kept reading, whoever that belonged to.
@@ -366,7 +366,7 @@ func collectCopilot(ctx context.Context, _ *http.Client, cache string, now time.
 		if _, blocked := copilotAdmission(ctx); !sent.Load() && (blocked != "" || ctx.Err() != nil) {
 			undo()
 		}
-		return codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot result cache unavailable"}
+		return nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), Error: "Copilot result cache unavailable"}
 	}
 	return copilotCachedEntry(s, now, access.LoginGeneration)
 }

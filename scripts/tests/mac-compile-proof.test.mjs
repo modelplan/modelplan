@@ -191,6 +191,32 @@ test("point 7: the early status is not enough; the build-and-test job of this he
   assert.equal(evaluate({ statuses: [status(99)], macBuild: { job: build("failure") } }).state, R.FAILURE);
 });
 
+test("#4079: both generations of a completed guarded-test build count at the same head and base", async () => {
+  const files = ["desktop/native/ModelPlanCockpitWeb/Tests/ModelPlanCockpitWebTests/PluginDeliveryTests.swift"];
+  const jobs = { 10: [build()], 11: [build("success", { steps: [
+    { name: "Tests of the touched packages, the test-only-SPI ones included", conclusion: "success" },
+  ] })] };
+  const gh = (runs) => ({
+    get: async () => ({ workflow_runs: runs }),
+    all: async (url) => jobs[Number(url.split("/runs/")[1].split("/")[0])],
+  });
+  for (const id of [10, 11]) {
+    const runs = [macRun(10), ...(id === 11 ? [macRun(11)] : [])];
+    const latest = await R.newestMacBuild(runs.slice().reverse(), async (r) => jobs[r.id]);
+    assert.equal(latest.run.id, id);
+    const input = { files, runs: [ci, ...runs], statuses: [status(id)], macBuild: latest };
+    assert.equal(evaluate(input).state, R.SUCCESS);
+    assert.equal(await reused(gh(runs), REPO, 7, H, "99", false, "pull_request", "1", mainBase), id);
+    assert.equal(evaluate({ ...input, macBase: H }).state, R.PENDING);
+    assert.equal(await doneBy(gh(runs), REPO, 7, H, "99", false, `main:${H}`), null);
+    assert.equal(await doneBy(gh(runs), REPO, 7, OLD, "99", false, mainBase), null);
+  }
+  jobs[11] = [build("failure")];
+  const runs = [macRun(10), macRun(11, { conclusion: "failure" })];
+  assert.equal(evaluate({ files, runs: [ci, ...runs], macBuild: { job: jobs[11][0] } }).state, R.FAILURE);
+  await assert.rejects(doneBy(gh(runs), REPO, 7, H, "99", false, mainBase), /run 11 .*nothing is built again/);
+});
+
 test("point 7: the newest job that did something decides; a run that did nothing replaces nothing", async () => {
   const nothing = {
     plan: [{ name: "plan", status: "completed", conclusion: "success" }, { name: "mac", status: "completed", conclusion: "skipped" }],

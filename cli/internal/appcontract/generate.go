@@ -271,7 +271,7 @@ func (s *suite) setup() error {
 	if err := os.Symlink(s.helper, filepath.Join(bin, "copilot")); err != nil {
 		return err
 	}
-	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEXBAR=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1"}
+	s.env = []string{"HOME=" + s.home, "PATH=" + bin, "TZ=UTC", "LANG=C", "MODELPLAN_LANG=en", "NO_COLOR=1", "MODELPLAN_CACHE=" + filepath.Join(s.home, "cache"), "CODEX_HOME=" + filepath.Join(s.home, ".codex"), "MODELPLAN_COPILOT=" + filepath.Join(bin, "copilot"), "MODELPLAN_CODEX=" + filepath.Join(bin, "codex"), "MODELPLAN_HISTORY=off", "MODELPLAN_CODEX_ACCOUNT=off", "MODELPLAN_TASK_BRIEF=off", "MODELPLAN_BASE=http://127.0.0.1:1"}
 	// Retain runtime proxy/trust selectors without inheriting credential/key
 	// variables into synthetic CLI homes. No environment values are printed.
 	for _, k := range []string{"HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY", "SSL_CERT_FILE", "SSL_CERT_DIR"} {

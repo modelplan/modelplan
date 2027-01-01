@@ -214,9 +214,9 @@ func toolEnvironment(input []string, explicit bool) []string {
 			"USERPROFILE", "APPDATA", "LOCALAPPDATA", "SystemRoot", "SYSTEMROOT", "WINDIR", "PATHEXT",
 			"XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "CODEX_HOME", "COPILOT_HOME", "CLAUDE_CONFIG_DIR",
 			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY", "http_proxy", "https_proxy", "all_proxy", "no_proxy",
-			"SSL_CERT_FILE", "SSL_CERT_DIR", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS":
+			"SSL_CERT_FILE", "SSL_CERT_DIR":
 			out = append(out, entry)
-		case "AMP_SKIP_UPDATE_CHECK", "NO_COLOR", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE", "CODEXBAR_CONFIG":
+		case "AMP_SKIP_UPDATE_CHECK", "NO_COLOR", "BROWSER", "AGY_CLI_DISABLE_AUTO_UPDATE":
 			if explicit {
 				out = append(out, entry)
 			}

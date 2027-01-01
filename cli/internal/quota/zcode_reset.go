@@ -129,7 +129,7 @@ func parseZCodeResets(r zcodeResetResponse, now time.Time) (cards []Card, ok boo
 
 // withZCodeResets adds the reserve to a good reading. A failure leaves the reading as it was and
 // is not reported: the reserve is an extra, not the quota.
-func withZCodeResets(ctx context.Context, c *http.Client, login zcodeLogin, e codexbarEntry, now time.Time) codexbarEntry {
+func withZCodeResets(ctx context.Context, c *http.Client, login zcodeLogin, e nativeCacheEntry, now time.Time) nativeCacheEntry {
 	if e.Status != "ok" || !login.reset.ready() || ctx.Err() != nil {
 		return e
 	}

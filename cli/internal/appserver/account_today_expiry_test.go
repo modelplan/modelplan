@@ -23,7 +23,7 @@ func TestAccountTodaySubscriptionWithdrawsExpiredEvidence(t *testing.T) {
 	testenv.IsolateHome(t)
 	home := os.Getenv("HOME")
 	cache := filepath.Join(home, "cache")
-	for k, v := range map[string]string{"MODELPLAN_CACHE": cache, "MODELPLAN_READERS": "passive", "MODELPLAN_CODEX_ACCOUNT": "", "MODELPLAN_CODEXBAR": "off", "MODELPLAN_HISTORY": "", "MODELPLAN_IDENTITY": ""} {
+	for k, v := range map[string]string{"MODELPLAN_CACHE": cache, "MODELPLAN_READERS": "passive", "MODELPLAN_CODEX_ACCOUNT": "", "MODELPLAN_HISTORY": "", "MODELPLAN_IDENTITY": ""} {
 		t.Setenv(k, v)
 	}
 	codexHome := filepath.Join(home, ".codex")
@@ -171,7 +171,7 @@ func TestAccountTodaySubscriptionWithdrawsExpiredBinding(t *testing.T) {
 	testenv.IsolateHome(t)
 	home := os.Getenv("HOME")
 	cache := filepath.Join(home, "cache")
-	for k, v := range map[string]string{"MODELPLAN_CACHE": cache, "MODELPLAN_READERS": "passive", "MODELPLAN_CODEX_ACCOUNT": "", "MODELPLAN_CODEXBAR": "off", "MODELPLAN_HISTORY": "", "MODELPLAN_IDENTITY": ""} {
+	for k, v := range map[string]string{"MODELPLAN_CACHE": cache, "MODELPLAN_READERS": "passive", "MODELPLAN_CODEX_ACCOUNT": "", "MODELPLAN_HISTORY": "", "MODELPLAN_IDENTITY": ""} {
 		t.Setenv(k, v)
 	}
 	codexHome := filepath.Join(home, ".codex")

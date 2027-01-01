@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（71 个状态）
+# 额度页状态表（79 个状态）
 
 ## 1. current-all
 
@@ -471,7 +471,19 @@
 - 不能出现：numbers, bars, times
 - 出处：decision (D943); owner 2026-12-24
 
-## 41. failed-without-last-reading
+## 41. saved-key-waits
+
+- 中文字样：保存的密钥需要授权 · 上次成功 12/18；可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。
+- 英文字样：Saved key needs permission · last ok 12/18; An older saved key may be here. Allow API key reading to show the quota.
+- 情形：An older saved key is unresolved and no reading remains valid
+- 要看到：Question mark, cause, last successful read and the next step. No figures. The lower route stays blocked.
+- 操作：订阅管理 / Subscriptions
+- 不能出现：Quota figures and automatic fallback
+- 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
+- 代码与设计不同处：The engine can select a lower route instead of reporting the unresolved saved key.
+- 修复议题：#4300
+
+## 42. failed-without-last-reading
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -481,7 +493,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 42. failed-no-information-no-action
+## 43. failed-no-information-no-action
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -493,7 +505,7 @@
 - 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
 - 修复议题：#3011
 
-## 43. all-failed-kept
+## 44. all-failed-kept
 
 - 中文字样：现在都读不到
 - 英文字样：Nothing can be read now
@@ -503,7 +515,7 @@
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
 
-## 44. never-read
+## 45. never-read
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -513,7 +525,7 @@
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
 
-## 45. consent-first-run
+## 46. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：Found 3 sign-ins; we ask about each one before reading
@@ -525,7 +537,7 @@
 - 代码与设计不同处：Code on main differs: with the app's subscription list the page says "No subscriptions yet" and lists no tool.
 - 修复议题：#4486
 
-## 46. no-permission-consent-later
+## 47. no-permission-consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -535,7 +547,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 47. no-permission-system
+## 48. no-permission-system
 
 - 中文字样：没有读取权限；系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan
 - 英文字样：No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
@@ -545,7 +557,7 @@
 - 不能出现：run-out warning
 - 出处：design v5
 
-## 48. no-permission-keychain
+## 49. no-permission-keychain
 
 - 中文字样：需要钥匙串访问权限；在订阅管理中查看该工具的钥匙串访问权限
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
@@ -555,7 +567,7 @@
 - 不能出现：retry button
 - 出处：owner 2026-12-24
 
-## 49. hidden-one
+## 50. hidden-one
 
 - 中文字样：已隐藏 · 已停止读取
 - 英文字样：Hidden · reading paused
@@ -565,7 +577,7 @@
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
 
-## 50. all-hidden
+## 51. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -575,7 +587,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 51. some-hidden-rest-empty
+## 52. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -585,7 +597,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 52. none-has-information
+## 53. none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -595,7 +607,7 @@
 - 不能出现：rows, strip
 - 出处：design v5; owner 2026-12-24
 
-## 53. no-tool
+## 54. no-tool
 
 - 中文字样：接入一个工具 / 去设置里打开
 - 英文字样：Add a tool / Turn on in Settings
@@ -607,7 +619,7 @@
 - 代码与设计不同处：Code differs: "还没有订阅 · 在订阅管理里接入一家" / "No subscriptions yet · Add one in Subscriptions".
 - 修复议题：#3011
 
-## 54. reading
+## 55. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -617,7 +629,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 55. used-up
+## 56. used-up
 
 - 中文字样：用完；2 小时后；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; in 2h; wait for the reset; {name} weekly resets Thu 12:42
@@ -629,7 +641,7 @@
 - 代码与设计不同处：Code on main differs: under the bar it writes "Resets in 2h" for the time alone; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday) (#4205).
 - 修复议题：#4205
 
-## 56. used-up-unknown-return
+## 57. used-up-unknown-return
 
 - 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
@@ -641,7 +653,7 @@
 - 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
 - 修复议题：#3011
 
-## 57. paid-use-api
+## 58. paid-use-api
 
 - 中文字样：按量付费，没有额度；今天；7天；估算，按官方价
 - 英文字样：pay as you go, no quota; Today; 7d; estimate, list price
@@ -653,7 +665,7 @@
 - 代码与设计不同处：Code differs: it shows wallet balance and no spend (see prepaid-balance).
 - 修复议题：#3011
 
-## 58. paid-use-overage
+## 59. paid-use-overage
 
 - 中文字样：超额按量 · 2 小时后恢复
 - 英文字样：Overage · resets in 2h
@@ -663,7 +675,7 @@
 - 不能出现："用完" in place of the percentage
 - 出处：owner 2026-12-24
 
-## 59. prepaid-balance
+## 60. prepaid-balance
 
 - 中文字样：¥12.50 钱包余额；按量付费；不设重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
@@ -675,7 +687,7 @@
 - 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 - 修复议题：#3011
 
-## 60. monthly-only
+## 61. monthly-only
 
 - 中文字样：月；每 30 天
 - 英文字样：Month; every 30d
@@ -687,7 +699,7 @@
 - 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
 - 修复议题：#4205
 
-## 61. monthly-mixed
+## 62. monthly-mixed
 
 - 中文字样：周 / 月；月 · 12天后
 - 英文字样：Week / Month; mo · in 12d
@@ -697,7 +709,7 @@
 - 不能出现：none
 - 出处：design v5
 
-## 62. monthly-overage
+## 63. monthly-overage
 
 - 中文字样：按量付费可用；现在用不了；额度内可用
 - 英文字样：Available, pay-as-you-go; Unavailable now; Available
@@ -707,27 +719,115 @@
 - 不能出现：Included use before the reset
 - 出处：#3829
 
-## 63. announced-reset
+## 64. announced-reset
 
-- 中文字样：官方公告 周五 20:42 重置（待确认）
-- 英文字样：announced reset Fri 20:42 (unconfirmed)
-- 情形：Official reset announced, unconfirmed
-- 要看到：Diamond on the lane; line with time
+- 中文字样：官方预告 今天 16:00–周五 16:00 重置
+- 英文字样：Announced reset today 16:00–Fri 16:00
+- 情形：Announced window before it begins
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order. The same drawing on the strip and line is black and silver alike, with no red. Pressing the diamond goes to the end of the window.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Typed diamond, raw address, unconfirmed suffix
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
+- 修复议题：#4384
+
+## 65. announced-reset-short
+
+- 中文字样：官方预告 周五 16:00 前重置
+- 英文字样：Announced reset by Fri 16:00
+- 情形：Window has begun or the full line does not fit
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Diamond at the end of the window on all three scales. Line centre x 36.5, text x 46. Dark centre, 9 pt path, white 1 pt stroke and dark outer edge. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order. The same drawing on the strip and line is black and silver alike, with no red. Pressing the diamond goes to the end of the window.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Typed diamond, raw address, unconfirmed suffix
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
+- 修复议题：#4384
+
+## 66. announced-reset-due
+
+- 中文字样：官方预告 周五 16:00 已到，等待确认
+- 英文字样：Reset was due Fri 16:00, unconfirmed
+- 情形：Window ended, still unconfirmed, up to 24 hours
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out. The announcement stays in time order.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Diamond, raw address, (unconfirmed) suffix
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
+- 修复议题：#4384
+
+## 67. confirmed-reset
+
+- 中文字样：周五 03:10 额外重置（已确认）
+- 英文字样：Extra reset Fri 03:10 (confirmed)
+- 情形：Confirmed, not yet on this account
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Diamond and unconfirmed suffix
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The time is shown but the line has no source links.
+- 修复议题：#4384
+
+## 68. confirmed-reset-no-time
+
+- 中文字样：额外重置（已确认）
+- 英文字样：extra reset (confirmed)
+- 情形：Confirmed extra reset with neither an account restart time nor a feed confirmation time
+- 要看到：Keep the confirmation on the same line without a clock.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Clock, publication time, time of reading or reconnecting, unconfirmed suffix
+- 出处：#4573 #issuecomment-8275445782
+- 代码与设计不同处：The Quota conclusion omits a confirmed reset without a schedule.
+- 修复议题：#4573
+
+## 69. arrived-reset
+
+- 中文字样：本账号 周五 03:10 起已重置
+- 英文字样：Reset on this account since Fri 03:10
+- 情形：Reset reached this account, with or without public confirmation
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. Links follow the sentence, white 10 pt type, 10 pt apart, 24 pt press height. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Start at x 30. Lead unless a quota runs out or is used up. Shorten the sentence first, then cut the name. Time and links stay whole. In All the name leads to links if they drop out.
+- 操作：Previous / next event; Open the source in the browser and keep the surface open
+- 不能出现：Diamond and unconfirmed suffix
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
+- 修复议题：#4384
+
+## 70. announced-reset-preview
+
+- 中文字样：官方预告：Codex 会在今天 16:00 到周五 16:00 之间重置。如果包含你的账号，周额度剩下的部分到时作废。
+- 英文字样：Announced: Codex resets between today 16:00 and Fri 16:00. If it covers your account, what is left of the weekly quota is lost then.
+- 情形：Hover or speech for the announced window
+- 要看到：The full range and conditional loss of the remaining quota.
+- 操作：Press the diamond to go to the end of the window
+- 不能出现：Midpoint and midnight placement
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：The preview uses the previous announcement wording.
+- 修复议题：#4384
+
+## 71. date-reset-today
+
+- 中文字样：今天
+- 英文字样：today
+- 情形：Date-only reset today on the seven-day tape
+- 要看到：Use today instead of the repeated weekday. The marker is at the start, clear of the now line and lane names. No clock time.
 - 操作：Previous / next event
-- 不能出现：none
-- 出处：design v5
+- 不能出现：Weekday for today
+- 出处：#4288; #4374 #issuecomment-8248578470
+- 代码与设计不同处：The line names the weekday.
+- 修复议题：#4288
 
-## 64. confirmed-reset
+## 72. format-step-no-updater
 
-- 中文字样：{时间} 额外重置（已确认）
-- 英文字样：extra reset {time} (confirmed)
-- 情形：Announced extra reset confirmed
-- 要看到：Line with time
-- 操作：Previous / next event
-- 不能出现："unconfirmed"
-- 出处：owner 2026-12-24
+- 中文字样：更新 ModelPlan
+- 英文字样：Update ModelPlan
+- 情形：Kept or expired format failure without an updater
+- 要看到：Keep the manual recovery step on the Deck and in the opened Subscriptions row. With an updater the check button is available.
+- 操作：订阅管理 / Subscriptions
+- 不能出现：Check for updates without its button
+- 出处：#4288; #4374 #issuecomment-8248578470
+- 代码与设计不同处：The step can name the unavailable check button.
+- 修复议题：#4288
 
-## 65. peak-known
+## 73. peak-known
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -739,7 +839,7 @@
 - 代码与设计不同处：Code on main differs: the legend gives clock hours ("10:00–18:00"), never "weekdays 10–18".
 - 修复议题：#3011
 
-## 66. peak-unavailable
+## 74. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -749,7 +849,7 @@
 - 不能出现：hatching
 - 出处：owner 2026-12-24
 
-## 67. peak-tentative
+## 75. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -759,7 +859,7 @@
 - 不能出现：none
 - 出处：owner 2026-12-24
 
-## 68. rows-1
+## 76. rows-1
 
 - 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
@@ -771,7 +871,7 @@
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 - 修复议题：#3011
 
-## 69. rows-2-4
+## 77. rows-2-4
 
 - 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
@@ -783,7 +883,7 @@
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
 - 修复议题：#3011
 
-## 70. rows-5-plus
+## 78. rows-5-plus
 
 - 中文字样：1–4 / 6；（第 2 页）
 - 英文字样：1–4 / 6; (page 2)
@@ -795,7 +895,7 @@
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 - 修复议题：#3011
 
-## 71. long-name
+## 79. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…

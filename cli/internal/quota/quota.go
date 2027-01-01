@@ -2,7 +2,7 @@
 // on this machine: Codex session logs, the Claude Code status-line snapshot that
 // `modelplan statusline` records, admitted passive Claude session projections,
 // the user-maintained local.json and, for providers the user
-// enabled, CodexBar's reading (codexbar.go) or a native reader's (quota_native.go: the vendor's
+// enabled, a native reader's (quota_native.go: the vendor's
 // usage endpoint, with an API key the user keeps in an environment variable, sent only to that
 // vendor). Cursor optionally reuses its editor sign-in read-only for private dashboard
 // requests; credentials are never cached. Which account a
@@ -17,8 +17,10 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/logindex"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 	"github.com/modelplan/modelplan/cli/internal/speed"
+	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"sort"
@@ -275,7 +277,7 @@ type Account struct {
 	// the harness names them. Internal: it reaches the cockpit wire mapped to published ids, not this JSON.
 	ReportedModels   []string  `json:"-"`
 	Beta             bool      `json:"beta,omitempty"` // reader has not completed real-account verification
-	Source           string    `json:"source"`         // claude-code | codex | user | codexbar:<provider>
+	Source           string    `json:"source"`         // claude-code | codex | user | native:<provider>
 	Plan             string    `json:"plan,omitempty"`
 	DeclaredPlanName string    `json:"-"` // optional local.json display text, never a matching key
 	Region           string    `json:"region,omitempty"`
@@ -305,7 +307,7 @@ type Account struct {
 	// Credits: the account's usage credits (Codex: bought or granted), which the harness draws on
 	// once a plan window is used up. Unlike cards they restore no window.
 	Credits  *Credits `json:"credits,omitempty"`
-	Via      string   `json:"via,omitempty"` // codex-account: windows from Codex's account reading, not only the logs; codexbar: read by CodexBar
+	Via      string   `json:"via,omitempty"` // codex-account: windows from Codex's account reading, not only the logs
 	Headroom string   `json:"headroom"`      // spend | normal | conserve | exhausted | unknown
 	Deciding string   `json:"deciding,omitempty"`
 	// Pool: the allowance the session draws from when the account keeps more than one. Codex
@@ -391,7 +393,7 @@ type SourceStatus struct {
 	ErrorCode string `json:"errorCode,omitempty"`
 	Beta      bool   `json:"beta,omitempty"`
 	Source    string `json:"source"`
-	Status    string `json:"status"` // ok | missing | empty | invalid | unreadable | unsafe_path | too_large | unsupported_schema; CodexBar also: stale | estimated | unavailable
+	Status    string `json:"status"` // ok | missing | empty | invalid | unreadable | unsafe_path | too_large | unsupported_schema; stale | estimated | unavailable
 	Reason    string `json:"reason,omitempty"`
 }
 
@@ -437,7 +439,6 @@ type Paths struct {
 	Cache, CodexHome, LocalFile string
 	CodexIndex                  *CodexRolloutIndex        // optional process-local index shared by the engine and its watcher
 	CodexTicket                 logindex.Ticket           // the index's withdrawal count, taken with Admission (zero: taken at the call)
-	CodexBarFile                string                    // ~/.config/modelplan/codexbar.json: providers read through CodexBar
 	ConnectionsFile             string                    // ~/.config/modelplan/connections.json: which backend reads each provider
 	CodexThread                 string                    // the calling Codex thread, when known (CODEX_THREAD_ID)
 	ClaudeSession               string                    // the calling Claude Code session, when known
@@ -495,7 +496,6 @@ func Read(p Paths, now time.Time) Report {
 	if p.CodexHome != "" {
 		applyAccount(&r, p.Cache, now)
 	}
-	applyCodexBar(&r, p, now)
 	applyNative(&r, p, now)
 	for i := range r.Accounts {
 		Evaluate(&r.Accounts[i], now)
@@ -511,7 +511,7 @@ const QuotaWindowKeep = 24 * time.Hour
 // status-line windows (Window.fromSession) live under it too.
 func viaKeepsQuota(via string) bool {
 	switch via {
-	case "native", "codex-account", "codexbar":
+	case "native", "codex-account":
 		return true
 	}
 	return false
@@ -1272,4 +1272,60 @@ func finite(v *float64, lo, hi float64) *float64 {
 func marshal(v any) []byte {
 	b, _ := json.MarshalIndent(v, "", "  ")
 	return append(b, '\n')
+}
+
+func lockFile(p string, now time.Time, stale time.Duration) (func(), bool) {
+	_ = os.MkdirAll(filepath.Dir(p), 0o700)
+	if fi, err := os.Stat(p); err == nil && now.Sub(fi.ModTime()) > stale {
+		_ = os.Remove(p) // left behind by a killed refresh
+	}
+	f, err := os.OpenFile(p, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+	if err != nil {
+		return nil, false
+	}
+	f.Close()
+	return func() { _ = os.Remove(p) }, true
+}
+
+type limited struct {
+	w io.Writer
+	n int
+}
+
+func (l *limited) Write(p []byte) (int, error) {
+	if len(p) > l.n {
+		_, _ = l.w.Write(p[:l.n])
+		l.n = 0
+		return len(p), nil
+	}
+	l.n -= len(p)
+	return l.w.Write(p)
+}
+
+var labelRe = regexp.MustCompile(`^[\p{L}\p{N}][\p{L}\p{N} ._:/+()-]{0,39}$`)
+
+// label keeps a display label a reader reported (a window title, a plan name) short and plain.
+func label(s string) string {
+	s = strings.TrimSpace(s)
+	if !labelRe.MatchString(s) {
+		return ""
+	}
+	return s
+}
+
+var (
+	emailRe = regexp.MustCompile(`[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}`)
+	tokenRe = regexp.MustCompile(`[A-Za-z0-9_\-]{24,}`)
+	userDir = regexp.MustCompile(`(/Users|/home)/[^/\s]+`)
+)
+
+// clean: one short line without the home directory, e-mail addresses or token-like strings.
+func clean(s, home string) string {
+	if home != "" {
+		s = strings.ReplaceAll(s, home, "~")
+	}
+	s = userDir.ReplaceAllString(s, "~")
+	s = emailRe.ReplaceAllString(s, "<email>")
+	s = tokenRe.ReplaceAllString(s, "<id>")
+	return short(s)
 }

@@ -16,9 +16,10 @@ func TestConsentTextsByVersion(t *testing.T) {
 	// Keep earlier versions pinned. A wording change requires a new version and a new pair.
 	type hashes struct{ en, zh string }
 	pinned := map[int]hashes{
+		// The initial pin covers the native-only wording after #2539.
 		2: {
-			en: "4be1e50025651a2bd446c8b455f7ba58d31a87831ea1ab1724c0a78f61667d08",
-			zh: "e3945729d00270dfdd9f61d40891246df528fa54f5b65e5f52ca198c30909bc9",
+			en: "77b881c4ab4938ad91daad067d41f4fc9ec09852ec5ecf9cce5a0294d2aea35e",
+			zh: "47c83621a107452d3607198251afb58afad9a928ac6ddda6ab4659383a10d73c",
 		},
 	}
 	want, ok := pinned[TextVersion]
@@ -65,7 +66,7 @@ func TestFirstRunKeepsLegacyAndPendingDecisions(t *testing.T) {
 }
 
 func TestConsentPersistencePrivacyAndDeny(t *testing.T) {
-	for _, class := range []string{Credential, Bridge, "keychain"} {
+	for _, class := range []string{Credential, "keychain"} {
 		if Empty().Allows("new-tool", class, Automatic) {
 			t.Fatal("implicit import grant", class)
 		}
@@ -103,7 +104,7 @@ func TestConsentPersistencePrivacyAndDeny(t *testing.T) {
 			t.Fatal(class)
 		}
 	}
-	for _, class := range []string{Credential, Bridge, "keychain"} {
+	for _, class := range []string{Credential, "keychain"} {
 		if s.Allows("claude", class, Passive) {
 			t.Fatal(class)
 		}
