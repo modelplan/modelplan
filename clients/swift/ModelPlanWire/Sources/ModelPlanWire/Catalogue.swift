@@ -13,6 +13,9 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.updateCommand": ["modelplan update"],
+            "glance.announcedReset": [" announced reset "],
+            "glance.conditionalResetSeparator": [", announced reset by "],
+            "glance.extraReset": [" extra reset "],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
@@ -23,6 +26,9 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.olderTerminalCLI": ["终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.updateCommand": ["modelplan update"],
+            "glance.announcedReset": [" 官方公告 "],
+            "glance.conditionalResetSeparator": ["，官方预告 "],
+            "glance.extraReset": [" 额外重置"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
@@ -53,6 +59,18 @@ public enum WireCatalogue {
 
     public static func aboutUpdateCommand(locale: String) -> String {
         sentence("about.updateCommand", locale: locale)!
+    }
+
+    public static func glanceAnnouncedReset(locale: String) -> String {
+        sentence("glance.announcedReset", locale: locale)!
+    }
+
+    public static func glanceConditionalResetSeparator(locale: String) -> String {
+        sentence("glance.conditionalResetSeparator", locale: locale)!
+    }
+
+    public static func glanceExtraReset(locale: String) -> String {
+        sentence("glance.extraReset", locale: locale)!
     }
 
     public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {

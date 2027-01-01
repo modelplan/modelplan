@@ -50,6 +50,15 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "glance.announcedReset": [
+      " announced reset "
+    ],
+    "glance.conditionalResetSeparator": [
+      ", announced reset by "
+    ],
+    "glance.extraReset": [
+      " extra reset "
+    ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
@@ -104,6 +113,15 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "glance.announcedReset": [
+      " 官方公告 "
+    ],
+    "glance.conditionalResetSeparator": [
+      "，官方预告 "
+    ],
+    "glance.extraReset": [
+      " 额外重置"
+    ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
     ],
@@ -141,6 +159,18 @@ export function aboutOlderTerminalCLI(locale: string, params: { bundled: string;
 
 export function aboutUpdateCommand(locale: string): string {
   return format(patterns, locale, "about.updateCommand", {});
+}
+
+export function glanceAnnouncedReset(locale: string): string {
+  return format(patterns, locale, "glance.announcedReset", {});
+}
+
+export function glanceConditionalResetSeparator(locale: string): string {
+  return format(patterns, locale, "glance.conditionalResetSeparator", {});
+}
+
+export function glanceExtraReset(locale: string): string {
+  return format(patterns, locale, "glance.extraReset", {});
 }
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {
