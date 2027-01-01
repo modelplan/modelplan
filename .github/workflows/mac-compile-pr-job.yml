@@ -293,11 +293,11 @@ jobs:
           # Exactly this leg's share ran, nothing else, and every skip is one that gui-left-out.json on main allows (#3053).
           python3 "$partition" verify ${rule[@]+"${rule[@]}"} --static --package app-integration --leg headless --list "$RUNNER_TEMP/app-integration-list.txt" --log "$RUNNER_TEMP/app-integration-headless.log"
       # #3053: directly after the headless leg, on the same products. A failed one is red like every step above. The script
-      # ends by itself within 5 minutes and names what did not fit; the limit here is only for a script that does not.
-      - name: App integration tests, GUI classes that name a changed type
+      # #4477: the whole hosted leg has the train's 30-minute budget. Ordinary selections keep the five-minute cap.
+      - name: App integration tests, selected GUI classes or whole hosted leg
         id: gui
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.tests_head.outcome != 'failure' }}
-        timeout-minutes: 7
+        timeout-minutes: 30
         env:
           BASE: ${{ steps.base.outputs.base }}
           HEAD: ${{ steps.merge.outputs.merged }}

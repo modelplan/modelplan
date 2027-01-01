@@ -104,8 +104,29 @@ class TypesTests(Repo):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
+    def test_new_window_class_requires_the_whole_leg_but_an_edit_or_move_does_not(self):
+        path = f"{TESTS}/WindowTests.swift"
+        self.edit(path, "makeHelper(); ", "makeHelper();  ")
+        self.assertEqual(self.pick(), "WindowTests")
+        self.base = self.commit()
+        (self.root / path).rename(self.root / TESTS / "Moved.swift")
+        self.assertEqual(self.pick(), "WindowTests")
+        self.base = self.commit()
+        self.write(path, "final class NewTests: XCTestCase { func testNew() {} }\n")
+        self.assertEqual(self.pick(), "whole")
+
+    def test_shared_infrastructure_requires_the_whole_leg(self):
+        for path in (partition.MANIFEST_PATH, f"{TOOLS}/gui-watchdog.pl",
+                     f"{LIB}/AppLifecycleCoordinator.swift", f"{LIB}/CockpitWindowController+Window.swift",
+                     f"{TESTS}/WindowTestHarness.swift", f"{TESTS}/MainTeardown.swift"):
+            with self.subTest(path=path):
+                self.write(path, (self.root / path).read_text() + "\n" if (self.root / path).exists() else "\n")
+                self.assertEqual(self.pick(), "whole")
+                self.base = self.commit()
+
     def test_each_surface_figures_fixture_alone_selects_its_reader(self):
         self.write(f"{TESTS}/SurfaceFiguresTests.swift", "final class SurfaceFiguresTests: XCTestCase {}\n")
+        self.commit()
         for suffix in ("", ".generated"):
             with self.subTest(suffix=suffix):
                 self.write(f"desktop/tests/shared/surface-figures{suffix}.json", "{}\n")
@@ -639,6 +660,19 @@ class JobStepTests(Repo):
         self.assertEqual(status, 0, out)
         self.assertIn("0 ran, 17 left out; 1 asked for but not run here: OwnerTests (second display)", line)
 
+    def test_new_class_runs_with_others_and_a_late_class_blocks(self):
+        self.write(f"{TESTS}/NewTests.swift", "final class NewTests: XCTestCase { func testNew() {} }\n")
+        self.suite["NewTests"] = "testNew"
+        status, line, out = self.run_step(fails=["BetaTests"])
+        self.assertNotEqual(status, 0, out)
+        self.assertEqual(len(self.calls), 2, "listing and one XCTest process")
+        self.assertIn("17 ran, 1 left out", line)
+        self.assertIn("whole hosted share required", line)
+        status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
+        self.assertNotEqual(status, 0, out)
+        self.assertIn("BetaTests", line)
+        self.assertIn("FAILED", line)
+
     def test_the_time_cap_names_what_did_not_fit_and_does_not_fail(self):
         self.change_alpha_and_beta()
         status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
@@ -662,9 +696,11 @@ class JobStepTests(Repo):
         self.assertIn("::warning title=GUI classes held for the main train::did not fit into the time cap: BetaTests", out)
 
     def test_batches_after_the_cap_are_named_too(self):
-        self.change_alpha_and_beta()
+        # Install the small-batch harness on the base before changing the classes.
         script = self.root / TOOLS / "pr-gui-classes.sh"
         script.write_text(script.read_text().replace('batches --only "$only"', 'batches --size 1 --only "$only"'))
+        self.base = self.commit()
+        self.change_alpha_and_beta()
         self.edit(f"{LIB}/More.swift", "{ self }", "{ self + self }")
         status, line, out = self.run_step(cap="6", seconds={"BetaTests": 60})
         self.assertEqual(status, 0, out)

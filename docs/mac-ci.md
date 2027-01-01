@@ -566,8 +566,7 @@ prints one `PERF OVER BUDGET` line per metric and fails the step. Detached timin
 a warm-up excluded from each batch. The summary shows each batch's animation samples and computes one median and nearest-rank
 p90 across all 40. Any incomplete detached batch fails the measurement, as do fewer than ten required samples elsewhere or
 fewer than 60 idle seconds. `--report-only` skips budget enforcement while still failing incomplete measurements.
-The 3D porthole metrics (D644: 12 fps cap when open, 0 frames when closed or hidden, idle CPU)
-are not measured by this harness (no timing or CPU file exists for them) and are listed as such in the summary. A run on the GUI Mac needs a new `trusted-mac.yml`
+A run on the GUI Mac needs a new `trusted-mac.yml`
 task (its GUI leg compiles without the test SPI) and so a new pin and runner-group entry, as above.
 
 ### Linux reader and engine budgets (WP-17, Stability step S2)
@@ -701,12 +700,6 @@ that `gui-defer` covered skips it; the gate then also requires the verified cove
 queue whenever the group changes a desktop path, even when its tree equals the PR head (D169,
 below); the five Linux workflows have no Mac job.
 
-`u11-cockpit`'s `visual` job (D489, [cockpit-visual-diff.md](cockpit-visual-diff.md)) renders the four full-cockpit
-scenes for the base and the subject on one runner and diffs them; there are no committed full-* baselines. On a PR the
-base is the merge ref's first parent, in the queue `merge_group.base_sha`. `modelplan-gates` fails a head whose changed
-pixels fall outside the areas on the PR body's `Visual-change:` line (in a group: the union over its PRs), unless a
-trusted `VISUAL-ACCEPT @ <head sha>` comment accepts that head.
-
 ### Every entry's own legs gate the head (gate-hole-1203)
 
 The ruleset's grouping is ALLGREEN: the required `modelplan-gates` status must be green on every entry's queue commit.
@@ -716,9 +709,7 @@ entry (`merge_group.base_sha`), so the head's own runs only cover its own PR. On
 below #1414 and #1430 with `cockpit-spi-tests` and `gui-defer` failed and `native-headless` cancelled, the head was green,
 and the batch merged. `evaluateGroup` now also judges every earlier entry's queue commit (`members`: its runs, jobs and GUI
 leg, same rules as the head, `queueCommitState`), so a failed, cancelled, unfinished or timed-out required leg in any entry
-fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run. Each entry's own D489
-visual comparison counts too: its report must be bound to that entry's commit and its own `merge_group.base_sha`, and its
-pixels must lie in the areas declared by the PRs up to that entry (a later PR's declaration or accept does not cover it).
+fails or holds the head's status; a `gui-defer` deferral counts only with its verified covering run.
 `evaluate.mjs` re-evaluates the queue commits stacked on an entry when that entry's run finishes. Those evaluations run
 under different concurrency keys and can overlap, so a group status write is followed by a fresh read and rewritten while
 the state changed (`postSettled`): a stale pending that lands after a fresher success is corrected by its own writer.
@@ -961,7 +952,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    has run and can change what a later step runs, so the two checks get no token and read the public repository with git.
    The start check holds the token and runs no file; its comparison is its own line in the job.
    It builds and tests the exact pull request head merged into the base at job start, either `main` or the parent branch of a stack layer.
-   It plans requested captures before the build. It builds once, runs the headless leg, the GUI classes that name a changed type (below) and the `desktop/native` checks
+   It plans requested captures before the build. It builds once, runs the headless leg, the GUI selection (below) and the `desktop/native` checks
    and the tests of the touched packages, and then
    makes the [design captures](design-captures.md) when the pull request needs them. Compile, contract checks and tests
    block. Captures are a report: none of their steps fails this job, and they have 35 minutes of their own on top of the
@@ -971,9 +962,15 @@ runs the pull request's own definition, with no secret and no self-hosted runner
 4. **`design captures (report only)`** shows whether the captures were made. Red there fails nothing else.
 
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
-`desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the
-pull request changes. A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
+`desktop/native/tools/ci/pr-gui-classes.sh` runs the selected window-server classes of the app integration tests.
+A red one fails the job, and so blocks the merge. A hosted `macos-15` has a window server.
 
+- **Whole leg (#4477).** A new GUI class requires the entire hosted share in one XCTest process. The selector compares
+  class names across the test target, so moving a class or editing an existing one keeps the ordinary selection.
+  The whole leg also runs for changes to the shared lifecycle coordinators, window controllers and adapters, test
+  teardown, timing, harness or observer, the partition and its exclusions, the GUI selector, watchdog, runner or PR Mac job.
+  The hosted leg has a 30-minute step limit with a 90-second margin for cleanup. A timeout fails the job.
+  The whole leg includes unstable classes and keeps the hosted partition and skip rules.
 - **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
@@ -998,14 +995,14 @@ pull request changes. A red one fails the job, and so blocks the merge. A hosted
   "merge main to get the rule of #3053".
 - **A new reason lands first.** The job reads these lists from `main`, so a pull request cannot excuse its own class or test. A new opt-in
   test, owner class or build flag gets its entry in a pull request of its own before the test arrives.
-- **Time cap.** The step ends within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
+- **Time cap.** Ordinary selections end within 5 minutes (`GUI_SECONDS`, 280, plus the clean-up). The closest classes run first: the changed test
   classes, then those that name a type few others name. A class that did not finish is named in the result line, does not
   fail the job and stays in the train. A failure seen before the cap is red, also in a class that did not finish. So is a run without
   output for 90 seconds when the cap stops it, and a cap reached before one class finished.
   Measured on hosted Macs (run 51755245200, 2026-12-25): the replay of #2864, the heaviest of the last 61 pull requests with Swift
   changes, took 281 s; 61 classes ran and 23 were named as not fitting. Half of the 61 need under half a minute by the test
   times of a hosted run.
-- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. This job does not run
+- **Unstable classes.** `desktop/native/tools/ci/gui-unstable.json` lists classes that are unstable on hosted Macs. Ordinary selections omit
   them and names them with their issue and end date. An entry needs `issue`, `until` (YYYY-MM-DD) and `evidence` (the link of
   a run); `native_test_partition.py check` is red without them. After the end date the class blocks again. The job reads the
   list from `main`, so a pull request cannot excuse its own failure; an invalid list excuses nothing.

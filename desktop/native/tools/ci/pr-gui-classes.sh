@@ -8,7 +8,7 @@
 #       ROCKET_FROZEN_BASE_REF  the main commit for all exclusions
 #       SCRATCH  the scratch path that holds the built app-integration tests
 #       MODELPLAN_U11_TEST_CLI  the real CLI of this head for the tests that start it; without it they skip, which is red
-#       GUI_SECONDS (default 280)  the time cap: with the clean-up the whole step ends within 5 minutes
+#       GUI_SECONDS (default 280, or 1710 for the required whole leg)  the time cap
 #       GUI_IDLE_SECONDS (default 90)  a run that the cap stopped after this long without a line of output hung
 #
 # Red: a failed test, a share that did not run exactly as selected, a skip that gui-left-out.json on main does not allow, a
@@ -35,7 +35,9 @@ finish() {
   [ -z "${dock_hidden:-}" ] || { defaults write com.apple.dock autohide -bool false; killall Dock || true; }
   # One line in any case. When it cannot be made the step is red: "mac pr result" asks for it. 3: it names a refused class.
   line=$(python3 "$select_py" report --unstable-ref "$main" --only "$only" --log "$all" --late "$late") || { [ $? = 3 ] || line=; status=1; }
-  [ ! -s "$late" ] || echo "::warning title=GUI classes held for the main train::did not fit into the time cap: $(paste -sd, "$late")"
+  if [ -s "$late" ] && [ "$only" != whole ]; then
+    echo "::warning title=GUI classes held for the main train::did not fit into the time cap: $(paste -sd, "$late")"
+  fi
   if [ -n "$line" ]; then
     line="$line; $([ "$status" = 0 ] && echo passed || echo FAILED) in ${SECONDS} s"
     echo "$line"
@@ -53,6 +55,9 @@ else
   echo "::warning::the merge base could not be read; the whole hosted GUI share is asked for"
 fi
 [[ $only =~ ^(full|none|[A-Za-z_][A-Za-z0-9_]*(,[A-Za-z_][A-Za-z0-9_]*)*)$ ]] || only=full
+if [ "$only" = whole ]; then
+  limit=${GUI_SECONDS:-1710}
+fi
 echo "GUI selection, the closest first: $only"
 [ "$only" != none ] || exit 0
 python3 "$select_py" batches --only "$only" --unstable-ref "$main" > "$dir/batches.txt"
@@ -72,7 +77,7 @@ capped swift test list --package-path "$pkg" --scratch-path "$SCRATCH" --skip-bu
 partition plan --only "$(paste -sd, "$dir/batches.txt")" --require-selected --args "$dir/args.txt"
 if [ ! -s "$dir/args.txt" ]; then
   # Every selected class is one that a hosted Mac cannot run (ownerGui) or a Rocket-only one; the last line names them.
-  [ "$only" != full ] || { echo "::error::the whole GUI share planned no tests"; exit 1; }
+  [[ $only != full && $only != whole ]] || { echo "::error::the whole GUI share planned no tests"; exit 1; }
   exit 0
 fi
 
@@ -91,6 +96,10 @@ while IFS= read -r batch <&3; do
   GUI_TIMEOUT_FILE="$dir/deadline" capped swift test --package-path "$pkg" --scratch-path "$SCRATCH" --jobs 2 --skip-build "${selection[@]}" 2>&1 | tee "$log" || status=$?
   if [ "$status" = 142 ]; then
     stopped=1
+    if [ "$only" = whole ]; then
+      echo "::error::the required whole GUI leg reached the time cap"
+      failed=1
+    fi
     stopped_at=$(cat "$dir/deadline" || date +%s)
     idle=$((stopped_at - $(python3 -c 'import os, sys; print(int(os.stat(sys.argv[1]).st_mtime))' "$log")))
     if [ "$idle" -ge "$idle_limit" ]; then

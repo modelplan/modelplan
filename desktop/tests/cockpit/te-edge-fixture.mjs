@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { readFileSync } from 'node:fs';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
-import { withQuotaDisplay } from './quota-display-fixture.mjs';
+import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
 import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
@@ -55,6 +55,7 @@ function unconfirmedRecords(data, scenario, at, seed) {
   const unbound = ({ source }, sessions, days, reason) => ({ source, ref: null, state: 'unbound', sessions, days, ...reason && { reason } });
   const own = [500, 500, 5000, 0, 3300, 1200, 800];
   const records = {
+    'usage-unbound-name': [bound(codex, 0, own), unbound(codex, 0, onToday(400), 'imported_without_session')],
     'usage-unconfirmed-mixed': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'signed_out_at_read')],
     'usage-unconfirmed-only': [unbound(codex, 2, [300, 2000, 1000, 3000, 3000, 0, 400], 'signed_out_at_read')],
     // Background review runs and imports belong to no listed session.
@@ -347,6 +348,18 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.resetEvents = [];
     data.details.alerts = [];
     withoutLedger(data);
+  } else if (scenario === 'where-no-project') {
+    const sessions = [makeSession(0), makeSession(1), makeSession(2)];
+    Object.assign(sessions[1], { projectRef: 'p2', projectLabel: 'Studio' });
+    Object.assign(sessions[2], { projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null });
+    const total = sessions.reduce((sum, session) => sum + session.tokens.total, 0);
+    const projects = sessions.map(session => {
+      session.share = session.tokens.total / total;
+      return { ...today.projects[0], ref: session.projectRef ?? 'unattributed', kind: session.projectKind,
+        label: session.projectLabel, tokens: session.tokens, share: session.share, sessions: 1, running: session.running,
+        firstObservedAt: session.firstObservedAt, lastObservedAt: session.lastObservedAt };
+    });
+    Object.assign(today, { sessions, projects, tokens: tokens(total), sessionCount: sessions.length, projectCount: projects.length });
   } else if (scenario === 'where-unassigned') {
     const sources = ['codex', 'claude', 'copilot', 'local-cli'];
     today.sessions = sources.map((source, index) => ({
@@ -447,6 +460,41 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     today.tokens = session.tokens;
     today.bindings = [{ source: session.source, subscriptionRef: ref, state: 'bound',
       sessions: 1, tokens: session.tokens, pricedTokens: 0, costUsd: null }];
+  } else if (scenario === 'usage-unbound-name') {
+    unconfirmedRecords(data, scenario, at, makeSession(0));
+    data.projection.rows.length = data.subscriptions.length = data.history.subscriptions.length = 1;
+    data.history.sources = [row.id];
+    data.history.localCounts = [countSource({ ...countOnlyTools[1], id: row.id }, null)];
+    return withQuotaDisplay(data);
+  } else if (scenario === 'usage-kept') {
+    // The fourth slot carries both the earlier reading and a local count alone.
+    const midnight = new Date(now);
+    midnight.setHours(0, 7, 0, 0);
+    const observed = [at(-23), midnight.toISOString(), at(-42), at(-3 * 1440)];
+    for (const [index, tool] of data.projection.rows.entries()) {
+      const account = tool.accounts[0];
+      account.observedAt = observed[index];
+      account.windows = account.windows.filter((window, i, list) => list.findIndex(w => w.role === window.role) === i);
+      for (const window of account.windows) {
+        window.observedAt = account.observedAt;
+        window.displayUntil = window.validUntil = at(60);
+      }
+      tool.state = index === 2 ? 'failed' : 'stale';
+      if (index === 2) {
+        account.lastFailure = failed(tool.id, 'timeout', at(-2));
+        account.valueState = 'retained';
+        tool.reason = { code: 'timeout', text: account.lastFailure.text };
+      }
+      data.subscriptions[index].accounts[0].account = structuredClone(account);
+    }
+    const history = data.history;
+    const ledger = history.subscriptions.slice(0, 3);
+    withoutLedger(data);
+    history.subscriptions = ledger.map((entry, index) => {
+      const measured = { state: 'measured', tokens: (index + 1) * 100_000, unit: 'total' };
+      return { ...entry, usage: { today: measured, recent7d: measured, recent30d: measured } };
+    });
+    history.localCounts = [countSource(countOnlyTools[2], data.subscriptions[3].subscriptionRef)];
   } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
     unconfirmedRecords(data, scenario, at, makeSession(0));
     return withQuotaDisplay(data);
