@@ -51,7 +51,7 @@ DECK_WINDOW = "window:ModelPlan"
 SURFACE_TITLES = {
     "settings-window": ("ModelPlan Settings", "Settings", "设置"),
     "subscriptions-window": ("ModelPlan Subscriptions", "Subscriptions", "订阅"),
-    "first-run-window": ("Set up ModelPlan", "开始使用 ModelPlan"),
+    "first-run-window": ("Set up ModelPlan", "设置 ModelPlan"),
 }
 # The plate between the first-run page's glass and its footer line: a click there presses nothing and allows nothing.
 FIRST_RUN_PLATE = [0.5, 0.902]

@@ -80,7 +80,10 @@ switch (state) {
 extension G1SettingsJourneys {
     func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
     func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
+    func testHostedDesignCapture4409Where() async throws { try await edgeCaptures("where-no-project") }
+    func testHostedDesignCapture4409NoTool() async throws { try await edgeCaptures("deck-no-tool") }
     func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
+    func testHostedDesignCaptureUsageKeptReadings() async throws { try await edgeCaptures("te-usage-kept-readings") }
     func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
     func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
     func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
@@ -165,6 +168,10 @@ extension G1SettingsJourneys {
                         } catch {
                             XCTFail("\(name)-\(suffix).png: \(error)")
                         }
+                    }
+                } else if area == "te-usage-kept-readings" {
+                    for variant in ["usage-kept", "usage-unbound-name"] {
+                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
                     }
                 } else if area == "usage-all-no-total" {
                     for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
@@ -737,13 +744,15 @@ extension G1SettingsJourneys {
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
                   given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
-        let now = dateReset ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
+        let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
+        let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
         // The fixture uses the ISO date. Local noon keeps its counted day stable across midnight.
         let localNoon = Calendar.current.startOfDay(for: now).addingTimeInterval(43200)
         let clock = ISO8601DateFormatter().string(from: area == "unsubscribed-counts" ? localNoon : now)
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck", "key-press": "deck",
+                     "deck-no-tool": "deck-waiting",
                      "comparison-end": "models-current-high",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
@@ -776,7 +785,7 @@ extension G1SettingsJourneys {
                                  // its scene says what Settings says when a person chose motion (#2608).
                                  teMotionOff: area.hasPrefix("refill"),
                                  teCanUpdate: app.updateService != nil)
-        owner.hasSubscriptions = { true }
+        owner.hasSubscriptions = { area != "deck-no-tool" }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
         var icon: CGRect?
         if area == "deck-light" {
@@ -791,7 +800,7 @@ extension G1SettingsJourneys {
             page.verificationIgnoreDesktopOcclusion = true
             page.verificationApplicationActive = { true }
             #if MODELPLAN_TEST_ONLY_SPI
-            if dateReset {
+            if fixedClock {
                 // The Deck allows one navigation. Install the clock before the first document loads.
                 let milliseconds = UInt64(now.timeIntervalSince1970 * 1000)
                 page.verificationNoWindowClock = { milliseconds }
@@ -1166,6 +1175,19 @@ extension G1SettingsJourneys {
                 try await waitDOM("!!document.querySelector('[data-role=te-screen] [data-role=quota-value]')")
             }
             images.append(try await image("deck-" + name))
+        case "where-no-project":
+            try await press("key-page-where")
+            let heading = locale == "en-US" ? "2 projects" : "2 个项目"
+            let bucket = locale == "en-US" ? "No project" : "没有项目"
+            try await waitDOM("""
+                (() => {
+                  const projects = document.querySelector('[data-role=te-where-projects]');
+                  return projects?.querySelector('h2')?.textContent.includes('\(heading)') &&
+                    [...projects.querySelectorAll('li')].some(row => row.textContent.includes('\(bucket)') &&
+                      row.querySelector('strong')?.textContent === '6K');
+                })()
+                """)
+            images.append(try await image(area))
         case "where-unassigned":
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
@@ -1186,6 +1208,19 @@ extension G1SettingsJourneys {
             let omittedNotice = locale == "en-US" ? "More not listed" : "还有会话未列出"
             try await waitDOM("document.querySelector('[data-role=te-where-sessions] .te-muted')?.textContent.includes('\(omittedNotice)')")
             images.append(try await image("where-other-sessions"))
+        case "usage-kept", "usage-unbound-name":
+            if area == "usage-kept" {
+                try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 4")
+                images.append(try await image("quota-kept", scale: 2))
+            }
+            try await press("key-page-usage")
+            try await waitDOM("document.querySelectorAll('.te-local-caption').length === 1")
+            if area == "usage-kept" {
+                try await waitDOM("document.querySelectorAll('.te-usage-row.stale').length === 3")
+            } else {
+                try await waitDOM("!!document.querySelector('[data-role=te-usage-unbound]')")
+            }
+            images.append(try await image(area, scale: 2))
         case "usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range":
             let range: CockpitRange = area == "usage-all-today" ? .today : area == "usage-all-7d-record-inside-range" ? .sevenDays : .thirtyDays
             try await press("key-page-usage")
@@ -2001,6 +2036,23 @@ extension G1SettingsJourneys {
             try await holdComparison("Model B", tier: "H")
             images.append(try await image("deck-models-off-dock-session-level", holdingComparison: true))
             try space(.keyUp)
+        case "deck-no-tool":
+            let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
+            coordinator.detectedTools = tools.waiting.map {
+                .init(id: $0.id, name: $0.name, detected: false, quotaSources: [])
+            }
+            coordinator.detectedIdle = true
+            let local = locale == "en-US" ? "Local sign-in" : "本机登录"
+            let action = locale == "en-US" ? "Subscriptions ⏎" : "订阅管理 ⏎"
+            try await waitDOM("""
+                (() => {
+                  const block = document.querySelector('[data-role=te-no-tool]');
+                  return block?.textContent.includes('\(local)') &&
+                    block.querySelector('button')?.textContent === '\(action)' &&
+                    block.querySelector('code')?.textContent === 'modelplan doctor';
+                })()
+                """)
+            images.append(try await image(area))
         case "deck-waiting":
             // The Deck of the app always manages its subscriptions. Its keys open a disclosure there only since #2416.
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))

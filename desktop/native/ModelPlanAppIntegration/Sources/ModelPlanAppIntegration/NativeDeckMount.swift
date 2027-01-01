@@ -31,6 +31,7 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
+    lazy var launch = DeckLaunch(deck: self)
     var ownsDeckInput: Bool { input.ownsDeckInput }
     func routeKey(_ event: NSEvent) -> Bool {
         if event.type == .keyDown { dismissKnobHint() }
@@ -40,6 +41,7 @@ import WebKit
         if suspended { dismissKnobHint() }
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
+        launch.setSuspended(suspended)
     }
     func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
     func pointerPressed() { input.pointerPressed() }
@@ -68,7 +70,7 @@ import WebKit
         knobTracking = area
     }
 
-    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled && !launch.showsButton }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
@@ -172,7 +174,7 @@ import WebKit
 
     /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
-         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+         device: MTLDevice? = MTLCreateSystemDefaultDevice(), clock: TEControlClock = TESystemClock()) throws {
         let resources = try NativeDeckResources(main: main)
         self.resources = resources
         let deck = resources.surface
@@ -180,7 +182,7 @@ import WebKit
         presentation = appearance
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
-                                           layout: deck, brandMarks: resources.marks)
+                                           layout: deck, clock: clock, brandMarks: resources.marks)
         else { throw NativeDeckResources.Failure.shader }
         metal = shell
         lcd = LCDHostView(surface: deck)
@@ -256,6 +258,8 @@ import WebKit
     func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) { metal.moveLight(to: lamp, motion) }
 
     func clear() {
+        // Cancelling input repaints the old frame. Drop its queued press before that can sample the clock.
+        launch.clear()
         input.clear()
         lastFrame = nil
         tourOverlay.tour = nil
@@ -280,6 +284,7 @@ import WebKit
     func apply(_ frame: HardwareFrame) {
         let previous = lastFrame
         if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
+            launch.clear()
             input.clear()
             controls.printed = nil
         }
@@ -293,6 +298,7 @@ import WebKit
         controls.currentTier = frame.currentTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
+        launch.frameApplied(previous: previous)
         input.update(frame, previous: previous)
         if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
@@ -305,7 +311,9 @@ import WebKit
 
     func paint(_ frame: HardwareFrame) {
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
-        let showsPreview = input.knob.enabled || input.knob.previewActive
+        // The scale fades with the knob; its lamps and pointer do not change on the way.
+        let hasScale = input.knob.enabled || launch.showsButton
+        let showsPreview = hasScale || input.knob.previewActive
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
@@ -316,7 +324,7 @@ import WebKit
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
         // or the published resting detent.
         let known = frame.currentLevel != nil
-        let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
+        let fallback = hasScale && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
         let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
@@ -426,6 +434,13 @@ private final class RangePreviewMark: NSView {
         return mark
     }()
     private var previewVisible = false
+    /// Opacity of the printed tiers and their star: they leave with the knob and come back with it.
+    var scalePrint = 1.0 {
+        didSet {
+            guard scalePrint != oldValue, let knob = surface?.parts.first(where: { $0.kind == .knob })?.rect else { return }
+            setNeedsDisplay(CGRect(x: knob.x, y: knob.y, width: knob.w, height: knob.h).insetBy(dx: -48, dy: -28))
+        }
+    }
 
     private func rangeInk(selected: Bool) -> [Double] {
         let dark = presentation?.theme == .night
@@ -581,6 +596,9 @@ private final class RangePreviewMark: NSView {
                         .draw(ctx, P.rangeFirst + Double(i) * P.rangePitch, P.rangeBaseline, align: 0.5)
                 }
             } else if part.lampStyle == .tier {
+                ctx.saveGState()
+                defer { ctx.restoreGState() }
+                ctx.setAlpha(scalePrint)
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code

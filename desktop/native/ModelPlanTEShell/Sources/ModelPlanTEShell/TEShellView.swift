@@ -59,6 +59,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     self.brandMarks = brandMarks
     surface = layout
     animator = TEShellAnimator(clock: clock)
+    animator.finish = scene.theme == "black" ? .black : .silver
     // On screen the drawable is BGRA; still a non-sRGB format, so the shader's sRGB-encoded values pass through as is.
     renderer = try TEShellRenderer(device: device, pixelFormat: .bgra8Unorm)
     let c = scene.canvasPoints
@@ -85,6 +86,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   public func show(_ scene: TEShellScene) {
     let finishChanged = self.scene.theme != scene.theme
     self.scene = scene
+    animator.finish = scene.theme == "black" ? .black : .silver
     if finishChanged { loadBrandMark() }
     needsLayout = true
     requestDraw()
@@ -139,6 +141,29 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     sampleFrame()
   }
 
+  /// The small display's value changed: on the frame that exchanges the faces, or when the picture gets ready.
+  public var onLaunchDisplay: ((HardwareLaunchDisplayState) -> Void)?
+  /// A press of the standing launch button counted.
+  public var onLaunch: (() -> Void)?
+  /// Opacity of what is printed around the knob: pointer, ticks, tier letters and star.
+  public var onLaunchPrint: ((Double) -> Void)?
+  public var launchDisplay: HardwareLaunchDisplayState { frameState.launch?.display ?? .normal }
+  public var launchPrint: Double { frameState.launch?.print ?? 1 }
+
+  /// The face the knob has or is moving to.
+  public var showsLaunchButton: Bool { animator.showsLaunchButton }
+  /// See `TEShellAnimator.setLaunchButton`.
+  public func setLaunchButton(_ button: Bool, ready: Bool, animated: Bool = true) {
+    animator.setLaunchReady(ready)
+    animator.setLaunchButton(button, animated: animated)
+    sampleFrame()
+  }
+
+  public func pressLaunch() {
+    animator.pressLaunch()
+    sampleFrame()
+  }
+
   public override func viewDidMoveToWindow() {
     super.viewDidMoveToWindow()
     let center = NotificationCenter.default
@@ -172,9 +197,13 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   func sampleFrame() {
     if let next = animator.nextFrame() {
+      let display = launchDisplay, print = launchPrint
       frameState = next
       requestDraw()
+      if print != launchPrint { onLaunchPrint?(launchPrint) }
+      if display != launchDisplay { onLaunchDisplay?(launchDisplay) }
     }
+    if animator.takeLaunch() { onLaunch?() }
     let transitioning = animator.isAnimating
     let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
     guard transitioning || breathing, window != nil else {
@@ -182,8 +211,11 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       ticker = nil
       return
     }
-    // The Models bar follows the display cadence. Running status lamps alone use the widget's 30 fps.
-    let interval = breathing && animator.isModelsBreathing
+    // The Models bar and the knob's change follow the display cadence, the travel by elapsed time. Running status lamps
+    // and the launch button's arcs alone use the widget's 30 fps.
+    let interval = animator.isLaunchMoving
+      ? 1.0 / Double(max(60, window?.screen?.maximumFramesPerSecond ?? 60))
+      : breathing && animator.isModelsBreathing
       ? 1.0 / Double(max(1, preferredFramesPerSecond))
       : (transitioning ? 1.0 / 60 : 1.0 / 30)
     guard ticker == nil || tickerInterval != interval else { return }

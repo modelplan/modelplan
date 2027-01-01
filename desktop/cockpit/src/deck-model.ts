@@ -7,12 +7,13 @@ import { projectQuota, quotaDeadline, type QuotaRow } from './display/quota.js';
 import { displayPages } from './display/pages.js';
 import { drawnNews, type NewsEvent } from './news-clock.js';
 import { nextUsageDeadline } from './display/usage.js';
+import type { CockpitRange } from './range.js';
 
 export interface DeckModel extends ReturnType<typeof displayPages> {
   readonly now: number;
   readonly quota: (managed: boolean, scope: string) => ReturnType<typeof projectQuota>;
   readonly news: (at: number) => readonly NewsEvent[];
-  readonly nextDeadline: (rows: QuotaRow[]) => number;
+  readonly nextDeadline: (rows: QuotaRow[], usageRange?: CockpitRange) => number;
   readonly at: (instant: number) => DeckModel;
 }
 
@@ -24,7 +25,8 @@ export function deckModel(received: WireCockpitData, now: number): DeckModel {
     quota: (managed, scope) => projectQuota(data, now, managed, scope),
     news: at => drawnNews(data, at).map(({ id, status, publishedAt, expiresAt, confirmedAt, schedule }) =>
       ({ id, status, publishedAt, expiresAt, confirmedAt, schedule: schedule && { through: schedule.through } })),
-    nextDeadline: rows => Math.min(quotaDeadline(rows, now) ?? Infinity, nextSessionActivityDeadline(received, now),
+    nextDeadline: (rows, usageRange = '30d') => Math.min(quotaDeadline(rows, now) ?? Infinity, nextSessionActivityDeadline(received, now),
+      data.history?.coverage === 'local-history' ? nextUsageDeadline(now, usageRange) : Infinity,
       data.details?.effortComparisons ? nextUsageDeadline(now, '30d') : Infinity),
     at: instant => deckModel(received, instant),
   });
