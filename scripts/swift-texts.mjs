@@ -60,6 +60,7 @@ export const SURFACES = {
   ],
   menus: [
     APP + 'EngineDockMenuApplication.swift',
+    APP + 'EngineDockMenuApplication+Feedback.swift',
     APP + 'EngineDockMenuApplication+WidgetSettings.swift',
     APP + 'EngineDockMenuApplication+Help.swift',
     APP + 'EngineDockMenuApplication+StatusPlacement.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',

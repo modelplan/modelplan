@@ -2210,13 +2210,6 @@ struct StatusNoticePresentation {
         for title in confirmation.buttons { alert.addButton(withTitle: title) }
         AppDialog.show(alert, for: window) { reply($0 == .alertFirstButtonReturn) }
     }
-    func openFeedback(afterUnexpectedQuit: Bool = false, from window: NSWindow? = nil) {
-        let language = settings.editor.snapshot?.preferences.language ?? .english
-        let draft = SettingsFeedbackIssue.draft(about: settings.editor.context.about, language: language, afterUnexpectedQuit: afterUnexpectedQuit)
-        confirmFeedback(SettingsFeedbackIssue.confirmation(draft, language: language), window) { [weak self] confirmed in
-            if confirmed { self?.openPublicURL(draft.url) }
-        }
-    }
     /// D534: after an unexpected quit, ask once. The question opens by itself, so it is awaited and the app works on (#4053).
     public lazy var crashPrompt: @MainActor (SettingsLanguage) async -> CrashPromptChoice = { [weak self] language in
         await FeedbackCopy.presentCrashPrompt(language: language) { [weak self] in self?.terminating == false }
@@ -2232,20 +2225,6 @@ struct StatusNoticePresentation {
         guard let launch = crashCheckLaunch() else { return }
         uncleanQuitMarker = launch.marker
         Task { @MainActor [weak self] in await self?.runCrashFeedbackCheck(marker: launch.marker, bootTime: launch.bootTime, delay: launch.delay) }
-    }
-    /// One launch's check; separate from the real-launch guard so tests drive it with a synthetic marker.
-    func runCrashFeedbackCheck(marker: UncleanQuitMarker, bootTime: Date?, delay: Duration) async {
-        guard marker.beginRun(bootTime: bootTime) else { return }
-        DiagnosticsLog.shared.notice("lifecycle", "previous run ended unexpectedly")
-        try? await Task.sleep(for: delay)
-        guard !terminating else { return }
-        let language = settings.editor.snapshot?.preferences.language ?? .english
-        switch await crashPrompt(language) {
-        case _ where terminating: break // the app began to quit while the question was open
-        case .send: openFeedback(afterUnexpectedQuit: true)
-        case .exportDiagnostics: exportDiagnostics?(language, settings.editor.context.about, nil)
-        case .dismiss: break
-        }
     }
     @objc private func showAbout() { Task { await settingsHost.present(paneID:"about",origin:.userInitiated) } }
     @objc func refreshRows() {
