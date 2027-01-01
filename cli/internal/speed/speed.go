@@ -182,18 +182,26 @@ func Off() bool { return os.Getenv("MODELPLAN_HISTORY") == "off" }
 // readLedger distinguishes a missing file from a failed read. Writers must
 // check the result before treating a ledger as empty.
 func readLedger(path string, limit int, dst any) (missing bool, err error) {
+	b, missing, err := readLedgerBytes(path, limit)
+	if missing || err != nil {
+		return missing, err
+	}
+	return false, json.Unmarshal(b, dst)
+}
+
+func readLedgerBytes(path string, limit int) ([]byte, bool, error) {
 	b, err := idlework.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return true, nil
+		return nil, true, nil
 	}
 	if err != nil {
-		return false, err
+		return nil, false, err
 	}
 	if len(b) > limit {
-		return false, errors.New("history exceeds cache limit")
+		return nil, false, errors.New("history exceeds cache limit")
 	}
 	idlework.Decode()
-	return false, json.Unmarshal(b, dst)
+	return b, false, nil
 }
 
 // Load keeps the read-only view's empty fallback.

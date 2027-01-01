@@ -1024,7 +1024,8 @@ A red one fails the job, and so blocks the merge. A hosted `macos-15` has a wind
 - **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
-  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
+  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed engine scene in
+  `schema/app-cli/surfaces/scenes/` that shows a row, picks the classes that read
   the table and those that name the row. Other resources, web sources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
 - **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of

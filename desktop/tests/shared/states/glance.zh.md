@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# Glance 状态表（56 个状态）
+# Glance 状态表（57 个状态）
 
 ## 1. top-key-full-panel
 
@@ -696,6 +696,17 @@
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
 - 引擎场景：consent_later
+
+## 57. key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：A saved reader key is withheld after unfinished removal
+- 要看到：The user must act. Kept numbers are grey with a question mark. Show the cause and next step.
+- 操作：Subscription P13
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the engine lacks the unfinished removal state. [differs: engine]
 
 ## 动效（movements）
 

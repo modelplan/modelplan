@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { loadScenes } from "../surfaces/load.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
@@ -13,7 +14,7 @@ test("the widget scenarios name tests of their harness, and every picture those 
   const [timeout, lamp, float] = p.scenarios;
   for (const s of p.scenarios) {
     const shared = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift";
-    assert.deepEqual(s.harnessFiles.slice(1), s === timeout ? [] : [shared]);
+    assert.deepEqual(s.harnessFiles.slice(1), s === timeout ? [] : [shared, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"]);
     const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
@@ -35,7 +36,7 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift";
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   for (const s of p.scenarios) {
-    assert.deepEqual(s.harnessFiles, [file, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
+    assert.deepEqual(s.harnessFiles, [file, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift", "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"]);
     assert.deepEqual(s.swiftFlags, []);
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
@@ -64,7 +65,7 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   // The drawing test names the scenes; each is one the engine wrote, and each has its four pictures at every size.
   const drawing = read("desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetTileFaceTests.swift");
   const names = JSON.parse(`[${/captureScenes = \[([^\]]+)\]/.exec(drawing)[1]}]`);
-  const engine = new Set(JSON.parse(read("schema/app-cli/surfaces/scenes.json")).scenes.map((scene) => scene.name));
+  const engine = new Set(loadScenes().scenes.map((scene) => scene.name));
   for (const name of names) assert.ok(engine.has(name), name);
   assert.deepEqual(s.outputs, [...names.flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].map((locale) => `widget-${size}-${name.replaceAll("_", "-")}-${finish}-${locale}.png`)))),
@@ -84,7 +85,7 @@ test("the widget state scenario names a test of its harness, and every picture t
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.notEqual(widget.filter, card.filter);
   for (const s of [widget, card]) {
-    assert.deepEqual(s.harnessFiles, [file]);
+    assert.deepEqual(s.harnessFiles, [file, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"]);
     assert.deepEqual(s.swiftFlags, []);
     const [type, method] = s.filter.split("/");
     assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);

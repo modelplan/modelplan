@@ -1,0 +1,4 @@
+{
+  "en": "Not counted under this API key: {count, plural, one {# ZCode session} other {# ZCode sessions}}.",
+  "zh-CN": "未计入这个 API 密钥：{count, plural, other {# 个 ZCode 会话}}。"
+}

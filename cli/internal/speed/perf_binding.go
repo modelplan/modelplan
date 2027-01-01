@@ -2,6 +2,10 @@
 package speed
 
 import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"os"
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/toolid"
@@ -108,8 +112,46 @@ func (s PerfSession) attributedResponseEnd(now time.Time) time.Time {
 	return end
 }
 
+// CodexHold is local evidence only. It never supplies a subscription to a view.
+type CodexHold struct {
+	Ref        string    `json:"ref"`
+	Period     string    `json:"period,omitempty"`
+	VerifiedAt time.Time `json:"verifiedAt"`
+}
+
+// A writer must not discard a hold whose evidence it cannot interpret.
+func (h *CodexHold) UnmarshalJSON(data []byte) error {
+	type savedHold CodexHold
+	var saved savedHold
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&saved); err != nil {
+		return err
+	}
+	if saved.Ref == "" || saved.VerifiedAt.IsZero() {
+		return errors.New("invalid Codex hold")
+	}
+	*h = CodexHold(saved)
+	return nil
+}
+
+// CodexVerification is the successful account reading available to a writer.
+// It travels with the observation in memory only.
+type CodexVerification struct {
+	Ref, Period     string
+	Since, Observed time.Time
+}
+
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
+		switch {
+		case s.Held == nil:
+		case at.Before(l.subscriptionSince):
+			s.Held = nil
+		case l.codexHold != nil && (s.Held.Ref != l.codexHold.Ref || s.Held.Period != l.codexHold.Period):
+			// A later reading of the same period is no conflict.
+			s.Held = nil
+		}
 		return
 	}
 	cutoff := unattributed || l.zcodeAllows == nil && at.Before(l.subscriptionSince)
@@ -120,20 +162,118 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	if !first {
 		reason = s.SessionBindingReason()
 	}
-	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, l.subscription, cutoff)
+	candidate := l.subscription
+	holding := s.Source == toolid.Codex && l.codexHold != nil && candidate == ""
+	if holding {
+		candidate = l.codexHold.Ref
+	}
+	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, candidate, cutoff)
 	s.SubscriptionRef, s.BindingReason = decision.SubscriptionRef, decision.Reason
 	if decision.State == BindingBound {
-		return
+		if !holding {
+			return
+		}
+		s.Held = l.codexHold
+		s.BindingReason = SignedOutAtRead
 	}
 	l.unbind(s)
 }
 
-// unbind files a session, and its live record, under no account for good.
+// unbind removes the account from the session and its live record.
 func (l *PerfLedger) unbind(s *PerfSession) {
 	s.SubscriptionRef, s.Unbound = "", true
+	l.setLiveSubscription(s)
+}
+
+func (l *PerfLedger) setLiveSubscription(s *PerfSession) {
 	for i := range l.Live {
 		if r := &l.Live[i]; r.Key == s.Key && r.Source == s.Source && sameEpoch(r.GrantEpoch, s.GrantEpoch) {
-			r.SubscriptionRef = ""
+			r.SubscriptionRef = s.SubscriptionRef
 		}
 	}
+}
+
+// PublishCodexBinding takes the ledger lock before exposing the new account.
+// A busy writer must leave the previous snapshot and its holds together.
+// An empty reference makes every hold final without consulting the login.
+func PublishCodexBinding(cache string, verified CodexVerification, publish func() error) error {
+	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
+		return publish()
+	}
+	unlock, ok := lock(cache, "perf.lock")
+	if !ok {
+		return errors.New("performance ledger busy")
+	}
+	defer unlock()
+	l, ok := loadPerfForWrite(cache)
+	if err := publish(); err != nil {
+		return err
+	}
+	if !ok {
+		// The saved verification period fences these holds when history becomes readable.
+		return nil
+	}
+	return l.settleCodexHolds(cache, verified)
+}
+
+func (l *PerfLedger) settleCodexHold(s *PerfSession, verified CodexVerification) {
+	held := s.Held
+	s.Held = nil
+	// Every reading keeps the period only when it continues the verified account within
+	// codexRenewalGap. The same period is therefore the proof, however late it is settled.
+	if s.Source == toolid.Codex && verified.Ref != "" && held.Ref == verified.Ref && held.Period == verified.Period &&
+		!held.VerifiedAt.IsZero() && !verified.Observed.Before(held.VerifiedAt) &&
+		!verified.Since.IsZero() && !verified.Since.After(held.VerifiedAt) &&
+		s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
+		s.SubscriptionRef, s.Unbound, s.BindingReason = verified.Ref, false, ""
+		l.setLiveSubscription(s)
+	}
+}
+
+func (l *PerfLedger) settleCodexHolds(cache string, verified CodexVerification) error {
+	if !l.settleCodexSessions(verified) {
+		return nil
+	}
+	return writeLedger(PerfPath(cache), l, recoverMax)
+}
+
+func (l *PerfLedger) settleCodexSessions(verified CodexVerification) bool {
+	changed := false
+	for i := range l.Sessions {
+		s := &l.Sessions[i]
+		if s.Held == nil || s.Source != toolid.Codex {
+			continue
+		}
+		changed = true
+		l.settleCodexHold(s, verified)
+	}
+	return changed
+}
+
+func EraseCodexHolds(cache string, invalidate func() error) error {
+	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
+		return nil
+	}
+	unlock, ok := lock(cache, "perf.lock")
+	if !ok {
+		return errors.New("performance ledger busy")
+	}
+	defer unlock()
+	return EraseCodexHoldsLocked(cache, invalidate)
+}
+
+// ErrCodexHoldsUnreadable means the period was invalidated but the stored
+// references still need erasure when performance history becomes readable.
+var ErrCodexHoldsUnreadable = errors.New("performance ledger unreadable; retry cleanup")
+
+// EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
+func EraseCodexHoldsLocked(cache string, invalidate func() error) error {
+	l, ok := loadPerfForWrite(cache)
+	if !ok {
+		if err := invalidate(); err != nil {
+			return err
+		}
+		return ErrCodexHoldsUnreadable
+	}
+	return l.settleCodexHolds(cache, CodexVerification{})
 }
