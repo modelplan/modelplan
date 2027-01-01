@@ -809,17 +809,17 @@ test("a malformed registry invalidates the stamp before gate imports", (t) => {
 
 test("a missing jq refuses the stamp even when the capture file has passing tests", (t) => {
   const { dir, git, preflight, bin } = routeRepo(t);
-  const file = "scripts/tests/design-captures-plan.test.mjs";
+  const file = "scripts/tests/design-captures-workflow.test.mjs";
   mkdirSync(dirname(join(dir, file)), { recursive: true });
   // Exercise the shipped test and its actual integration skips in a disposable checkout.
-  symlinkSync(fileURLToPath(new URL("./design-captures-plan.test.mjs", import.meta.url)), join(dir, file));
+  symlinkSync(fileURLToPath(new URL("./design-captures-workflow.test.mjs", import.meta.url)), join(dir, file));
   git("add", file);
   git("commit", "-qm", "capture checks");
   const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
   writeFileSync(join(bin, "jq"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const result = preflight();
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /design-captures-plan\.test\.mjs: skipped tests/);
+  assert.match(result.stdout, /design-captures-workflow\.test\.mjs: skipped tests/);
   assert.match(result.stdout, /# pass [1-9]/);
   assert.match(result.stdout, /# skipped [1-9]/);
   assert.ok(!existsSync(stamp));
