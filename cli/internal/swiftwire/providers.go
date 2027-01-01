@@ -85,7 +85,7 @@ func ProviderOutputs(root string) (map[string][]byte, error) {
 			return nil, fmt.Errorf("incomplete disclosure %s", p.ID)
 		}
 		if n := p.Native; n != nil {
-			for _, text := range []*providerdesc.LocalizedText{n.RuntimeSource, n.SavedLoginSource, n.MissingKey, n.UnsupportedLogin} {
+			for _, text := range []*providerdesc.LocalizedText{n.RuntimeSource, n.FirstRunRuntimeSource, n.SavedLoginSource, n.MissingKey, n.UnsupportedLogin} {
 				if text != nil && (text.EN == "" || text.ZH == "") {
 					return nil, fmt.Errorf("incomplete native presentation %s", p.ID)
 				}
@@ -217,6 +217,7 @@ public struct StaticNativePresentation: Codable, Sendable {
     public let readerName, scopeTitle, subscriptionTitle, appName, installURL, helpURL, cliName, historyPath: String?
     public let peakSchedule: Bool?
     public let runtimeSource, savedLoginSource, missingKey, unsupportedLogin: StaticProviderText?
+    public let firstRunRuntimeSource: StaticProviderText?
 }
 
 public struct StaticProviderDescriptor: Codable, Sendable {

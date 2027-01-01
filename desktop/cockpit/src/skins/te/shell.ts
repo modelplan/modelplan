@@ -5,7 +5,8 @@ import { forgetSeenSubscriptions, setHiddenMembers, setMemberOrder, setSeenSubsc
 import { newsClock, newsMark, renderedMarks } from '../../news-clock.js';
 import { buildControls } from './controls.js';
 import { mountHardware, type HardwarePort } from './hardware.js';
-import { act, applyShellSelection, closeAlerts, dropAlerts, inputOwner, openHostDisclosure, releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
+import { act, applyShellSelection, closeAlerts, dialModel, dropAlerts, inputOwner, openHostDisclosure,
+  releaseKey, reportAlerts, wireInput, wireKeyPress } from './input.js';
 import { createPages } from './pages/registry.js';
 import { moveForm, refresh } from './screen.js';
 import { after, createTE, focusElement } from './state.js';
@@ -180,6 +181,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       visible = value;
       const now = Math.max(c.model?.now ?? 0, Date.now());
       newsClock.present(value, now);
+      // #4295: a preview resting on the current tier ends by the shell's clock, which stops when the Deck is covered.
+      if (!value && c.preview && c.preview === dialModel(c)?.current) { c.preview = null; c.refresh(); }
       if (value && c.model) {
         replaceModel(c.model.at(now));
         c.refresh();
@@ -190,9 +193,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     },
     nextDeadline() {
       if (!c.model) return null;
-      const next = Math.min(c.model.nextDeadline(c.rows),
-        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity,
-        ...c.pages.list.map(page => page.nextDeadline?.(c) ?? Infinity));
+      const next = Math.min(c.model.nextDeadline(c.rows, c.screenPage === 1 ? c.range : '30d'),
+        newsClock.nextChange(c.model.news(c.model.now), c.model.now) ?? Infinity);
       return Number.isFinite(next) ? next : null;
     },
     endFailedPreview(at) { endFailedPreview(c, at); },

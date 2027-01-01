@@ -45,9 +45,8 @@ export function swiftFindings(base = join(root, 'desktop/native'), allow = []) {
 export async function tableFindings() {
   const dir = join(root, 'desktop/cockpit/shared/runtime/');
   const i18n = await import(pathToFileURL(dir + 'i18n.js'));
-  for (const strings of [dir + 'strings/', join(root, 'desktop/cockpit/study/rocket-r1/strings/')]) {
-    for (const f of readdirSync(strings)) if (f.endsWith('.js')) await import(pathToFileURL(strings + f));
-  }
+  const strings = dir + 'strings/';
+  for (const f of readdirSync(strings)) if (f.endsWith('.js')) await import(pathToFileURL(strings + f));
   return i18n.checkTables().untranslated.map(k => 'cockpit table key without English: ' + k);
 }
 

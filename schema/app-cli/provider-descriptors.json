@@ -1191,6 +1191,10 @@
         "runtimeSource": {
           "en": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
           "zh": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI"
+        },
+        "firstRunRuntimeSource": {
+          "en": "Local service or command-line tool",
+          "zh": "本机服务或命令行工具"
         }
       },
       "sessionDisplay": false,

@@ -91,7 +91,7 @@
    22,
    80,
    20,
-   466,
+   462,
    438,
    68,
    68,
@@ -330,7 +330,7 @@
    97
   ],
   "uKnob": [
-   500,
+   496,
    472,
    0,
    0
@@ -549,7 +549,7 @@
    18,
    248,
    28,
-   464,
+   460,
    436,
    72,
    72,
@@ -786,6 +786,12 @@
   "cap.shoulder": 1.1,
   "cap.up": 0.75,
   "cap.down": 0.7,
+  "morph.ringTop": 2.3,
+  "morph.low": 5.5,
+  "morph.capRise": 6.2,
+  "morph.capButton": 0.5,
+  "morph.blur": 0.6,
+  "morph.wallDim": 0.3,
   "lcd.lipOff": 0.64,
   "lcd.lipLit": 1.16,
   "lcd.lipFloor": 0,
@@ -815,6 +821,11 @@
   "shadow.key.alpha": 0.2,
   "shadow.ring.alpha": 0.1875,
   "shadow.cap.alpha": 0.315,
-  "shadow.contact.alpha": 0.225
+  "shadow.contact.alpha": 0.225,
+  "morph.opacity": 0.45,
+  "morph.shade": 0.18,
+  "morph.shadeLow": 0.46,
+  "morph.floorDim": 0.16,
+  "morph.capDim": 0.2
  }
 }

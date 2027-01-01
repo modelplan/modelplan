@@ -18,6 +18,7 @@ public struct StaticNativePresentation: Codable, Sendable {
     public let readerName, scopeTitle, subscriptionTitle, appName, installURL, helpURL, cliName, historyPath: String?
     public let peakSchedule: Bool?
     public let runtimeSource, savedLoginSource, missingKey, unsupportedLogin: StaticProviderText?
+    public let firstRunRuntimeSource: StaticProviderText?
 }
 
 public struct StaticProviderDescriptor: Codable, Sendable {
@@ -1263,6 +1264,10 @@ public enum GeneratedProviders {
         "runtimeSource": {
           "en": "Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
           "zh": "Antigravity 本机语言服务（127.0.0.1）或本机 CLI"
+        },
+        "firstRunRuntimeSource": {
+          "en": "Local service or command-line tool",
+          "zh": "本机服务或命令行工具"
         }
       },
       "sessionDisplay": false,

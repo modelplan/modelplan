@@ -22,19 +22,20 @@ type LocalizedText struct {
 
 // NativePresentation holds surface-specific wording and fixed locations, never live account facts.
 type NativePresentation struct {
-	ReaderName        string         `json:"readerName,omitempty"`
-	ScopeTitle        string         `json:"scopeTitle,omitempty"`
-	SubscriptionTitle string         `json:"subscriptionTitle,omitempty"`
-	AppName           string         `json:"appName,omitempty"`
-	InstallURL        string         `json:"installURL,omitempty"`
-	HelpURL           string         `json:"helpURL,omitempty"`
-	CLIName           string         `json:"cliName,omitempty"`
-	PeakSchedule      bool           `json:"peakSchedule,omitempty"`
-	HistoryPath       string         `json:"historyPath,omitempty"`
-	RuntimeSource     *LocalizedText `json:"runtimeSource,omitempty"`
-	SavedLoginSource  *LocalizedText `json:"savedLoginSource,omitempty"`
-	MissingKey        *LocalizedText `json:"missingKey,omitempty"`
-	UnsupportedLogin  *LocalizedText `json:"unsupportedLogin,omitempty"`
+	ReaderName            string         `json:"readerName,omitempty"`
+	ScopeTitle            string         `json:"scopeTitle,omitempty"`
+	SubscriptionTitle     string         `json:"subscriptionTitle,omitempty"`
+	AppName               string         `json:"appName,omitempty"`
+	InstallURL            string         `json:"installURL,omitempty"`
+	HelpURL               string         `json:"helpURL,omitempty"`
+	CLIName               string         `json:"cliName,omitempty"`
+	PeakSchedule          bool           `json:"peakSchedule,omitempty"`
+	HistoryPath           string         `json:"historyPath,omitempty"`
+	RuntimeSource         *LocalizedText `json:"runtimeSource,omitempty"`
+	FirstRunRuntimeSource *LocalizedText `json:"firstRunRuntimeSource,omitempty"`
+	SavedLoginSource      *LocalizedText `json:"savedLoginSource,omitempty"`
+	MissingKey            *LocalizedText `json:"missingKey,omitempty"`
+	UnsupportedLogin      *LocalizedText `json:"unsupportedLogin,omitempty"`
 }
 
 type ProviderDescriptor struct {

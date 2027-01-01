@@ -179,7 +179,8 @@ import ModelPlanWire
                 : row.keyRefused && row.reason != "saved_key_refused" ? ReaderKeyStatus.refusedLine.value(language) : nil
             let history = Self.historyPath(for: row.tool, scopes: scopes(row.tool))
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
-            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, row.reasonLabel, lastRead, history]
+            let reason = row.hidden ? nil : row.reasonLabel
+            var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, lastRead, history]
                 .compactMap { $0 }.filter { !$0.isEmpty } + row.routeFacts
             var request: UUID?
             if case .confirmation(let value) = entry.controller.phase {
@@ -260,7 +261,12 @@ import ModelPlanWire
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
         let name = Self.toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
-        if let source = GeneratedProviders.catalogue.provider(id: tool)?.native?.runtimeSource {
+        let native = GeneratedProviders.catalogue.provider(id: tool)?.native
+        if firstRun {
+            if let source = native?.firstRunRuntimeSource { return text(source.en, source.zh) }
+            return text("Quota from \(name) on this Mac", "从这台 Mac 上的 \(name) 读取额度")
+        }
+        if let source = native?.runtimeSource {
             return text(source.en, source.zh)
         }
         return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
@@ -277,6 +283,7 @@ import ModelPlanWire
             // #3081: an external key store is not a saved sign-in.
             guard catalogue.scopes.contains(where: { $0.owner == tool && $0.route == "saved_login_api" && $0.externalKeyStore != true })
             else { break }
+            if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
             return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
         case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
