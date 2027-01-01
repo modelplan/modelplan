@@ -17,9 +17,11 @@ Detection never scans browser profiles or stores.
 A selection that an earlier version read through the CodexBar helper counts as not
 connected (#2539). Reading the consent file drops it: a refusal stays recorded,
 and an allowed selection is removed, so that tool waits for a new explicit grant
-to the native reader. The old `codexbar.json` is never read. Disconnect and Forget
-still remove that tool's rows from the helper's cached readings, and reset also
-removes the downloaded helper.
+to the native reader. A stored helper selection grants nothing. For GLM (Z.ai),
+whose ZCode key is otherwise read by default, a helper selection in
+`connections.json` or the old `codexbar.json` with no recorded GLM decision keeps
+GLM waiting for consent. Disconnect and Forget still remove that tool's rows from
+the helper's cached readings, and reset also removes the downloaded helper.
 
 Every confirmation and preview names destination hosts and the selected native
 region/key-variable name, never the key value. Existing native region choices
@@ -170,8 +172,10 @@ Passive 禁止自动导入工具凭据/钥匙串，Off 停止个人读取器。�
 
 所有读取器都是 ModelPlan 自己的：使用工具自身的登录、工具自身的命令行或运行时，或你配置的 key，
 不运行任何辅助程序。旧版本经 CodexBar 辅助程序读取的选择视为未连接（#2539）：读取授权文件时丢弃该
-选择，拒绝记录保留；原先允许的记录被删除，须重新明确授权原生读取器后才读取。旧的 `codexbar.json`
-从不读取；断开和忘记仍会删除辅助程序缓存读数中该工具的条目，重置还会删除已下载的辅助程序。
+选择，拒绝记录保留；原先允许的记录被删除，须重新明确授权原生读取器后才读取。存下的辅助程序选择
+不授予任何权限。GLM（Z.ai）的 ZCode key 原本默认读取：若 `connections.json` 或旧的 `codexbar.json`
+里存有辅助程序的 GLM 选择而没有任何 GLM 授权记录，GLM 须先授权。断开和忘记仍会删除辅助程序缓存
+读数中该工具的条目，重置还会删除已下载的辅助程序。
 旧记录可能带有浏览器会话标记：辅助程序把会话 cookie 缓存在它自己的钥匙串条目里，ModelPlan 已无法清除。
 断开或忘记会撤销授权并删除该工具的读数，然后报告清理未完成并保留标记，请在“钥匙串访问”中自行删除。
 `disconnect` 撤销所有选中的授权后，删除到这类工具即停止；运行 `modelplan consent cleanup --json`

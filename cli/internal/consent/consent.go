@@ -113,6 +113,7 @@ func loadRaw(file string) (State, []byte, error) {
 	s := Empty()
 	f, err := os.Open(file)
 	if errors.Is(err, os.ErrNotExist) {
+		s.vetoDroppedGLMSelection(filepath.Dir(file))
 		return s, nil, nil
 	}
 	if err != nil {
@@ -161,6 +162,7 @@ func loadRaw(file string) (State, []byte, error) {
 		s.Tools[id] = r
 	}
 	s.dropRetiredSelections()
+	s.vetoDroppedGLMSelection(filepath.Dir(file))
 	return s, b, nil
 }
 
@@ -195,6 +197,52 @@ func (s *State) dropRetiredSelections() {
 			}
 			delete(s.Scopes, id)
 		}
+	}
+}
+
+// The removed helper's GLM selection was stored beside consent.json. Without a recorded GLM
+// decision it grants nothing: ZCode's key, otherwise read by default, waits for consent.
+func (s *State) vetoDroppedGLMSelection(dir string) {
+	if _, decided := s.Tools["zai"]; decided {
+		return
+	}
+	for id := range s.Scopes {
+		if strings.HasPrefix(id, "zai.") {
+			return
+		}
+	}
+	if !helperSelectedGLM(dir) {
+		return
+	}
+	if s.NeedsConsent == nil {
+		s.NeedsConsent = map[string]bool{}
+	}
+	s.NeedsConsent["zai"] = true
+}
+
+// A GLM entry in connections.json is the newer choice; the helper's own file counts without one.
+func helperSelectedGLM(dir string) bool {
+	var connections struct {
+		QuotaSources []struct{ Provider, Backend string } `json:"quotaSources"`
+	}
+	readSelection(filepath.Join(dir, "connections.json"), &connections)
+	for _, source := range connections.QuotaSources {
+		if source.Provider == "zai" {
+			return source.Backend == "codexbar" || source.Backend == "codexbar-compat"
+		}
+	}
+	var helper struct{ Providers []string }
+	readSelection(filepath.Join(dir, "codexbar.json"), &helper)
+	return slices.Contains(helper.Providers, "zai")
+}
+
+// readSelection leaves v empty for a missing or unusable file.
+func readSelection(file string, v any) {
+	if info, err := os.Stat(file); err != nil || !info.Mode().IsRegular() || info.Size() > 64<<10 {
+		return
+	}
+	if b, err := os.ReadFile(file); err == nil {
+		_ = json.Unmarshal(b, v)
 	}
 }
 
