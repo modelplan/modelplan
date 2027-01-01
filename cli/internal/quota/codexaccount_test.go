@@ -1554,3 +1554,42 @@ func TestCodexMonthlyCreditLimitPrecedence(t *testing.T) {
 		})
 	}
 }
+
+func TestRefreshCodexAccountUnreadablePerformance(t *testing.T) {
+	for name, contents := range map[string]string{
+		"damaged":      `{"schemaVersion":4,"sessions":[`,
+		"newer":        `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","future":true}`,
+		"identity off": `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","sessions":[{"source":"codex","held":{"ref":"old"}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			if name == "identity off" {
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+			}
+			cache := t.TempDir()
+			bin, _ := fakeCodex(t, acctResponse)
+			path := speed.PerfPath(cache)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := speed.LoadPerf(cache); ok {
+				t.Fatal("fixture is readable")
+			}
+			err := refreshCodexAccount(context.Background(), ProductionWatchPaths(cache), func(context.Context) string { return bin }, acctNow)
+			if got, readErr := os.ReadFile(path); readErr != nil || string(got) != contents {
+				t.Fatalf("performance file changed: %v", readErr)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			s := loadAccount(cache)
+			if s == nil || s.Status != "ok" || !s.ObservedAt.Equal(acctNow) || len(s.Windows) != 2 ||
+				s.Windows[0].UsedPercent == nil || *s.Windows[0].UsedPercent != 12 {
+				t.Fatalf("missing refreshed quota: %+v", s)
+			}
+		})
+	}
+}

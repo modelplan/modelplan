@@ -25,18 +25,39 @@ final class DesignCapture3515: XCTestCase {
         }
     }
 
-    @MainActor private func captureCard(appearance: SettingsTheme, language: SettingsLanguage, to file: URL) async throws {
+    #if CAPTURE_CONFIRMED_RESET
+    @MainActor func testHostedDesignCapture4577ConfirmedReset() async throws {
+        let path = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
+        let directory = URL(fileURLWithPath: path, isDirectory: true)
+        for (finish, appearance) in [("silver", SettingsTheme.day), ("black", .night)] {
+            for (locale, language) in [("en-US", SettingsLanguage.english), ("zh-CN", .chinese)] {
+                let suffix = "\(finish)-\(locale).png"
+                for (name, scene) in [("timed", "confirmed_reset"), ("untimed", "confirmed_reset_untimed"),
+                                      ("earlier-day", "confirmed_reset_earlier_day")] {
+                    let png = try TEGlanceFaceTests.capturePNG(scene, chinese: language == .chinese, dark: appearance == .night)
+                    try png.write(to: directory.appendingPathComponent("glance-confirmed-\(name)-" + suffix))
+                }
+                try await captureCard(appearance: appearance, language: language, rose: true,
+                                      to: directory.appendingPathComponent("card-confirmed-banked-untimed-" + suffix))
+            }
+        }
+        try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalCard", writingTo: "TEARRIVAL_CARD_OUTPUT", confirmedOnly: true)
+        try run("D3515ResetArrivalCaptureTests/testCaptureTheResetArrivalDeck", writingTo: "TEARRIVAL_DECK_OUTPUT", confirmedOnly: true)
+    }
+    #endif
+
+    @MainActor private func captureCard(appearance: SettingsTheme, language: SettingsLanguage, rose: Bool = false, to file: URL) async throws {
         let now = Date(timeIntervalSince1970: 1_800_000_000)
         let confirmed = now.addingTimeInterval(-300)
         let event = EngineResetEvent(id: "credit", rowID: "synthetic", provider: "synthetic", status: "confirmed",
             publishedAt: confirmed, expiresAt: now.addingTimeInterval(3600), planIDs: nil, confirms: "announcement",
             kind: "reset_credit", confirmedAt: confirmed, confirmedAtBasis: "observed")
-        let readings = [(count: 1, at: confirmed.addingTimeInterval(-60)), (count: 1, at: now)]
-        XCTAssertFalse(EngineDockContentProvider.reserveRose(readings, confirmedAt: confirmed))
+        let readings = [(count: 1, at: confirmed.addingTimeInterval(-60)), (count: rose ? 2 : 1, at: now)]
+        XCTAssertEqual(EngineDockContentProvider.reserveRose(readings, confirmedAt: confirmed), rose)
         let english = language == .english
         let wording = EngineResetEventWording(english: english)
         let notice = DockCardRow(id: "reset-event:credit:confirmed", kind: .notice, label: wording.label(event),
-            value: wording.title(event, now: now), detail: wording.detail(event, reading: .notSeen, now: now),
+            value: wording.title(event, now: now), detail: wording.detail(event, reading: rose ? .observed : .notSeen, now: now),
             pill: english ? "● Confirmed" : "● 已确认")
         let reserve = DockCardRow(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备",
                                   value: "↺\(readings[1].count)")
@@ -68,7 +89,13 @@ final class DesignCapture3515: XCTestCase {
         XCTAssertEqual(dockCardText(prefix + ".label", in: host.card), notice.label)
         XCTAssertEqual(dockCardText(prefix + ".pill", in: host.card), notice.pill)
         XCTAssertEqual(dockCardText(prefix + ".value", in: host.card), notice.value)
-        XCTAssertNil(dockCardText(prefix + ".detail", in: host.card))
+        XCTAssertEqual(notice.value, english ? "Confirmation received" : "收到确认")
+        if rose {
+            XCTAssertFalse(notice.detail.isEmpty)
+            XCTAssertEqual(dockCardText(prefix + ".detail", in: host.card), notice.detail)
+        } else {
+            XCTAssertNil(dockCardText(prefix + ".detail", in: host.card))
+        }
         XCTAssertNil(dockCardText(prefix + ".separator", in: host.card))
         try DesignCapture3051.writePNG(DesignCapture3051.cardImage(host.card), to: file)
     }
@@ -84,8 +111,9 @@ final class DesignCapture3515: XCTestCase {
 
     /// The run that started this test already built it, so the same test bundle runs it. The child shares this process's
     /// output, so its first compile or test error reaches the workflow's annotation.
-    private func run(_ test: String, writingTo variable: String) throws {
+    private func run(_ test: String, writingTo variable: String, confirmedOnly: Bool = false) throws {
         var environment = ProcessInfo.processInfo.environment
+        if confirmedOnly { environment["TEARRIVAL_CONFIRMED_ONLY"] = "1" }
         environment[variable] = try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_OUT"])
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")

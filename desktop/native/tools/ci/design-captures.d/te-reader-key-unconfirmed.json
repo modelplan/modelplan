@@ -9,7 +9,8 @@
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReaderKeyVaultTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
-    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureReaderKeyUnconfirmed.swift"
+    "desktop/native/tools/ci/design-capture-pilot/DesignCaptureReaderKeyUnconfirmed.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [
     "-DMODELPLAN_TEST_ONLY_SPI"

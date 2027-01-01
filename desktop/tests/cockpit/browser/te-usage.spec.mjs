@@ -1315,8 +1315,8 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 }
 
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
-for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
-  const themes = scene === 'usage-unconfirmed-mixed' || scene.startsWith('where-unconfirmed-full-') ? ['day', 'night'] : ['night'];
+for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
+  const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') ? ['day', 'night'] : ['night'];
   for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
     expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
@@ -1327,6 +1327,37 @@ for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (c
     await expect.poll(() => page.evaluate(shown)).toBe(true);
     await expect(page.locator('.te-ghost')).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready.then(() => 0));
+    if (scene === 'usage-unconfirmed-zcode-key' || scene === 'usage-unconfirmed-mixed' || scene === 'usage-unconfirmed-only') {
+      const notice = page.locator('[data-role=te-usage-unbound]');
+      const sentence = scene === 'usage-unconfirmed-zcode-key'
+        ? (locale === 'en' ? 'Not counted under this API key: 1 ZCode session.' : '未计入这个 API 密钥：1 个 ZCode 会话。')
+        : (locale === 'en' ? 'Excluded from this account: 2 sessions could not be verified.' : '未计入此账号：有 2 个会话无法确认归属。');
+      await expect(notice).toContainText(sentence);
+      await expect(notice).toContainText(locale === 'en' ? 'Records without an account' : '没对上账号的记录');
+      if (scene === 'usage-unconfirmed-mixed' || scene === 'usage-unconfirmed-only') {
+        // Run the native check before Playwright can scroll the notice into view.
+        expect(ready).toBeTruthy();
+        await expect.poll(() => page.evaluate(ready)).toBe(true);
+        const glass = page.locator('.te-top').filter({ has: notice });
+        const [offset, end] = await glass.evaluate(node => [node.scrollTop, node.scrollHeight - node.clientHeight]);
+        expect(Math.abs(end - offset)).toBeLessThan(2);
+        if (scene === 'usage-unconfirmed-mixed') {
+          // A redraw between polls can put the glass back at the first row.
+          await glass.evaluate(node => { node.scrollTop = 0; });
+          await expect.poll(() => page.evaluate(ready)).toBe(true);
+        } else {
+          const chart = page.locator('[data-role=te-usage-chart]');
+          await expect(chart.locator('h2')).toContainText(locale === 'en' ? 'No confirmed use' : '没有已确认的用量');
+          await expect(chart.locator('.te-usage-bars')).toBeInViewport({ ratio: 1 });
+        }
+        await expect(notice).toBeInViewport({ ratio: 1 });
+      }
+      await notice.scrollIntoViewIfNeeded();
+      await expect(notice).toBeInViewport({ ratio: 1 });
+      const size = await notice.evaluate(node => [node.scrollWidth, node.clientWidth, node.scrollHeight, node.clientHeight]);
+      expect(size[0]).toBeLessThanOrEqual(size[1]);
+      expect(size[2]).toBeLessThanOrEqual(size[3]);
+    }
     if (scene === 'usage-unconfirmed-mixed') {
       const amounts = page.locator('.te-usage-amount');
       await expect(amounts).toHaveCount(6);
@@ -1356,6 +1387,9 @@ for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (c
       expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     }
-    await page.screenshot({ path: info.outputPath(scene + '.png'), animations: 'disabled' });
+    const finish = theme === 'day' ? 'silver' : 'black';
+    const language = locale === 'en' ? 'en-US' : locale;
+    const name = scene.startsWith('usage-') ? `${scene}-${finish}-${language}` : scene;
+    await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
   });
 }

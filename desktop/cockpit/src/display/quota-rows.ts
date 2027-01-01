@@ -222,9 +222,15 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
     if (row.consent) return { ...summary, kind: 'consent', hint: c.text('consentHint'), locations: consentLocations(c, row.row.id) } as const;
     if (selected) return { ...summary, kind: 'single', detail: singleWindows(c, row, now, reserve), usage: usage.detailRows(row) } as const;
     // F05: a PAYG row shows its verified wallet and never spend it cannot attribute.
-    if (row.account?.kind === 'api' && row.account.credits) return { ...summary, kind: 'wallet',
-      amount: moneyText(row.account.credits, c.appearance.locale), label: c.text('walletBalance'),
-      billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
+    if (row.account?.kind === 'api' && row.account.credits) {
+      // #4370: only engines without a timeline need the raw credits. A verdict without a balance has expired it.
+      const wallet = row.display.balance;
+      const lost = lostReading(row);
+      const amount = wallet ? c.local(wallet.amount) : lost || row.account.quotaDisplay?.length ? null :
+        moneyText(row.account.credits, c.appearance.locale);
+      return { ...summary, kind: 'wallet', lost, amount, label: c.text('walletBalance'),
+        billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
+    }
     const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, true);
     const creditWindow = row.windows.find(window => window.wire.usedCredits != null);
     const amount = creditWindow && monthlyCredits(c, creditWindow, now, true);

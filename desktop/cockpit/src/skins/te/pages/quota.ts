@@ -91,7 +91,7 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
           data-act="consent-review:${html(line.tool)}">${line.hint}
           ${locationsHTML(line.locations)}</button>`;
   if (line.kind === 'wallet') {
-    const balance = line.amount === null ? '<span class="te-missing"></span>' :
+    const balance = line.lost ? neverReadMark : line.amount === null ? '<span class="te-missing"></span>' :
       `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(line.amount)}</b></span><small>${html(line.label)}</small></span>`;
     return `<div class="te-home-quota-cell" role="cell">${balance}</div><div class="te-home-quota-cell" role="cell"><span class="te-missing"></span></div><div class="te-home-usage-value" role="cell" data-role="quota-home-usage"><span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${line.billing}</b></span><small>${line.reset}</small></span></div>`;
   }

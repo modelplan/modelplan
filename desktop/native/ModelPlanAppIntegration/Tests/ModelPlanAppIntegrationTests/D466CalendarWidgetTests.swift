@@ -258,8 +258,8 @@ final class D466CalendarWidgetTests: XCTestCase {
 
     func testBankedConfirmationWordsAddToTheReserve() throws {
         let event = EngineResetEvent(id: "banked-1", rowID: "codex", provider: "openai", status: "confirmed",
-            publishedAt: at("2026-11-26T08:00:00Z"), expiresAt: at("2026-11-27T08:29:00Z"), planIDs: nil, confirms: "banked-1",
-            kind: "reset_credit", confirmedAt: at("2026-11-26T00:29:00Z"), confirmedAtBasis: "firstSeen")
+            publishedAt: at("2026-11-26T00:00:00Z"), expiresAt: at("2026-11-27T00:29:00Z"), planIDs: nil, confirms: "banked-1",
+            kind: "reset_credit", confirmedAt: at("2026-11-26T00:29:00Z"), confirmedAtBasis: "published")
         let now = at("2026-11-26T09:11:00Z")
         let zh = EngineResetEventWording(english: false, calendar: utc), en = EngineResetEventWording(english: true, calendar: utc)
         XCTAssertEqual(zh.title(event, now: now), "00:29 收到确认", "an absolute time, never \"09:11 前\"")

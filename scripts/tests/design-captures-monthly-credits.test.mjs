@@ -9,7 +9,7 @@ const deck = readFileSync(new URL('DesignCapture2487.swift', pilot), 'utf8');
 
 test('the monthly Deck passes supplied readings through the unread route, including the banked reset', () => {
   assert.match(scene, /area: "unread-" \+ state, suffix: suffix,\s+locale: locale, dark: dark, given: rows/);
-  assert.match(deck, /quotaFixture\(area, clock: clock, given: given\)/);
+  assert.match(deck, /quotaFixture\(area, clock: clock, given: given, quotaRows: quotaRows\)/);
   // The area alone cannot tell a fresh or retained snapshot from an empty subscription.
   assert.match(deck, /if !kept && !hasReading \{\s+\/\/ A previously known subscription/);
   assert.match(deck, /let hasReading = given\?\.projection\.rows\.contains/);

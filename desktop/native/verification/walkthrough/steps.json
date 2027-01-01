@@ -1420,7 +1420,7 @@
           }
         },
         {
-          "op": "click",
+          "op": "recordKeyPress",
           "target": "label:Usage"
         },
         {

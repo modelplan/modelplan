@@ -55,6 +55,11 @@ func tableScenes() []scene {
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	untimed := done
+	untimed.ConfirmedAt, untimed.ConfirmedAtBasis = nil, ""
+	earlier := done
+	earlier.PublishedAt, earlier.ConfirmedAt, earlier.ConfirmedAtBasis = now.Add(-14*hour), in(-13*hour), "published"
+	earlier.ExpiresAt = earlier.ConfirmedAt.Add(day)
 	keptWeek := lasting("antigravity")
 	keptWeek.windows[1].ObservedAt = in(-read0920)
 	keptOfThree := lasting("claude")
@@ -118,6 +123,8 @@ func tableScenes() []scene {
 		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
 		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
 		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
+		// An older saved key that waits for permission, on a subscription that was read before (#4291).
+		{Name: "saved_key_waits", input: []sub{lost("opencodego", rows.CodeSavedKeyWaits), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
@@ -138,6 +145,8 @@ func tableScenes() []scene {
 		{Name: "card_run_out", input: []sub{cardRunOut},
 			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
+		{Name: "confirmed_reset_untimed", input: two, ResetEvents: []rows.ResetEvent{untimed}},
+		{Name: "confirmed_reset_earlier_day", input: two, ResetEvents: []rows.ResetEvent{earlier}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},
