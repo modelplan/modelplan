@@ -242,10 +242,11 @@ import XCTest
     func testEveryFixedWordFitsItsRoomAtSmallInEveryLanguage() throws {
         XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The words are measured in the widget's own face")
         let at = TEWidgetTileLayout.small
+        let monthly = try ["en", "zh-CN"].map { try XCTUnwrap(WireCatalogue.sentence("widget.monthlyUsed", locale: $0)) }
         let places: [(name: String, room: CGFloat, text: TEWidgetTileLayout.Text, words: [String])] = [
             ("beside the mark", 23, at.lowerCaption, ["5h", "5时", "wk", "周", "mo", "月", "back", "恢复", "old", "旧", "used", "已用"]),
             ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额",
-                                                "Reading", "读取中", "No data", "读不到"]),
+                                                "Reading", "读取中", "No data", "读不到"] + monthly),
             ("foot", 44, at.foot, ["Add", "接入", "Hidden", "已隐藏"]),
         ]
         let ink = TEQuotaInk()

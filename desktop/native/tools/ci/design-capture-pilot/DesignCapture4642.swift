@@ -23,8 +23,20 @@ extension G1SettingsJourneys {
             ]
             var images: [[String: Any]] = []
             for (state, rows, amount) in scenes {
-                try await self.monthlyWidget(rows, amount: amount, now: now, name: state + "-" + suffix,
+                let name = state + "-" + suffix
+                try await self.monthlyWidget(rows, amount: amount, now: now, name: name,
                                              locale: locale, dark: dark, output: capture.output)
+                if ["only", "old", "large", "one"].contains(state) {
+                    let png = try TEGlanceFaceTests.capturePNG("monthly-credits-" + state, chinese: locale == "zh-CN",
+                                                               dark: dark, countsUsed: false)
+                    try png.write(to: capture.output.appendingPathComponent("glance-" + name + ".png"))
+                }
+                if ["only", "large", "one"].contains(state) {
+                    for (size, word) in [(SettingsSize.small, "small"), (.large, "large")] {
+                        try await self.monthlyWidget(rows, amount: amount, now: now, name: state + "-" + word + "-" + suffix,
+                                                     locale: locale, dark: dark, output: capture.output, size: size)
+                    }
+                }
                 // The shared Deck harness accepts a supplied snapshot through its unread route.
                 images += try await self.edgeDeck(capture, area: "unread-" + state, suffix: suffix,
                                                   locale: locale, dark: dark, given: rows) { page in
@@ -36,9 +48,38 @@ extension G1SettingsJourneys {
                     try await page.waitDOM("!!document.querySelector('.te-quota-home-row')")
                     let shown = "document.querySelector('.te-monthly-credits')"
                     try await page.waitDOM(amount.isEmpty ? "!\(shown)" : "\(shown)?.textContent.includes('\(amount)') === true")
+                    if !amount.isEmpty {
+                        try await page.waitDOM("""
+                            (() => {
+                              const text = document.querySelector('.te-monthly-credits');
+                              const row = text.closest('.te-quota-home-row').getBoundingClientRect();
+                              const box = text.getBoundingClientRect();
+                              const range = document.createRange();
+                              range.selectNodeContents(text);
+                              const ink = range.getBoundingClientRect();
+                              return ink.width <= box.width && box.top > row.top && box.bottom <= row.bottom;
+                            })()
+                            """)
+                    }
                     if state == "mixed" {
+                        try await page.waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2")
                         try await page.waitDOM("document.querySelector('.te-quota-home-row small')?.textContent.includes('Pro 200') === true")
-                        try await page.waitDOM("document.querySelectorAll('.te-quota-home-row .te-home-quota-cell sup').length === 2")
+                        try await page.waitDOM("document.querySelector('.te-quota-home-row').querySelectorAll('.te-home-quota-cell sup').length === 2")
+                        try await page.waitDOM("""
+                            (() => {
+                              const text = document.querySelector('.te-monthly-credits');
+                              const cell = text.parentElement;
+                              const box = text.getBoundingClientRect();
+                              const number = cell.querySelector('[data-role=reading-number]').getBoundingClientRect();
+                              const bar = cell.querySelector('.te-bar').getBoundingClientRect();
+                              const reset = cell.querySelector('.te-value small').getBoundingClientRect();
+                              const next = document.querySelectorAll('.te-quota-home-row')[1].getBoundingClientRect();
+                              return number.right <= box.left && box.bottom <= bar.top && bar.bottom <= reset.top && reset.bottom <= next.top;
+                            })()
+                            """)
+                    }
+                    if state == "old" || state == "only" {
+                        try await page.waitDOM("!!document.querySelector('.te-tape-track') && !document.querySelector('.te-tape-retained, .te-tape-track rect')")
                     }
                     let expiry = locale == "en-US" ? "out of date" : "过期"
                     if state == "expired" {
@@ -47,6 +88,9 @@ extension G1SettingsJourneys {
                     let all = try await page.image("deck-quota-overview-" + state)
                     try await page.press("key-sub-1")
                     try await page.waitDOM("!!document.querySelector('.te-home-window-row')")
+                    if state == "old" || state == "only" {
+                        try await page.waitDOM("!!document.querySelector('.te-tape-track') && !document.querySelector('.te-tape-retained, .te-tape-track rect')")
+                    }
                     if state == "expired" {
                         try await page.waitDOM("document.querySelector('.te-quota-conclusion')?.title.includes('\(expiry)') === true")
                     }
@@ -65,13 +109,13 @@ extension G1SettingsJourneys {
     }
 
     private func monthlyWidget(_ rows: WireRowsSnapshot, amount: String, now: Date, name: String,
-                               locale: String, dark: Bool, output: URL) async throws {
+                               locale: String, dark: Bool, output: URL, size: SettingsSize = .medium) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         _ = try await settings.update { p in
-            p.showDock = true; p.dockEdge = .right; p.size = .medium; p.language = language
+            p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
             p.te.appearance = dark ? .night : .day
             for _ in 0..<16 { p.onboarding.next() }
         }
@@ -84,11 +128,11 @@ extension G1SettingsJourneys {
             tile = try engineTile(ref, .normal, vendor: "openai", label: ("5小时", "5h"),
                                   value: ("9", "9"), unit: ("%", "%"), lit: 1, spoken: ("9%", "9%"))
         } else {
-            let label = kept ? ("旧", "old") : (
+            let detail = (
                 try XCTUnwrap(WireCatalogue.sentence("widget.monthlyUsed", locale: "zh-CN")),
                 try XCTUnwrap(WireCatalogue.sentence("widget.monthlyUsed", locale: "en")))
-            tile = try engineTile(ref, kept ? .kept : .amount, vendor: "openai", label: label,
-                                  value: (amount, amount), mark: failed ? .question : .none,
+            tile = try engineTile(ref, kept ? .kept : .amount, vendor: "openai", label: kept ? ("旧", "old") : detail,
+                                  value: (amount, amount), under: detail, mark: failed ? .question : .none,
                                   needsUser: failed, spoken: (amount, amount))
         }
         let finished = try engineWidget([tile])
@@ -101,6 +145,17 @@ extension G1SettingsJourneys {
         let harness = DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
         do {
             try await g1Wait("monthly widget") { host.dockView.teTilesForChecks.first?.spoken == tile.spoken.en }
+            if tile.tile == .amount {
+                let words = try XCTUnwrap(host.dockView.teTileWordsForChecks(ref))
+                XCTAssertTrue(words.contains(amount), name)
+                XCTAssertTrue(words.contains(locale == "en-US" ? tile.detail.en : tile.detail.zh), name)
+            }
+            if size != .medium {
+                try DesignCapture3051.writePNG(harness.draw(host.dockView),
+                                               to: output.appendingPathComponent("widget-" + name + ".png"))
+                host.close(); await app.composition.stop()
+                return
+            }
             try presentSyntheticHostCard(host, id: ref)
             let content = try XCTUnwrap(host.cardContent(for: ref, at: now))
             let text = content.rows.map(\.value).joined()

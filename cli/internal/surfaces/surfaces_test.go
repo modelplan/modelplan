@@ -273,6 +273,18 @@ func scenes() []scene {
 	today := announcedReset("codex", 0)
 	today.Schedule = &rows.ResetSchedule{Precision: "date", From: now.Add(-10 * hour), Through: now.Add(14 * hour)}
 	out = append(out, scene{Name: "glance_date_reset_today", input: []sub{codexOK}, ResetEvents: []rows.ResetEvent{today}})
+	// The monthly amount has no allowance to draw on Glance. Keep the actual engine answers for the native pictures.
+	monthlyCredits := func(amount float64, age time.Duration) sub {
+		return sub{tool: "codex", plan: "pro", age: age, windows: []rows.WindowInput{{
+			Kind: "monthly", Limit: "credits", UsedCredits: &amount, ResetsAt: in(hour),
+		}}}
+	}
+	out = append(out,
+		scene{Name: "monthly-credits-only", input: []sub{monthlyCredits(12.5, 0)}},
+		scene{Name: "monthly-credits-old", input: []sub{monthlyCredits(12.5, hour)}},
+		scene{Name: "monthly-credits-large", input: []sub{monthlyCredits(19614.375, 0)}},
+		scene{Name: "monthly-credits-one", input: []sub{monthlyCredits(1, 0)}},
+	)
 	// Keep the Deck and hover card on the same engine readings.
 	count := func(left float64, calls int64) rows.WindowInput {
 		w := mcp(left, 9*day)

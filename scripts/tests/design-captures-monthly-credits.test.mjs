@@ -6,6 +6,31 @@ import test from 'node:test';
 const pilot = new URL('../../desktop/native/tools/ci/design-capture-pilot/', import.meta.url);
 const scene = readFileSync(new URL('DesignCapture4642.swift', pilot), 'utf8');
 const deck = readFileSync(new URL('DesignCapture2487.swift', pilot), 'utf8');
+const registration = JSON.parse(readFileSync(new URL('../design-captures.d/4642-te-monthly-credits.json', pilot), 'utf8'));
+
+test('the monthly pictures cover the engine Glance and the amount tiles in every size', () => {
+  assert.ok(registration.harnessFiles.some(file => file.endsWith('/SurfaceScenes.swift')));
+  assert.ok(registration.harnessFiles.some(file => file.endsWith('/TEGlanceFaceTests.swift')));
+  assert.match(scene, /TEGlanceFaceTests\.capturePNG\("monthly-credits-" \+ state/);
+  assert.match(scene, /teTileWordsForChecks\(ref\)/);
+  for (const state of ['only', 'old', 'large', 'one']) {
+    const file = new URL(`../../schema/app-cli/surfaces/scenes/monthly-credits-${state}.json`, import.meta.url);
+    const { surfaces, projection } = JSON.parse(readFileSync(file, 'utf8'));
+    assert.equal(projection.rows[0].accounts[0].windows[0].limitKey, 'credits');
+    assert.equal(surfaces.glance.rows[0].lane, undefined);
+    assert.deepEqual(surfaces.widget.rows[0].detail, { en: 'mo used', zh: '本月已用' });
+    for (const finish of ['silver', 'black']) {
+      for (const locale of ['en-US', 'zh-CN']) {
+        const suffix = `${finish}-${locale}.png`;
+        assert.ok(registration.outputs.includes(`glance-${state}-${suffix}`));
+        if (state === 'old') continue;
+        for (const size of ['-small', '', '-large']) {
+          assert.ok(registration.outputs.includes(`widget-${state}${size}-${suffix}`));
+        }
+      }
+    }
+  }
+});
 
 test('the monthly Deck passes supplied readings through the unread route, including the banked reset', () => {
   assert.match(scene, /area: "unread-" \+ state, suffix: suffix,\s+locale: locale, dark: dark, given: rows/);

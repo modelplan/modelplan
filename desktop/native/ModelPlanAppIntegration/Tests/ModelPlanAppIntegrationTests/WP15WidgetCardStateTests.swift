@@ -115,6 +115,23 @@ enum WP15Rows {
         row["state"] = kept ? "stale" : "fresh"
         row["accounts"] = [account]
         projection["rows"] = [row]
+        if mixed && !reset {
+            // A second subscription starts at the very next rule on Quota All.
+            var neighbor = row
+            neighbor["id"] = "claude"
+            neighbor["vendorKey"] = "anthropic"
+            neighbor["name"] = ["en": "Claude Code", "zh": "Claude Code"]
+            neighbor["order"] = 2
+            var other = account
+            other["subscriptionRef"] = Member.keptRecent.ref
+            other["accountLocator"] = Member.keptRecent.ref
+            other["windows"] = windows
+            other.removeValue(forKey: "resetCards")
+            verdict["windows"] = [session, weekly].map { ["id": $0, "state": state] }
+            other["quotaDisplay"] = [verdict]
+            neighbor["accounts"] = [other]
+            projection["rows"] = [row, neighbor]
+        }
         root["projection"] = projection
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
     }

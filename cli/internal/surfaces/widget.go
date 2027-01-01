@@ -190,10 +190,11 @@ func (b *builder) widgetRow(m member, twin rows.Text) wire.SurfaceRow {
 	if m.left == nil && credits != nil {
 		amount := creditAmount(*credits)
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(amount)
+		row.Detail = catalogueText(catalogue.Message{Key: "widget.monthlyUsed"})
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
-		caption(catalogueText(catalogue.Message{Key: "widget.monthlyUsed"}))
+		caption(row.Detail)
 		return row
 	}
 	if m.left == nil {

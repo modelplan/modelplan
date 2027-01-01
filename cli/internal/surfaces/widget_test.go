@@ -29,7 +29,7 @@ func TestMonthlyCreditsTile(t *testing.T) {
 		in := Input{Now: now, Zone: time.UTC, Projection: projection}
 		tile := Build(in).Widget.Rows[0]
 		if tile.Tile != wire.SurfaceTileAmount || tile.Value != same(tc.want) || tile.Label != text("本月已用", "mo used") ||
-			tile.Unit != (rows.Text{}) || tile.Bar != nil || tile.Reset != nil {
+			tile.Detail != tile.Label || tile.Unit != (rows.Text{}) || tile.Bar != nil || tile.Reset != nil {
 			t.Fatalf("monthly credits %v: %+v", tc.used, tile)
 		}
 		in.Now = reset

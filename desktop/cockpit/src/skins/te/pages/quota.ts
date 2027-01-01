@@ -97,7 +97,7 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
   }
   const { credits } = line;
   const style = credits?.muted ? ['te-monthly-credits', 'te-muted'] : ['te-monthly-credits'];
-  const monthly = credits ? nameHTML(credits.amount, 'span', style.join(' ')) : '';
+  const monthly = credits ? `<span class="${style.join(' ')}">${html(credits.amount)}</span>` : '';
   const cells = line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}${index === 1 ? monthly : ''}</div>`).join('');
   if (credits?.noLimit) return cells + usageColumn({ title: '', lines: [credits.noLimit] });
   return cells +
