@@ -1639,6 +1639,26 @@ function replayTrain(current, prior = null) {
   return { routes, miss };
 }
 
+test("D648: a hosted acquisition miss on the second page gets one retry on the same train", async (t) => {
+  const first = run(A, { conclusion: "failure" });
+  const { routes, miss } = replayTrain(first);
+  routes["GET /git/ref/heads/main"] = [{ object: { sha: A } }];
+  const path = "/actions/runs/" + first.id + "/rerun-failed-jobs";
+  routes["POST " + path] = [{}];
+  const replay = replayTrainHttp(routes);
+  const posts = [];
+  t.mock.method(globalThis, "fetch", async (url, request) => {
+    if (request.method === "POST") posts.push(new URL(url).pathname);
+    return replay(url, request);
+  });
+  const gh = client({ repo: "modelplan/modelplan" });
+  assert.equal((await retryTrainAcquisition({ gh })).pending, true);
+  assert.deepEqual(posts, ["/repos/modelplan/modelplan" + path]);
+  routes[`GET /check-runs/${miss.id}/annotations`] = [[]];
+  assert.equal((await retryTrainAcquisition({ gh })).pending, false);
+  assert.equal(posts.length, 1);
+});
+
 test("D857 macrevb-1832-1: train-ok publishes success with a paginated, same-attempt owner replacement", async (t) => {
   const first = run(A, { conclusion: "failure" });
   const second = run(A, { run_attempt: 2, conclusion: "failure" });

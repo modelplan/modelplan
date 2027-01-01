@@ -646,6 +646,7 @@ const SHA = "a".repeat(40);
 
 test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
   const run = { id: 1, path: ".github/workflows/train.yml", head_sha: SHA, head_branch: "main", event: "push", status: "completed" };
+  const latest = { sha: SHA, run: 1, keys: ["gui"] };
   const bodies = {
     "red main": renderIncident({ green: SHA, red: SHA, latest: SHA, run: 1, attempt: 1, failed: [{ key: "gui", cls: "product" }] }, REPO),
     "owner evidence": ownerReport({ latest, since: 0, candidates: [] }, REPO),

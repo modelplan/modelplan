@@ -1,6 +1,8 @@
 # Trusted Mac checks
 
-GitHub hosts all CI jobs. The pinned reusable workflow keeps its admission checks.
+CI callers use GitHub-hosted runners. The pinned reusable workflow keeps its admission checks.
+The standalone U11 caller still reaches the non-GUI Mac route when `MAC_CI_NONGUI=enabled` and the owner gate passes.
+The main train runs U11 on hosted macOS. Removing the pinned route requires a separate owner decision.
 
 ## Admission boundary
 
