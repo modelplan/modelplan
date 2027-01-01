@@ -645,7 +645,6 @@
 - 放不下时：Keep the title and status on one line. Wrap the arrival line with the English date and clock together.
 - 出处：D519 §2, #3494, #3752, #4195
 - 引擎场景：arrived-announced,arrived-confirmed
-- 代码与设计不同处：#4195: the native card puts the public status below the arrival text.
 
 ## 54. card-long-names
 
