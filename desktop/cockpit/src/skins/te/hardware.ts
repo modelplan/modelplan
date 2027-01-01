@@ -6,6 +6,7 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
+import { knobFace, launchShown, setLaunchDisplay } from './launch-display.js';
 import { glassTab } from './navigation.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
@@ -156,6 +157,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       ...(fallbackTier ? { fallbackTier } : {}),
+      ...(knobFace(c) === 'button' ? { knobFace: 'button' as const } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
@@ -283,6 +285,13 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       }
       case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
       case 'knobEndStop': return true;
+      case 'launchDisplay':
+        if (setLaunchDisplay(c, event.display)) {
+          // The knob that ends a preview is gone, and the small display no longer shows it.
+          if (launchShown(c)) c.preview = null;
+          c.refresh();
+        }
+        return true;
     }
   }
 
@@ -305,6 +314,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       current = { context, viewRevision };
       drag = undefined;
       sent = '';
+      if (setLaunchDisplay(c, 'normal')) c.refresh();
       if (unconfirmed) requestFocus(unconfirmed);
       emit();
     },
@@ -314,7 +324,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       let applied = false;
       try { applied = apply(input.event); } finally { applying = false; }
       if (applied) {
-        if (input.event.kind !== 'focusChanged') keepTape(c);
+        if (input.event.kind !== 'focusChanged' && input.event.kind !== 'launchDisplay') keepTape(c);
         emit(input);
       }
       return applied;
