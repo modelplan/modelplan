@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { hasDoneWhen } from "./approved-target.mjs";
+import { designMaterial, hasDoneWhen } from "./approved-target.mjs";
 
 const label = "needs-order";
 
-export function needsOrder(issue) {
+const repo = process.env.GITHUB_REPOSITORY ?? "modelplan/modelplan";
+const main = process.env.WORKFLOW_SHA ?? "origin/main";
+const read = process.env.WORKFLOW_SHA ? (revision, path) => execFileSync("curl", [
+  "--fail", "--silent", "--show-error", "--retry", "2",
+  `https://raw.githubusercontent.com/${repo}/${revision}/${path}`,
+], { maxBuffer: 64 * 1024 * 1024 }) : undefined;
+
+export function needsOrder(issue, mode = process.env.DESIGN_SOURCE_CHECK) {
   const { milestone, state, body } = issue;
   const names = issue.labels.map(item => item.name);
   if (issue.pull_request || state !== "open" || milestone?.state !== "open" ||
@@ -17,7 +24,11 @@ export function needsOrder(issue) {
   const engines = names.filter(name => name === "cloud:auto" || name === "cloud:codex");
   if (engines.length !== 1) return true;
 
-  return !hasDoneWhen(body);
+  if (!hasDoneWhen(body)) return true;
+  if (mode === "off") return false;
+  const { problem } = designMaterial(issue.number, body, main, repo, undefined, read);
+  if (problem && mode !== "on") console.log(`Design report: would refuse. ${problem}`);
+  return mode === "on" && Boolean(problem);
 }
 
 export function action(issue) {
@@ -28,7 +39,6 @@ export function action(issue) {
 }
 
 function api(path, ...args) {
-  const repo = process.env.GITHUB_REPOSITORY ?? "modelplan/modelplan";
   const output = execFileSync("gh", ["api", `repos/${repo}/${path}`, ...args], {
     encoding: "utf8", maxBuffer: 64 * 1024 * 1024
   });
@@ -42,7 +52,7 @@ function ensureLabel() {
   } catch {
     try {
       api("labels", "--method", "POST", "-f", `name=${label}`, "-f", "color=fbca04",
-        "-f", "description=Missing a complete Done when and engine order or a reason for no order");
+        "-f", "description=Missing a complete Done when, engine or design order, or a reason for no order");
     } catch {
       // A simultaneous run for another issue may have created it first.
       api(`labels/${label}`);
@@ -64,7 +74,7 @@ function run([number, mode, milestone]) {
   const issue = api(`issues/${number}`);
   if (issue.pull_request) throw new Error("Expected an issue");
   const change = action(issue);
-  console.log(`#${number}: ${change} ${label} (${needsOrder(issue) ? "needed" : "unneeded"})`);
+  console.log(`#${number}: ${change} ${label}`);
   if (mode !== "--apply") return;
   if (change === "add") {
     ensureLabel();

@@ -50,9 +50,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true, notesMode } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", designSource, filesComplete = true, notesMode } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete, notesMode });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, designSource, filesComplete, notesMode });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -9381,4 +9381,23 @@ test("#4497: a same-head review follows the normalized statement through edits a
   assert.equal(check(edited, [review(approved), comment(merge)]).state, R.PENDING);
   assert.equal(check(edited, [review(approved), review(edited)]).state, R.SUCCESS);
   assert.equal(check(edited, [review(edited), comment(v("block", H, "macrev2"))]).state, R.FAILURE);
+});
+
+test("#4554: the queue rejects a stale pass and a designer rejects the enlarged Deck snapshot", () => {
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  const designSource = "Design-source: " + "a".repeat(64);
+  const review = (decision, evidence, source = designSource) => comment(
+    `Design-conformance review\nDESIGN: ${decision} @ ${H}\nEVIDENCE: ${evidence}\n${source}`);
+  const pass = review("pass", "the launch module matches the registered ignition");
+  const fail = review("fail", "the enlarged Deck snapshot replaces the launch module");
+  const evaluate = (comments, source = designSource) => evalPr({ files, designMode: "enforce", designSource: source, comments });
+  assert.equal(evaluate([pass]).state, R.SUCCESS);
+  assert.equal(evaluate([fail]).state, R.FAILURE);
+  assert.equal(evaluate([pass, fail]).state, R.FAILURE);
+  const changed = "Design-source: " + "b".repeat(64);
+  assert.equal(evaluate([pass], changed).state, R.FAILURE);
+  assert.equal(evaluate([pass, review("pass", "rechecked ignition", changed)], changed).state, R.SUCCESS);
+  const legacy = review("pass", "old review", "");
+  assert.equal(evaluate([legacy]).state, R.FAILURE);
+  assert.equal(evalPr({ files, designMode: "enforce", comments: [legacy] }).state, R.SUCCESS);
 });

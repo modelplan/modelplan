@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
-import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -67,7 +67,9 @@ const { createServer } = require("node:http"), fs = require("node:fs"), [, state
 createServer((req, res) => {
   let body = "";
   req.on("data", (part) => { body += part; }).on("end", () => {
-    const { query } = JSON.parse(body), world = JSON.parse(fs.readFileSync(state, "utf8"));
+    const world = JSON.parse(fs.readFileSync(state, "utf8"));
+    if (req.method === "GET") return res.end(JSON.stringify(world.comments ?? []));
+    const { query } = JSON.parse(body);
     const nth = fs.readFileSync(log, "utf8").split("\\n").length - 1, status = world.statuses?.[nth] ?? world.status ?? 200;
     fs.appendFileSync(log, JSON.stringify({ query, token: req.headers.authorization }) + "\\n");
     const repository = {}, errors = [...(world.errors ?? [])];
@@ -156,7 +158,7 @@ function fixture(t, { files = {}, rule = RULE } = {}) {
     writeFileSync(path, JSON.stringify(event));
     const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], { cwd: dir, encoding: "utf8", env: {
       PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: path,
-      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
+      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_API_URL: `http://127.0.0.1:${github.port}`, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
   };
   const judge = (changes, renames) => {
@@ -1219,4 +1221,74 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(needsCompile([TABLE, "desktop/official-visuals/theme.css"]), true);
   const design = parseDesignConf(read("scripts/merge-gates/design-paths.conf"));
   assert.deepEqual(designTouch(TARGETS.map((filename) => ({ filename, status: "modified" })), design), { touching: false, surfaces: [] });
+});
+
+test("#4554: issueProblems resolves only registered material on the supplied revision", (t) => {
+  const f = fixture(t, { files: { [DESIGN]: read(DESIGN) } });
+  const revision = f.git("rev-parse", "main");
+  const check = (line, prBody, mode = "on") => issueProblems(5, issue(5, {
+    body: `## Done when\nIt works.\n${line}`,
+  }), REPO, revision, { prBody, mode, read: (ref, path) => f.git("show", `${ref}:${path}`) });
+  for (const line of ["", "Design: ", "Design: approved by the owner", "Design: none, ",
+    "Design: docs/adr/0001-engine.md", `Design: ${TABLE}`, `Design: ${TABLE}#missing`,
+    `Design: ${PICTURE}`, "Design: none, internal\nDesign: none, tests",
+    "<!-- Design: none, internal -->", "```\nDesign: none, internal\n```"]) {
+    assert.match(check(line)[0], /Name registered state rows or pictures/, line);
+  }
+  assert.deepEqual(check("Design: none, internal", "Visual-change: none"), []);
+  assert.match(check("Design: none, internal", "**Visual-change:** deck")[0], /Replace Design: none/);
+  assert.deepEqual(check("Design: target only"), []);
+  assert.ok(check("Design: target only", "Visual-change: deck").length);
+  assert.deepEqual(check(`Design: ${TABLE}#calm,used`), []);
+  assert.deepEqual(check("", "", "off"), []);
+  assert.deepEqual(check("", "", "report"), []);
+});
+
+test("#4554: a target-only pull request can register the source before product work starts", (t) => {
+  const f = fixture(t);
+  serve(GOOD);
+  f.merge({ [DESIGN]: read(DESIGN) });
+  assert.equal(f.step(pullEvent(), { DESIGN_SOURCE_CHECK: "on" }).status, 0);
+  f.merge(code());
+  const report = f.step(pullEvent());
+  assert.equal(report.status, 0);
+  assert.match(report.log, /would refuse.*expected one Design:/);
+  assert.equal(f.step(pullEvent(), { DESIGN_SOURCE_CHECK: "on" }).status, 1);
+});
+
+test("#4554: #4126 flight replay uses the registered still, and a new still voids the old pass", (t) => {
+  const flight = "desktop/official-visuals/cockpit-baselines/launch/ignition.png";
+  const registered = read(DESIGN).replace("No approved pictures registered yet.", `Ignition: \`${flight}\`.`);
+  const f = fixture(t, { files: { [DESIGN]: read(DESIGN), [flight]: "flight at ignition" } });
+  const body = "Closes #4126\nVisual-change: Models";
+  const order = issue(4126, { body: `## Done when\nThe App plays the launch flight module.\nDesign: ${flight}` });
+  const run = (comments = [], mode = "on", event = pullEvent(body)) => {
+    serve(world({ issues: [order], pulls: [pull(7, body)], comments }));
+    return f.step(event, { DESIGN_SOURCE_CHECK: mode });
+  };
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  const merged = f.merge(code());
+  assert.match(run().log, /unregistered reference/);
+  const registration = f.merge({ [DESIGN]: registered });
+  f.git("checkout", "-q", "merge");
+  f.git("reset", "--hard", merged);
+  assert.equal(run().status, 1, "an unmerged registration cannot authorise the flight");
+  f.git("update-ref", "refs/remotes/origin/main", registration);
+  const good = run();
+  assert.equal(good.status, 0, good.log);
+  const digest = good.log.match(/^Design-source: [a-f0-9]{64}$/m)[0];
+  const head = f.git("rev-parse", "HEAD^2");
+  const verdict = (decision, evidence) => ({ user: TRUSTED, body:
+    `Design-conformance review\nDESIGN: ${decision} @ ${head}\nEVIDENCE: ${evidence}\n${digest}` });
+  const pass = verdict("pass", "the launch module matches ignition");
+  assert.equal(run([pass]).status, 0);
+  const changed = f.merge({ [flight]: "revised ignition" }, {}, { onto: registration });
+  f.git("reset", "--hard", merged);
+  f.git("update-ref", "refs/remotes/origin/main", changed);
+  assert.equal(run([pass], "report").status, 0);
+  const stale = run([pass], "on", { merge_group: { base_sha: main } });
+  assert.equal(stale.status, 1, stale.log);
+  assert.match(stale.log, /renew the design pass/);
+  assert.ok(!stale.log.includes(digest));
 });

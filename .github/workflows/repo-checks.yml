@@ -197,6 +197,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
           ISSUE_CHECK: ${{ vars.ISSUE_CHECK }}
+          DESIGN_SOURCE_CHECK: ${{ vars.DESIGN_SOURCE_CHECK }}
         run: |
           set -euo pipefail
           base=HEAD^1

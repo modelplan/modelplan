@@ -92,7 +92,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Fact | Place | Gate |
 |---|---|---|
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
-| Look | approved pictures of a switched page in `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
+| Look | No approved pictures registered yet. The design decisions in #2098, #2600 and #2624 still apply. | Registered pictures: own pull request. Other decisions: review only |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
 | Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | Generated files and recorded values tied by `desktop/tests/cockpit/unit/te-params.test.mjs`. Choice of values: review only |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
@@ -137,6 +137,36 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 - A pull request that changes only these names its decision issue in the body, and the reviewer App compares the two. It needs no Mac
   job, capture or design round, and no `Decisions:` or `Supersedes:` line for what a table records (a removed decision test still does).
 - The void list above goes when its last reader is gone.
+
+## Registering a look (#4554)
+
+First open a decision issue with `Design: target only`. In its own pull request, add the approved pictures under
+`desktop/official-visuals/cockpit-baselines/` and list each full PNG path in backticks in the **Place** cell of the
+**Look** row. Say which surface, state and finish each picture shows. Someone other than the author reviews the
+pictures against the decision before the registration merges. A folder, a regression capture or an approval in a
+comment alone registers nothing. The same separate review applies when replacing a picture.
+
+Start product work after the registration reaches main. Give the issue one line, with full paths and exact row IDs.
+Use commas between IDs and spaces between references. For example
+
+```text
+Design: desktop/tests/shared/states/widget.json#tile-prepaid,card-prepaid
+```
+
+For a look, use the full registered PNG paths in place of the table and IDs. A change to words and appearance can
+name both. Use `Design: none, <reason>` only for work nobody sees. A visible `Visual-change:` on the pull request
+rules out that answer. The target-only exception applies to the registration itself.
+
+Fetch main and run `node scripts/approved-target.mjs --issue <number>`. The checks job prints one
+`Design-source: <sha256>` line for the named material in the pull request. Copy that line into the trusted
+design-conformance review alongside the exact-head `DESIGN: pass @ <head>` and `EVIDENCE:` lines. The reviewer
+compares the actual result to the named material. If a selected row or picture changes, repeat the review against
+main, even for an unchanged head.
+
+The repository variable `DESIGN_SOURCE_CHECK` defaults to `report`. It prints what would be refused.
+`off` skips the source check. After correcting the gaps, set it to `on` to enforce the rule at start, in
+`checks` and in the merge queue. Run `node scripts/approved-target.mjs --dry-run 4` with the GitHub CLI
+for the open beta.8 issues and pull requests.
 
 ## What the cockpit pictures prove
 

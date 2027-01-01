@@ -36,6 +36,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ISSUE_NUMBER: ${{ github.event.issue.number || inputs.issue }}
           WORKFLOW_SHA: ${{ github.workflow_sha }}
+          DESIGN_SOURCE_CHECK: ${{ vars.DESIGN_SOURCE_CHECK }}
         shell: bash
         run: |
           # Read both public scripts at the workflow commit without contents access.
