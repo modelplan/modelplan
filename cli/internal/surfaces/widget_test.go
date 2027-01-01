@@ -175,7 +175,7 @@ func TestTheNumberOfATileCanBeLeftUnspoken(t *testing.T) {
 		{sub: codexOK, number: "64", zh: "Codex，周额度，4天3时后重置，运行中", en: "Codex, weekly quota, resets in 4d 3h, running"},
 		{sub: codexOut, number: "1d 2h", zh: "Codex，周额度用完", en: "Codex, weekly quota used up"},
 		{sub: wallet, number: "18.46", zh: "DeepSeek API，按量付费", en: "DeepSeek API, pay as you go"},
-		{sub: kept, number: "64", zh: "Codex，周额度，4天3时后重置。读不到，上次成功 09:20", en: "Codex, weekly quota, resets in 4d 3h. can't read, last read 09:20"},
+		{sub: kept, number: "64", zh: "Codex，周额度，4天3时后重置。读不到 · 上次成功 09:20", en: "Codex, weekly quota, resets in 4d 3h. can't read · last ok 09:20"},
 	} {
 		row := at(project(c.sub), now).Widget.Rows[0]
 		if row.SpokenPlain == nil || *row.SpokenPlain != text(c.zh, c.en) || !strings.Contains(row.Spoken.EN, c.number) {

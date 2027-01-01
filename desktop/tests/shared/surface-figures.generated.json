@@ -1811,13 +1811,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 22h",
+         "zh": "Cursor，周额度，预计 2天22时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 43% left, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度剩 43%，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota 43% left, runs out in 2d 22h",
+         "zh": "Cursor，周额度剩 43%，预计 2天22时后用完"
         }
        }
       ],
@@ -2315,13 +2315,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 22h",
+         "zh": "Cursor，周额度，预计 2天22时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 58% used, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度已用 58%，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota 58% used, runs out in 2d 22h",
+         "zh": "Cursor，周额度已用 58%，预计 2天22时后用完"
         }
        }
       ],
@@ -3040,13 +3040,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 20h",
+         "zh": "Cursor，周额度，预计 2天20时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 42% left, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度剩 42%，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota 42% left, runs out in 2d 20h",
+         "zh": "Cursor，周额度剩 42%，预计 2天20时后用完"
         }
        }
       ],
@@ -3544,13 +3544,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 20h",
+         "zh": "Cursor，周额度，预计 2天20时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 59% used, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度已用 59%，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota 59% used, runs out in 2d 20h",
+         "zh": "Cursor，周额度已用 59%，预计 2天20时后用完"
         }
        }
       ],
