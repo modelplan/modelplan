@@ -71,9 +71,11 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
         }
     }
 
-    public static func installedCLI(path: String, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+    public static func installedCLI(path: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser,
                                     installFolders: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) async -> InstalledCLI? {
-        let search = path.components(separatedBy: ":")
+        let pathKey = "PATH"
+        let systemPath = ["/usr/bin", "/bin"].joined(separator: ":")
+        let search = (path ?? ProcessInfo.processInfo.environment[pathKey] ?? systemPath).components(separatedBy: ":")
         let local = home.appendingPathComponent(".local/bin").path
         var candidates: [URL] = []
         var seen = Set<String>()
@@ -96,7 +98,7 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
             return nil
         }
         defer { try? files.removeItem(at: cache) }
-        let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin", "MODELPLAN_CACHE": cache.path])
+        let probe = ProcessCLITransport(executable: candidate, environment: [pathKey: systemPath, "MODELPLAN_CACHE": cache.path])
         guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
               result.exitCode == 0, result.stdout.count <= 256,
               let output = String(data: result.stdout, encoding: .utf8) else { return nil }

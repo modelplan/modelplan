@@ -3,6 +3,7 @@ import AppKit
 import ModelPlanCore
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 
 /// P2-42 About (the only About, D831): version, the four update states, the update channel readout, the CLI, links,
 /// feedback and the diagnostics export. The update channel itself is edited in General.
@@ -19,13 +20,14 @@ import ModelPlanTEShell
     private var activation: NSObjectProtocol?
 
     static let liveReader: Reader = {
-        await ProcessCLITransport.installedCLI(path: ProcessInfo.processInfo.environment["PATH"] ?? "/usr/bin:/bin")
+        await ProcessCLITransport.installedCLI()
     }
 
     private static func releaseNumbers(_ version: String) -> [Int]? {
-        let pattern = #"^v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?$"#
-        guard let range = version.range(of: pattern, options: .regularExpression), range == (version.startIndex..<version.endIndex),
-              let core = version.split(separator: "+").first else { return nil }
+        // Capture the release and optional prerelease before the build metadata.
+        let pattern = #/(v?[0-9]+\.[0-9]+\.[0-9]+(?:-[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?)(?:\+[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*)?/#
+        guard let match = version.wholeMatch(of: pattern) else { return nil }
+        let core = match.1
         let release = core.prefix { $0 != "-" }
         let numbers = release.dropFirst(release.hasPrefix("v") ? 1 : 0).split(separator: ".").compactMap { Int($0) }
         guard numbers.count == 3 else { return nil }
@@ -33,10 +35,16 @@ import ModelPlanTEShell
     }
 
     static func olderOnPath(_ output: String?, bundled: String) -> Bool {
-        guard let line = output?.trimmingCharacters(in: .whitespacesAndNewlines), line.hasPrefix("modelplan "),
-              let installed = releaseNumbers(String(line.dropFirst("modelplan ".count))),
-              let shipped = releaseNumbers(bundled) else { return false }
-        return installed.lexicographicallyPrecedes(shipped)
+        olderVersion(output, bundled: bundled) != nil
+    }
+
+    private static func olderVersion(_ output: String?, bundled: String) -> String? {
+        guard let line = output?.trimmingCharacters(in: .whitespacesAndNewlines) else { return nil }
+        let fields = line.split(separator: " ", maxSplits: 1, omittingEmptySubsequences: false)
+        guard fields.count == 2, fields[0] == "modelplan",
+              let installed = releaseNumbers(String(fields[1])),
+              let shipped = releaseNumbers(bundled), installed.lexicographicallyPrecedes(shipped) else { return nil }
+        return String(fields[1])
     }
 
     /// The four update states of the prototype, plus the ones that cannot ask.
@@ -101,12 +109,11 @@ import ModelPlanTEShell
         readIfReady()
         var notice = ""
         if c.about.cliState == .ready, c.about.cliExecutablePath != nil, let installed,
-           Self.olderOnPath(installed.output, bundled: c.about.cliVersion) {
-            let version = installed.output.trimmingCharacters(in: .whitespacesAndNewlines).dropFirst("modelplan ".count)
-            let t = TESettingsText(english: p.language == .english)
-            let source = installed.folder.map { $0 + " " } ?? t("终端里的", "Terminal ")
-            notice = t("\(source)\(version) 比应用自带的 \(c.about.cliVersion) 旧",
-                       "\(source)\(version) is older than the app's \(c.about.cliVersion)")
+           let version = Self.olderVersion(installed.output, bundled: c.about.cliVersion) {
+            var params = ["installed": version, "bundled": c.about.cliVersion]
+            if let folder = installed.folder { params["folder"] = folder }
+            let key = installed.folder == nil ? "about.olderTerminalCLI" : "about.olderFolderCLI"
+            notice = WireCatalogue.sentence(key, locale: p.language.rawValue, params: params) ?? ""
         }
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
@@ -190,9 +197,12 @@ import ModelPlanTEShell
         let cliPath = c.about.cliExecutablePath.map { ($0 as NSString).abbreviatingWithTildeInPath } ?? ""
         let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
         let cli = TEWindowValueText(status, finish: finish)
-        var cliRow = TESettingsRow(id: "cli", title: "modelplan CLI", note: cliPath, controls: [cli], noteStyle: .path)
+        let locale = p.language.rawValue
+        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.aboutCliTitle(locale: locale),
+                                   note: cliPath, controls: [cli], noteStyle: .path)
         if !notice.isEmpty {
-            cliRow.commandLine = (notice + " ·", TEWindowValueText("modelplan update", finish: finish, selectable: true))
+            let command = WireCatalogue.aboutUpdateCommand(locale: locale)
+            cliRow.commandLine = (notice, TEWindowValueText(command, finish: finish, selectable: true))
         }
         let linkRows: [(String, String, String, SettingsPublicLink)] = [
             ("website", t("网站", "Website"), "modelplan.ai ↗", .website),
@@ -242,7 +252,7 @@ import ModelPlanTEShell
                       noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("渠道", "Channel"), note: t("在 通用 › 更新渠道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: t("命令行", "COMMAND LINE"), rows: [cliRow]),
+            .init(id: "cli", title: WireCatalogue.aboutCommandLine(locale: locale), rows: [cliRow]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),

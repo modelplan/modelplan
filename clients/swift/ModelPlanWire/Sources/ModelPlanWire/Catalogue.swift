@@ -7,9 +7,19 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "about.cliTitle": ["modelplan CLI"],
+            "about.commandLine": ["COMMAND LINE"],
+            "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
+            "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
+            "about.updateCommand": ["modelplan update"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "about.cliTitle": ["modelplan CLI"],
+            "about.commandLine": ["命令行"],
+            "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
+            "about.olderTerminalCLI": ["终端里的", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
+            "about.updateCommand": ["modelplan update"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +37,18 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func aboutCliTitle(locale: String) -> String {
+        sentence("about.cliTitle", locale: locale)!
+    }
+
+    public static func aboutCommandLine(locale: String) -> String {
+        sentence("about.commandLine", locale: locale)!
+    }
+
+    public static func aboutUpdateCommand(locale: String) -> String {
+        sentence("about.updateCommand", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

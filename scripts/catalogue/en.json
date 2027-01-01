@@ -1,3 +1,8 @@
 {
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "about.commandLine": "COMMAND LINE",
+  "about.cliTitle": "modelplan CLI",
+  "about.olderTerminalCLI": "Terminal {installed} is older than the app's {bundled} ·",
+  "about.olderFolderCLI": "{folder} {installed} is older than the app's {bundled} ·",
+  "about.updateCommand": "modelplan update"
 }

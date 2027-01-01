@@ -19,9 +19,19 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"COMMAND LINE"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.updateCommand": {"modelplan update"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"命令行"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.olderTerminalCLI": {"终端里的", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.updateCommand": {"modelplan update"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +60,31 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// AboutCliTitle is the message "about.cliTitle".
+func AboutCliTitle() Message {
+	return Message{Key: "about.cliTitle", Params: map[string]any{}}
+}
+
+// AboutCommandLine is the message "about.commandLine".
+func AboutCommandLine() Message {
+	return Message{Key: "about.commandLine", Params: map[string]any{}}
+}
+
+// AboutOlderFolderCLI is the message "about.olderFolderCLI".
+func AboutOlderFolderCLI(pBundled string, pFolder string, pInstalled string) Message {
+	return Message{Key: "about.olderFolderCLI", Params: map[string]any{"bundled": pBundled, "folder": pFolder, "installed": pInstalled}}
+}
+
+// AboutOlderTerminalCLI is the message "about.olderTerminalCLI".
+func AboutOlderTerminalCLI(pBundled string, pInstalled string) Message {
+	return Message{Key: "about.olderTerminalCLI", Params: map[string]any{"bundled": pBundled, "installed": pInstalled}}
+}
+
+// AboutUpdateCommand is the message "about.updateCommand".
+func AboutUpdateCommand() Message {
+	return Message{Key: "about.updateCommand", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

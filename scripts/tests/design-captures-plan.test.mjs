@@ -337,7 +337,11 @@ test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
     const [scene] = result.scenarios;
     const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
     assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
-    if (stems.length) assertListed(scene, stems);
+    if (id === "4409-te-where-no-project") {
+      // The second picture comes from a refreshed fixture in the same capture.
+      assertListed(scene, ["where-no-project"]);
+      assert.ok(source.includes('image("where-no-project-rest")'));
+    } else if (stems.length) assertListed(scene, stems);
     const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
       ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
     assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
