@@ -2,7 +2,7 @@
 import AppKit
 import ModelPlanWire
 import XCTest
-modelplan/desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/ReaderKeyVaultTests.swiftable import ModelPlanAppIntegration
+@testable import ModelPlanAppIntegration
 
 extension G1SettingsJourneys {
     func testHostedDesignCaptureReaderKeyRemovalStopped() async throws {
