@@ -19,6 +19,9 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"glance.announcedReset": {" announced reset "},
+		"glance.conditionalResetSeparator": {", announced reset by "},
+		"glance.extraReset": {" extra reset "},
 		"reading.cantRead": {"can't read"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
@@ -27,6 +30,9 @@ var patterns = []struct {
 		"widget.spokenLastRead": {". ", "{lastRead}"},
 	}},
 	{"zh-CN", map[string][]string{
+		"glance.announcedReset": {" 官方公告 "},
+		"glance.conditionalResetSeparator": {"，官方预告 "},
+		"glance.extraReset": {" 额外重置"},
 		"reading.cantRead": {"读不到"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
@@ -60,6 +66,21 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// GlanceAnnouncedReset is the message "glance.announcedReset".
+func GlanceAnnouncedReset() Message {
+	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
+}
+
+// GlanceConditionalResetSeparator is the message "glance.conditionalResetSeparator".
+func GlanceConditionalResetSeparator() Message {
+	return Message{Key: "glance.conditionalResetSeparator", Params: map[string]any{}}
+}
+
+// GlanceExtraReset is the message "glance.extraReset".
+func GlanceExtraReset() Message {
+	return Message{Key: "glance.extraReset", Params: map[string]any{}}
 }
 
 // ReadingCantRead is the message "reading.cantRead".
