@@ -46,6 +46,13 @@ MAX_ITEMS = 20
 MINIMUM_SYSTEM = '15.0'
 
 
+def first_new_thing(notes: str) -> str | None:
+    """The bold phrase that opens the first note paragraph or list item, as plain text. A slogan above it is no new thing."""
+    found = re.search(r'^(?:[-*] )?\*\*(.+?)\*\*', notes, re.MULTILINE)
+    phrase = found[1].strip().rstrip('.。') if found else ''
+    return phrase if 0 < len(phrase) <= 120 else None
+
+
 def https_url(value):
     url = urlparse(value or '')
     if url.scheme != 'https' or not url.hostname or url.username or url.password or url.fragment or url.query:
@@ -161,10 +168,10 @@ def add_item(previous, *, feed, version, display_version, channel, archive_url, 
     ET.SubElement(item, f'{{{NS}}}minimumSystemVersion').text = MINIMUM_SYSTEM
     if channel == 'beta':
         ET.SubElement(item, f'{{{NS}}}channel').text = 'beta'
-    # Sparkle selects descriptions by system language. Keep both short lines for the app's language.
-    for language, notes in (('En', notes_en), ('Zh', notes_zh)):
-        summary = notes.strip().splitlines()[0].strip()
-        if len(summary) <= 120:
+    # Sparkle selects descriptions by system language. Keep both short lines for the app's language, or neither.
+    summaries = {'En': first_new_thing(notes_en), 'Zh': first_new_thing(notes_zh)}
+    if all(summaries.values()):
+        for language, summary in summaries.items():
             ET.SubElement(item, 'modelplanSummary' + language).text = summary
     # Plain text in an element: ElementTree escapes it, so notes can never inject markup.
     for lang, text in (('en', notes_en), ('zh-Hans', notes_zh), ('zh-Hant', notes_zh)):
