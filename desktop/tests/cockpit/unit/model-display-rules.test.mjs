@@ -15,8 +15,8 @@ const { modelNameHTML } = await import('../../../cockpit/.tmp/compiled/src/skins
 test('TE retains the version and exposes the full name', () => {
   const vectors = JSON.parse(readFileSync(new URL('../../../cockpit/src/model-short-name-vectors.json', import.meta.url)));
   for (const [name, label, peers] of vectors) {
-    assert.ok(modelNameHTML(name, peers ?? []).endsWith('>' + label + '</span>'));
-    assert.ok(modelNameHTML(name, peers ?? []).includes('aria-label="' + name + '"'));
+    assert.ok(modelNameHTML(name, shortModelName(name, peers ?? [])).endsWith('>' + label + '</span>'));
+    assert.ok(modelNameHTML(name, shortModelName(name, peers ?? [])).includes('aria-label="' + name + '"'));
   }
   const name = 'DeepSeek V4.1 Flash 1017';
   assert.equal(shortModelName(name, [name, 'DeepSeek V4.1 Flash']), name);

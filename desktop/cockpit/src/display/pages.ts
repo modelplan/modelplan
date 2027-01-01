@@ -18,6 +18,7 @@ import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectQuotaPage, type QuotaPage, type QuotaPageInputs } from './quota-page.js';
 import { projectHomeUsage } from './home-usage.js';
+import { projectReminders } from './reminders.js';
 import { summarySentence, summaryText } from './messages.js';
 
 export interface DisplayContext {
@@ -88,12 +89,14 @@ function displayFacts(data?: WireCockpitData) {
       const settingsNotice = providerNotice === teUsageWords[locale].historyConsent ? providerNotice : undefined;
       return projectModelsPage(v.modelKey, { ...chart, waiting, notice, providerNotice, toolUse, offerHistory, settingsNotice }, options);
     },
-    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
+    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean,
+        locale: Appearance['locale'], shortTime?: (at: number) => string) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;
-      return data ? cautionItems(data, now, red, yellow, true, (member, window) =>
+      const items = data ? cautionItems(data, now, red, yellow, true, (member, window) =>
         rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null,
         (member, language) => resetAlertName({ rows }, member, language))
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
+      return projectReminders(items, rows, now, locale, shortTime);
     },
   } as const;
 }

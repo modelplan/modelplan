@@ -55,6 +55,11 @@ func tableScenes() []scene {
 	}
 	done := reset("confirmed", "confirmed", now.Add(-time.Hour))
 	done.ConfirmedAt, done.ConfirmedAtBasis, done.ExpiresAt = in(-time.Hour), "publication", now.Add(day)
+	untimed := done
+	untimed.ConfirmedAt, untimed.ConfirmedAtBasis = nil, ""
+	earlier := done
+	earlier.PublishedAt, earlier.ConfirmedAt, earlier.ConfirmedAtBasis = now.Add(-14*hour), in(-13*hour), "published"
+	earlier.ExpiresAt = earlier.ConfirmedAt.Add(day)
 	keptWeek := lasting("antigravity")
 	keptWeek.windows[1].ObservedAt = in(-read0920)
 	keptOfThree := lasting("claude")
@@ -140,6 +145,8 @@ func tableScenes() []scene {
 		{Name: "card_run_out", input: []sub{cardRunOut},
 			Forecasts: wire.ProjectForecasts(project(cardRunOut), func(string) bool { return true }, now)},
 		{Name: "confirmed_reset", input: two, ResetEvents: []rows.ResetEvent{done, older}},
+		{Name: "confirmed_reset_untimed", input: two, ResetEvents: []rows.ResetEvent{untimed}},
+		{Name: "confirmed_reset_earlier_day", input: two, ResetEvents: []rows.ResetEvent{earlier}},
 		// Two plans of one provider, so the widget's plan word tells them apart too (#2971).
 		{Name: "twins", input: []sub{func() sub { s := lasting("codex"); s.plan = "pro"; return s }(),
 			func() sub { s := lasting("codex"); s.plan = "prolite"; return s }(), lasting("claude")}},
