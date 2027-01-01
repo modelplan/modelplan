@@ -224,6 +224,7 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 	defer func() {
 		if readErr == nil {
 			applyCockpitActivity(&result, view, allowed, sourceScope, now)
+			settleCockpitSpeeds(&result, appserver.LiveSpeedEnabled(ctx))
 		}
 	}()
 	if s.cache == "" {
@@ -290,7 +291,11 @@ func (s sharedCockpit) cockpitDetails(ctx context.Context, view appserver.View, 
 		}
 		// CKP-STRIP-16 (owner D277): the strip shows how long the session has run and what it has produced.
 		started, tokens := cockpitSessionExtent(session, perf.Ledger.Sessions)
-		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, Fast: fast, StartedAt: started, ObservedTotalTokens: tokens, ModelDisplay: cockpitUnlistedModelDisplay(model, session.Model), ProjectKind: kind})
+		var liveSpeed *rows.LiveSpeed
+		if appserver.LiveSpeedEnabled(ctx) {
+			liveSpeed = rows.NewLiveSpeed(session.Status == "running", session.Rate.Value, session.Usual, session.Rate.LastAt)
+		}
+		result.Sessions = append(result.Sessions, wire.CockpitSession{SessionRef: session.Ref, Source: session.Source, SubscriptionRef: subscription, Model: model, Effort: effort, ProjectLabel: label, ProjectState: state, LastObservedAt: session.LastAt, State: session.Status, Rate: session.Rate.Value, LiveSpeed: liveSpeed, Fast: fast, StartedAt: started, ObservedTotalTokens: tokens, ModelDisplay: cockpitUnlistedModelDisplay(model, session.Model), ProjectKind: kind})
 		if labels && safeCockpitTitle(title) {
 			result.Sessions[len(result.Sessions)-1].Title = &title
 		}

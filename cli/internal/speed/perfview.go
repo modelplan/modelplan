@@ -420,6 +420,30 @@ func parserOf(source string) string {
 	return ParserCodex
 }
 
+// liveUsualDays is the span a live speed's usual value looks back over.
+const liveUsualDays = 28
+
+// usualRate is the generation rate of one configuration over the last liveUsualDays; nil with fewer than MinSamples
+// requests. An unreported effort has none, as for TokenRate.
+func (v PerfView) usualRate(source, model, effort, speed string) *float64 {
+	if effort == "" {
+		return nil
+	}
+	k := statKey{source, model, "reported", effort, speedMode(speed), parserOf(source), EligibilityV1}
+	var a acc
+	from := windowFrom(v.Now, liveUsualDays)
+	for i := range v.Ledger.Rows {
+		if row := &v.Ledger.Rows[i]; row.Day >= from && keyOf(row) == k {
+			a.add(row)
+		}
+	}
+	if a.sums.EligibleRequests < MinSamples || a.sums.GenMs <= 0 {
+		return nil
+	}
+	x := tps(a.sums.EligibleOutputTokens, a.sums.GenMs)
+	return &x
+}
+
 // TokenRate: the recent-7-day generation rate of the session's own configuration. An unreported
 // effort gives none: the same unknown configuration is no proof of the same one. No other
 // configuration stands in.
@@ -506,11 +530,9 @@ func (v PerfView) Boundaries() []time.Time {
 		out = append(out, localday.Next(l))
 	}
 	for _, r := range v.Ledger.Live {
-		out = append(out, r.LastAt.Add(LiveWithin), r.LastAt.Add(LiveIdleKeep))
-		for _, s := range r.Samples {
-			out = append(out, s.At.Add(LiveRateWindow))
-		}
+		out = append(out, r.LastAt.Add(LiveIdleKeep))
 	}
+	out = append(out, v.LiveBoundaries()...)
 	for i := range v.Ledger.Rows {
 		if t := v.Ledger.Rows[i].LastAt; t != nil {
 			out = append(out, t.Add(fresh), t.Add(staleAfter))

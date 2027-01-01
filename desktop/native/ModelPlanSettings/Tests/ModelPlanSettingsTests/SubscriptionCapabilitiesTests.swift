@@ -64,8 +64,8 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let s = status("kiro", scopes: ["kiro.runtime_usage"], code: "schema_changed")
         XCTAssertEqual(words(s), ["读不到", "不提供", "不提供"])
         XCTAssertEqual(s.cells.map(\.mark), [.hollow, .none, .none])
-        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式变了")
-        XCTAssertEqual(s.line?.english, "Quota: can't read · The returned format changed")
+        XCTAssertEqual(s.line?.chinese, "额度读不到 · 返回格式变了，需更新 ModelPlan")
+        XCTAssertEqual(s.line?.english, "Quota: can't read · Answer format changed; needs a ModelPlan update")
         XCTAssertEqual(status("kiro", scopes: [], code: "schema_changed", stale: true).fix?.target, .checkUpdate)
         XCTAssertEqual(ReaderCause.words("parse_error", tool: "kiro").reason,
                        .init("The reader could not parse the response", "返回的数据读不懂"))

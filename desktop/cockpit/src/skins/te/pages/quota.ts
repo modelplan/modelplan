@@ -4,7 +4,7 @@ import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
 import { tapeConclusion } from '../../../display/events.js';
-import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teReturnWindow, teRunsOutAt, teShortReserveText, teTapeLegend, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSpelledDuration } from '../../../strings/te/quota.js';
+import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teReturnWindow, teRunsOutAt, teShortReserveText, teTapeLegend, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSelectedQuotaHeading, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredStatus, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
 import { consentLocationsHTML, consentPanel } from '../overlays/consent.js';
@@ -294,7 +294,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const { next, unreadable, old, headline, notice, named, event, unavailable } =
     tapeConclusion(tapeEventList(c), c.rows, selected, now, c.tapeOffset);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
-  const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(notice.heading));
+  const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(selected ? teSelectedQuotaHeading(notice.heading) : notice.heading));
   const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
