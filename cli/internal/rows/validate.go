@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Validate checks wire fields against their own provenance/vocabulary, not a
@@ -461,7 +463,7 @@ func (a AccountActivity) matches(b AccountActivity) bool {
 }
 
 func (a AccountActivity) validWindow(tool string, now time.Time) bool {
-	return (a.SubagentAt == nil || tool == "claude") && a.validActivityWindow(now)
+	return (a.SubagentAt == nil || tool == toolid.Claude) && a.validActivityWindow(now)
 }
 
 func (a AccountActivity) validActivityWindow(now time.Time) bool {

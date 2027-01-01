@@ -1150,7 +1150,7 @@ public enum EngineDeadlineFacts {
                       let recorded=date(activity.recordAt), let expiry=date(activity.expiresAt),
                       recorded <= now, now < expiry else { return nil }
                 if let childTime = activity.subagentAt {
-                    guard row.id == "claude", activity.phase == .model || activity.phase == .tool,
+                    guard row.id == SettingsConnectionTool.claude.rawValue, activity.phase == .model || activity.phase == .tool,
                           let child = date(childTime), recorded < child, child <= now,
                           abs(expiry.timeIntervalSince(child) - 600) < 0.001 else { return nil }
                     return expiry
