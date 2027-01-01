@@ -21,7 +21,9 @@
 <img src="desktop/official-visuals/readme/hero-zh.webp" alt="完整面板、速览和贴在屏幕右边的额度条，四个订阅的额度一目了然" width="100%">
 </picture>
 
-<sub>App 图片用的是演示数据，画面是下一版的样子。</sub>
+https://github.com/user-attachments/assets/5cbc0c82-044a-4c3d-baaa-90f79bae948c
+
+<sub>短片和 App 图片用的是演示数据，画面是下一版的样子。</sub>
 
 [功能](#它替你盯着什么) · [网站](#不装-app-也能用) · [安装](#安装) · [隐私](#隐私) · [常见问题](#常见问题) · [English](README.md)
 
