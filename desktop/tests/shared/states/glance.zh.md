@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# Glance 状态表（53 个状态）
+# Glance 状态表（55 个状态）
 
 ## 1. top-key-full-panel
 
@@ -252,7 +252,19 @@
 - 出处：decision (owner 2026-12-24, quota table); D943 (#2990) for the causes with a row
 - 引擎场景：causes
 
-## 21. failed-without-last-reading
+## 21. saved-key-waits
+
+- 中文字样：保存的密钥需要授权；上次成功 12/12
+- 英文字样：Saved key needs permission; last ok 12/12
+- 情形：An older saved key is unresolved and no reading remains valid
+- 要看到：Question mark, whole cause, last successful read on the second line.
+- 操作：Subscription P13
+- 不能出现：Figures and step
+- 放不下时：Keep the cause whole.
+- 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
+- 代码与设计不同处：no scene yet; the engine lacks the unresolved key state. [differs: engine]
+
+## 22. failed-without-last-reading
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -264,7 +276,7 @@
 - 出处：decision (D942, D943)
 - 引擎场景：never_read
 
-## 22. failed-no-information-no-action
+## 23. failed-no-information-no-action
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -276,7 +288,7 @@
 - 出处：decision (D943)
 - 引擎场景：no_information
 
-## 23. all-failed-kept
+## 24. all-failed-kept
 
 - 中文字样：现在都读不到
 - 英文字样：Nothing can be read now
@@ -288,7 +300,7 @@
 - 出处：design v5
 - 引擎场景：all_kept
 
-## 24. some-unreadable-rest-last
+## 25. some-unreadable-rest-last
 
 - 中文字样：读得到的 {n} 个都够用到下次重置（按当前速度）
 - 英文字样：The {n} that can be read last (at current pace)
@@ -304,7 +316,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：some_unread
 
-## 25. one-readable-rest-last
+## 26. one-readable-rest-last
 
 - 中文字样：{name}够用到下次重置，其余读不到
 - 英文字样：{name} lasts to its next reset; the rest can't be read
@@ -316,7 +328,7 @@
 - 出处：#3745
 - 引擎场景：failed_kept
 
-## 26. conclusion-calm
+## 27. conclusion-calm
 
 - 中文字样：够用到下次重置 / 都够用到下次重置（按当前速度）
 - 英文字样：Lasts to the reset / All last to their reset (at current pace)
@@ -328,7 +340,7 @@
 - 出处：design v5
 - 引擎场景：calm
 
-## 27. conclusion-run-out
+## 28. conclusion-run-out
 
 - 中文字样：{名称} › 预计提前约 2 天用完
 - 英文字样：{name} › may run out ~2d early
@@ -341,7 +353,7 @@
 - 引擎场景：friday_risk
 - 代码与设计不同处：The line reads "按当前速度，{名称} 每周额度约 周五 15:30 用完" / "At this pace, {name} weekly runs out ~Fri 15:30" (#4257). [differs: engine]
 
-## 28. used-up
+## 29. used-up
 
 - 中文字样：用完；{t}后恢复；{名称} 周四 12:42 恢复
 - 英文字样：Used; resets in {t}; {name} resets Thu 12:42
@@ -354,7 +366,7 @@
 - 引擎场景：thursday_return
 - 代码与设计不同处：English writes "back in {t}" and "{name} back Thu 12:42" (#4257). [differs: engine]
 
-## 29. used-up-unknown-return
+## 30. used-up-unknown-return
 
 - 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
@@ -367,7 +379,7 @@
 - 引擎场景：used_up_unknown
 - 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
 
-## 30. everything-used-up
+## 31. everything-used-up
 
 - 中文字样：{名称} 周四 12:42 恢复
 - 英文字样：{name} resets Thu 12:42
@@ -380,7 +392,7 @@
 - 引擎场景：thursday_return
 - 代码与设计不同处：English writes "{name} back Thu 12:42" (#4257). [differs: engine]
 
-## 31. everything-used-up-unknown
+## 32. everything-used-up-unknown
 
 - 中文字样：现在都用不了 · 恢复时间未知
 - 英文字样：Nothing available · return unknown
@@ -392,7 +404,7 @@
 - 出处：coordinator 2026-12-24 (D946)
 - 引擎场景：all_used_up_unknown
 
-## 32. paid-use-api
+## 33. paid-use-api
 
 - 中文字样：$3.40 今天 / 今天 · 按量付费，没有额度
 - 英文字样：$3.40 today / today · pay as you go, no quota
@@ -404,7 +416,7 @@
 - 出处：design v5
 - 引擎场景：spent_today
 
-## 33. paid-use-overage
+## 34. paid-use-overage
 
 - 中文字样：超额 · 2时后
 - 英文字样：Overage · 2h
@@ -418,7 +430,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：overage
 
-## 34. prepaid-balance
+## 35. prepaid-balance
 
 - 中文字样：¥12.50 余额
 - 英文字样：¥12.50 balance
@@ -432,7 +444,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：eight
 
-## 35. tight-announced-reset
+## 36. tight-announced-reset
 
 - 中文字样：{名称} 官方预告 周三 06:30 前重置（如果包含你的账号）
 - 英文字样：{name} announced reset by Wed 06:30 (if it covers your account)
@@ -444,7 +456,7 @@
 - 出处：#3793
 - 引擎场景：tight_announced
 
-## 36. announced-reset
+## 37. announced-reset
 
 - 中文字样：官方预告 周五 16:00 前重置
 - 英文字样：announced reset by Fri 16:00
@@ -457,7 +469,7 @@
 - 引擎场景：announced
 - 代码与设计不同处：The engine supplies the former announcement and unconfirmed note. [differs: engine]
 
-## 37. confirmed-reset
+## 38. confirmed-reset
 
 - 中文字样：{时间} 额外重置（已确认）
 - 英文字样：extra reset {time} (confirmed)
@@ -469,7 +481,19 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：confirmed_reset
 
-## 38. strip
+## 39. confirmed-reset-no-time
+
+- 中文字样：额外重置（已确认）
+- 英文字样：extra reset (confirmed)
+- 情形：Confirmed extra reset with neither an account restart time nor a feed confirmation time
+- 要看到：Keep the confirmation on the same line without a clock.
+- 操作：Subscription P13
+- 不能出现：Clock, publication time, time of reading or reconnecting, unconfirmed suffix
+- 放不下时：Keep the whole confirmation on one line.
+- 出处：#4573 #issuecomment-8275445782
+- 代码与设计不同处：no scene yet; the engine needs a confirmation time. [differs: engine]
+
+## 40. strip
 
 - 中文字样：今
 - 英文字样：now
@@ -481,7 +505,7 @@
 - 出处：design v5
 - 引擎场景：normal
 
-## 39. peak-known-one
+## 41. peak-known-one
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -493,7 +517,7 @@
 - 出处：design v5
 - 引擎场景：peak_one
 
-## 40. peak-known-many
+## 42. peak-known-many
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -505,7 +529,7 @@
 - 出处：design v5
 - 引擎场景：peak
 
-## 41. peak-unavailable
+## 43. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -517,7 +541,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：peak_unavailable
 
-## 42. peak-tentative
+## 44. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -529,7 +553,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：peak_tentative
 
-## 43. long-name
+## 45. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -542,7 +566,7 @@
 - 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
 
-## 44. running
+## 46. running
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -554,7 +578,7 @@
 - 出处：decision (D905)
 - 引擎场景：normal
 
-## 45. hidden-one
+## 47. hidden-one
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -566,7 +590,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：one_hidden
 
-## 46. all-hidden
+## 48. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -578,7 +602,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：all_hidden
 
-## 47. some-hidden-rest-empty
+## 49. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -590,7 +614,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：hidden_and_nothing
 
-## 48. nothing-readable-none-has-information
+## 50. nothing-readable-none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -602,7 +626,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：nothing_to_show
 
-## 49. no-tool
+## 51. no-tool
 
 - 中文字样：接入一个工具；这台 Mac 上没有找到能读的工具
 - 英文字样：Add a tool; No tool that can be read was found on this Mac
@@ -614,7 +638,7 @@
 - 出处：design v5
 - 引擎场景：empty
 
-## 50. readers-off
+## 52. readers-off
 
 - 中文字样：去设置里打开；工具读取已关闭；没有读取任何数据
 - 英文字样：Turn on in Settings; Tool readers are off; Nothing is being read
@@ -626,7 +650,7 @@
 - 出处：design v5
 - 引擎场景：readers_off
 
-## 51. reading
+## 53. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -638,7 +662,7 @@
 - 出处：decision (owner 2026-12-24, quota table)
 - 引擎场景：loading
 
-## 52. consent-first-run
+## 54. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：3 sign-ins found; we ask first
@@ -650,7 +674,7 @@
 - 出处：decision (owner 2026-12-24, quota table); coordinator 2026-12-24 (D946)
 - 引擎场景：waiting
 
-## 53. consent-later
+## 55. consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）

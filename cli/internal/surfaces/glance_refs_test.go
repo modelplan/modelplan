@@ -54,6 +54,15 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 		ID: "glance-update-available", Scene: sceneNames{},
 		Gaps: map[string]int{"a scene": 4224},
 	})
+	out = append(out, glanceRef{
+		ID: "saved-key-waits", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4291},
+	})
+	// #4573 has no shared scene until the engine carries a confirmation without a clock.
+	out = append(out, glanceRef{
+		ID: "confirmed-reset-no-time", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4573},
+	})
 	return out
 }
 
@@ -286,7 +295,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	used, usedUnknown := words("used-up", "", when...), words("used-up-unknown-return", "")
 	api, wallet := words("paid-use-api", "", "$3.40", "{t}")[0], words("prepaid-balance", "", "¥12.50", "{t}")[0]
 	walletRow := func(r wire.SurfaceRow) bool { return r.RowID == "deepseek" }
-	announced := words("announced-reset", "", when...)[0]
+	announced := words("announced-reset", "", "16:00", "20:42")[0]
 	confirmed := words("confirmed-reset", "")[0]
 	longName := func(t rows.Text) rows.Text { return text("{name} "+t.ZH, "{name} "+t.EN) }
 	hidden, someHidden := words("all-hidden", ""), words("some-hidden-rest-empty", "")
@@ -505,6 +514,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			conclusion(longName(announced)),
 		},
+		"saved-key-waits":         {said("the unresolved saved key", wholeCell(t, "saved-key-waits"))},
+		"confirmed-reset-no-time": {conclusion(longName(words("confirmed-reset-no-time", "")[0]))},
 		"confirmed-reset": {
 			conclusion(longName(confirmed)),
 			fact("the newest confirmation's subscription opens on the Deck", func(s scene) bool {

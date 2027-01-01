@@ -325,11 +325,11 @@ struct WidgetTableRow: Decodable {
             "card-permission-system", "card-permission-keychain",
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
-            "card-announced-due",
+            "card-announced-due", "card-confirmed-reset-no-time", "card-saved-key-waits",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
-            "card-reset-within-a-day", "card-model-used-up", "card-speed",
+            "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")

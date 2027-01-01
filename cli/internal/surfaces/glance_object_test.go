@@ -366,7 +366,8 @@ func TestGlanceTightAnnouncedReset(t *testing.T) {
 }
 
 func TestGlanceTableAnnouncedReset(t *testing.T) {
-	want := tableFacts(t, "announced-reset", "")[0]
+	// This scene ends at 20:42; the table's example ends at 16:00.
+	want := tableFacts(t, "announced-reset", "", "16:00", "20:42")[0]
 	want = text("Codex "+want.ZH, "Codex "+want.EN)
 	p := project(lasting("codex"), lasting("claude"))
 	event := announcedReset("codex", friday2042)

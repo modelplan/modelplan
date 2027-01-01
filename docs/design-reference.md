@@ -111,6 +111,12 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md`, `desktop/native/update/notes/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
 - Whether a new rule belongs in this index is for review. The gate for a row covers only the named facts.
+- The macOS icon target in `icons.json` records the C2 geometry and the graphite palette chosen in #4132.
+  The colour reference is the 1024 px entry of `desktop/official-visuals/icons/AppIcon.icns` at `1565263aa`.
+  The active source is `desktop/official-visuals/icons/source/app-icon-c2.svg`. Its sibling `build-app-icon.mjs` generates
+  `desktop/official-visuals/icons/AppIcon.icns` for the Mac bundle.
+- #4573 gives the confirmation without a clock on the Quota page, in Glance and on the hover card when neither the
+  account restart nor the feed supplies a time.
 - The About, Settings and first-run tables (`about.json`, `settings.json` and `first-run.json`) cover the named states. Their words and actions follow
   the rulings cited in each row. The first-run plugin offer records the choice in #3761. The end of the page still needs its own decision (#3391).
 - #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck, Glance and hover card.
