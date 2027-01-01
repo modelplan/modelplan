@@ -260,8 +260,25 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[4]
         workflow = (root / '.github/workflows/macos-update-publish.yml').read_text()
         self.assertIn('environment: macos-update', workflow)
-        self.assertIn('permissions:\n  contents: read\n  actions: read\n', workflow)
-        self.assertNotIn('write', workflow)
+        import yaml
+        jobs = yaml.safe_load(workflow)['jobs']
+        self.assertEqual(jobs['prerelease']['environment'], 'macos-publish')
+        self.assertEqual(jobs['delivery']['environment'], 'macos-delivery')
+        self.assertEqual(jobs['prerelease']['needs'], 'request')
+        self.assertEqual(jobs['delivery']['needs'], 'prerelease')
+        self.assertEqual(jobs['close']['needs'], 'delivery')
+        self.assertIn("inputs.mode == 'publish'", jobs['close']['if'])
+        self.assertIn("vars.RELEASE_STOP == 'on'", jobs['request']['if'])
+        self.assertIn("vars.RELEASE_STOP == 'off'", jobs['publish']['if'])
+        for job in jobs.values():
+            keys = [step for step in job['steps'] if 'secrets.R2_UPDATES_' in str(step)]
+            if keys:
+                self.assertNotIn('write', job['permissions'].values())
+                self.assertEqual(len(keys), 1)
+                self.assertNotIn('GH_TOKEN', keys[0]['env'])
+                self.assertIn('update_publish.py upload', keys[0]['run'])
+        self.assertEqual(jobs['prerelease']['permissions']['contents'], 'write')
+        self.assertEqual(jobs['close']['permissions']['issues'], 'write')
         self.assertNotIn('upload-artifact', workflow)
         self.assertIn("github.ref == 'refs/heads/main'", workflow)
         self.assertIn("github.repository == 'modelplan/modelplan'", workflow)
@@ -271,7 +288,7 @@ class UpdateWorkflowShapeTests(unittest.TestCase):
         self.assertIn('update_publish.py check-upload', before)
         self.assertIn('update_publish.py upload', upload)
         self.assertIn('update_publish.py publication', after)
-        self.assertNotIn('secrets.', before + after)
+        self.assertNotIn('secrets.', before + after.split('  request:')[0])
         self.assertNotIn('GH_TOKEN', upload)
         self.assertEqual(upload.count('secrets.R2_UPDATES_'), 3)
 

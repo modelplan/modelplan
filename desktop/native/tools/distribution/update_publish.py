@@ -255,7 +255,7 @@ def _gh(args):
     return subprocess.run(['gh', *args], check=True, capture_output=True, text=True, timeout=300).stdout
 
 
-def approved_from_run(run_id, *, gh=_gh):
+def approved_from_run(run_id, *, gh=_gh, with_receipt=False):
     """#1393 P1-2: {file name: SHA-256} of the zip and feed files of a finished, successful manual main run of the release
     workflow (both environments were owner-approved for it to succeed), from the SHA256SUMS in its update artifact.
     #4337: the artifact holds the feeds but not the archive. Every update file it does hold must have its listed digest
@@ -278,6 +278,8 @@ def approved_from_run(run_id, *, gh=_gh):
             gh(['run', 'download', str(run_id), '-R', REPOSITORY, '-n', UPDATE_ARTIFACT, '-D', directory])
         except (subprocess.SubprocessError, OSError) as error:
             raise PublishError(f'the {UPDATE_ARTIFACT} artifact of run {run_id} could not be downloaded ({type(error).__name__})') from None
+        if with_receipt:
+            record = json.loads((Path(directory) / 'build-receipt.json').read_text())
         feeds = ('appcast.xml', 'appcast-beta.xml')
         held = {path.name: sha256(path) for path in Path(directory).iterdir()
                 if path.is_file() and not path.is_symlink() and (ARCHIVE_NAME.fullmatch(path.name) or path.name in feeds)}
@@ -294,7 +296,7 @@ def approved_from_run(run_id, *, gh=_gh):
         raise PublishError(f'the update files of run {run_id} differ from its SHA256SUMS')
     if sum(1 for name in approved if ARCHIVE_NAME.fullmatch(name)) != 1:
         raise PublishError(f'SHA256SUMS of run {run_id} must name exactly one archive')
-    return approved
+    return (approved, record) if with_receipt else approved
 
 
 def prepare_publication(run_id, version, directory, rehearsal, *, gh=_gh, fetch_live=None):
@@ -394,6 +396,17 @@ def upload(directory, plan, mode, *, store=r2, archive_digest=live_archive_diges
     if mode == 'rehearsal-fault' or digest != plan[archive]:
         raise PublishError('public archive digest check failed before the feeds')
     for name in feeds:
+        if mode == 'publish' and os.getenv('RELEASE_STOP') == 'on':
+            live = fetch_live(f'{base}/{name}')
+            if live is None:
+                raise PublishError('live feed disappeared before upload')
+            if hashlib.sha256(live).hexdigest() == plan[name]:
+                continue
+            feeds_module = _feed_module()
+            number = archive.removesuffix('-arm64.zip').rsplit('-', 1)[1]
+            _, higher = compare_live_build(feeds_module, name, f'{base}/{name}', live, feeds_module.build_version(number))
+            if not higher:
+                raise PublishError('newer or equal feed before upload')
         store('put-object', *bucket, '--key', f'{prefix}/{name}', '--body', str(directory / name),
               '--content-type', CONTENT_TYPES['xml'])
         data = fetch_live(f'{base}/{name}')
@@ -588,6 +601,97 @@ def publication(now, *, gh=_gh, fetch_live=fetch_public, archive_digest=live_arc
     return '\n'.join(lines + [f'- {note}' for note in notes]).rstrip() + '\n', problems
 
 
+def one_yes_candidate(run_id, version, rehearsal, *, gh=_gh):
+    """The immutable run artifact is the source of both the question and its answer."""
+    approved, record = approved_from_run(run_id, gh=gh, with_receipt=True)
+    archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
+    display, build = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive).groups()
+    if display != version or not re.fullmatch(r'\d+\.\d+\.\d+-beta\.\d+', version):
+        raise PublishError('wrong version or channel for one approval')
+    digest = approved[archive]
+    if rehearsal != f'pass:{run_id}:{digest}':
+        raise PublishError('missing or failed update rehearsal for this run and archive')
+    expected = dict(version=version, build=build, workflowRun=str(run_id), sourceRef='refs/heads/main',
+                    archiveSHA256=digest, updateChannel='beta', updateCandidate=True, ownerTestBuild=False,
+                    notarized=True, stapled=True, signing='Developer ID Application', bundleIdentifier=APP_ID)
+    if (set(approved) != {archive, 'appcast-beta.xml'} or
+            any(record.get(k) != v for k, v in expected.items()) or
+            not re.fullmatch(r'[0-9a-f]{40}', record.get('sourceCommit', ''))):
+        raise PublishError('missing or conflicting signed beta evidence')
+    candidate = dict(version=version, archive=archive, digest=digest, sha=record['sourceCommit'], release=str(run_id))
+    return candidate, approved, record
+
+
+def check_github(candidate, approved, record, directory, *, draft=False, gh=_gh, fetch_live=fetch_public):
+    """Check the exact draft before editing it and the actual public assets before any host write."""
+    archive = candidate['archive']
+    tag = f"macos-v{candidate['version']}-b{record['build']}"
+    ref = f'repos/{REPOSITORY}'
+    args = ['release', 'view', tag, '-R', REPOSITORY, '--json', 'isDraft,isPrerelease,tagName,targetCommitish,assets']
+    release = json.loads(gh(args))
+    if (release['tagName'] != tag or release['targetCommitish'] != candidate['sha'] or
+            not isinstance(release['isDraft'], bool) or
+            (not release['isDraft'] and release['isPrerelease'] is not True)):
+        raise PublishError('wrong GitHub draft, target or prerelease')
+    if not draft and release['isDraft'] is not False:
+        raise PublishError('GitHub release is still a draft')
+    names = set(approved) | {'build-receipt.json', 'SHA256SUMS'}
+    if sorted(a['name'] for a in release['assets']) != sorted(names):
+        raise PublishError('missing or unexpected GitHub release assets')
+    directory.mkdir()
+    gh(['release', 'download', tag, '-R', REPOSITORY, '-D', str(directory)])
+    if (json.loads((directory / 'build-receipt.json').read_text()) != record or
+            (directory / 'SHA256SUMS').read_text() != ''.join(f'{digest}  {name}\n' for name, digest in approved.items())):
+        raise PublishError('GitHub release evidence changed')
+    plan = check_upload(directory, approved, fetch_live, resume=True)
+    public_tag = None
+    if not release['isDraft']:
+        public = json.loads(gh(['api', f'{ref}/releases/tags/{tag}']))
+        if (public.get('draft') is not False or public.get('prerelease') is not True or not public.get('published_at')
+                or public.get('tag_name') != tag or public.get('target_commitish') != candidate['sha']
+                or sorted(a['name'] for a in public['assets']) != sorted(names)
+                or any(a.get('digest') != 'sha256:' + sha256(directory / a['name']) for a in public['assets'])):
+            raise PublishError('GitHub public release or asset digest differs')
+        if json.loads(gh(['api', f'{ref}/commits/{tag}']))['sha'] != candidate['sha']:
+            raise PublishError('the public tag points at another commit')
+        public_tag = tag
+    return tag, public_tag, {step['file'].name: approved[step['file'].name] for step in plan}
+
+
+def require_publication(candidate, approved, record, public_tag, *, fetch_live=fetch_public, archive_digest=live_archive_digest):
+    """A deadline still in the future or a superseding build is insufficient for closure."""
+    now = datetime.now(timezone.utc)
+    build = dict(candidate, run=candidate['release'], digests=approved, build=record['build'], signed=now)
+    # check_github has just verified the public tag and every asset against the artifact.
+    result = publication_record(build, [], now, fetch_live=fetch_live, archive_digest=archive_digest,
+                                published=lambda tag: tag == public_tag)
+    print(json.dumps(result))
+    if any(result.get(key, (None,))[0] != 'done' for key, *_ in PUBLICATION_STEPS):
+        raise PublishError('publication record is incomplete')
+
+
+def one_yes(stage, run_id, version, directory, plan, *, gh=_gh, authorize=None,
+            fetch_live=fetch_public, archive_digest=live_archive_digest):
+    if os.getenv('RELEASE_STOP') != 'on' or os.getenv('MODE') != 'publish':
+        raise PublishError('one-approval publication is off or a rehearsal')
+    candidate, approved, record = one_yes_candidate(run_id, version, os.getenv('UPDATE_REHEARSAL'), gh=gh)
+    if authorize is None:
+        def authorize(candidate, stage):
+            subprocess.run(['node', 'scripts/train/one-yes.mjs', json.dumps(candidate), stage], check=True)
+
+    tag, public_tag, files = check_github(candidate, approved, record, directory, draft=stage in ('request', 'prerelease'),
+                                          gh=gh, fetch_live=fetch_live)
+    if stage == 'close':
+        require_publication(candidate, approved, record, public_tag, fetch_live=fetch_live, archive_digest=archive_digest)
+    authorize(candidate, stage)
+    if stage == 'prerelease' and not public_tag:
+        gh(['release', 'edit', tag, '-R', REPOSITORY, '--draft=false', '--prerelease', '--latest=false'])
+        check_github(candidate, approved, record, directory.with_name('public'), gh=gh, fetch_live=fetch_live)
+    if stage == 'upload':
+        with plan.open('x') as handle:
+            json.dump({'mode': 'publish', 'files': files}, handle)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = parser.add_subparsers(dest='stage', required=True)
@@ -616,7 +720,15 @@ def main(argv=None):
     b.add_argument('--build', required=True)
     b.add_argument('--channel', choices=('beta', 'stable'), required=True)
     sub.add_parser('publication', help='read-only: the publication record of every signed build; fails when a step is overdue')
+    yes = sub.add_parser('one-yes')
+    yes.add_argument('step', choices=('request', 'prerelease', 'upload', 'close'))
+    yes.add_argument('--run-id', required=True)
+    yes.add_argument('--version', required=True)
+    yes.add_argument('--draft', type=Path, required=True)
+    yes.add_argument('--plan', type=Path)
     args = parser.parse_args(argv)
+    if args.stage == 'one-yes':
+        return one_yes(args.step, args.run_id, args.version, args.draft, args.plan)
     if args.stage == 'publication':
         report, problems = publication(datetime.now(timezone.utc))
         print(report)

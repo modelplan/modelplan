@@ -591,6 +591,8 @@ jobs:
       issues: read
       pull-requests: read
     runs-on: macos-latest
+    # #4460: before enabling RELEASE_STOP, move all R2 credentials to macos-delivery.
+    # The feed environment then holds only Sparkle and private draft credentials.
     environment: macos-update
     timeout-minutes: 30
     steps:
@@ -616,11 +618,15 @@ jobs:
         # checkout is the accepted commit's; the rule is milestoneProblems of scripts/train/candidate-routes.mjs.
         id: milestone
         env:
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          # #4460: this job only prepares a draft. The publisher checks release-stop.
+          if [ "$RELEASE_STOP" = on ]; then exit 0; fi
+          [ -z "$RELEASE_STOP" ] || [ "$RELEASE_STOP" = off ] || exit 1
           export MILESTONE="${VERSION#*-}"
           refuse() { echo "::error::$SOURCE_COMMIT may not be published yet: milestone $MILESTONE $1; nothing was published; the private candidate stays, so use Re-run failed jobs on this run once that is settled"; exit 1; }
           found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=all&per_page=100" --jq '.[] | select(.title == env.MILESTONE) | "\(.number) \(.open_issues) \(.closed_issues)"') || refuse "cannot be read"

@@ -12,21 +12,28 @@ on:
         description: Approved display version including any beta suffix
         required: true
         type: string
+      issue:
+        description: Release issue number for one approval
+        type: string
+      walkthrough_run:
+        description: Successful walkthrough run for the release commit
+        type: string
       mode:
         description: Destination and rehearsal fault
         type: choice
         required: true
         options: [rehearsal, rehearsal-fault, publish]
         default: rehearsal
-permissions:
-  contents: read
-  actions: read
+permissions: {}
 concurrency:
   group: macos-update-publish
   cancel-in-progress: false
 jobs:
   publish:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+      actions: read
+    if: ${{ (vars.RELEASE_STOP == '' || vars.RELEASE_STOP == 'off') && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
     runs-on: ubuntu-latest
     environment: macos-update
     timeout-minutes: 30
@@ -62,3 +69,119 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/update_publish.py publication
+
+  request:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELEASE_STOP == 'on' && inputs.mode == 'publish' }}
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      checks: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    outputs:
+      question: ${{ steps.question.outputs.question }}
+    steps:
+      - &checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - &node
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '24'
+      - id: question
+        env: &proof
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.run_id }}
+          VERSION: ${{ inputs.version }}
+          RELEASE_ISSUE: ${{ inputs.issue }}
+          WALKTHROUGH: ${{ inputs.walkthrough_run }}
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
+          MODE: ${{ inputs.mode }}
+          UPDATE_REHEARSAL: ${{ vars.MACOS_UPDATE_REHEARSAL }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py one-yes request \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"
+  prerelease:
+    needs: request
+    name: ${{ needs.request.outputs.question }}
+    environment: macos-publish
+    permissions:
+      contents: write
+      actions: read
+      issues: read
+      checks: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - name: Check the review and publish the exact draft
+        env: *proof
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py one-yes prerelease \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"
+  delivery:
+    needs: prerelease
+    if: ${{ !cancelled() && github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && vars.RELEASE_STOP == 'on' && (needs.prerelease.result == 'success' || inputs.mode == 'rehearsal' || inputs.mode == 'rehearsal-fault') }}
+    environment: macos-delivery
+    permissions:
+      contents: read
+      actions: read
+      issues: read
+      checks: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - *checkout
+      - *node
+      - name: Prepare the isolated upload rehearsal
+        if: ${{ inputs.mode == 'rehearsal' || inputs.mode == 'rehearsal-fault' }}
+        env: *proof
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py check-upload \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --mode "$MODE" \
+            --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
+      - name: Check the public bytes and the review again
+        if: ${{ inputs.mode == 'publish' && needs.prerelease.result == 'success' }}
+        env: *proof
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py one-yes upload \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
+      - name: Upload verified bytes
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.R2_UPDATES_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.R2_UPDATES_SECRET_ACCESS_KEY }}
+          R2_ACCOUNT_ID: ${{ secrets.R2_UPDATES_ACCOUNT_ID }}
+          AWS_REGION: auto
+          AWS_EC2_METADATA_DISABLED: "true"
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
+          MODE: ${{ inputs.mode }}
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py upload \
+            --mode "$MODE" --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
+  close:
+    needs: delivery
+    if: ${{ inputs.mode == 'publish' && vars.RELEASE_STOP == 'on' }}
+    permissions:
+      contents: read
+      actions: read
+      issues: write
+      checks: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - *checkout
+      - *node
+      - name: Require a complete publication record and close the release issue
+        env: *proof
+        run: |
+          python3 desktop/native/tools/distribution/update_publish.py one-yes close \
+            --run-id "$RELEASE_RUN" --version "$VERSION" --draft "$RUNNER_TEMP/updates"

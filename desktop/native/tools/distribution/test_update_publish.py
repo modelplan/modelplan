@@ -328,7 +328,7 @@ class CheckUpload(unittest.TestCase):
 
 
 
-class ApprovalFromRun(unittest.TestCase):
+class ReleaseFixture(unittest.TestCase):
     """P1-2 (#1393 pre-review): the approved digests come from the owner-approved release run's own artifact, which a
     draft editor cannot change, never from the draft or its release body."""
     def setUp(self):
@@ -358,6 +358,8 @@ class ApprovalFromRun(unittest.TestCase):
             (target / name).write_bytes(data)
         return ''
 
+
+class ApprovalFromRun(ReleaseFixture):
     def test_digests_are_the_run_artifact_files(self):
         approved = publish.approved_from_run('123', gh=self.gh)
         self.assertEqual(approved, self.approved)
@@ -452,6 +454,100 @@ class ApprovalFromRun(unittest.TestCase):
             with patch.dict(release, {field: value}), self.assertRaisesRegex(publish.PublishError, 'prerelease'):
                 prepare()
         self.assertEqual(prepare(), self.approved)
+
+
+class OneYes(ReleaseFixture):
+    def setUp(self):
+        super().setUp()
+        self.version = '1.0.10-beta.1'
+        self.digest = self.approved[self.archive]
+        self.record = dict(version=self.version, build='10', workflowRun='123', sourceRef='refs/heads/main',
+                           archiveSHA256=self.digest, updateChannel='beta', updateCandidate=True, ownerTestBuild=False,
+                           notarized=True, stapled=True, signing='Developer ID Application', bundleIdentifier=publish.APP_ID,
+                           sourceCommit='a' * 40)
+        self.files['build-receipt.json'] = json.dumps(self.record).encode()
+        self.public = dict(self.files, **{self.archive: self.zip})
+        self.tag = f'macos-v{self.version}-b10'
+        self.draft_release = True
+        self.writes = []
+        self.checked = []
+        self.live = (self.helper.draft(9, 'beta')[0] / 'appcast-beta.xml').read_bytes()
+        self.archive_digest = self.digest
+        self.env = patch.dict('os.environ', RELEASE_STOP='on', MODE='publish', UPDATE_REHEARSAL='pass:123:' + self.digest)
+        self.env.start()
+        self.addCleanup(self.env.stop)
+
+    def github(self, args):
+        if args[0] == 'release':
+            self.assertEqual(args[2], self.tag)
+            if args[1] == 'view':
+                return json.dumps(dict(tagName=self.tag, isDraft=self.draft_release, isPrerelease=not self.draft_release,
+                                       targetCommitish=self.record['sourceCommit'], assets=[dict(name=n) for n in self.public]))
+            if args[1] == 'edit':
+                self.writes.append('prerelease')
+                self.draft_release = False
+            if args[1] == 'download':
+                dest = Path(args[args.index('-D') + 1])
+                for name, data in self.public.items():
+                    (dest / name).write_bytes(data)
+            return ''
+        if 'releases/tags/' in args[1]:
+            return json.dumps(dict(tag_name=self.tag, draft=False, prerelease=True, published_at='2027-01-01',
+                                   target_commitish=self.record['sourceCommit'],
+                                   assets=[dict(name=n, digest='sha256:' + sha(data)) for n, data in self.public.items()]))
+        if 'commits/' in args[1]:
+            return json.dumps({'sha': self.record['sourceCommit']})
+        return self.gh(args)
+
+    def step(self, stage, version=None):
+        base = Path(tempfile.mkdtemp(dir=self.root))
+        def authorize(candidate, stage):
+            self.checked.append(stage)
+            if stage == 'close':
+                self.writes.append(stage)
+        publish.one_yes(stage, '123', version or self.version, base / 'updates', base / 'plan',
+                        gh=self.github, authorize=authorize, fetch_live=lambda url: self.live,
+                        archive_digest=lambda url: self.archive_digest)
+        if stage == 'upload':
+            return json.loads((base / 'plan').read_text())['files']
+
+    def test_one_yes_and_retry(self):
+        self.step('request')
+        self.step('prerelease')
+        self.assertEqual(self.step('upload'), self.approved)
+        self.live = self.files['appcast-beta.xml']
+        self.step('close')
+        self.step('prerelease')
+        self.assertEqual(self.step('upload'), {self.archive: self.digest})
+        self.assertEqual(self.writes, ['prerelease', 'close'])
+        self.assertEqual(self.checked, ['request', 'prerelease', 'upload', 'close', 'prerelease', 'upload'])
+
+    def test_refusals_before_publication(self):
+        for setting in ({'MODE': 'rehearsal'}, {'MODE': 'rehearsal-fault'}, {'RELEASE_STOP': 'off'},
+                        {'UPDATE_REHEARSAL': 'fail:123:' + self.digest}, {'UPDATE_REHEARSAL': ''}):
+            with patch.dict('os.environ', setting), self.assertRaises(publish.PublishError):
+                self.step('prerelease')
+        with self.assertRaisesRegex(publish.PublishError, 'wrong version'):
+            self.step('prerelease', '1.0.10-beta.2')
+        with patch.dict(self.public, {self.archive: self.zip + b'x'}), self.assertRaisesRegex(publish.PublishError, 'digest'):
+            self.step('prerelease')
+        self.live = (self.helper.draft(11, 'beta')[0] / 'appcast-beta.xml').read_bytes()
+        with self.assertRaisesRegex(publish.PublishError, 'newer'):
+            self.step('prerelease')
+        self.assertEqual(self.writes, [])
+
+    def test_no_closure_before_every_public_read(self):
+        self.draft_release = False
+        with self.assertRaisesRegex(publish.PublishError, 'incomplete'):
+            self.step('close')
+        self.live = self.files['appcast-beta.xml']
+        self.archive_digest = None
+        with self.assertRaisesRegex(publish.PublishError, 'incomplete'):
+            self.step('close')
+        del self.public['build-receipt.json']
+        with self.assertRaisesRegex(publish.PublishError, 'missing'):
+            self.step('close')
+        self.assertEqual(self.writes, [])
 
 
 class Upload(unittest.TestCase):

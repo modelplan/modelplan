@@ -3059,6 +3059,9 @@ test("#4505: only the pinned publisher may use the storage keys", () => {
   for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY", "R2_UPDATES_ACCOUNT_ID"]) {
     assert.ok(macosReleaseProblems("env: { KEY: ${{ secrets." + key + " }} }", ".github/workflows/other.yml").length);
   }
+  for (const name of ["macos-delivery", "macos-publish"]) {
+    assert.ok(macosReleaseProblems("environment: " + name, ".github/workflows/other.yml").length);
+  }
 });
 
 test("D531: only the feed job of macos-release.yml names the macos-update environment or the Sparkle key", () => {
@@ -3288,13 +3291,17 @@ test("#4337: the commit of a private candidate is refused for publication while 
   const at = (milestones, open, over = {}) => {
     fs.writeFileSync(path.join(dir, "milestones.json"), JSON.stringify(milestones));
     fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(open));
-    return run("milestone", { GH_TOKEN: "synthetic", SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", ...over });
+    return run("milestone", { GH_TOKEN: "synthetic", SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", RELEASE_STOP: "", ...over });
   };
   const m = (over) => ({ number: 3, title: "beta.7", open_issues: 0, closed_issues: 4, ...over });
   const pull = { number: 13, pull_request: {} };
   const done = at([m({ title: "beta.6", open_issues: 9 }), m()], []);
   assert.ok(done.ok, done.text);
   assert.match(done.calls[1], /issues\?state=open&milestone=3&/);
+  const prepare = at([m({ open_issues: 1 })], [{ number: 7 }], { RELEASE_STOP: "on" });
+  assert.ok(prepare.ok);
+  assert.deepEqual(prepare.calls, []);
+  assert.ok(!at([m()], [], { RELEASE_STOP: "typo" }).ok);
   assert.ok(at([m({ open_issues: 1 })], [pull]).ok, "an open pull request is no open issue");
   assert.ok(at([m({ title: "1.0.0" })], [], { VERSION: "1.0.0" }).ok);
   for (const [why, milestones, open, says, over] of [

@@ -1116,10 +1116,10 @@ export function reviewLabelProblems(text) {
 // boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
-// #4505: a second, read-only dispatch shares macos-update. Pin the entire workflow,
+// #4505 and #4460: GitHub writes are separate from storage keys. Pin the entire workflow,
 // including the trigger, checkout, permission scope, step order and secret bindings.
 export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
-const MACOS_PUBLISH_SHA256 = "c08fbd266a9428fc04fd23bfaf790e4a45a7763cb67607ad039368f26d9c72d9";
+const MACOS_PUBLISH_SHA256 = "2b330545879a3ed524847ab0d80b27c10ecf5aede287e5e465d8288158b21634";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
@@ -1129,7 +1129,7 @@ export const RELEASE_ENVIRONMENTS = {
   "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY", "OWNER_TEST_RELEASE_TOKEN"] },
 };
 // R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
-const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:macos-delivery|macos-publish|${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
 // #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
 // workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
 const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")}|R2_UPDATES_ACCESS_KEY_ID|R2_UPDATES_SECRET_ACCESS_KEY|R2_UPDATES_ACCOUNT_ID)\\b`, "i");
@@ -1344,7 +1344,7 @@ const RELEASE_ACTIONS = /^actions\/(?:checkout|setup-(?:python|node|go)|(?:up|do
 export const PINNED_STEPS = {
   "deliver-candidate": ["sign", "7b5afb6971ff2212"],
   "deliver-owner-test": ["sign", "032147b1ecac01ed"],
-  milestone: ["feed", "c3e4d41f6aa411dd"],
+  milestone: ["feed", "e5919537c23a5270"],
   proven: ["feed", "6db66354c6477323"],
   draft: ["feed", "49aeac1e8f209f7a"],
 };

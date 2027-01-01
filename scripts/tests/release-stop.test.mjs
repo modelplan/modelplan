@@ -315,3 +315,66 @@ test("#4338: the approval command passes while the switch is off and stops on a 
   assert.deepEqual([off.status, off.stdout], [0, "RELEASE_STOP is off: no final approval is read\n"]);
   assert.equal(at("ON").status, 1);
 });
+
+test("#4460: a deployment review binds the three proofs, the file and the issue until closure", async () => {
+  const { authorize, closeRelease } = await import("../train/one-yes.mjs");
+  const target = issue(50, { title: "Release ModelPlan " + VERSION, state: "open" });
+  const w = world({ open: [target, outside(55)] });
+  const writes = [];
+  await on(w, async (gh) => {
+    const get = gh.get, pages = gh.pages;
+    gh.get = async (path) => {
+      if (path === "/issues/50") return { ...target, comments: w.comments.length };
+      if (path === "/actions/runs/777") return { id: 777, run_attempt: 1, head_branch: "main",
+        event: "workflow_dispatch", path: ".github/workflows/macos-update-publish.yml" };
+      return get(path);
+    };
+    const approval = { state: "approved", user: { id: APPROVER_ID }, environments: [{ name: "macos-publish" }] };
+    gh.pages = async (path, ...args) => path.endsWith("/approvals")
+      ? { items: [approval], complete: true } : pages(path, ...args);
+    gh.post = async (path, { body }) => {
+      writes.push(path);
+      w.comments.push({ body, user: { id: 41898282 } });
+    };
+    gh.patch = async (path, fields) => {
+      writes.push(path);
+      Object.assign(target, fields);
+    };
+    const walk = async () => ({ ok: true, train: { train: { run: 900, attempt: 1 } },
+      walkthrough: { id: 23, attempt: 1, conclusion: "success" } });
+    const args = { gh, git, walk, value: "on", stage: "request", issue: ISSUE, run: RUN, attempt: "1", walkthrough: "23",
+      candidate: { sha: A, version: VERSION, archive: "ModelPlan-" + VERSION + "-42-arm64.zip", digest: "b".repeat(64), release: "123" } };
+    const { question } = await authorize(args);
+    assert.equal(question, args.candidate.archive + " " + A + " " + "b".repeat(64) + " train 900/1 pass walk 23/1 pass update 123 pass #50");
+    gh.runJobs = async () => [{ name: question, run_id: 777, run_attempt: 1, created_at: AT, status: "in_progress" }];
+    const check = (over = {}) => authorize({ ...args, stage: "prerelease", ...over });
+    await check();
+    await assert.rejects(check({ value: "off" }), /off/);
+    await assert.rejects(check({ candidate: { ...args.candidate, digest: "c".repeat(64) } }), /exact question/);
+    await assert.rejects(check({ walk: async () => ({ ok: false }) }), /walkthrough/);
+    approval.state = "rejected";
+    await assert.rejects(check(), /review/);
+    approval.state = "approved";
+    w.comments.push({ user: { id: APPROVER_ID }, body: "RELEASE-APPROVAL withdrawn", updated_at: LATER });
+    await assert.rejects(check(), /withdrawn/);
+    w.comments.pop();
+    w.events.push(stopEvent());
+    await assert.rejects(check(), /release-stop since/);
+    w.events.pop();
+    target.title = "Release ModelPlan 1.0.0-beta.9";
+    await assert.rejects(check(), /wrong release issue/);
+    target.title = "Release ModelPlan " + VERSION;
+    const read = gh.get;
+    gh.get = async (path) => path === "/issues/50" ? { ...target, comments: 1 } : read(path);
+    await assert.rejects(check(), /incomplete/);
+    gh.get = read;
+    assert.deepEqual(writes, []);
+    for (let retry = 0; retry < 2; retry++) {
+      const { item } = await check({ stage: "close" });
+      await closeRelease(gh, item, ISSUE, VERSION, RUN);
+    }
+    assert.deepEqual(writes, ["/issues/50/comments", "/issues/50"]);
+    assert.equal(target.state, "closed");
+    assert.match(w.comments[0].body, /actions\/runs\/777$/);
+  });
+});

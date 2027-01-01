@@ -132,6 +132,27 @@ Settings > About, where "Check for updates" shows Sparkle's window. A scheduled 
 
 ## Publishing an approved update
 
+### One approval for beta (#4460, off by default)
+
+Keep `RELEASE_STOP` off until the maintainer approves the rights and the exact head.
+Before enabling it, restrict all environments to reviewed main. Move all three R2
+credentials from `macos-update` to `macos-delivery`, with no reviewer there. Keep
+the signing credentials in their existing environments and remove their review
+requirements for preparation. Require only the maintainer on `macos-publish`,
+with no secrets or bypass. Set the rehearsal result below as a repository variable
+so every job reads it. Clear it on withdrawal or failure.
+
+Prepare the draft as below and rehearse it before dispatch. Leave the draft private.
+Dispatch `publish` with the release run, display version, successful walkthrough
+run and issue number. Use the exact title `Release ModelPlan <version>` in the
+version's milestone. Review the job name against the tested file. To withdraw,
+comment `RELEASE-APPROVAL withdrawn` on that issue. A stop even briefly applied
+after the request voids the review. Dispatch again for a new review after a veto.
+For an interrupted upload, matching bytes can be reused. Rehearsals require
+an already public prerelease and only use their test prefixes.
+
+### Existing path with the switch off
+
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
