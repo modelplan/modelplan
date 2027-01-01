@@ -1090,11 +1090,31 @@ import XCTest
         }
     }
 
+    func testNamedUnknownReturnsFitInThreeRows() throws {
+        let (surface, now) = try Self.glance("used_up_unknown_named")
+        XCTAssertEqual(surface.rows.count, 3)
+        for chinese in [false, true] {
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "used-up-unknown-named")
+            for (tool, x, detail) in [
+                ("gemini", CGFloat(150), chinese ? "24时 · 未知" : "24h · unknown"),
+                ("grok", CGFloat(246), chinese ? "月 · 未知" : "mo · unknown"),
+            ] {
+                let index = try XCTUnwrap(surface.rows.firstIndex { $0.rowId == tool })
+                let top = 40 + CGFloat(index) * 48
+                let lines = drawn.lines.filter {
+                    $0.frame.midY >= top && $0.frame.midY < top + 48 && $0.frame.minX >= x && $0.frame.minX < x + 80
+                }
+                XCTAssertEqual(lines.map(\.text), [chinese ? "用完" : "Used", detail])
+                XCTAssertTrue(lines.allSatisfy { !$0.cut && $0.frame.maxX <= x + 80 })
+            }
+        }
+    }
+
     func testDenseUsedUpCellsKeepTheWindowAndReturnTime() throws {
         for (scene, tool, x, en, zh) in [
             ("dense_used_up_month", "grok", CGFloat(246), "mo 13d", "月 13天"),
             ("dense_used_up_unknown", "codex", CGFloat(150), "unknown", "未知"),
-            ("dense_used_up_unknown", "grok", CGFloat(246), "mo —", "月 —"),
+            ("dense_used_up_unknown", "grok", CGFloat(246), "mo —", "月 · 未知"),
         ] {
             let (surface, now) = try Self.glance(scene)
             XCTAssertEqual(surface.rows.count, 6)

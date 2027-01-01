@@ -37,6 +37,9 @@ var unknownTime = text("时间未知", "time unknown")
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
 var unknownReturn = text("恢复时间未知", "unknown")
 
+// With a window name, the cell only needs the last two Chinese characters.
+var briefUnknownReturn = text("未知", "unknown")
+
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {
 	if to == nil || !to.After(b.in.Now) {

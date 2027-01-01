@@ -159,7 +159,7 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	surfaces := sceneNamed(t, "dense_used_up_unknown").Surfaces
 	grok := drawnRow(t, surfaces.Glance, "grok")
 	month := grok.Long
-	if month.Value != want[0] || month.Detail != text("月 · 恢复时间未知", "mo · unknown") || month.DetailShort != text("月 —", "mo —") {
+	if month.Value != want[0] || month.Detail != text("月 · 未知", "mo · unknown") || month.DetailShort != text("月 —", "mo —") {
 		t.Errorf("unknown monthly return: %+v", month)
 	}
 	sentence := text("Grok Build，月额度用完，时间未知", "Grok Build, monthly quota used up, time unknown")
@@ -170,6 +170,26 @@ func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
 	card := drawnRow(t, surfaces.Widget, "grok").Card
 	if card == nil || len(card.Windows) != 1 || card.Windows[0].Detail != want[1] {
 		t.Errorf("unknown monthly return on the card: %+v", card)
+	}
+}
+
+func TestGlanceNamedUnknownReturnWithThreeRows(t *testing.T) {
+	glance := sceneNamed(t, "used_up_unknown_named").Surfaces.Glance
+	if len(glance.Rows) != 3 {
+		t.Fatalf("expected three rows, got %d", len(glance.Rows))
+	}
+	daily := drawnRow(t, glance, "gemini").Short
+	monthly := drawnRow(t, glance, "grok").Long
+	for _, want := range []struct {
+		cell          *wire.SurfaceCell
+		detail, short rows.Text
+	}{
+		{daily, text("24时 · 未知", "24h · unknown"), text("24时 —", "24h —")},
+		{monthly, text("月 · 未知", "mo · unknown"), text("月 —", "mo —")},
+	} {
+		if want.cell == nil || want.cell.Detail != want.detail || want.cell.DetailShort != want.short {
+			t.Errorf("named return: %+v, want %+v and %+v", want.cell, want.detail, want.short)
+		}
 	}
 }
 

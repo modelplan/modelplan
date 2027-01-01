@@ -349,8 +349,10 @@ func (b *builder) cell(m member, w *rows.Window) *wire.SurfaceCell {
 	if spent && !w.Full && !w.OneTime && !ahead {
 		// Keep the window name when there is only room for the missing-value mark (CR-4412b).
 		out.DetailShort = joined(" ", name, same("—"))
-		if name == (rows.Text{}) && b.dense {
-			out.DetailShort = text("未知", "unknown")
+		if name != (rows.Text{}) {
+			out.Detail = briefUnknownReturn
+		} else if b.dense {
+			out.DetailShort = briefUnknownReturn
 		}
 	}
 	out.Detail = joined(" · ", name, out.Detail)
