@@ -101,7 +101,7 @@
 - 放不下时：One 10 px line x 30-330: "N more" (max 90 px) then names with ellipsis; names are cut first.
 - 出处：design v5
 - 引擎场景：nine
-- 修复议题：#4296
+- 修复议题：#3011
 
 ## 9. lanes-rest
 
@@ -143,7 +143,7 @@
 - 出处：design v5; CR-4412b (#4412)
 - 引擎场景：week_and_month
 - 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
-- 修复议题：#4296
+- 修复议题：#3011
 
 ## 12. monthly-mcp
 
@@ -391,7 +391,7 @@
 - 出处：design v5; CR-4412b (#4412)
 - 引擎场景：used_up_unknown
 - 代码与设计不同处：The native view omits the detail if neither form fits. #4412 adds the short form.
-- 修复议题：#4296
+- 修复议题：#3011
 
 ## 31. everything-used-up
 
@@ -599,7 +599,7 @@
 - 出处：design v5
 - 引擎场景：twins
 - 代码与设计不同处：Code gives the row arrow's room to the text first (name max 118 px, not 112).
-- 修复议题：#4296
+- 修复议题：#3011
 
 ## 47. running
 
