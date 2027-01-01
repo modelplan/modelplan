@@ -1013,9 +1013,9 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// #4291: a possible older saved key of all three providers, with and without their environment variables, the
-    /// reading paths beside it, the question after the row's button is pressed, and an entry that holds no usable key,
-    /// closed and opened. The waits hold the words and controls that each
-    /// picture has to show, so a missing one stops the capture.
+    /// reading paths beside it, the question after the row's button is pressed, an entry that holds no usable key,
+    /// closed and opened, and the closed DeepSeek row of a key that the provider refused. The waits hold the words and
+    /// controls that each picture has to show, so a missing one stops the capture.
     func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) async throws -> [[String: Any]] {
         let finish: TEWindowFrame.Finish = dark ? .black : .silver
         let english = locale == "en-US"
@@ -1121,6 +1121,32 @@ private actor SettingsSceneEngine: EngineClient {
                     XCTAssertTrue(shown.contains(expected), "\(shown)")
                 }
             }, file: "unusable-entry-opened-\(suffix)", into: folder))
+        do {
+            // The engine's row of a refused DeepSeek key is the row of the unusable entry; only the key's state differs.
+            let (scenes, facts, _) = try savedKeyScene("unusable-entry")
+            let tool = ReaderKeyProvider.deepseek.rawValue
+            let row = try XCTUnwrap(scenes.rows.projection.rows.first { $0.id == tool })
+            XCTAssertEqual(row.reason.code.rawValue, "saved_key_refused")
+            let keys = SavedKeySceneKeys([
+                ReaderKeyProvider.zai.rawValue: .init(present: true, region: nil, unusable: true),
+                ReaderKeyProvider.opencodego.rawValue: .init(present: true, region: nil, unusable: true),
+                tool: .init(present: true, region: nil, refused: true),
+            ])
+            let app = try await launch(scenes, finish: finish, english: english, engineFacts: facts)
+            defer { app.settingsHost.suspend() }
+            app.scopeConsentEntry.readerKeys = keys
+            images.append(try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, namesTools: false,
+                prepare: { frame in
+                    let said = english ? "Key no longer works" : "密钥已失效"
+                    try await self.wait("the closed row of the refused DeepSeek key shows its key button") {
+                        let button = self.seen("subscriptions.fix." + tool, in: frame).first as? NSButton
+                        return button?.isEnabled == true && button?.title == (english ? "Replace key" : "更换密钥")
+                            && (self.seen("subscriptions.status." + tool, in: frame).first as? NSTextField)?
+                                .stringValue.contains(said) == true
+                    }
+                    XCTAssertTrue(self.seen("readerkey.\(tool).save", in: frame).isEmpty, "the row is closed")
+                }, file: "deepseek-refused-row-\(suffix)", into: folder))
+        }
         return images
     }
     #endif

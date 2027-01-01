@@ -81,7 +81,15 @@
     "widget-strip-silver-en-US.png",
     "widget-strip-silver-zh-CN.png",
     "widget-strip-black-en-US.png",
-    "widget-strip-black-zh-CN.png"
+    "widget-strip-black-zh-CN.png",
+    "first-run-list-waiting-silver-en-US.png",
+    "first-run-list-waiting-silver-zh-CN.png",
+    "first-run-list-waiting-black-en-US.png",
+    "first-run-list-waiting-black-zh-CN.png",
+    "deepseek-refused-row-silver-en-US.png",
+    "deepseek-refused-row-silver-zh-CN.png",
+    "deepseek-refused-row-black-en-US.png",
+    "deepseek-refused-row-black-zh-CN.png"
   ],
   "verifier": null
 }

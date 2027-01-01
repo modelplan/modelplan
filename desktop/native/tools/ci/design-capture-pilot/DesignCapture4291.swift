@@ -48,7 +48,7 @@ extension G1SettingsJourneys {
         return [row, try XCTUnwrap(base.first)]
     }
 
-    /// The first-run consent page with and without the environment variable.
+    /// The first-run consent page with and without the environment variable, and the list while the key waits.
     private func savedKeyPages(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
         let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
@@ -68,6 +68,18 @@ extension G1SettingsJourneys {
         let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
         await settings.reload()
         var images: [[String: Any]] = []
+        let place = WireCatalogue.sentence("settings.savedKeyLocation", locale: locale)!
+        /// Every text of `scope` that `whole` selects is in sight and unclipped, and `scope` says each of the words.
+        let script = """
+        const part = document.querySelector(scope);
+        if (!part || document.fonts.status !== 'loaded' || !words.every(word => part.textContent.includes(word))) return false;
+        part.scrollIntoView({ block: 'nearest' });
+        const checked = whole ? part.querySelector(whole) : part;
+        return !!checked && [checked, ...checked.querySelectorAll('*')].every(node => {
+          const box = node.getBoundingClientRect();
+          return !node.textContent || box.top >= 0 && box.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
+        });
+        """
 
         for name in ["no-variable", "variable-set"] {
             let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {},
@@ -78,19 +90,9 @@ extension G1SettingsJourneys {
             XCTAssertTrue(host.showFirstRun(focus: tool))
             let window = try XCTUnwrap(host.firstRunWindow)
             let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-            let place = WireCatalogue.sentence("settings.savedKeyLocation", locale: locale)!
             let words = [place] + (name == "variable-set" ? ["OPENCODE_API_KEY"] : [])
-            let script = """
-            const part = document.querySelector(scope);
-            if (!part || document.fonts.status !== 'loaded' || !words.every(word => part.textContent.includes(word))) return false;
-            part.scrollIntoView({ block: 'nearest' });
-            return [part, ...part.querySelectorAll('*')].every(node => {
-              const box = node.getBoundingClientRect();
-              return !node.textContent || box.top >= 0 && box.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
-            });
-            """
             try await g1Wait("the consent page of \(tool), \(name)", seconds: 20) {
-                (try? await web.callAsyncJavaScript(script, arguments: ["scope": "[data-first-consent=\(tool)]", "words": words],
+                (try? await web.callAsyncJavaScript(script, arguments: ["scope": "[data-first-consent=\(tool)]", "words": words, "whole": ""],
                                                     in: nil, contentWorld: .page)) as? Bool == true
             }
             _ = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
@@ -99,6 +101,34 @@ extension G1SettingsJourneys {
             // Closing the last window makes the app an accessory again.
             _ = NSApplication.shared.setActivationPolicy(.regular)
         }
+
+        // The list, opened without a tool: the row of the waiting key waits for consent and claims no sign-in.
+        let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {},
+                                      scopeConsentEntry: try settingsPictures.savedKeyEntry("waits-no-variable"))
+        host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface) }
+        host.firstRunEngine = { .ready }
+        await host.prepareFirstRun()
+        XCTAssertTrue(host.showFirstRun(focus: nil))
+        let window = try XCTUnwrap(host.firstRunWindow)
+        defer {
+            host.closeFirstRun()
+            _ = NSApplication.shared.setActivationPolicy(.regular)
+        }
+        let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
+        let waits = locale == "en-US" ? "Waiting for consent" : "等你同意"
+        // A source line of the list is one line that may end in an ellipsis, so only the state line has to be whole.
+        try await g1Wait("the first-run row of \(tool) waits for consent", seconds: 20) {
+            (try? await web.callAsyncJavaScript(script,
+                arguments: ["scope": "[data-first-row=\(tool)]", "words": [waits, place], "whole": "small"],
+                in: nil, contentWorld: .page)) as? Bool == true
+        }
+        let listed = try await web.callAsyncJavaScript("return document.querySelector('.te-first-list')?.textContent ?? ''",
+                                                       arguments: [:], in: nil, contentWorld: .page) as? String
+        let list = try XCTUnwrap(listed)
+        XCTAssertFalse(list.isEmpty)
+        XCTAssertFalse(list.contains(locale == "en-US" ? "Sign-in found" : "找到登录"), list)
+        _ = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
+        images.append(try await capture.capture(window, scenario: "first-run-list-waiting-\(suffix)", locale: locale, scale: 1))
         return images
     }
 }
