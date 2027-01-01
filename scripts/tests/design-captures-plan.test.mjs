@@ -127,7 +127,7 @@ function longCaptureFunctions(source) {
   const long = [];
   let line = 1;
   let pending;
-  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(#*)"""[\s\S]*?"""\1|(#*)"(?:\\.|[^"\\\n])*"\2|\bfunc\s+(\w+)|[{}]|\n/g;
+  const tokens = /\/\/[^\n]*|\/\*[\s\S]*?\*\/|(#*)"""[\s\S]*?"""\1|(#*)"(?:\\.|[^"\\\n])*"\2|\bfunc(?:\s|\/\*[\s\S]*?\*\/)+(\w+)|[{}]|\n/g;
   for (const [token, , , name] of source.matchAll(tokens)) {
     if (name) pending = { name, line };
     if (token === "{") {
