@@ -5,6 +5,7 @@ import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
+@testable import ModelPlanTEShell
 
 extension G1SettingsJourneys {
     #if MODELPLAN_TEST_ONLY_SPI

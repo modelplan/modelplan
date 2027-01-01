@@ -33,6 +33,28 @@ extension G1SettingsJourneys {
                         \(also)
                         """)
                 }
+                /// The same Deck with measured use for each subscription, counted this many days ago. Without
+                /// figures Usage shows no record, and no date for kept readings.
+                func counted(daysAgo: Int) throws -> WireCockpitData {
+                    let clock = ISO8601DateFormatter().string(from: Date())
+                    var wire = try XCTUnwrap(JSONSerialization.jsonObject(
+                        with: self.edgeOutput(["models-five", clock])) as? [String: Any])
+                    let day = DateFormatter()
+                    day.locale = Locale(identifier: "en_US_POSIX")
+                    day.dateFormat = "yyyy-MM-dd"
+                    wire["calculatedOn"] = day.string(from: try XCTUnwrap(
+                        Calendar.current.date(byAdding: .day, value: -daysAgo, to: Date())))
+                    var history = try XCTUnwrap(wire["history"] as? [String: Any])
+                    var subscriptions = try XCTUnwrap(history["subscriptions"] as? [[String: Any]])
+                    for index in subscriptions.indices {
+                        let measured: [String: Any] = ["state": "measured", "tokens": (index + 1) * 100_000, "unit": "total"]
+                        subscriptions[index]["usage"] = ["today": measured, "recent7d": measured, "recent30d": measured]
+                    }
+                    history["subscriptions"] = subscriptions
+                    wire["history"] = history
+                    return try WireDecoder.decode(WireCockpitData.self,
+                                                  from: JSONSerialization.data(withJSONObject: wire))
+                }
                 func photograph(_ name: String) async throws {
                     images.append(try await page.scaledImage(name, 2))
                 }
@@ -42,8 +64,9 @@ extension G1SettingsJourneys {
                 try await compared(0)
                 try await photograph("deck-model-comparison")
 
+                page.showData(try counted(daysAgo: 0))
                 try await page.press("key-page-usage")
-                try await page.waitDOM("!!\(usageRows) && !!\(usageChart)")
+                try await page.waitDOM("!!\(usageRows)?.querySelector('[data-role=reading-number]') && !!\(usageChart)")
                 try await page.press("key-model-2")
                 try await compared(1, "!!\(usageRows) && !\(usageChart)")
                 try await photograph("deck-model-comparison-usage")
@@ -73,16 +96,7 @@ extension G1SettingsJourneys {
                 try await photograph("deck-model-comparison-models-back")
 
                 // Readings counted yesterday stay on the 7-day pages, with the day they were counted on.
-                let clock = ISO8601DateFormatter().string(from: Date())
-                var wire = try XCTUnwrap(JSONSerialization.jsonObject(
-                    with: self.edgeOutput(["models-five", clock])) as? [String: Any])
-                let day = DateFormatter()
-                day.locale = Locale(identifier: "en_US_POSIX")
-                day.dateFormat = "yyyy-MM-dd"
-                wire["calculatedOn"] = day.string(from: try XCTUnwrap(
-                    Calendar.current.date(byAdding: .day, value: -1, to: Date())))
-                let kept = try WireDecoder.decode(WireCockpitData.self,
-                                                  from: JSONSerialization.data(withJSONObject: wire))
+                let kept = try counted(daysAgo: 1)
 
                 try await page.press("key-page-quota")
                 page.showData(kept)
