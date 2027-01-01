@@ -848,9 +848,15 @@ import ModelPlanWire
                 XCTAssertTrue(strip.quotaSegmentColorRolesForChecks.isEmpty, id)
                 if id == "strip-run-out" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.runsOut]) }
                 if id == "strip-used-up" { XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.usedUp, .usedUp, .usedUp]) }
-                let label = plain(strip.accessibilityLabel() ?? "")
+                let label = try XCTUnwrap(strip.accessibilityLabel())
                 XCTAssertFalse(label.isEmpty)
-                var holds = try contains(label, id, language)
+                var holds: Bool
+                if id == "strip-label" {
+                    let row = try WidgetTableRow.row(id)
+                    holds = label == (language == .english ? row.en : row.zh)
+                } else {
+                    holds = try contains(label, id, language)
+                }
                 if id == "strip-unread" {
                     let face = try XCTUnwrap(strip.teStrip)
                     let mark = face.unreadRect(in: strip.bounds)
@@ -865,16 +871,17 @@ import ModelPlanWire
                     holds = holds && mark == CGRect(x: 2, y: 6, width: 2, height: 3) && painted
                         && above[0] < 30 && below[0] < 30
                 }
-                // The strip is spoken as Quota Bar, the table says Widget (#3051).
                 check(id, language, holds)
                 XCTAssertTrue(strip.accessibilityPerformPress(), id)
                 XCTAssertEqual(scene.app.composition.dock.edgePresentation?.state, .expanded, id)
             }
             let old = try await launch("strip-old", language: language, autoHide: true)
-            check("strip-old", language,
-                  try sliver(old).quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil })
-            XCTAssertEqual(try sliver(old).teStrip?.marks, [], "an old reading has no mark")
-            XCTAssertEqual(try sliver(old).teStrip?.unread, 0)
+            let strip = try sliver(old)
+            let state = language == .english ? "Widget (tucked away)" : "挂件（已收起）"
+            check("strip-old", language, strip.quotaSegmentColorRolesForChecks.allSatisfy { $0.quotaRole == nil }
+                  && strip.accessibilityLabel() == state)
+            XCTAssertEqual(strip.teStrip?.marks, [], "an old reading has no mark")
+            XCTAssertEqual(strip.teStrip?.unread, 0)
         }
     }
 

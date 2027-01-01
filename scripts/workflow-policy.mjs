@@ -1119,7 +1119,7 @@ export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
 // #4505 and #4460: GitHub writes are separate from storage keys. Pin the entire workflow,
 // including the trigger, checkout, permission scope, step order and secret bindings.
 export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
-const MACOS_PUBLISH_SHA256 = "e8acf8991bbd38a287ed7fb4332d0bec039c9ff5b84b6f9a5d896556f58de59a";
+const MACOS_PUBLISH_SHA256 = "7dabb75ac8b473a090f5a2b6e44728ffe65fffcd8899555b97abb4b4397aa38d";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).

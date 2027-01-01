@@ -10,12 +10,11 @@ import (
 	"strings"
 )
 
-// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Most threads
-// have none (the owner's own database: about half), so the session list would read "Codex · no project · date" for
-// them; the thread's title column, which Codex fills with the first message, then names the session (b8-owner-64,
-// Pulse's session list titles each row from the session's own task text). The text is cut to one bounded line
-// (cleanTitle) and, like every title, is kept only while project labels are on and never leaves this machine. The
-// database is opened read-only; only the title of a thread this ledger already tracks is read.
+// A Codex thread's title is threads.name in its state database, the app-generated or user-set name. Most threads have
+// none; the thread's title column then holds the first message, which is the person's own words and never a title here
+// (#4252): only whether there is one is asked, its text is not read. A name is kept only while project labels are on and
+// never leaves this machine without them. The database is opened read-only; only a thread this ledger already tracks is
+// kept.
 
 var codexRolloutThread = regexp.MustCompile(`(?i)([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$`)
 
@@ -61,15 +60,26 @@ func codexStateDBs() []string {
 }
 
 type codexThreadLabels struct {
-	name  string // the actual thread name, also used for the project attribution guard
-	title string // display title, which may fall back to the first message
-	cwd   string // the thread's working folder, "" when the store has none
+	name         string // the thread's name, also used for the project attribution guard
+	firstMessage bool   // it has no name, only a first message
+	cwd          string // the thread's working folder, "" when the store has none
 }
 
-const maxCodexTitleInput = 1024
+func (x codexThreadLabels) origin() TitleOrigin {
+	switch {
+	case strings.TrimSpace(x.name) != "":
+		return TitleNamed
+	case x.firstMessage:
+		return TitleFirstMessage
+	}
+	return TitleUnknown
+}
 
-// codexLabels resolves one tracked thread per observation. The first-message column is queried only
-// while project labels are enabled, and its value is never used for project attribution.
+// codexHasFirstMessage is an SQL test of a thread's title column that gives no text back.
+const codexHasFirstMessage = "COALESCE(title, '') <> ''"
+
+// codexLabels resolves one tracked thread per observation. The first-message column is tested only while project
+// labels are enabled.
 func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 	if labels, ok := l.codexNames[thread]; ok {
 		return labels
@@ -86,7 +96,7 @@ func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 		if hasColumns(db, "threads", "id", "name") {
 			var n sql.NullString
 			if db.QueryRow(`SELECT name FROM threads WHERE id = ?`, thread).Scan(&n) == nil && strings.TrimSpace(n.String) != "" {
-				labels.name, labels.title = n.String, n.String
+				labels.name = n.String
 			}
 		}
 		if hasColumns(db, "threads", "id", "cwd") {
@@ -96,13 +106,10 @@ func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 			}
 		}
 		if l.titles && labels.name == "" && hasColumns(db, "threads", "id", "title") {
-			var n sql.NullString
-			if db.QueryRow(`SELECT substr(title, 1, ?) FROM threads WHERE id = ?`, maxCodexTitleInput, thread).Scan(&n) == nil {
-				labels.title = cleanTitle(n.String)
-			}
+			_ = db.QueryRow(`SELECT `+codexHasFirstMessage+` FROM threads WHERE id = ?`, thread).Scan(&labels.firstMessage)
 		}
 		db.Close()
-		if labels.title != "" || labels.cwd != "" {
+		if labels.origin() != TitleUnknown || labels.cwd != "" {
 			break
 		}
 	}
@@ -113,7 +120,7 @@ func (l *PerfLedger) codexLabels(thread string) codexThreadLabels {
 // codexHint is codexLabels as a hint for a session of the thread.
 func (l *PerfLedger) codexHint(thread string) sessionHint {
 	x := l.codexLabels(thread)
-	return sessionHint{cwd: x.cwd, np: nativeProject{Thread: thread, Title: x.name}, title: x.title}
+	return sessionHint{cwd: x.cwd, np: nativeProject{Thread: thread, Title: x.name}, origin: x.origin()}
 }
 
 // backfillCodexThread fills the recorded sessions of one rollout from its thread, found by the id in the file name.
@@ -136,7 +143,7 @@ func (l *PerfLedger) backfillCodexThread(key, thread string) bool {
 
 // codexHintsByRollout reads every thread of the state databases once, keyed as a session of its rollout is (the file
 // key of rollout_path). It reaches sessions whose rollout is no longer among the recent ones, and does not depend on
-// the id in the file name. Titles are read only while project labels are on. A database without the columns is skipped.
+// the id in the file name. The first message is tested for only while project labels are on. A database without the columns is skipped.
 func (l *PerfLedger) codexHintsByRollout() map[string]sessionHint {
 	out := map[string]sessionHint{}
 	for _, path := range codexStateDBs() {
@@ -145,31 +152,28 @@ func (l *PerfLedger) codexHintsByRollout() map[string]sessionHint {
 			continue
 		}
 		if hasColumns(db, "threads", "id", "rollout_path") {
-			name, title, cwd := "''", "''", "''"
+			name, first, cwd := "''", "0", "''"
 			if hasColumns(db, "threads", "name") {
 				name = "COALESCE(name, '')"
 			}
 			if l.titles && hasColumns(db, "threads", "title") {
-				title = "COALESCE(substr(title, 1, " + itoa64(maxCodexTitleInput) + "), '')"
+				first = codexHasFirstMessage
 			}
 			if hasColumns(db, "threads", "cwd") {
 				cwd = "COALESCE(cwd, '')"
 			}
-			if rows, err := db.Query("SELECT id, COALESCE(rollout_path, ''), " + name + ", " + title + ", " + cwd + " FROM threads"); err == nil {
+			if rows, err := db.Query("SELECT id, COALESCE(rollout_path, ''), " + name + ", " + first + ", " + cwd + " FROM threads"); err == nil {
 				for rows.Next() {
-					var id, rp, n, t, c string
-					if rows.Scan(&id, &rp, &n, &t, &c) != nil || rp == "" {
+					var id, rp, c string
+					var x codexThreadLabels
+					if rows.Scan(&id, &rp, &x.name, &x.firstMessage, &c) != nil || rp == "" {
 						continue
 					}
 					key := fileKey(rp)
 					if _, done := out[key]; done {
 						continue // the newest database first
 					}
-					h := sessionHint{cwd: strings.TrimSpace(c), np: nativeProject{Thread: strings.ToLower(id), Title: n}, title: n}
-					if strings.TrimSpace(n) == "" {
-						h.title = cleanTitle(t)
-					}
-					out[key] = h
+					out[key] = sessionHint{cwd: strings.TrimSpace(c), np: nativeProject{Thread: strings.ToLower(id), Title: x.name}, origin: x.origin()}
 				}
 				rows.Close()
 			}

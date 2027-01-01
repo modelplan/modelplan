@@ -1147,8 +1147,8 @@ class WorkflowShape(unittest.TestCase):
                 body = chunk.split('run: |\n', 1)[1]
                 # These checks use OWNER_TEST for release notes and walkthrough proof, respectively.
                 if (job, head) in validation_steps:
-                    if job == 'build':
-                        body = body.replace('bash desktop/native/tools/package-neutral.sh --check-sparkle-key\n', '')
+                    # This mode only reads the public key; it builds and signs nothing.
+                    body = body.replace('bash desktop/native/tools/package-neutral.sh --check-sparkle-key', '')
                     self.assertNotRegex(body, r'package-neutral\.sh|distribution/|developer_id\.py', head)
                     excluded.append((job, head))
                     continue

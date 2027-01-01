@@ -254,7 +254,8 @@ jobs:
             --mode "$MODE" --draft "$RUNNER_TEMP/updates" --plan "$RUNNER_TEMP/plan.json"
   close:
     needs: delivery
-    if: ${{ inputs.mode == 'publish' && vars.RELEASE_STOP == 'on' }}
+    # A skipped ancestor skips a job without a status function, also behind a delivery that ran.
+    if: ${{ !cancelled() && needs.delivery.result == 'success' && inputs.mode == 'publish' && vars.RELEASE_STOP == 'on' }}
     permissions:
       contents: read
       actions: read
