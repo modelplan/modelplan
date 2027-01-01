@@ -20,8 +20,8 @@ import (
 )
 
 const TextVersion = 2
-const Text = "Allow ModelPlan on this user account—App, plugins and all CLI copies—to read usage for the selected tools using their existing sign-in, through native readers or audited standard CodexBar access. CodexBar is downloaded automatically with a verified checksum; you do not install it. Your credential is sent only to the provider hosts shown for that tool; it is never sent to ModelPlan servers or stored by ModelPlan. macOS may ask for Keychain access for our own readers; standard CodexBar access has Keychain and browser-cookie import disabled. Browser-session access is excluded and requires separate per-provider consent. You can turn this off in Settings."
-const TextZH = "允许此用户账户下的 ModelPlan App、插件和所有 CLI 副本，使用所选工具已有的登录，通过原生读取器或经审计的标准 CodexBar 访问读取用量。CodexBar 会自动下载并校验校验和，无需自行安装。凭据仅发送至各工具所列的服务商主机，绝不发送至 ModelPlan 服务器，也不由 ModelPlan 保存。macOS 可能为原生读取器请求钥匙串访问权限；标准 CodexBar 访问禁用钥匙串和浏览器 Cookie 导入。浏览器会话访问不在本次授权范围内，须按服务商单独授权。可随时在设置中关闭。"
+const Text = "Allow ModelPlan on this user account—App, plugins and all CLI copies—to read usage for the tools you allow using their existing sign-in. Your credential is sent only to the provider hosts shown for that tool; it is never sent to ModelPlan servers or stored by ModelPlan. macOS may ask for Keychain access. You can turn this off in Settings."
+const TextZH = "允许此用户账户下的 ModelPlan App、插件和所有 CLI 副本，使用您允许的工具已有的登录读取用量。凭据仅发送至各工具所列的服务商主机，绝不发送至 ModelPlan 服务器，也不由 ModelPlan 保存。macOS 可能请求钥匙串访问权限。可随时在设置中关闭。"
 
 const (
 	Automatic   = "automatic"
@@ -31,7 +31,6 @@ const (
 	Runtime     = "runtime"
 	ExplicitKey = "explicit-key"
 	Credential  = "credential"
-	Bridge      = "codexbar"
 )
 
 type Record struct {
@@ -42,8 +41,8 @@ type Record struct {
 	Backend            string    `json:"backend,omitempty"`
 	Region             string    `json:"region,omitempty"`
 	KeyEnv             string    `json:"keyEnv,omitempty"`
-	BrowserSession     bool      `json:"browserSession,omitempty"`
-	BrowserCookieCache bool      `json:"browserCookieCache,omitempty"`
+	// Legacy cookie cleanup obligations are retained for old profiles.
+	BrowserCookieCache bool `json:"browserCookieCache,omitempty"`
 	// Empty preserves pre-API grants; new API records explicitly start unset.
 	Keychain string `json:"keychain,omitempty"`
 	// Profiles are opaque descriptors, never account identities or token paths.
@@ -57,6 +56,7 @@ type State struct {
 	SchemaVersion  int               `json:"schemaVersion"`
 	StoreEpoch     string            `json:"storeEpoch"`
 	Scopes         map[string]Record `json:"scopes"`
+	NeedsConsent   map[string]bool   `json:"needsConsent,omitempty"`
 	RequireConsent bool              `json:"requireConsent,omitempty"`
 	Revoked        map[string]uint64 `json:"revokeWatermarks,omitempty"`
 	Generation     uint64            `json:"generation"`
@@ -160,7 +160,42 @@ func loadRaw(file string) (State, []byte, error) {
 		r.restoreKeychain()
 		s.Tools[id] = r
 	}
+	s.dropRetiredSelections()
 	return s, b, nil
+}
+
+// A retired selection is not a decision about a native route. Keep a
+// per-tool veto on implicit defaults until an explicit scope is granted.
+func (s *State) dropRetiredSelections() {
+	for id, r := range s.Tools {
+		if r.Backend != "codexbar" && r.Backend != "codexbar-compat" && !strings.HasPrefix(r.ReaderID, "codexbar:") {
+			continue
+		}
+		if !r.Allowed {
+			r.Backend, r.ReaderID = "", ""
+			s.Tools[id] = r
+			continue
+		}
+		if s.NeedsConsent == nil {
+			s.NeedsConsent = map[string]bool{}
+		}
+		s.NeedsConsent[id] = true
+		delete(s.Tools, id)
+		delete(s.Hinted, id)
+	}
+	for id, r := range s.Scopes {
+		if r.Allowed && (strings.HasSuffix(id, ".account_usage.codexbar") || strings.HasSuffix(id, ".account_usage.browser_session")) {
+			tool, _, _ := strings.Cut(id, ".")
+			if _, decided := s.Tools[tool]; !decided {
+				if s.NeedsConsent == nil {
+					s.NeedsConsent = map[string]bool{}
+				}
+				s.NeedsConsent[tool] = true
+				delete(s.Hinted, tool)
+			}
+			delete(s.Scopes, id)
+		}
+	}
 }
 
 // Effective lets environment settings only restrict a persisted privacy choice.
@@ -207,7 +242,7 @@ func (s State) Allows(tool, class, mode string) bool {
 // legacyAllows preserves direct in-memory v1 adapters; persisted v2 scopes
 // always take precedence for every compiled read path.
 func (s State) legacyAllows(tool, class, mode string) bool {
-	if mode == Off {
+	if mode == Off || s.NeedsConsent[tool] {
 		return false
 	}
 	if r, ok := s.Tools[tool]; ok {
@@ -217,7 +252,7 @@ func (s State) legacyAllows(tool, class, mode string) bool {
 		if class == "keychain" && s.keychainStatus(tool) != "allowed" {
 			return false
 		}
-	} else if class == Credential || class == Bridge || class == "keychain" {
+	} else if class == Credential || class == "keychain" {
 		return false
 	}
 	if mode == Passive {
@@ -367,13 +402,13 @@ func Set(s *State, id string, allowed bool, reader, backend string, now time.Tim
 	if !ValidTool(id) {
 		return fmt.Errorf("invalid tool ID")
 	}
+	delete(s.NeedsConsent, id)
 	r := s.Tools[id]
 	r.Allowed = allowed
 	r.ConsentTextVersion = TextVersion
 	r.At = now.UTC()
 	r.ReaderID = reader
 	r.Backend = backend
-	r.BrowserSession = false
 	// Reconnecting does not clear a Keychain Deny. Only explicit Settings Retry
 	// may clear that source after informing the user; no retry is offered here.
 	s.Tools[id] = r
@@ -504,7 +539,7 @@ func takesAway(before, after State) bool {
 
 func sameRoute(a, b Record) bool {
 	return a.ReaderID == b.ReaderID && a.Backend == b.Backend && a.Region == b.Region && a.KeyEnv == b.KeyEnv &&
-		a.BrowserSession == b.BrowserSession && slices.Equal(a.Profiles, b.Profiles)
+		slices.Equal(a.Profiles, b.Profiles)
 }
 
 func refusalAdded(was, is Record) bool {

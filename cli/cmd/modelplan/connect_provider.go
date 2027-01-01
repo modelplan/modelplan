@@ -229,7 +229,6 @@ func connectProvider(args []string, stdin io.Reader, stdout, stderr io.Writer, s
 		if err := consent.Set(current, id, true, e.ReaderID, backend, time.Now()); err != nil {
 			return err
 		}
-		consent.SetBrowserSession(current, id, false)
 		return nil
 	})
 	if err != nil {

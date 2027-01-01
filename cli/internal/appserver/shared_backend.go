@@ -312,7 +312,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			detected[scope] = false
 		}
 		_, _, native := quota.NativeReader(id)
-		exists := native || id == "codex" || tool.Preferred == "codexbar" && tool.HelperStatus() == ""
+		exists := native || id == "codex"
 		in.Catalogue = append(in.Catalogue, rows.CatalogueEntry{ToolID: id, ReaderID: tool.ReaderID, Backend: tool.Preferred, Detected: tool.Detected, ReaderExists: exists, Status: tool.Status, InstalledLater: later[tool.ProviderID]})
 	}
 	if changed {

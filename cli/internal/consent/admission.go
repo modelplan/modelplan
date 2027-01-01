@@ -60,6 +60,7 @@ func permissionCopy(state State) State {
 		retained := *state.RetainedGeneration
 		copy.RetainedGeneration = &retained
 	}
+	copy.NeedsConsent = maps.Clone(state.NeedsConsent)
 	copy.AllowedGenerations = maps.Clone(state.AllowedGenerations)
 	copy.cleanupPending = maps.Clone(state.cleanupPending)
 	if len(state.Requests) > 0 && copy.cleanupPending == nil {

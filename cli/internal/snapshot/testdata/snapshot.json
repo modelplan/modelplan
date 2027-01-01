@@ -306,7 +306,7 @@
       "headroom": "spend"
     },
     {
-      "source": "codexbar:zai",
+      "source": "native:zai",
       "plan": "GLM Coding Plan",
       "observedAt": "2026-10-18T08:58:00Z",
       "stale": false,
@@ -326,7 +326,7 @@
           "pace": "on_track"
         }
       ],
-      "via": "codexbar",
+      "via": "native",
       "headroom": "normal"
     }
   ],
@@ -344,7 +344,7 @@
       "status": "missing"
     },
     {
-      "source": "codexbar:zai",
+      "source": "native:zai",
       "status": "ok"
     }
   ],
@@ -432,7 +432,7 @@
       "support": "sessions-only"
     },
     {
-      "id": "codexbar:copilot",
+      "id": "native:copilot",
       "kind": "quota",
       "installed": {
         "status": "not-applicable"
@@ -453,7 +453,7 @@
       "support": "quota-only"
     },
     {
-      "id": "codexbar:cursor",
+      "id": "native:cursor",
       "kind": "quota",
       "installed": {
         "status": "no",
@@ -475,7 +475,7 @@
       "support": "quota-only"
     },
     {
-      "id": "codexbar:kiro",
+      "id": "native:kiro",
       "kind": "quota",
       "installed": {
         "status": "yes"
@@ -496,7 +496,7 @@
       "support": "quota-only"
     },
     {
-      "id": "codexbar:opencodego",
+      "id": "native:opencodego",
       "kind": "quota",
       "installed": {
         "status": "no",
@@ -518,7 +518,7 @@
       "support": "quota-only"
     },
     {
-      "id": "codexbar:zai",
+      "id": "native:zai",
       "kind": "quota",
       "installed": {
         "status": "not-applicable"
@@ -528,8 +528,9 @@
         "reason": "quota-only"
       },
       "authorization": {
-        "status": "yes",
-        "via": "codexbar"
+        "status": "no",
+        "reason": "key-env-unset",
+        "via": "env:Z_AI_API_KEY"
       },
       "quota": {
         "status": "yes",
@@ -1785,6 +1786,6 @@
   ],
   "recording": true,
   "note": "Built on this machine from what the harnesses write locally; never sent anywhere. Public recommendations are in the verified publication, which clients read themselves.",
-  "dataRevision": "sha256:2eb9b15ec5a8eaa34dc7bee67b814b7d",
+  "dataRevision": "sha256:1fa0f1c2bb6ffb328a04c1b78dd1777e",
   "validUntil": "2026-10-18T09:04:50Z"
 }
