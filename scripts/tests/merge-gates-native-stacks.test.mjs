@@ -523,6 +523,60 @@ test("a waiting parent in a native stack hides nothing that is wrong with its ch
   await f.refuses(f.child, waits(f.child, owner));
 });
 
+test("#4654 recording a parent merge as the base cannot hide the child's work", async (t) => {
+  const f = await unstacked(t);
+  const { parent, child } = f;
+  f.stacks.push(parent, child);
+  child.base = parent.head;
+  f.take(parent, child.head.ref);
+  const merge = parent.head;
+  f.advance(parent);
+  f.advance(child);
+
+  assert.equal(await f.verdict(parent), waits(parent, child));
+  await f.refuses(parent, waits(parent, child));
+  // Only the recorded base changes. The child has both sides of the merge but lacks the merge itself.
+  child.base = merge;
+  assert.equal(await f.verdict(parent), both(parent, child));
+  await f.refuses(parent, both(parent, child));
+});
+
+test("#4654 each lagging successor must contain the base before its shared history is exempt", async (t) => {
+  const f = await fixture(t, 3);
+  const { parent, child } = f;
+  const successor = f.prs[2];
+  f.git("switch", "lower");
+  f.git("merge", "--no-ff", "--no-edit", successor.head.ref);
+  child.base = ref("lower", f.git("rev-parse", "HEAD"));
+  parent.head = ref("lower", f.commit("parent advances"));
+  f.git("switch", "-C", "upper", child.base.sha);
+  child.head = ref("upper", f.commit("child inherits the merge"));
+  successor.base = child.head;
+
+  const check = () => run(process.execPath, [script("native-stacks"), "10", parent.head.sha], { cwd: f.cwd, env: f.env });
+  await assert.rejects(check(), /undeclared dependency #12/);
+  const [gate] = await f.evaluate("--pr", 10);
+  assert.equal(gate.state, "failure");
+  assert.match(gate.description, /undeclared dependency #12/);
+
+  // Once the successor actually merges the child, it also contains the exact base.
+  f.git("switch", successor.head.ref);
+  f.git("merge", "--no-ff", "--no-edit", child.head.ref);
+  successor.head = ref(successor.head.ref, f.git("rev-parse", "HEAD"));
+  assert.equal((await check()).stdout, "");
+  assert.deepEqual(states(await f.evaluate("--pr", 10)), ["success"]);
+});
+
+test("#4654 a rewritten parent leaves the recorded base unresolved", async (t) => {
+  const f = await unstacked(t);
+  f.stacks.push(f.parent, f.child);
+  f.child.base = f.parent.head;
+  f.git("switch", "-C", "lower", "main");
+  f.parent.head = ref("lower", f.commit("rewritten parent"));
+  assert.match(await f.verdict(f.parent), /#11 head or immediate base disagrees/);
+  assert.equal((await f.gate(f.parent)).state, "pending");
+});
+
 test("#4654 a lagging draft blocks its suffix while the pushed parent passes checks and gate", async (t) => {
   const f = await fixture(t, 3);
   f.git("switch", "lower");

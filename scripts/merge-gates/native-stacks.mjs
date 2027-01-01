@@ -161,7 +161,9 @@ function dependencies(pr, stack, pulls, commits) {
     if (other.number === pr.number || other.number === parent?.number || successors.has(other.number)) continue;
     const foreign = commits(other.head.sha);
     if (other.head.sha !== pr.head.sha && foreign.has(pr.head.sha)) continue;
-    const inheritedByChild = downstream.has(other.number) ? commits(lag) : null;
+    // A recorded base can itself be a merge of this PR's work. Only the exact
+    // base in this successor's history proves it inherited those commits.
+    const inheritedByChild = downstream.has(other.number) && foreign.has(lag) ? commits(lag) : null;
     const shared = own.filter((sha) => foreign.has(sha) && !inheritedByChild?.has(sha));
     if (!shared.length || owns(shared, pr.head.sha, other.head.sha, commits)) continue;
     if (!owns(shared, other.head.sha, pr.head.sha, commits)) {
