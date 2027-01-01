@@ -50,6 +50,15 @@ test('protocol comparisons and RPC names do not consume the allowance for visibl
   assert.equal(literalCount('node.setAttribute("role", "button")', 'TE'), 0);
 });
 
+test('short display labels count even when they look like identifiers or wrap to another line', () => {
+  assert.equal(literalCount('let title = english\n ? "ready"\n : "就绪"', 'Swift'), 2);
+  assert.equal(literalCount('Button("ok").accessibilityHint("retry").help("open")', 'Swift'), 3);
+  assert.equal(literalCount('node.append(document.createTextNode(\n  "ready"))', 'TE'), 1);
+  assert.equal(literalCount('node.insertAdjacentText("beforeend", "open")', 'TE'), 1);
+  assert.equal(literalCount('node.insertAdjacentText("beforeend", label)', 'TE'), 0);
+  assert.equal(literalCount('Text{EN:\n "ready", ZH: "就绪"}', 'Go'), 2);
+});
+
 test('the Git base allows moves and reductions but rejects growth in each area independently', t => {
   const dir = mkdtempSync(join(tmpdir(), 'literal-check-'));
   t.after(() => rmSync(dir, {recursive: true, force: true}));
@@ -158,6 +167,7 @@ test('each locale must supply the same keys and typed parameters', t => {
     [{status: 'OK', report: '{count, number} {name}'}, /parameters differ/],
     [{status: 'OK', report: '{count, plural, other {#}}'}, /parameters differ/],
     [{status: 'OK', report: '{count, plural, one {#}} {name}'}, /invalid message/],
+    [{status: 'OK', report: '{count, plural, one {#} other {# for {name}}}'}, /missing parameter name in one/],
     [{status: '  ', report: 'OK'}, /empty message/],
   ]) {
     put('zh-CN', table);

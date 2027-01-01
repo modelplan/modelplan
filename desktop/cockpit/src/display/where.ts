@@ -211,7 +211,9 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // Subtotals from the listed sessions cannot say how many projects are missing; the engine's own counts can.
   const unlistedProjects = !otherProjects || partial ? 0 : scopedRanking ? selection!.otherProjects : usage!.otherProjects.count;
   // Keep the unassigned sessions in their own row without counting that bucket as a project.
-  const projectTotal = projectReadings.filter(project => project.kind !== 'none').length + unlistedProjects;
+  const countProjects = (projects: typeof projectReadings) =>
+    projects.filter(project => project.kind !== 'none').length;
+  const projectTotal = countProjects(projectReadings) + unlistedProjects;
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
@@ -241,10 +243,15 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const lines = 5 - [moreProjects, accountLine, waitingLine, localLine].filter(Boolean).length;
   const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
   const rest = projectReadings.slice(shownProjects.length);
-  const restCount = rest.length + unlistedProjects;
+  const restCount = countProjects(rest) + unlistedProjects;
+  const otherLabel = restCount ? (restCount === 1 ? words.oneOtherProject : words.otherProjects)
+    .replace('{n}', String(restCount)) : '';
+  const restLabel = [otherLabel, rest.some(project => project.kind === 'none') && words.noProject]
+    .filter(Boolean).join(' · ');
   // A remainder with omitted projects has no exact subtotal.
-  const remainder = restCount ? {
+  const remainder = restLabel ? {
     count: restCount,
+    label: restLabel,
     totals: unlistedProjects ? undefined : {
       sessions: rest.reduce((sum, project) => sum + project.sessions, 0),
       tokens: rest.reduce((sum, project) => sum + project.tokens, 0),

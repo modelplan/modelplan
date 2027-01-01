@@ -27,20 +27,7 @@ export const SCENES = Object.freeze(["full-day-en", "full-day-zh-CN", "full-nigh
 const SHA = /^[0-9a-f]{40}$/;
 const NAME = /^[a-z][a-z0-9-]{0,31}$/;
 
-const VISUAL_LINE = /^\s*\**Visual-change(?::\*{0,2}|\*{0,2}:)\s*(.*)$/i;
-// The PR body's declaration: every `Visual-change:` line counts (names split on commas or spaces, lower-cased).
-export function parseVisualChange(body) {
-  const areas = new Set();
-  let present = false;
-  for (const line of String(body ?? "").split("\n")) {
-    const m = VISUAL_LINE.exec(line.replace(/\r$/, ""));
-    if (!m) continue;
-    present = true;
-    for (const name of m[1].replace(/[`*]/g, "").split(/[\s,]+/).map((s) => s.trim().toLowerCase()).filter(Boolean))
-      if (name !== "none") areas.add(name);
-  }
-  return { present, areas: [...areas] };
-}
+export { parseVisualChange } from "../approved-target.mjs";
 
 export const SPLIT_LABEL = "skin-split";
 const SPLIT_TITLE = /content\s*\/\s*skin\s+split|\bskin[- ]split\b/i;
