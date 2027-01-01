@@ -128,7 +128,8 @@ public struct SettingsAbout: Sendable {
     }
     /// The bundled engine adds its source commit as "+app.<sha>": build information, kept in the engine's own report.
     private var shownCLIVersion: String {
-        safeVersion(cliVersion).replacingOccurrences(of: #"\+app\.[0-9a-f]{12}$"#, with: "", options: .regularExpression)
+        let value = safeVersion(cliVersion)
+        return value.contains("app.") ? diagnosticVersion(value) : value
     }
     public var displayCLIVersion: String? {
         let value = shownCLIVersion
