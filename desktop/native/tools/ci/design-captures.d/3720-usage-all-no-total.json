@@ -5,7 +5,12 @@
     "desktop/native/ModelPlanCockpitShell/Sources/",
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture3720UsageAll",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "usage-all-today",
+    "usage-all-7d-record-inside-range",
+    "usage-all-30d-record-before-range"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

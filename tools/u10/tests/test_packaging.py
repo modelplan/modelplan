@@ -13,7 +13,6 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'tools/u10'))
 import package_candidate as packaging
 
-PIN = json.loads((ROOT / 'desktop/native/consent-cli-pin.json').read_text())
 
 
 class PackagingTests(unittest.TestCase):
@@ -36,6 +35,10 @@ class PackagingTests(unittest.TestCase):
             self.raw[arch].write_bytes(('synthetic released ' + arch).encode())
         self.hashes = {arch: packaging.identity.digest_file(p) for arch, p in self.raw.items()}
         self.source = 'a' * 40
+        self.engine = {'sourceCommit': self.source, 'version': packaging.source_cli.app_version(self.source),
+                       'sourceSHA256ByArchitecture': self.hashes}
+        self.engine_path = self.root / 'engine.json'
+        self.engine_path.write_text(json.dumps(self.engine))
         self.commands = []
 
     def command(self, *args):
@@ -52,14 +55,13 @@ class PackagingTests(unittest.TestCase):
                         'ModelPlanSourceHelperSHA256ByArchitecture'):
                 info.pop(key, None)
             sealed = packaging.identity.digest_file(self.helper)
-            info.update(packaging.identity.metadata(self.source, self.hashes, sealed))
+            info.update(packaging.identity.metadata(self.source, self.hashes, sealed, self.engine))
             self.info_path.write_bytes(plistlib.dumps(info))
             (self.app / 'Contents/Resources/modelplan.sha256').write_text(sealed + '\n')
         return b''
 
     def seal(self, command=None):
-        with patch.object(packaging.identity, 'SOURCE', self.hashes):
-            return packaging.seal(self.app, self.source, self.raw, command or self.command)
+        return packaging.seal(self.app, self.source, self.raw, self.engine_path, command or self.command)
 
     def test_helper_is_sealed_before_identity_and_outer_app(self):
         before = packaging.identity.digest_file(self.helper)
@@ -67,7 +69,7 @@ class PackagingTests(unittest.TestCase):
         after = packaging.identity.digest_file(self.helper)
         self.assertNotEqual(before, after)
         self.assertEqual(result['ModelPlanBundledHelperSHA256'], after)
-        self.assertEqual(result['ModelPlanHelperVersion'], PIN['version'])
+        self.assertEqual(result['ModelPlanHelperVersion'], self.engine['version'])
         self.assertEqual(result['ModelPlanSourceHelperSHA256ByArchitecture'], self.hashes)
         self.assertEqual(self.commands[0][-1], str(self.helper))
         self.assertEqual(self.commands[1][0], sys.executable)
@@ -79,12 +81,12 @@ class PackagingTests(unittest.TestCase):
 
     def test_previous_or_modified_raw_release_fails_before_signing(self):
         with self.assertRaisesRegex(ValueError, 'unverified release'):
-            packaging.seal(self.app, self.source, self.raw, self.command)
+            packaging.seal(self.app, 'b' * 40, self.raw, self.engine_path, self.command)
         self.assertEqual(self.commands, [])
         with patch.object(packaging.identity, 'SOURCE', self.hashes):
             self.raw['arm64'].write_bytes(b'previous release')
             with self.assertRaises(ValueError):
-                packaging.seal(self.app, self.source, self.raw, self.command)
+                self.seal()
         self.assertEqual(self.commands, [])
 
     def test_helper_mutation_after_outer_seal_is_rejected(self):
@@ -101,9 +103,9 @@ class PackagingTests(unittest.TestCase):
         (self.app / 'Contents/Resources/modelplan.sha256').write_text('0' * 64 + '\n')
         with patch.object(packaging.identity, 'SOURCE', self.hashes):
             with self.assertRaisesRegex(ValueError, 'resource hash mismatch'):
-                packaging.verify_identity(self.app, self.source, self.hashes)
-            with self.assertRaisesRegex(ValueError, 'identity mismatch'):
-                packaging.verify_identity(self.app, 'b' * 40, self.hashes)
+                packaging.verify_identity(self.app, self.source, self.hashes, self.engine)
+            with self.assertRaisesRegex(ValueError, 'unverified release/source identity'):
+                packaging.verify_identity(self.app, 'b' * 40, self.hashes, self.engine)
 
     def test_linked_input_and_resource_trees_fail_closed(self):
         self.raw['arm64'].unlink()
@@ -159,7 +161,7 @@ class PackagingTests(unittest.TestCase):
         self.assertEqual(result['artifacts']['app'], packaging.artifact(self.app, allow_tree=True))
         self.assertEqual(result['artifacts']['helper']['sha256'], packaging.identity.digest_file(self.helper))
         self.assertEqual(result['sources'], [{'repository': 'modelplan/modelplan', 'sha': source, 'dirty': False}])
-        self.assertEqual(result['artifacts']['helperVersion'], PIN['version'])
+        self.assertEqual(result['artifacts']['helperVersion'], packaging.source_cli.app_version(source))
         self.assertEqual(result['publicationData']['state'], 'unsupported')
         self.assertTrue(all(s['outcome'] in ('unsupported', 'not-run') for s in result['scenarios']))
         self.assertEqual(result['checks'][0]['id'], 'U10-packaging-identity')
@@ -218,9 +220,8 @@ class PackagingTests(unittest.TestCase):
     def test_missing_approved_credential_input_stops_before_cli_fetch_or_build(self):
         with patch.object(packaging.platform, 'system', return_value='Darwin'), \
              patch.object(packaging, 'git', side_effect=['a' * 40, '']), \
-             patch.object(packaging, 'load_json', return_value={'version': packaging.HELPER_VERSION}), \
              patch.object(packaging.credential_artifact, 'acquire', side_effect=ValueError('approval missing')), \
-             patch.object(packaging.release, 'fetch_cli') as cli_fetch, \
+             patch.object(packaging.source_cli, 'build_archives') as cli_fetch, \
              patch.object(packaging, 'run') as build:
             with self.assertRaisesRegex(ValueError, 'approval missing'):
                 packaging.build(self.root / 'missing-approved-artifact', 'synthetic-candidate', '1')

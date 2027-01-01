@@ -58,7 +58,7 @@ export async function greenOnCurrentAttempts(confirm, evaluate, onMoved = () => 
   return r;
 }
 
-export const prKey = (number, head) => `pr:${number}@${head}`;
+export const prKey = (number, head, parent) => `pr:${number}@${head}` + (parent ? `:${parent}` : "");
 export const pullsKey = (sha) => `pulls:${sha}`;
 export const queueKey = (sha) => `queue:${sha}`;
 

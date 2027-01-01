@@ -50,9 +50,9 @@ const compileOk = { context: "mac-compile", state: "success" };
 const PORTED_BODY = "Reference: CodexBar@0827f30 Sources/a.swift\nPorted from:\n- CodexBar@0827f30 Sources/a.swift:f -> cli/internal/quota/kimi.go:g\nDeviations: none";
 const PORTED_REFS = { "CodexBar@0827f30 Sources/a.swift": "ok" };
 const evalPr = ({ comments = [], reviews = [], files = [file("scripts/tool.mjs")], p = pr(),
-  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", filesComplete = true, notesMode } = {}) => {
+  runs = greenCi.map((r) => ({ ...r, head_sha: p.head.sha })), statuses = [compileOk], verified = () => false, prove, portRefs = null, rawPort = false, designMode = "shadow", designSource, filesComplete = true, notesMode } = {}) => {
   if (!rawPort && R.portTouch(R.prPaths(files)) && !R.parseReference(p.body).declared) { p = { ...p, body: `${p.body ?? ""}\n${PORTED_BODY}` }; portRefs ??= PORTED_REFS; }
-  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, filesComplete, notesMode });
+  return R.evaluatePr({ pr: p, items: R.feed(comments, reviews), files, runs, statuses, verifiedEdge: verified, proveMainMerges: prove, conf, portRefs, designMode, designSource, filesComplete, notesMode });
 };
 const evalPrBase = (o) => evalPr(o);
 // D243 (owner 2026-11-13): scenario evidence, Scenarios lines, trains, GLMREV and non-GPT verdict blocks are
@@ -1162,7 +1162,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
+async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [], mainFiles = {} } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1250,6 +1250,11 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
     git("config", "user.email", "test@example.test");
     git("config", "user.name", "Gate test");
     git("remote", "add", "origin", ".");
+    for (const [path, content] of Object.entries(mainFiles)) {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+      git("add", path);
+    }
     const tree = git("write-tree");
     const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
     const base = commit("main");
@@ -4793,8 +4798,8 @@ product.test("every other required workflow's script is classified or named as s
   }
 });
 
-test("post-merge audits always cover the CLI pin checks run on the PR head", () => {
-  for (const name of ["check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
+test("post-merge audits always cover the engine build and package checks", () => {
+  for (const name of ["source_cli.py", "check_cli_pin_consistency.py", "test_cli_pin_consistency.py"]) {
     const path = `desktop/native/tools/distribution/${name}`;
     assert.equal(R.auditGatePath(path), true, path);
   }
@@ -9399,4 +9404,51 @@ test("#4497: a same-head review follows the normalized statement through edits a
   assert.equal(check(edited, [review(approved), comment(merge)]).state, R.PENDING);
   assert.equal(check(edited, [review(approved), review(edited)]).state, R.SUCCESS);
   assert.equal(check(edited, [review(edited), comment(v("block", H, "macrev2"))]).state, R.FAILURE);
+});
+
+test("#4554: the queue rejects a stale pass and a designer rejects the enlarged Deck snapshot", () => {
+  const files = [file("desktop/official-visuals/dock/a.svg")];
+  const designSource = "Design-source: " + "a".repeat(64);
+  const review = (decision, evidence, source = designSource) => comment(
+    `Design-conformance review\nDESIGN: ${decision} @ ${H}\nEVIDENCE: ${evidence}\n${source}`);
+  const pass = review("pass", "the launch module matches the registered ignition");
+  const fail = review("fail", "the enlarged Deck snapshot replaces the launch module");
+  const evaluate = (comments, source = designSource) => evalPr({ files, designMode: "enforce", designSource: source, comments });
+  assert.equal(evaluate([pass]).state, R.SUCCESS);
+  assert.equal(evaluate([fail]).state, R.FAILURE);
+  assert.equal(evaluate([pass, fail]).state, R.FAILURE);
+  const changed = "Design-source: " + "b".repeat(64);
+  assert.equal(evaluate([pass], changed).state, R.FAILURE);
+  assert.equal(evaluate([pass, review("pass", "rechecked ignition", changed)], changed).state, R.SUCCESS);
+  const legacy = review("pass", "old review", "");
+  assert.equal(evaluate([legacy]).state, R.FAILURE);
+  assert.equal(evalPr({ files, designMode: "enforce", comments: [legacy] }).state, R.SUCCESS);
+});
+
+test("#4554: a report-only issue read failure leaves the gate publishable", async () => {
+  await gateReplay(async ({ replay, pulls, posts, first }) => {
+    pulls[0].body = "Closes #4126";
+    const result = await replay();
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /"designReport":"unavailable"/);
+    assert.equal(posts.get(first), R.SUCCESS);
+  });
+});
+
+test("#4554 B1: the evaluator resolves against the parent of each queued entry", async () => {
+  const image = "desktop/official-visuals/cockpit-baselines/launch/ignition.png";
+  const mainFiles = {
+    "docs/design-reference.md": `| Look | models / ignition / silver \`${image}\` | own pull request |\n`,
+    [image]: "first frame",
+  };
+  for (const selected of [true, false]) {
+    await gateReplay(async ({ replay, pulls, posts, descendant, intercept }) => {
+      pulls[1].body = "Closes #4126\nVisual-change: Models";
+      intercept(path => path === "/issues/4126" ? { number: 4126, body: "Design: ignition.png" } : undefined);
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: descendant }, undefined, { DESIGN_SOURCE_CHECK: "on" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(descendant), selected ? R.FAILURE : R.SUCCESS, result.out);
+      if (selected) assert.match(result.out, /queued parent changes the selected design/);
+    }, { mainFiles, firstPaths: [selected ? image : "docs/adr/unrelated.md"], secondPaths: ["scripts/tool.mjs"] });
+  }
 });
