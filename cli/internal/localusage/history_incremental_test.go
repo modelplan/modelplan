@@ -83,6 +83,38 @@ func TestHistoryAdaptersPreserveNativeCounters(t *testing.T) {
 		})
 	}
 }
+func TestDroidRejectsUnrepresentableSnapshots(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	// ccusage@d6816a58 rust/adapters/droid/src/loader.rs:226, with u64::MAX in decimal.
+	fixtureFile(t, filepath.Join(root, "project/overflow.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-01T01:02:03.000Z","tokenUsage":{"inputTokens":18446744073709551615,"outputTokens":1}}`)
+	fixtureFile(t, filepath.Join(root, "project/thinking-overflow.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-01T01:02:03.000Z","tokenUsage":{"inputTokens":18446744073709551615,"thinkingTokens":1}}`)
+	fixtureFile(t, filepath.Join(root, "project/healthy.settings.json"),
+		`{"model":"gpt-5","providerLockTimestamp":"2026-05-02T01:02:03.000Z","tokenUsage":{"inputTokens":100,"outputTokens":50}}`)
+	// This count fits int64 but exceeds the local history limit.
+	fixtureFile(t, filepath.Join(root, "project/oversized.settings.json"),
+		`{"tokenUsage":{"cacheCreationTokens":1000000000000001,"outputTokens":1}}`)
+	r := RefreshHistory(context.Background(), "droid", root, cache, a, testNow)
+	if r.Availability != "partial" || len(r.Rows) != 0 || len(r.Unallocated) != 1 {
+		t.Fatal(r)
+	}
+	row := r.Unallocated[0]
+	if row.Input == nil || *row.Input != 100 || row.Output == nil || *row.Output != 50 ||
+		row.Model != "" || row.Day != "" || row.Total != nil || row.RecordedCostUSD != nil {
+		t.Fatal(row)
+	}
+}
+
+func TestDroidSkipsZeroUsage(t *testing.T) {
+	// ccusage@d6816a58 rust/adapters/droid/src/loader.rs:163.
+	rows, err := decodeHistory("droid", []byte(`{"model":"gpt-5","tokenUsage":{"inputTokens":0}}`), false, &historyDecodeState{})
+	if err != nil || len(rows) != 0 {
+		t.Fatalf("zero usage: %v, %v", rows, err)
+	}
+}
+
 func TestHistoryJSONLIncrementalTruncationAndRotation(t *testing.T) {
 	a := historyTestAccess(t)
 	root, cache := t.TempDir(), t.TempDir()

@@ -320,7 +320,23 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			return nil, nil
 		}
 		u := r.Usage
-		return []historyDatum{{ID: "own-session-total", Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Thinking}, Unallocated: "historical_model_and_day_unavailable"}}, nil
+		counts := HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Thinking}
+		// Reject the snapshot before shared validation can discard a single
+		// unrepresentable bucket and leave a misleading partial count.
+		hasUsage := false
+		for _, n := range []*int64{counts.Input, counts.Output, counts.CacheRead, counts.CacheWrite, counts.Reasoning} {
+			if n == nil {
+				continue
+			}
+			if historyCount(n) == nil {
+				return nil, fmt.Errorf("Droid token count out of range")
+			}
+			hasUsage = hasUsage || *n > 0
+		}
+		if !hasUsage {
+			return nil, nil
+		}
+		return []historyDatum{{ID: "own-session-total", Counts: counts, Unallocated: "historical_model_and_day_unavailable"}}, nil
 	case "kimi":
 		state.kimiRejected = nil
 		var header struct {
