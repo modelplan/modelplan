@@ -221,6 +221,23 @@ test('missing, stale and orphaned files fail the resource check', t => {
   assert.throws(() => sync(base, true), /ENOENT/);
 });
 
+test('a retained legacy table fails the check and names the conversion', t => {
+  const {dir: base} = fixture(t);
+  const source = join(base, messages, 'page');
+  mkdirSync(source, {recursive: true});
+  copyFileSync(join(base, 'status.json'), join(source, 'status.json'));
+  sync(base);
+  sync(base, true);
+  const tables = ['en.json', 'zh-CN.json'].map(name => join(base, 'scripts/catalogue', name));
+  mkdirSync(dirname(tables[0]), {recursive: true});
+  for (const kept of [[tables[0]], [tables[1]], tables]) {
+    for (const path of kept) writeFileSync(path, '{}');
+    assert.throws(() => sync(base, true), /split\.mjs/);
+    for (const path of kept) rmSync(path);
+  }
+  sync(base, true);
+});
+
 test('each message must supply every locale and matching typed parameters', t => {
   const {dir, put} = fixture(t);
   const en = '{name}: {count, plural, one {# item} other {# items}}';

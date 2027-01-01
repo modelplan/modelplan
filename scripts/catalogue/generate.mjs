@@ -185,6 +185,9 @@ export function generate(tables) {
 }
 
 export function sync(base = root, check = false, cockpitOnly = false) {
+  for (const old of ['scripts/catalogue/en.json', 'scripts/catalogue/zh-CN.json']) {
+    if (check && existsSync(join(base, old))) throw Error(old + ' is no longer read: run node scripts/catalogue/split.mjs, then commit the new files');
+  }
   const dir = join(base, messages);
   const files = generate(load(dir));
   if (cockpitOnly) {
