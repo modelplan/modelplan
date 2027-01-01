@@ -103,7 +103,7 @@ import ModelPlanCockpitWeb
             panel.searchRequested = true
             panel.makeKey()
             panel.makeFirstResponder(renderer)
-            renderer.evaluateJavaScript("document.querySelector('input').focus()", completionHandler: nil)
+            send("focusSearch")
         case "failed": onFailure?()
         default: break
         }

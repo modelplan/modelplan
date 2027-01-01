@@ -155,22 +155,17 @@ func checkOpenCodeLateLink(t *testing.T, shared bool) {
 	}
 }
 
-// A09: with project labels off the title column is not selected at all, so a session title is never read into memory.
-func TestOpenCodeSessionsQueryOmitsTitleWhileLabelsAreOff(t *testing.T) {
-	cache, home := t.TempDir(), t.TempDir()
-	_ = cache
+// #4252: the title column can hold the first message and does not say so, so it is not selected at all.
+func TestOpenCodeSessionsQueryNeverSelectsTheTitle(t *testing.T) {
+	home := t.TempDir()
 	db := sqliteDB(t, filepath.Join(home, "opencode.db"), `
 		CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT NOT NULL, title TEXT, project_id TEXT);`)
 	exec(t, db, `INSERT INTO session_v2 VALUES ('ses-a', '/redacted', 'secret title', NULL)`)
-	off, err := openCodeSessions(db, false)
-	if err != nil || len(off) != 1 || off[0].name != "" || off[0].cwd != "/redacted" {
-		t.Fatalf("labels off: %+v %v", off, err)
+	got, err := openCodeSessions(db)
+	if err != nil || len(got) != 1 || got[0].cwd != "/redacted" || strings.Contains(fmt.Sprintf("%+v", got), "secret title") {
+		t.Fatalf("%+v %v", got, err)
 	}
-	if q := openCodeSessionsQuery(db, "session_v2", false); strings.Contains(q, "title") {
-		t.Fatalf("labels off must not select the title column: %s", q)
-	}
-	on, err := openCodeSessions(db, true)
-	if err != nil || len(on) != 1 || on[0].name != "secret title" {
-		t.Fatalf("labels on: %+v %v", on, err)
+	if q := openCodeSessionsQuery(db, "session_v2"); strings.Contains(q, "title") {
+		t.Fatalf("the title column is selected: %s", q)
 	}
 }

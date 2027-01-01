@@ -163,7 +163,7 @@ extension G1SettingsJourneys {
         try await chart("wireframe")
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
-        let words = locale == "en-US" ? "Launch" : "按下 发射"
+        let words = WireCatalogue.launchWaiting(locale: locale)
         if flight {
             try await advance(2_000)
             try await display(words)
@@ -247,7 +247,7 @@ extension G1SettingsJourneys {
         let draws = mount.metal.drawCount
         mount.launch.pictureReady = false
         try await g1Wait("the dark button") { mount.metal.drawCount > draws }
-        try await display(locale == "en-US" ? "Preparing" : "准备中")
+        try await display(WireCatalogue.launchPreparing(locale: locale))
         XCTAssertEqual(mount.metal.launchDisplay, .preparing)
         images.append(try await picture("preparing"))
         return images

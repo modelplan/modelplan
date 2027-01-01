@@ -19,9 +19,39 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"launch.back": {"Return"},
+		"launch.backLabel": {"Press to return to the Deck"},
+		"launch.cancel": {"Press again to cancel"},
+		"launch.control": {"Launch"},
+		"launch.counting": {"Cancel"},
+		"launch.preparing": {"Preparing"},
+		"launch.preparingLabel": {"Preparing the launch"},
+		"launch.ready": {"Ready"},
+		"launch.returnToDeck": {"Return to Deck"},
+		"launch.seeFlat": {"Models again = flat"},
+		"launch.skip": {"Skip"},
+		"launch.skipFlight": {"Skip flight"},
+		"launch.skipLabel": {"Press to skip the flight"},
+		"launch.waiting": {"Launch"},
+		"launch.waitingLabel": {"Press to launch"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"launch.back": {"返回"},
+		"launch.backLabel": {"按下返回面板"},
+		"launch.cancel": {"再按取消"},
+		"launch.control": {"发射"},
+		"launch.counting": {"再按取消"},
+		"launch.preparing": {"准备中"},
+		"launch.preparingLabel": {"发射准备中"},
+		"launch.ready": {"可以发射"},
+		"launch.returnToDeck": {"返回面板"},
+		"launch.seeFlat": {"再按「模型」看平面"},
+		"launch.skip": {"跳过"},
+		"launch.skipFlight": {"跳过飞行"},
+		"launch.skipLabel": {"按下跳过飞行"},
+		"launch.waiting": {"按下 发射"},
+		"launch.waitingLabel": {"按下发射"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +80,86 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// LaunchBack is the message "launch.back".
+func LaunchBack() Message {
+	return Message{Key: "launch.back", Params: map[string]any{}}
+}
+
+// LaunchBackLabel is the message "launch.backLabel".
+func LaunchBackLabel() Message {
+	return Message{Key: "launch.backLabel", Params: map[string]any{}}
+}
+
+// LaunchCancel is the message "launch.cancel".
+func LaunchCancel() Message {
+	return Message{Key: "launch.cancel", Params: map[string]any{}}
+}
+
+// LaunchControl is the message "launch.control".
+func LaunchControl() Message {
+	return Message{Key: "launch.control", Params: map[string]any{}}
+}
+
+// LaunchCounting is the message "launch.counting".
+func LaunchCounting() Message {
+	return Message{Key: "launch.counting", Params: map[string]any{}}
+}
+
+// LaunchCountingLabel is the message "launch.countingLabel".
+func LaunchCountingLabel(pSeconds float64) Message {
+	return Message{Key: "launch.countingLabel", Params: map[string]any{"seconds": pSeconds}}
+}
+
+// LaunchPreparing is the message "launch.preparing".
+func LaunchPreparing() Message {
+	return Message{Key: "launch.preparing", Params: map[string]any{}}
+}
+
+// LaunchPreparingLabel is the message "launch.preparingLabel".
+func LaunchPreparingLabel() Message {
+	return Message{Key: "launch.preparingLabel", Params: map[string]any{}}
+}
+
+// LaunchReady is the message "launch.ready".
+func LaunchReady() Message {
+	return Message{Key: "launch.ready", Params: map[string]any{}}
+}
+
+// LaunchReturnToDeck is the message "launch.returnToDeck".
+func LaunchReturnToDeck() Message {
+	return Message{Key: "launch.returnToDeck", Params: map[string]any{}}
+}
+
+// LaunchSeeFlat is the message "launch.seeFlat".
+func LaunchSeeFlat() Message {
+	return Message{Key: "launch.seeFlat", Params: map[string]any{}}
+}
+
+// LaunchSkip is the message "launch.skip".
+func LaunchSkip() Message {
+	return Message{Key: "launch.skip", Params: map[string]any{}}
+}
+
+// LaunchSkipFlight is the message "launch.skipFlight".
+func LaunchSkipFlight() Message {
+	return Message{Key: "launch.skipFlight", Params: map[string]any{}}
+}
+
+// LaunchSkipLabel is the message "launch.skipLabel".
+func LaunchSkipLabel() Message {
+	return Message{Key: "launch.skipLabel", Params: map[string]any{}}
+}
+
+// LaunchWaiting is the message "launch.waiting".
+func LaunchWaiting() Message {
+	return Message{Key: "launch.waiting", Params: map[string]any{}}
+}
+
+// LaunchWaitingLabel is the message "launch.waitingLabel".
+func LaunchWaitingLabel() Message {
+	return Message{Key: "launch.waitingLabel", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

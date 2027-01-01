@@ -103,6 +103,7 @@ window.launch = {
   },
   skip() { flight.skip(); },
   requestBack,
+  focusSearch() { inspector?.focusSearch(); },
   async back() {
     button.hidden = true;
     const transition = inspector?.leave();

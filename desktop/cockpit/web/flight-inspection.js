@@ -129,6 +129,7 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
   }
   return {
     schedule, back,
+    focusSearch() { if (!menu.hidden && !disposed) search.focus(); },
     show() { toggle.hidden = false; },
     active: () => !!view,
     ignores: target => menu.contains(target) || target === toggle,

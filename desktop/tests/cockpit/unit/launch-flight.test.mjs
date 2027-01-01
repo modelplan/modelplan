@@ -112,6 +112,18 @@ test('inspection stays folded and idle until requested, scopes search and restor
     value => events.push(value), callback => frames.push(callback));
   inspector.show();
   assert.ok(menu.hidden && !toggle.hidden && !inspector.active());
+  let focuses = 0;
+  search.focus = () => { focuses++; };
+  toggle.onclick();
+  assert.equal(focuses, 0);
+  search.onpointerdown();
+  assert.equal(events.pop(), 'search');
+  inspector.focusSearch();
+  assert.equal(focuses, 1);
+  toggle.onclick();
+  inspector.focusSearch();
+  assert.ok(menu.hidden);
+  assert.equal(focuses, 1, 'ignore a late host reply after folding');
   toggle.onclick();
   assert.equal(list.children.length, 12);
   assert.ok(list.children[9].disabled);

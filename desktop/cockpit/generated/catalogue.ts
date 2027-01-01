@@ -4,11 +4,115 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "launch.back": [
+      "Return"
+    ],
+    "launch.backLabel": [
+      "Press to return to the Deck"
+    ],
+    "launch.cancel": [
+      "Press again to cancel"
+    ],
+    "launch.control": [
+      "Launch"
+    ],
+    "launch.counting": [
+      "Cancel"
+    ],
+    "launch.countingLabel": [
+      {
+        "name": "seconds",
+        "type": "number"
+      },
+      ", press again to cancel"
+    ],
+    "launch.preparing": [
+      "Preparing"
+    ],
+    "launch.preparingLabel": [
+      "Preparing the launch"
+    ],
+    "launch.ready": [
+      "Ready"
+    ],
+    "launch.returnToDeck": [
+      "Return to Deck"
+    ],
+    "launch.seeFlat": [
+      "Models again = flat"
+    ],
+    "launch.skip": [
+      "Skip"
+    ],
+    "launch.skipFlight": [
+      "Skip flight"
+    ],
+    "launch.skipLabel": [
+      "Press to skip the flight"
+    ],
+    "launch.waiting": [
+      "Launch"
+    ],
+    "launch.waitingLabel": [
+      "Press to launch"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "launch.back": [
+      "返回"
+    ],
+    "launch.backLabel": [
+      "按下返回面板"
+    ],
+    "launch.cancel": [
+      "再按取消"
+    ],
+    "launch.control": [
+      "发射"
+    ],
+    "launch.counting": [
+      "再按取消"
+    ],
+    "launch.countingLabel": [
+      {
+        "name": "seconds",
+        "type": "number"
+      },
+      "，再按取消"
+    ],
+    "launch.preparing": [
+      "准备中"
+    ],
+    "launch.preparingLabel": [
+      "发射准备中"
+    ],
+    "launch.ready": [
+      "可以发射"
+    ],
+    "launch.returnToDeck": [
+      "返回面板"
+    ],
+    "launch.seeFlat": [
+      "再按「模型」看平面"
+    ],
+    "launch.skip": [
+      "跳过"
+    ],
+    "launch.skipFlight": [
+      "跳过飞行"
+    ],
+    "launch.skipLabel": [
+      "按下跳过飞行"
+    ],
+    "launch.waiting": [
+      "按下 发射"
+    ],
+    "launch.waitingLabel": [
+      "按下发射"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +123,70 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function launchBack(locale: string): string {
+  return format(patterns, locale, "launch.back", {});
+}
+
+export function launchBackLabel(locale: string): string {
+  return format(patterns, locale, "launch.backLabel", {});
+}
+
+export function launchCancel(locale: string): string {
+  return format(patterns, locale, "launch.cancel", {});
+}
+
+export function launchControl(locale: string): string {
+  return format(patterns, locale, "launch.control", {});
+}
+
+export function launchCounting(locale: string): string {
+  return format(patterns, locale, "launch.counting", {});
+}
+
+export function launchCountingLabel(locale: string, params: { seconds: number }): string {
+  return format(patterns, locale, "launch.countingLabel", params);
+}
+
+export function launchPreparing(locale: string): string {
+  return format(patterns, locale, "launch.preparing", {});
+}
+
+export function launchPreparingLabel(locale: string): string {
+  return format(patterns, locale, "launch.preparingLabel", {});
+}
+
+export function launchReady(locale: string): string {
+  return format(patterns, locale, "launch.ready", {});
+}
+
+export function launchReturnToDeck(locale: string): string {
+  return format(patterns, locale, "launch.returnToDeck", {});
+}
+
+export function launchSeeFlat(locale: string): string {
+  return format(patterns, locale, "launch.seeFlat", {});
+}
+
+export function launchSkip(locale: string): string {
+  return format(patterns, locale, "launch.skip", {});
+}
+
+export function launchSkipFlight(locale: string): string {
+  return format(patterns, locale, "launch.skipFlight", {});
+}
+
+export function launchSkipLabel(locale: string): string {
+  return format(patterns, locale, "launch.skipLabel", {});
+}
+
+export function launchWaiting(locale: string): string {
+  return format(patterns, locale, "launch.waiting", {});
+}
+
+export function launchWaitingLabel(locale: string): string {
+  return format(patterns, locale, "launch.waitingLabel", {});
 }
 
 export function summaryReadersOff(locale: string): string {

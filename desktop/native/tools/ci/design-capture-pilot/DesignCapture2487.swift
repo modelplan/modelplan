@@ -1282,6 +1282,23 @@ extension G1SettingsJourneys {
                 })()
                 """)
             images.append(try await image(area))
+            fixture = try edgeData("where-no-project-rest", clock: clock)
+            coordinator.refresh()
+            let total = locale == "en-US" ? "16 projects" : "16 个项目"
+            let remaining = locale == "en-US" ? "12 other projects" : "其余 12 个项目"
+            let sessions = locale == "en-US" ? "13 sessions" : "13 个会话"
+            try await waitDOM("""
+                (() => {
+                  const projects = document.querySelector('[data-role=te-where-projects]');
+                  const row = projects?.querySelector('li.te-where-rest:last-child');
+                  return projects?.querySelector('h2')?.textContent.includes('\(total)') &&
+                    projects.querySelectorAll('li').length === 5 &&
+                    row?.querySelector('b')?.textContent === '\(remaining) · \(bucket)' &&
+                    row.querySelector('small')?.textContent === '\(sessions)' &&
+                    row.querySelector('strong')?.textContent === '91K';
+                })()
+                """)
+            images.append(try await image("where-no-project-rest"))
         case "where-unassigned":
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"

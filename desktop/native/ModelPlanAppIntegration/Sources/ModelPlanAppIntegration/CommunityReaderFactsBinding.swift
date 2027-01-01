@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanCore
+import ModelPlanWire
 
 /// Supplied by packaging only from the verified bundled helper's capabilities.
 /// Empty means unknown; neither absence of rows nor a tool's presence sets a gap.
@@ -63,23 +64,8 @@ public enum CommunityReaderStatusPresentation {
         let reason = model.emptyDiagnostic.map { english ? $0.english : $0.chinese } ?? (english ? "No subscriptions are shown." : "当前未显示订阅。")
         return reason + (english ? " Open Settings to check connected tools." : " 打开设置检查已连接工具。")
     }
-    private static func toolName(_ id: String?, english: Bool) -> String {
-        switch id {
-        case "codex": return "Codex"
-        case "claude": return "Claude"
-        case "cursor": return "Cursor"
-        case "gemini": return "Gemini"
-        case "qwen": return "Qwen"
-        case "kimi": return "Kimi"
-        case "zai": return "Z.ai"
-        case "opencodego": return "OpenCode"
-        case "kiro": return "Kiro"
-        case "copilot": return "Copilot"
-        case "minimax": return "MiniMax"
-        case "grok": return "Grok"
-        case "antigravity": return "Antigravity"
-        case "amp": return "Amp"
-        default: return english ? "Reader" : "读取器"
-        }
+    static func toolName(_ id: String?, english: Bool) -> String {
+        let name = id.flatMap { GeneratedProviders.catalogue.provider(id: $0)?.native?.readerName }
+        return name ?? (english ? "Reader" : "读取器")
     }
 }

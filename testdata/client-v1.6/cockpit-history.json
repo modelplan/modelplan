@@ -593,7 +593,24 @@
      "costState": "priced",
      "model": "sol-6.1",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 99
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 99
+      }
+     ],
+     "lastModel": {
+      "model": "sol-6.1"
+     },
+     "sameMinuteNumber": 1
     },
     {
      "sessionRef": "0000000000000002",
@@ -621,7 +638,22 @@
      "model": null,
      "modelDisplay": "local-llama",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "under-one-percent"
+      },
+      {
+       "base": "subscription",
+       "state": "under-one-percent"
+      }
+     ],
+     "lastModel": {
+      "modelDisplay": "local-llama"
+     },
+     "sameMinuteNumber": 2
     }
    ],
    "otherProjects": {
@@ -809,7 +841,24 @@
      "costState": "priced",
      "model": "sol-6.1",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 71
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 97
+      }
+     ],
+     "lastModel": {
+      "model": "sol-6.1"
+     },
+     "sameMinuteNumber": 1
     },
     {
      "sessionRef": "0000000000000004",
@@ -836,7 +885,23 @@
      "costState": "priced",
      "model": "opus",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 27
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 100
+      }
+     ],
+     "lastModel": {
+      "model": "opus"
+     }
     },
     {
      "sessionRef": "0000000000000003",
@@ -863,7 +928,23 @@
      "costState": "priced",
      "model": "astra-6.2",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 3
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 3
+      }
+     ],
+     "lastModel": {
+      "model": "astra-6.2"
+     }
     },
     {
      "sessionRef": "0000000000000002",
@@ -891,7 +972,22 @@
      "model": null,
      "modelDisplay": "local-llama",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "under-one-percent"
+      },
+      {
+       "base": "subscription",
+       "state": "under-one-percent"
+      }
+     ],
+     "lastModel": {
+      "modelDisplay": "local-llama"
+     },
+     "sameMinuteNumber": 2
     }
    ],
    "otherProjects": {
@@ -1102,7 +1198,24 @@
      "costState": "priced",
      "model": "sol-6.1",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 71
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 97
+      }
+     ],
+     "lastModel": {
+      "model": "sol-6.1"
+     },
+     "sameMinuteNumber": 1
     },
     {
      "sessionRef": "0000000000000004",
@@ -1129,7 +1242,23 @@
      "costState": "priced",
      "model": "opus",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 27
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 100
+      }
+     ],
+     "lastModel": {
+      "model": "opus"
+     }
     },
     {
      "sessionRef": "0000000000000003",
@@ -1156,7 +1285,23 @@
      "costState": "priced",
      "model": "astra-6.2",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "known",
+       "percent": 3
+      },
+      {
+       "base": "subscription",
+       "state": "known",
+       "percent": 3
+      }
+     ],
+     "lastModel": {
+      "model": "astra-6.2"
+     }
     },
     {
      "sessionRef": "0000000000000002",
@@ -1184,7 +1329,22 @@
      "model": null,
      "modelDisplay": "local-llama",
      "modelApprox": false,
-     "effort": null
+     "effort": null,
+     "titleOrigin": "unknown",
+     "tokenShares": [
+      {
+       "base": "all",
+       "state": "under-one-percent"
+      },
+      {
+       "base": "subscription",
+       "state": "under-one-percent"
+      }
+     ],
+     "lastModel": {
+      "modelDisplay": "local-llama"
+     },
+     "sameMinuteNumber": 2
     }
    ],
    "otherProjects": {

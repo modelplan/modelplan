@@ -1,3 +1,19 @@
 {
-  "summary.readersOff": "读取已关闭"
+  "summary.readersOff": "读取已关闭",
+  "launch.seeFlat": "再按「模型」看平面",
+  "launch.preparing": "准备中",
+  "launch.waiting": "按下 发射",
+  "launch.counting": "再按取消",
+  "launch.skip": "跳过",
+  "launch.back": "返回",
+  "launch.preparingLabel": "发射准备中",
+  "launch.waitingLabel": "按下发射",
+  "launch.countingLabel": "{seconds, number}，再按取消",
+  "launch.skipLabel": "按下跳过飞行",
+  "launch.backLabel": "按下返回面板",
+  "launch.control": "发射",
+  "launch.ready": "可以发射",
+  "launch.skipFlight": "跳过飞行",
+  "launch.returnToDeck": "返回面板",
+  "launch.cancel": "再按取消"
 }

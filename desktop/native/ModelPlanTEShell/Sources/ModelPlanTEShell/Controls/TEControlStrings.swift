@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanShellInterface
+import enum ModelPlanWire.WireCatalogue
 
 /// The screen-reader text of the knob and the lever (addendum §2 键盘与读屏): one string table, English and Chinese.
 /// The knob is one adjustable control with five levels; it speaks only when the level changes ("Preview XH, current H"),
@@ -12,6 +13,10 @@ public enum TEControlStrings {
     public let en: String
     public let zh: String
     public func text(_ lang: Language) -> String { lang == .en ? en : zh }
+  }
+
+  private static func localized(_ message: (String) -> String) -> Entry {
+    Entry(en: message("en"), zh: message("zh-CN"))
   }
 
   /// Every string the controls speak, by key.
@@ -34,12 +39,12 @@ public enum TEControlStrings {
     "lever.1": Entry(en: "7d", zh: "7天"),
     "lever.2": Entry(en: "30d", zh: "30天"),
     "key.moreModels": Entry(en: "More models", zh: "更多模型"),
-    "launch.label": Entry(en: "Launch", zh: "发射"),
-    "launch.preparing": Entry(en: "Preparing", zh: "准备中"),
-    "launch.waiting": Entry(en: "Ready", zh: "可以发射"),
-    "launch.skip": Entry(en: "Skip flight", zh: "跳过飞行"),
-    "launch.return": Entry(en: "Return to Deck", zh: "返回面板"),
-    "launch.cancel": Entry(en: "Press again to cancel", zh: "再按取消"),
+    "launch.label": localized(WireCatalogue.launchControl),
+    "launch.preparing": localized(WireCatalogue.launchPreparing),
+    "launch.waiting": localized(WireCatalogue.launchReady),
+    "launch.skip": localized(WireCatalogue.launchSkipFlight),
+    "launch.return": localized(WireCatalogue.launchReturnToDeck),
+    "launch.cancel": localized(WireCatalogue.launchCancel),
   ]
 
   public static func text(_ key: String, _ lang: Language) -> String {
@@ -77,13 +82,14 @@ public enum TEControlStrings {
   public static func launchLabel(_ lang: Language) -> String { text("launch.label", lang) }
 
   public static func launchValue(_ display: HardwareLaunchDisplayState, _ lang: Language) -> String {
-    switch display {
-    case .normal, .preparing: return text("launch.preparing", lang)
-    case .waiting: return text("launch.waiting", lang)
-    case .skip: return text("launch.skip", lang)
-    case .back: return text("launch.return", lang)
-    case .three, .two, .one: return text("launch.cancel", lang)
+    let key: String = switch display {
+    case .normal, .preparing: "launch.preparing"
+    case .waiting: "launch.waiting"
+    case .skip: "launch.skip"
+    case .back: "launch.return"
+    case .three, .two, .one: "launch.cancel"
     }
+    return text(key, lang)
   }
 
   /// What a knob event announces, if anything: only a level change speaks.

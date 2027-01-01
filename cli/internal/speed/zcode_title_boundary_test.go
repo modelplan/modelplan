@@ -183,8 +183,9 @@ func TestF07_D470_LabelsOffZCodeReadsSelectNoTitle(t *testing.T) {
 	f07NotWritten(t, cache)
 }
 
-// With labels on the title is still read and kept for display.
-func TestF07_D470_LabelsOnZCodeKeepsTitle(t *testing.T) {
+// With labels on the title is read as a guard for the project label only (a label that repeats it is refused). Nothing
+// states its origin, so it is not kept (#4252).
+func TestF07_D470_LabelsOnZCodeKeepsNoTitle(t *testing.T) {
 	f07Env(t)
 	cache, home := t.TempDir(), t.TempDir()
 	seedPerf(t, cache, t0.Add(-48*time.Hour))
@@ -193,9 +194,10 @@ func TestF07_D470_LabelsOnZCodeKeepsTitle(t *testing.T) {
 		t.Fatal(err)
 	}
 	l, ok := loadPerf(cache)
-	if !ok || len(l.Sessions) != 1 || l.Sessions[0].Title != f07Title {
-		t.Fatalf("labels on: session title not kept: %+v", l.Sessions)
+	if !ok || len(l.Sessions) != 1 || l.Sessions[0].Title != "" || l.Sessions[0].Origin() != TitleUnknown {
+		t.Fatalf("labels on: a title of unknown origin was kept: %+v", l.Sessions)
 	}
+	f07NotWritten(t, cache)
 }
 
 // The history import counts usage only: it selects no session field at all.
