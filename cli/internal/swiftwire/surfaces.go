@@ -41,6 +41,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	card.UsedMenuLine, card.HeldUsedMenuLine = text, text
 	card.ReadingState = "ok"
 	card.HeldNote = text
+	card.CooldownGuidance = &text
 	card.HoverReserve = &reserve
 	card.Reason, card.Guidance, card.ActionLabel, card.KeptReason = text, text, text, text
 	row.Reason = &text

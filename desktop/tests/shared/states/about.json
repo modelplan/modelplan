@@ -1,0 +1,4 @@
+[
+{"id":"about-update-skipped","input_condition":"A version was skipped","visible_facts":"About shows the skipped version and the manual check button. The skipped version is never offered again.","zh":"已跳过 {version}；检查更新","en":"Skipped {version}; Check for Updates","action":"检查更新 / Check for Updates","hidden_elements":"Offer for the skipped version","source":"#4555","open_question":null},
+{"id":"about-update-check-failed","input_condition":"One check fails after a newer version was found","visible_facts":"About keeps the previously found version visible. A withdrawn version disappears.","zh":"{version}","en":"{version}","action":"none","hidden_elements":"none","source":"#4555","open_question":null}
+]

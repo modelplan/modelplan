@@ -22,20 +22,19 @@ extension StaticDockPreviewHost {
         }
     }
 
-    private func retryAnswerRow(for id: String, rowID: String, language: SettingsLanguage) -> DockCardRow? {
-        guard let answer = retryAnswer?(id) else { return nil }
-        return .init(id: rowID, kind: .footnote, label: "", value: answer.value(language))
-    }
-
-    func teCardLines(conclusion: String, reason: String, step: String, failureID: String?,
+    func teCardLines(conclusion: String, reason: String, step: String, cooldownStep: String?,
+                     failureID: String?,
                      language: SettingsLanguage) -> [DockCardRow] {
         var lines = [DockCardRow(id: "te.conclusion", kind: .event, label: "", value: conclusion)]
-        let answer = failureID.flatMap { retryAnswerRow(for: $0, rowID: "te.retryAnswer", language: language) }
+        let answer = failureID.flatMap { retryAnswer?($0) }
+        let instruction = answer?.isCooldown == true ? (cooldownStep ?? step) : step
         if !reason.isEmpty { lines.append(.init(id: "te.basis", kind: .footnote, label: "", value: reason)) }
-        if !step.isEmpty {
-            lines.append(.init(id: reason.isEmpty ? "te.basis" : "te.step", kind: .footnote, label: "", value: step))
+        if !instruction.isEmpty {
+            lines.append(.init(id: reason.isEmpty ? "te.basis" : "te.step", kind: .footnote, label: "", value: instruction))
         }
-        if let answer { lines.append(answer) }
+        if let answer {
+            lines.append(.init(id: "te.retryAnswer", kind: .footnote, label: "", value: answer.text.value(language)))
+        }
         return lines
     }
 }

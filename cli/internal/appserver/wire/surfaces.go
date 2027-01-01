@@ -280,19 +280,20 @@ type SurfaceRow struct {
 type SurfaceCard struct {
 	HeaderAge rows.Text `json:"headerAge"`
 	// The native hover reserve uses a duration, unlike the Glance clock.
-	HoverReserve   *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
-	HeldNote       rows.Text       `json:"heldNote"`
-	ReadingState   string          `json:"readingState"`
-	Reason         rows.Text       `json:"reason"`
-	Guidance       rows.Text       `json:"guidance"`
-	ActionLabel    rows.Text       `json:"actionLabel"`
-	KeptReason     rows.Text       `json:"keptReason"`
-	LegendQuota    rows.Text       `json:"legendQuota"`
-	LegendTime     rows.Text       `json:"legendTime"`
-	StateLabel     rows.Text       `json:"stateLabel"`
-	Dimmed         bool            `json:"dimmed"`
-	DimmedHeadline bool            `json:"dimmedHeadline"`
-	WrapBasis      bool            `json:"wrapBasis"`
+	HoverReserve     *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
+	HeldNote         rows.Text       `json:"heldNote"`
+	ReadingState     string          `json:"readingState"`
+	Reason           rows.Text       `json:"reason"`
+	Guidance         rows.Text       `json:"guidance"`
+	CooldownGuidance *rows.Text      `json:"cooldownGuidance,omitempty" null:"forbidden"`
+	ActionLabel      rows.Text       `json:"actionLabel"`
+	KeptReason       rows.Text       `json:"keptReason"`
+	LegendQuota      rows.Text       `json:"legendQuota"`
+	LegendTime       rows.Text       `json:"legendTime"`
+	StateLabel       rows.Text       `json:"stateLabel"`
+	Dimmed           bool            `json:"dimmed"`
+	DimmedHeadline   bool            `json:"dimmedHeadline"`
+	WrapBasis        bool            `json:"wrapBasis"`
 	// The menu can keep this line while the host holds a reading across a restart.
 	HeldMenuLine rows.Text `json:"heldMenuLine"`
 	// The preference can change even while the engine is restarting.

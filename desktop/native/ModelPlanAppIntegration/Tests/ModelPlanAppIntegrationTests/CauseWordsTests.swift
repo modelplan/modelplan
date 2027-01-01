@@ -35,16 +35,15 @@ import ModelPlanEngineStore
                                       "text": ["en": entry.text.en, "zh": entry.text.zh],
                                       "nextStep": ["en": entry.nextStep.en, "zh": entry.nextStep.zh]]
             for key in ["resetCards", "quotaDisplay"] { account.removeValue(forKey: key) }
-            if state == "needs_action" || state == "needs_keychain" {
-                account["credits"] = NSNull()
-                account["windows"] = [[
-                    "id": "weekly:604800:main:main", "role": "weekly", "durationSeconds": 604800,
-                    "label": ["en": "Weekly", "zh": "每周"], "limitKey": "weekly", "poolKey": "main",
-                    "resetMode": "fixed", "remainingPercent": 34, "current": false,
-                    "observedAt": "2026-11-15T23:00:00Z", "resetsAt": "2026-11-17T01:00:00Z",
-                    "validUntil": "2026-11-17T01:00:00Z"
-                ] as [String: Any]]
-            }
+            // Every kept cause uses the same 34% week as membersForCause, including stale rows.
+            account["credits"] = NSNull()
+            account["windows"] = [[
+                "id": "weekly:604800:main:main", "role": "weekly", "durationSeconds": 604800,
+                "label": ["en": "Weekly", "zh": "每周"], "limitKey": "weekly", "poolKey": "main",
+                "resetMode": "fixed", "remainingPercent": 34, "current": false,
+                "observedAt": "2026-11-15T23:00:00Z", "resetsAt": "2026-11-17T01:00:00Z",
+                "validUntil": "2026-11-17T01:00:00Z"
+            ] as [String: Any]]
             row["id"] = tool; row["vendorKey"] = tool; row["order"] = index + 1; row["state"] = state
             row["name"] = names.indices.contains(index) ? ["en": names[index], "zh": names[index]] : ["en": "Tool \(index)", "zh": "工具 \(index)"]
             row["consent"] = "allowed"; row["surfaces"] = ["dock", "menu", "settings"]
@@ -77,12 +76,13 @@ import ModelPlanEngineStore
             let account = try XCTUnwrap(row.accounts.first)
             let id = try XCTUnwrap(account.subscriptionRef)
             let last = try XCTUnwrap(account.lastFailure)
-            let words = try XCTUnwrap(last.text)
             let key: String
             if row.state == .needsKeychain {
                 key = last.code.rawValue == "timeout" ? "keychainAfterTimeout" : "claudeKeychain"
             } else {
-                key = "cause:" + last.code.rawValue + ":" + words.en
+                let words = try XCTUnwrap(last.text)
+                let step = try XCTUnwrap(last.nextStep)
+                key = causeCardKey(last.code.rawValue, words.en, step.en)
             }
             return try teCardRow(teHoverCard(key), id: id, tool: row.id)
         }
@@ -129,7 +129,7 @@ import ModelPlanEngineStore
         let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, usesTEWidget: true)
         defer { host.close() }
         let reply = SettingsText("Retry reply", "重试答复")
-        host.retryAnswer = { _ in reply }
+        host.retryAnswer = { _ in RetryNotice(text: reply, short: reply) }
         for scene in ["login_kept", "network_kept"] {
             let surface = try teWidgetScene(scene)
             let tile = try XCTUnwrap(surface.rows.first)
@@ -192,7 +192,7 @@ import ModelPlanEngineStore
             let answer = try XCTUnwrap(changed.rows.first?.card)
             let input = DockInstrumentInput(id: tile.memberId, name: tile.name.en, windows: [])
             let row = DockContentRow(input: input, reason: "", nextStep: "")
-            host.retryAnswer = { $0 == tile.memberId ? retry : nil }
+            host.retryAnswer = { $0 == tile.memberId ? RetryNotice(text: retry, short: retry) : nil }
             for language in SettingsLanguage.allCases {
                 let card = try host.teCardContent(answer, row: row, now: wall, language: language, revision: 1, links: [])
                 let reply = card.rows.first { $0.id == "te.retryAnswer" }?.value
@@ -351,7 +351,7 @@ import ModelPlanEngineStore
                 let input = DockInstrumentInput(id: "step", name: "Tool", windows: [])
                 let row = DockContentRow(input: input, reason: cause.reason.value(language), nextStep: step,
                                          cardReadingState: .errorLastGood)
-                let answer = try teHoverCard("cause:" + entry.code + ":" + entry.text.en)
+                let answer = try teHoverCard(causeCardKey(entry.code, entry.text.en, entry.nextStep.en))
                 let card = try host.teCardContent(answer, row: row, now: now, language: language, revision: 1, links: [])
                 try view.apply(card, style: style)
                 let reason = language == .english ? answer.basis.en : answer.basis.zh
@@ -388,10 +388,13 @@ import ModelPlanEngineStore
         let entry = try XCTUnwrap(CauseWords.entries.first { $0.code == "network" })
         let waiting = try WireRefreshScheduled(scope: "kiro.runtime_usage", at: .init("2026-11-16T01:04:07Z"), disabledReason: .cooldown)
         let answer = try XCTUnwrap(RetryNotice.reply([waiting], tool: "kiro"))
-        host.retryAnswer = { _ in answer.text }
+        host.retryAnswer = { _ in answer }
+        let card = try XCTUnwrap(teWidgetScene("network_kept").rows.first?.card)
+        let cooldown = try XCTUnwrap(card.cooldownGuidance)
         for language in [SettingsLanguage.english, .chinese] {
             let rows = host.teCardLines(conclusion: "Weekly was 34%", reason: entry.text.text.value(language),
-                                        step: entry.nextStep.text.value(language), failureID: "kiro", language: language)
+                                        step: entry.nextStep.text.value(language), cooldownStep: language == .english ? cooldown.en : cooldown.zh,
+                                        failureID: "kiro", language: language)
             XCTAssertEqual(rows.map(\.id), ["te.conclusion", "te.basis", "te.step", "te.retryAnswer"])
             XCTAssertEqual(rows[2].value, language == .english ? "Check the connection" : "请检查网络")
             XCTAssertEqual(rows[3].value, answer.text.value(language))

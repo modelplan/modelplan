@@ -434,3 +434,23 @@ func TestHoverSavedReadBelongsOnlyToTheFailedSubscription(t *testing.T) {
 		}
 	}
 }
+
+func TestCooldownKeepsTheInstructionWithoutPromisingAnotherRetry(t *testing.T) {
+	for _, tc := range []struct {
+		code string
+		want rows.Text
+	}{
+		{"network", text("请检查网络", "Check the connection")},
+		{"timeout", text("不用处理", "No action needed")},
+		{"rpc_error", text("一直失败就重新打开这个工具", "Reopen the tool if it keeps failing")},
+	} {
+		card := at(project(sub{tool: "codex", failed: tc.code, age: 2 * hour, windows: []rows.WindowInput{week(34, day)}}), now).Widget.Rows[0].Card
+		if card.CooldownGuidance == nil || *card.CooldownGuidance != tc.want || card.Guidance == tc.want {
+			t.Errorf("%s: ordinary %+v, cooldown %+v, want %+v", tc.code, card.Guidance, card.CooldownGuidance, tc.want)
+		}
+	}
+	custom := text("自定义", "Custom")
+	if cooldownGuidance(rows.Failure{Code: rows.CodeClosed, NextStep: &custom}) != nil {
+		t.Fatal("a tool-specific instruction must survive a cooldown")
+	}
+}

@@ -46,6 +46,9 @@ const patterns = {
         "type": "text"
       }
     ],
+    "hover.checkConnection": [
+      "Check the connection"
+    ],
     "hover.consentHint": [
       "Click to see what would be read"
     ],
@@ -191,6 +194,9 @@ const patterns = {
     "hover.monthly": [
       "Monthly"
     ],
+    "hover.noAction": [
+      "No action needed"
+    ],
     "hover.noReading": [
       "No quota reading"
     ],
@@ -247,6 +253,9 @@ const patterns = {
         "name": "value",
         "type": "text"
       }
+    ],
+    "hover.reopenTool": [
+      "Reopen the tool if it keeps failing"
     ],
     "hover.reserveExpiry": [
       "expires in ",
@@ -404,6 +413,9 @@ const patterns = {
     "hover.weekly": [
       "Weekly"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ],
@@ -527,6 +539,9 @@ const patterns = {
         "name": "reason",
         "type": "text"
       }
+    ],
+    "hover.checkConnection": [
+      "请检查网络"
     ],
     "hover.consentHint": [
       "点这一格，看要读什么"
@@ -675,6 +690,9 @@ const patterns = {
     "hover.monthly": [
       "月额度"
     ],
+    "hover.noAction": [
+      "不用处理"
+    ],
     "hover.noReading": [
       "还没有额度读数"
     ],
@@ -731,6 +749,9 @@ const patterns = {
         "name": "value",
         "type": "text"
       }
+    ],
+    "hover.reopenTool": [
+      "一直失败就重新打开这个工具"
     ],
     "hover.reserveExpiry": [
       {
@@ -886,6 +907,9 @@ const patterns = {
     "hover.weekly": [
       "周额度"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ],
@@ -1003,6 +1027,10 @@ export function hoverCause(locale: string, params: { age: string; reason: string
   return format(patterns, locale, "hover.cause", params);
 }
 
+export function hoverCheckConnection(locale: string): string {
+  return format(patterns, locale, "hover.checkConnection", {});
+}
+
 export function hoverConsentHint(locale: string): string {
   return format(patterns, locale, "hover.consentHint", {});
 }
@@ -1107,6 +1135,10 @@ export function hoverMonthly(locale: string): string {
   return format(patterns, locale, "hover.monthly", {});
 }
 
+export function hoverNoAction(locale: string): string {
+  return format(patterns, locale, "hover.noAction", {});
+}
+
 export function hoverNoReading(locale: string): string {
   return format(patterns, locale, "hover.noReading", {});
 }
@@ -1153,6 +1185,10 @@ export function hoverReading(locale: string): string {
 
 export function hoverRemaining(locale: string, params: { value: string }): string {
   return format(patterns, locale, "hover.remaining", params);
+}
+
+export function hoverReopenTool(locale: string): string {
+  return format(patterns, locale, "hover.reopenTool", {});
 }
 
 export function hoverReserveExpiry(locale: string, params: { value: string }): string {
@@ -1265,6 +1301,10 @@ export function hoverWeekSpend(locale: string, params: { value: string }): strin
 
 export function hoverWeekly(locale: string): string {
   return format(patterns, locale, "hover.weekly", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

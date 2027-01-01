@@ -26,11 +26,9 @@ func teHoverCard(_ name: String) throws -> WireSurfaceCard {
     return try XCTUnwrap(cards.hoverCards[name], name)
 }
 
-/// A shared card with the step the engine says for this row's own tool.
-func teHoverCard(_ name: String, step: [String: String]) throws -> WireSurfaceCard {
-    var card = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(teHoverCard(name))) as? [String: Any])
-    card["guidance"] = step
-    return try JSONDecoder().decode(WireSurfaceCard.self, from: JSONSerialization.data(withJSONObject: card))
+/// The same cause can have different instructions for another tool or sign-in route.
+func causeCardKey(_ code: String, _ words: String, _ step: String) -> String {
+    "cause:" + code + ":" + words + ":" + step
 }
 
 /// A shared card with some of its fields replaced.
@@ -452,7 +450,7 @@ struct WidgetTableRow: Decodable {
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
-            "card-reset-within-a-day", "card-model-used-up", "card-speed",
+            "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
@@ -989,18 +987,15 @@ struct WidgetTableRow: Decodable {
             app.composition.contentProvider.surfaceRows = { [card] }
         } else if case .subs = scene.rows, scene.empty == nil, let first = subs.first {
             let key: String
-            var step: [String: String]?
             if let failure = first.failure, !scene.name.hasPrefix("kept-balance") {
                 let words = try engineWords(failure, tool: first.provider, keyRoute: first.keyRoute)
                 let cause = try XCTUnwrap(words["text"] as? [String: String])
-                key = "cause:" + failure + ":" + (try XCTUnwrap(cause["en"]))
-                // A refused key's step names its own tool; the shared card carries the first tool's.
-                if ["http_401", "saved_key_refused"].contains(failure) { step = words["nextStep"] as? [String: String] }
+                let step = try XCTUnwrap(words["nextStep"] as? [String: String])
+                key = try causeCardKey(failure, XCTUnwrap(cause["en"]), XCTUnwrap(step["en"]))
             } else {
                 key = scene.name.hasPrefix("kept-balance") ? "kept-balance" : scene.name
             }
             var answer = try teHoverCard(key)
-            if let step { answer = try teHoverCard(key, step: step) }
             if let basis = Self.keptBalanceAges[scene.name] { answer = try teEdited(answer) { $0["basis"] = basis } }
             let card = try teCardRow(answer, id: Self.ref(0), tool: first.provider)
             app.composition.contentProvider.surfaceRows = { [card] }
@@ -1490,12 +1485,9 @@ struct WidgetTableRow: Decodable {
         input.dataState = .unavailable
         var card = DockContentRow(input: input, reason: cause.reason.value(language),
                                   nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-        let key = "bare:cause:" + row.reason.code.rawValue + ":" + row.reason.text.en
-        if let step = row.nextStep?.text, ["http_401", "saved_key_refused"].contains(row.reason.code.rawValue) {
-            card.surfaceCard = try teHoverCard(key, step: ["en": step.en, "zh": step.zh])
-        } else {
-            card.surfaceCard = try teHoverCard(key)
-        }
+        let step = try XCTUnwrap(row.nextStep?.text)
+        let key = "bare:" + causeCardKey(row.reason.code.rawValue, row.reason.text.en, step.en)
+        card.surfaceCard = try teHoverCard(key)
         try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
             check?(view)
             try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(dark ? "black" : "silver")-\(locale).png"))

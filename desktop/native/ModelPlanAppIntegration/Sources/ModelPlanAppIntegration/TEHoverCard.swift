@@ -36,7 +36,8 @@ extension StaticDockPreviewHost {
         let basis = state == .stale ? pinnedAge ?? card.basis : card.basis
         let lastOK = words(card.lastOk)
         var lines = teCardLines(conclusion: words(card.conclusion), reason: words(basis),
-                                step: words(card.guidance), failureID: failureID, language: language)
+                                step: words(card.guidance), cooldownStep: card.cooldownGuidance.map(words),
+                                failureID: failureID, language: language)
         for window in card.windows {
             guard let windowID = window.windowId, let hover = window.hover else { throw DockLogicError.invalidCatalogue }
             let fact = row.input.windows.first { $0.id == windowID }

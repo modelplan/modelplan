@@ -117,6 +117,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 		last := failure(m)
 		step := stepBeside(last, c.Cause)
 		c.Guidance = step
+		c.CooldownGuidance = cooldownGuidance(last)
 		if m.row.State == rows.StateNeedsKeychain && m.row.ID == "claude" {
 			c.ActionLabel = message(catalogue.HoverAllowReading())
 		} else if last.Class != rows.ClassNotApplicable && m.row.State != rows.StateNeedsKeychain &&
@@ -199,6 +200,7 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 				c.Basis = joined(" · ", c.Reason, b.hoverAge(m, w))
 			}
 			c.Guidance = stepBeside(last, c.Reason)
+			c.CooldownGuidance = cooldownGuidance(last)
 			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
 				c.ActionLabel = message(catalogue.HoverReadAgain())
 			}
@@ -377,6 +379,25 @@ func (b *builder) lastKnown(m member) bool {
 		}
 	}
 	return last
+}
+
+// The scheduled reply supplies the retry promise. Keep the instruction beside it.
+func cooldownGuidance(last rows.Failure) *rows.Text {
+	if !last.UsesSharedStep() {
+		return nil
+	}
+	var step rows.Text
+	switch last.Code {
+	case rows.CodeNetwork:
+		step = message(catalogue.HoverCheckConnection())
+	case rows.CodeKeychainTemporarilyUnavailable, rows.CodeTimeout, rows.CodeHTTP429, rows.CodeHTTP5xx:
+		step = message(catalogue.HoverNoAction())
+	case rows.CodeRPCError, rows.CodeClosed:
+		step = message(catalogue.HoverReopenTool())
+	default:
+		return nil
+	}
+	return &step
 }
 
 // stepBeside is the step of a failure without the cause that stands beside it.

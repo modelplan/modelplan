@@ -120,6 +120,23 @@
         }
       }
     },
+    "hover.checkConnection": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Check the connection"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "请检查网络"
+          }
+        }
+      }
+    },
     "hover.consentHint": {
       "extractionState": "manual",
       "localizations": {
@@ -562,6 +579,23 @@
         }
       }
     },
+    "hover.noAction": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No action needed"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "不用处理"
+          }
+        }
+      }
+    },
     "hover.noReading": {
       "extractionState": "manual",
       "localizations": {
@@ -762,6 +796,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "剩余 %1$@"
+          }
+        }
+      }
+    },
+    "hover.reopenTool": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reopen the tool if it keeps failing"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "一直失败就重新打开这个工具"
           }
         }
       }
@@ -1238,6 +1289,23 @@
           "stringUnit": {
             "state": "translated",
             "value": "周额度"
+          }
+        }
+      }
+    },
+    "rows.accountQuotaConclusionPreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "account quota conclusion preview"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户额度结论预览"
           }
         }
       }

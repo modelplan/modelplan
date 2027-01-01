@@ -11,7 +11,7 @@ const src = '../../../cockpit/.tmp/compiled/src/';
 const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
 const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeHTML } = await import(src + 'skins/te/tape.js');
-const { conclusions } = await import(src + 'skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
 const golden = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
 const sceneAt = Date.parse(golden.now);
 const readScene = name => quotaRows({

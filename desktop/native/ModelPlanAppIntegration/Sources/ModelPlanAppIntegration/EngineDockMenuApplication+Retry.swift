@@ -114,7 +114,7 @@ extension EngineDockMenuApplication {
         }
         composition.dock.retryAnswer = { [weak self] id in
             guard let self, let tool = self.composition.accountMembers.members.first(where: { $0.id == id })?.rowID else { return nil }
-            return self.retryAnswer(tool: tool, member: id)?.text
+            return self.retryAnswer(tool: tool, member: id)
         }
         scopeConsentEntry.controller.onRetryNoticesChanged = { [weak self] in
             Task { @MainActor [weak self] in

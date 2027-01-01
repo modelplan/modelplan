@@ -214,7 +214,7 @@ public enum ReaderRowFix {
             return .init(action: .init("Why?", "了解原因"), target: .explain)
         case "usage_not_reported":
             // D228: a current reading with a balance and no percentage.
-            return .init(action: .init("No action needed", "不用处理"), target: .explain, isInformational: true)
+            return .init(action: .init(catalogue: WireCatalogue.hoverNoAction), target: .explain, isInformational: true)
         case "file_linked":
             return .init(action: .init("Open Settings", "在设置查看"), target: .explain, isInformational: true)
         case "consent_required", "consent_outdated":

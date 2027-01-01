@@ -169,6 +169,12 @@ func causeText(tool string, code Code, apiKey bool) Text {
 	return Describe(code).Text
 }
 
+// UsesSharedStep excludes tool-specific instructions, including a closed tool that must be opened.
+func (f Failure) UsesSharedStep() bool {
+	step, ok := causeSteps[f.Code]
+	return ok && f.NextStep != nil && *f.NextStep == step
+}
+
 // causeStep is the one thing to do about it.
 func causeStep(tool string, code Code, apiKey bool) Text {
 	name, _, at := rowTitle(tool)

@@ -11,6 +11,9 @@ linkCompiledStudy();
 const {quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+const {deckModel}=await import('../../../cockpit/.tmp/compiled/src/deck-model.js');
+const {conclusions}=await import('../quota-page-fixture.mjs');
+const {teCopy}=await import('../../../cockpit/.tmp/compiled/src/strings/te/common.js');
 
 const now=Date.parse('2026-11-04T12:00:00Z');
 const at=minutes=>new Date(now+minutes*60_000).toISOString();
@@ -168,14 +171,23 @@ test('#3493 an arrival removes only the matching announcement from the strip and
  });
  const rows=quotaRows(withQuotaDisplay(data),now);
  const events=()=>quotaEvents({model:{data}},rows,now).ordered.filter(x=>x.kind==='announced');
+ const projected=()=>{
+  const model=deckModel(data,now);
+  const c={model,rows,scope:'all',appearance:{locale:'en'},models:[],range:'7d',tapeOffset:0,
+   local:name=>name.en,text:key=>teCopy.en[key]};
+  return conclusions(c,undefined,rows,now,false);
+ };
+ const marks=()=>projected().match(/data-act="tape-note"/g)?.length??0;
  assert.deepEqual(events().map(x=>x.row.id),[rows[1].id]);
  assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[false,true]);
+ assert.equal(marks(),1);
  const event=data.details.resetEvents[0];
  event.schedule={precision:'date',from:at(48*60),through:at(48*60)};
  assert.deepEqual(events().map(x=>[x.row.id,x.dateOnly]),[[rows[1].id,true]]);
  event.arrivals[0].state='cannot_tell';
  assert.deepEqual(events().map(x=>x.row.id),rows.map(row=>row.id));
  assert.deepEqual(deck(data).map(track=>classes(track).includes('announced')),[true,true]);
+ assert.equal(marks(),2);
 });
 
 test('a key refused after an earlier reading, with no last value: the lane says it cannot read, and draws nothing else',()=>{
