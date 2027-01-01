@@ -14,7 +14,7 @@ func TestPastedKeyKeychainRowTexts(t *testing.T) {
 	}{
 		{"zai", needed, paste},
 		{"opencodego", needed, paste},
-		{"minimax", needed, keychainStep},
+		{"minimax", needed, KeychainStep},
 	} {
 		t.Run(c.tool, func(t *testing.T) {
 			in := sampleInput()

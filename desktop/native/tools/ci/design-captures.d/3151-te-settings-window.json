@@ -146,7 +146,11 @@
     "settings-subs-zai-removed-silver-en-US.png",
     "settings-subs-zai-removed-silver-zh-CN.png",
     "settings-subs-zai-removed-black-en-US.png",
-    "settings-subs-zai-removed-black-zh-CN.png"
+    "settings-subs-zai-removed-black-zh-CN.png",
+    "settings-subs-sign-in-silver-en-US.png",
+    "settings-subs-sign-in-silver-zh-CN.png",
+    "settings-subs-sign-in-black-en-US.png",
+    "settings-subs-sign-in-black-zh-CN.png"
   ],
   "verifier": null
 }
