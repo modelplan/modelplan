@@ -8,7 +8,8 @@ import { teTourWords } from '../../strings/te/tour.js';
 import { paintDial, paintDot, paintFinish, paintKeys, paintNav, titleSign, synchronizeActivityLamps } from './controls.js';
 import { emptyState } from './overlays/empty.js';
 import { fitModelsLower, keepChartFocus } from './pages/models.js';
-import { readersOffMessage } from './pages/quota.js';
+import { quotaSelection } from '../../display/quota-page.js';
+import { readersOffMessage } from '../../display/quota-conclusion.js';
 import { fitMomentTitle, fitQuotaConclusion, fitQuotaLines, keepWindowScroll } from './pages/quota-lines.js';
 import { keepTape } from './pages/quota-tape.js';
 import { placeUsageColumns } from './pages/usage.js';
@@ -17,11 +18,11 @@ import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
 import { compare, moreModelsHTML } from './overlays/comparison.js';
-import { firstRunHTML, focusedConsentHTML, pendingTools } from './overlays/consent.js';
+import { firstRunHTML, focusedConsentHTML } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
 import type { ModelKey } from '../../display/models.js';
-import { PAGE_SIZE, planWide, quotaPage } from '../../display/quota.js';
+import { PAGE_SIZE, quotaPage } from '../../display/quota.js';
 import type { TE } from './state.js';
 import { fitHistoryNotices } from './usage-data.js';
 import { followMonth, followVoice, paintTapeCursor, resetTape } from './tape-input.js';
@@ -45,19 +46,15 @@ function choose(c: TE) {
   c.rows = quota?.rows ?? [];
   const selected = quota?.selected;
   if (c.scope !== 'all') c.glanceOffset = undefined;
-  const pending = pendingTools(c);
-  const focusedTool = pending.find(tool => c.scope === 'consent:' + tool.id);
-  if (c.managedSubscriptions && c.model && !selected && !focusedTool) {
+  const pages = pagesFor(c.model);
+  const selection = quotaSelection(c, pages, selected, c.managedSubscriptions && !!c.model);
+  const { pending, focusedTool, detectionList } = selection;
+  if (selection.resetScope) {
     // Only a real scope change ends a held knob gesture; All staying All is not one.
     if (c.scope !== 'all') c.endKnobDrag?.();
     c.scope = 'all'; c.gap = null;
   }
   followMonth(c);
-  const pages = pagesFor(c.model);
-  const managedWaiting = !c.engineBusy && !c.readersOff && pages.summary?.state !== 'readers_off';
-  // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
-  const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
-    !(!c.rows.length && pages.hidden(c.detected));
   // Cached rows can arrive before the requested subscription page exists. Apply the selection once it does.
   if (!detectionList && c.glanceOffset !== undefined && c.glanceOffset < Math.max(PAGE_SIZE, Math.ceil(c.rows.length / PAGE_SIZE) * PAGE_SIZE)) {
     c.page = Math.floor(c.glanceOffset / PAGE_SIZE);
@@ -85,7 +82,7 @@ function choose(c: TE) {
       (c.preview === previousKey?.current || c.preview === key?.current)) c.preview = null;
   if (c.preview && (!key?.ladder?.efforts.includes(c.preview) ||
       (c.preview === key.base && !keepsCurrentPreview(c, key)))) c.preview = null;
-  return { now, selected, pending, focusedTool, detectionList, visible, visiblePending, maxPage, key };
+  return { ...selection, now, selected, visible, visiblePending, maxPage, key };
 }
 
 type Choice = ReturnType<typeof choose>;
@@ -94,7 +91,7 @@ type Choice = ReturnType<typeof choose>;
 function openView(c: TE, choice: Choice, showingPreview: boolean) {
   const { now, selected, focusedTool, detectionList, visible, key } = choice;
   const pages = pagesFor(c.model);
-  const firstRun = c.scope === 'all' && detectionList;
+  const firstRun = choice.firstRun;
   const pageContext: PageContext = {
     model: c.model, now, appearance: c.appearance, range: c.range, rows: c.rows, visible, selected, models: c.models, chartModels: c.chartModels,
     modelKey: key, preview: showingPreview ? c.preview : null, tapeOffset: c.tapeOffset, showUsed: c.showUsed, firstRun,
@@ -105,7 +102,7 @@ function openView(c: TE, choice: Choice, showingPreview: boolean) {
   // Hidden and connected subscriptions have their own lines below ("all hidden", "no quota to show", ADR 0002).
   const hidden = !!pages.hidden(c.detected);
   const ownLine = hidden || pages.connected();
-  const readersOff = readersOffMessage(c);
+  const readersOff = readersOffMessage(c, pages);
   // P2-44: without subscriptions or local history Usage and Where have no columns to name, so they draw the Quota
   // page's empty state.
   const bare = !c.rows.length && !!openPage.drawsHistory && (hidden || !!readersOff || !pages.historyOnly(c.rows));
@@ -178,14 +175,14 @@ function lowerHalf(c: TE, { now, selected, pending, visible, key }: Choice, { pa
 }
 
 /** What the glass says about itself, and whether its numbers now mean something else. */
-function describe(c: TE, { now, selected, focusedTool }: Choice, { firstRun, openPage }: View, heading: string) {
+function describe(c: TE, { now, selected, focusedTool, consent }: Choice, { openPage }: View, heading: string) {
   const pageId = openPage?.id;
   c.top.setAttribute('aria-label', heading);
   c.top.dataset.single = String(!!selected || !!focusedTool);
   c.top.dataset.usage = String(pageId === 'usage');
   c.top.dataset.where = String(pageId === 'where');
   c.top.dataset.models = String(pageId === 'models');
-  c.screen.dataset.consent = String(!!selected?.consent || firstRun || c.scope.startsWith('consent:'));
+  c.screen.dataset.consent = String(consent);
   return changeReadingContext(c, JSON.stringify([c.screenPage, pageId, c.page, c.scope, c.hostScopeRevision, c.range, c.showUsed,
     c.active, !!c.tapeOffset, c.appearance.locale, openPage?.drawsHistory ? new Date(now).toDateString() : null]));
 }
@@ -255,7 +252,7 @@ export function refresh(c: TE) {
   paintNav(c, selected, maxPage);
   const reminderView = paintReminderKey(c, now);
   paintKeys(c, selected, detectionList, visible, visiblePending);
-  const exhausted = selected?.windows.some(window => planWide(window) && window.remaining === 0);
+  const exhausted = choice.exhausted;
   if (exhausted && c.refill) {
     c.refill.timer.cancel();
     c.refill = undefined;
