@@ -11,6 +11,7 @@ import { teEdgeFixture } from '../te-edge-fixture.mjs';
 test.use({ timezoneId: 'UTC' });
 
 const table = readTable('alerts');
+const quota = readTable('quota');
 const words = (id, locale) => wordsOf(table, id, locale);
 
 /* ---------- synthetic situations ---------- */
@@ -49,6 +50,15 @@ async function keptReading(d, forecast = false) {
   await receive('display', { data: failed.data });
   failed.data.projection.rows[0].accounts[0].lastFailure.at = after(-1, failed.now);
   await receive('display', { data: failed.data });
+}
+
+// Quota All shows the time alone. The subscription page names the failure and the last successful read.
+async function checkKeptQuotaLine(d, lastRead) {
+  await d.page.locator('[data-role=te-subscription]').first().press('Enter');
+  const line = d.page.locator('.te-lower h2');
+  const cause = wordsOf(quota, 'failed-reading-no-action', d.locale)[0].split(' · ')[0];
+  await d.rowSays(line, cause);
+  await d.rowSays(line.locator('small'), lastRead);
 }
 
 const weeklyRow = d => d.page.locator(`${ITEMS}[data-unread-id="${weeklyID}"]`);
@@ -106,10 +116,13 @@ const STATES = {
       await d.page.locator(KEY).press('Enter');
       await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
     }),
-    check('the kept quota is grey and dated', async d => {
+    check('the kept quota is grey on Quota All', async d => {
       await keptReading(d);
       await expect(d.page.locator('.stale [data-role=reading-number]')).toHaveText('15%');
-      await d.says(words('alerts-kept-reading-unread', d.locale)[0]);
+    }),
+    check('the subscription shows the cause and last successful read', async d => {
+      await keptReading(d);
+      await checkKeptQuotaLine(d, words('alerts-kept-reading-unread', d.locale)[0]);
     }),
     check('the ALERT lamp stays lit', async d => {
       await keptReading(d);
@@ -136,6 +149,11 @@ const STATES = {
       await openWeekly(d, true);
       await d.page.locator(KEY).press('Enter');
       await expect(weeklyRow(d)).toHaveAttribute('data-forecast', 'true');
+    }),
+    check('the subscription shows the cause and last successful read for the kept forecast', async d => {
+      await keptReading(d, true);
+      const lastRead = words('alerts-kept-reading-forecast', d.locale)[0].split(' · ')[1];
+      await checkKeptQuotaLine(d, lastRead);
     }),
     check('the unread row shows the kept weekly percentage and last successful read', async d => {
       await keptReading(d, true);
