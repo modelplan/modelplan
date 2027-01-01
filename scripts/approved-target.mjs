@@ -94,9 +94,11 @@ function marksRemoved(was, now) {
       if (isDeepStrictEqual(row, now[i])) return true;
     }
     if (!row || typeof row !== "object" || !Object.hasOwn(row, "code_differs")) return false;
-    const { code_differs: mark, ...rest } = row, note = now[i]?.code_differs;
+    const { code_differs: mark, repair, ...rest } = row, note = now[i]?.code_differs;
     removed += 1;
-    return isDeepStrictEqual(fewerNames(mark, note) ? { ...rest, code_differs: note } : rest, now[i]);
+    // A shorter tag still describes the same repair. Only removing the mark removes its issue.
+    if (fewerNames(mark, note)) return isDeepStrictEqual({ ...row, code_differs: note }, now[i]);
+    return isDeepStrictEqual(rest, now[i]);
   });
   return allowed && removed > 0;
 }
@@ -745,7 +747,7 @@ function judgeTarget({ number, base, head, pr, comparison }, recorded = false) {
   }
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
   annotate("approved target", `${subject} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
-  console.log("Put the target change in its own pull request and name its decision issue in the body. With product code, a state table row may remove its `code_differs` mark, remove names from the closing `[differs: ...]` tag, or add or replace engine scene names in `scene`. Nothing else in the table may change.");
+  console.log("Put the target change in its own pull request and name its decision issue in the body. With product code, a state table row may remove its `code_differs` mark and its `repair` together, remove names from the closing `[differs: ...]` tag, or add or replace engine scene names in `scene`. Nothing else in the table may change.");
 }
 
 async function preflight([base, head, bodyFile], env, repo) {

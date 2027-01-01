@@ -44,7 +44,7 @@ const ROWS = [
 const table = (rows) => `[\n${rows.map((row) => JSON.stringify(row)).join(",\n")}\n]\n`;
 const without = (rows, ...ids) => rows.map((row) => {
   if (!ids.includes(row.id)) return row;
-  const { code_differs: _mark, ...rest } = row;
+  const { code_differs: _mark, repair: _repair, ...rest } = row;
   return rest;
 });
 const edit = (rows, id, change) => rows.map((row) => (row.id === id ? { ...row, ...change } : row));
@@ -1168,6 +1168,55 @@ test("#3052: what counts as target and as product code", () => {
     "clients/swift/ModelPlanWire/README.md", "cli/internal/quota/AGENTS.md", "desktop/native/ModelPlanDock/CLAUDE.md",
     "scripts/a.mjs", "docs/design-captures.md", ".github/workflows/desktop.yml"])
     assert.equal(isProduct(path), false, path);
+});
+
+test("#3169: the index names existing standards and tests and accounts for each shared JSON file", () => {
+  const index = read(DESIGN).split("## Index of standards\n")[1]?.split(/^## /m)[0];
+  assert.ok(index, "missing index of standards");
+  const rows = index.split("\n").filter((line) => line.startsWith("| "));
+  assert.ok(rows.length > 1, "missing standards table");
+  const paths = new Set();
+  for (const [, entry] of index.matchAll(/`([^`]+)`/g)) {
+    const path = entry.split(" ")[0];
+    if (!path.includes("/")) continue;
+    if (path.endsWith("/*.json")) {
+      const dir = path.slice(0, -"*.json".length);
+      const files = readdirSync(new URL(dir, root)).filter((name) => name.endsWith(".json"));
+      assert.ok(files.length, path);
+      for (const file of files) paths.add(dir + file);
+    } else {
+      paths.add(path);
+    }
+  }
+  for (const [, link] of index.matchAll(/\]\(([^)#]+)(?:#[^)]*)?\)/g)) {
+    assert.ok(existsSync(new URL(link, new URL(DESIGN, root))), link);
+  }
+  for (const path of paths) assert.ok(existsSync(new URL(path, root)), path);
+
+  // Fixture, not a standard. Scenes and provider examples are inputs, and the generated
+  // figures are a copy of the indexed source.
+  const fixtures = [
+    "b8-owner-61-zcode-vanish.json", "glance-scenes.json", "provider-reader-quotas.json",
+    "provider-surfaces.json", "provider-zcode-login.json", "surface-figures.generated.json",
+  ];
+  const shared = "desktop/tests/shared/";
+  for (const name of readdirSync(new URL(shared, root)).filter((file) => file.endsWith(".json"))) {
+    const indexed = rows.some((row) => row.includes(`\`${shared}${name}\``));
+    assert.ok(indexed || fixtures.includes(name), `${name}: index the standard or list the fixture`);
+  }
+});
+
+test("#3169: only a complete repair drops its issue, also when the scene changes", () => {
+  const row = { id: "one", code_differs: "Other words. [differs: engine, native]", repair: "#4205" };
+  const before = table([row]);
+  const shorter = { ...row, code_differs: "Other words. [differs: native]" };
+  const repaired = { id: row.id, scene: "current" };
+  assert.ok(onlyMarksRemoved(before, table([repaired])));
+  assert.ok(onlyMarksRemoved(before, table([shorter])));
+  assert.ok(!onlyMarksRemoved(before, table([{ ...repaired, repair: row.repair }])));
+  assert.ok(!onlyMarksRemoved(before, table([{ ...shorter, repair: "#4257" }])));
+  assert.ok(!onlyMarksRemoved(before, table([{ ...shorter, repair: undefined }])));
+  assert.ok(!onlyMarksRemoved(before, table([{ ...row, repair: undefined }])));
 });
 
 test("#3052: every committed state table may drop one of its marks", () => {

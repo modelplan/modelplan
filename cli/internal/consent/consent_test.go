@@ -3,6 +3,7 @@ package consent
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	"fmt"
 	"os"
 	"os/exec"
@@ -10,6 +11,28 @@ import (
 	"testing"
 	"time"
 )
+
+func TestConsentTextsByVersion(t *testing.T) {
+	// Keep earlier versions pinned. A wording change requires a new version and a new pair.
+	type hashes struct{ en, zh string }
+	pinned := map[int]hashes{
+		// The initial pin covers the native-only wording after #2539.
+		2: {
+			en: "77b881c4ab4938ad91daad067d41f4fc9ec09852ec5ecf9cce5a0294d2aea35e",
+			zh: "47c83621a107452d3607198251afb58afad9a928ac6ddda6ab4659383a10d73c",
+		},
+	}
+	want, ok := pinned[TextVersion]
+	if !ok {
+		t.Fatalf("pin both consent texts for TextVersion %d", TextVersion)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(Text))); got != want.en {
+		t.Errorf("Text changed at TextVersion %d: bump the version and pin both texts", TextVersion)
+	}
+	if got := fmt.Sprintf("%x", sha256.Sum256([]byte(TextZH))); got != want.zh {
+		t.Errorf("TextZH changed at TextVersion %d: bump the version and pin both texts", TextVersion)
+	}
+}
 
 func TestFirstRunKeepsLegacyAndPendingDecisions(t *testing.T) {
 	for _, name := range []string{"legacy", "cleanup"} {

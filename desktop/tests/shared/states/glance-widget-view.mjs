@@ -34,6 +34,7 @@ const FIELDS = [
   ['scene', '引擎场景'],
   ['open_question', '待定问题'],
   ['code_differs', '代码与设计不同处'],
+  ['repair', '修复议题'],
 ];
 
 /** The section "movements": one file, printed in the view of its surface. A row with no surface yet is in both. */

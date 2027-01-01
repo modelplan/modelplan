@@ -74,6 +74,7 @@
 - 放不下时：Number: S 40 / M 46 / L 52 pt, never cut. Word beside mark: S 24 / M 27 / L 31 pt. Two of one provider: the plan tag takes this place (shrinks to 8 pt, then loses its end); S drops the state word.
 - 出处：design v5
 - 引擎场景：used_up_unknown
+- 修复议题：#3051
 
 ## 7. tile-old
 
@@ -171,6 +172,7 @@
 - 出处：issue #3744; coordinator 2026-12-24 (D946); design ruling 2026-12-25 (#3331)
 - 引擎场景：wallet_kept
 - 代码与设计不同处：#3744: The kept tile omits the balance word under the amount. [differs: native]
+- 修复议题：#3051
 
 ## 15. tile-monthly-only
 
@@ -207,6 +209,7 @@
 - 放不下时：No text.
 - 出处：design v5
 - 引擎场景：announced
+- 修复议题：#3051
 
 ## 18. tile-refill
 
@@ -219,6 +222,7 @@
 - 放不下时：No text. Reduce Motion: no replay.
 - 出处：decision (D875)
 - 引擎场景：refill
+- 修复议题：#3051
 
 ## 19. tile-running
 
@@ -231,6 +235,7 @@
 - 放不下时：3 pt lamp; no text. Steady under Reduce Motion.
 - 出处：design v5; decision (D905)
 - 引擎场景：normal
+- 修复议题：#3051
 
 ## 20. tile-orange-line
 
@@ -243,6 +248,7 @@
 - 放不下时：3 pt line.
 - 出处：design v5
 - 引擎场景：normal
+- 修复议题：#2645
 
 ## 21. key-unread
 
@@ -255,6 +261,7 @@
 - 放不下时：No text.
 - 出处：design v5
 - 引擎场景：unread_alerts
+- 修复议题：#3051
 
 ## 22. key-held-preview
 
@@ -279,6 +286,7 @@
 - 放不下时：Body S 48 / M 56 / L 64 pt wide; height grows with cells.
 - 出处：design v5
 - 引擎场景：one
+- 修复议题：#3051
 
 ## 24. widget-many
 
@@ -291,6 +299,7 @@
 - 放不下时：Cells are never shrunk; S 48 / M 56 / L 64 pt each.
 - 出处：design v5
 - 引擎场景：eight
+- 修复议题：#3051
 
 ## 25. widget-overflow
 
@@ -304,6 +313,7 @@
 - 出处：coordinator 2026-12-24 (D946)
 - 引擎场景：nine
 - 代码与设计不同处：v5 stacks every cell with no limit.
+- 修复议题：#3051
 
 ## 26. widget-twins
 
@@ -365,6 +375,7 @@
 - 出处：design v5; #4257; #4195
 - 引擎场景：normal
 - 代码与设计不同处：#4257: the headline names the window, "lasts to its reset", and the second line says 恢复 in Chinese; #3779 (#3816): shorter quota and time labels. [differs: native]
+- 修复议题：#4257
 
 ## 31. card-reset-within-a-day
 
@@ -376,6 +387,7 @@
 - 不能出现："恢复"
 - 出处：#4257
 - 代码与设计不同处：no scene yet; #4257: the second line says 恢复 in Chinese. [differs: native]
+- 修复议题：#4257
 
 ## 32. card-just-reset
 
@@ -388,6 +400,7 @@
 - 放不下时：Card 240 pt; headline 212 pt without a badge. At 14 pt bold, Linux estimates for week / 5h are 84.0 / 109.4 pt in Noto Sans CJK SC and 123.7 / 100.2 pt in DejaVu Sans. All fit before kerning.
 - 出处：Maintainer 2027-01-01; #4578; #4257
 - 代码与设计不同处：no scene yet; the card shows 暂时无法估算 / Can't tell yet if it will last. [differs: native]
+- 修复议题：#4257
 
 ## 33. card-cannot-tell
 
@@ -410,6 +423,7 @@
 - 不能出现：Percentage headline
 - 出处：#4257
 - 代码与设计不同处：no scene yet; #4257: the card names the model and says "back in". [differs: native]
+- 修复议题：#4257
 
 ## 35. card-speed
 
@@ -421,6 +435,7 @@
 - 不能出现："running" beside a speed
 - 出处：#4257
 - 代码与设计不同处：no scene yet; #4257: the card shows no speed. [differs: native]
+- 修复议题：#4257
 
 ## 36. card-all-windows
 
@@ -434,6 +449,7 @@
 - 出处：design v5; coordinator ruling for #3779 on English window row labels; #4257
 - 引擎场景：one
 - 代码与设计不同处：#4257: the row of another window gives the time alone. [differs: native]
+- 修复议题：#4257
 
 ## 37. card-reserve
 
@@ -446,6 +462,7 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order.
 - 出处：design v5
 - 引擎场景：one
+- 修复议题：#4313
 
 ## 38. card-peak
 
@@ -458,6 +475,7 @@
 - 放不下时：Card window row (212 pt): label 34 pt, value 34 pt, bar 62 pt, reset right-aligned; drawn in that order.
 - 出处：design v5
 - 引擎场景：card_peak
+- 修复议题：#4313
 
 ## 39. card-run-out
 
@@ -471,6 +489,7 @@
 - 出处：#4257; ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); #3779
 - 引擎场景：card_run_out
 - 代码与设计不同处：#4257: the card says "Weekly out ~2 days early" and "Back in". [differs: native]
+- 修复议题：#4257
 
 ## 40. card-used-up
 
@@ -484,6 +503,7 @@
 - 出处：#4257; ruling on items 5 and 8 of #2088, recorded in PR #2864 (2026-12-24 14:42 UTC); #4195
 - 引擎场景：used_up
 - 代码与设计不同处：#4257: the card names the window and says "back in". [differs: native]
+- 修复议题：#4257
 
 ## 41. card-used-up-unknown
 
@@ -556,6 +576,7 @@
 - 放不下时：Keep both sentences of the step whole.
 - 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
 - 代码与设计不同处：no scene yet; the engine lacks the unresolved key state and the card lacks its step. [differs: engine, native]
+- 修复议题：#4300
 
 ## 47. card-permission-system
 
@@ -568,6 +589,7 @@
 - 放不下时：wraps to two lines, never shortened
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：system_permission
+- 修复议题：#4313
 
 ## 48. card-permission-keychain
 
@@ -580,6 +602,7 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…". en second line needs two lines.
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：causes
+- 修复议题：#4313
 
 ## 49. card-overage
 
@@ -593,6 +616,7 @@
 - 出处：#4257; decision (Quota table, owner 2026-12-24); #4195
 - 引擎场景：overage
 - 代码与设计不同处：#4257: the card says "超额按量" / "Overage". [differs: native]
+- 修复议题：#4257
 
 ## 50. card-prepaid
 
@@ -606,6 +630,7 @@
 - 出处：decision (Quota table, owner 2026-12-24); #4195
 - 引擎场景：wallet_only
 - 代码与设计不同处：#4195: the kept balance repeats the time prefix.
+- 修复议题：#3051
 
 ## 51. card-monthly-only
 
@@ -619,6 +644,7 @@
 - 出处：design v5; #4257; #4195
 - 引擎场景：monthly_only
 - 代码与设计不同处：#4257: the headline names the window, "lasts to its reset"; #3779 (#3816): shorter reset wording. [differs: native]
+- 修复议题：#4257
 
 ## 52. card-announced-reset
 
@@ -632,6 +658,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 引擎场景：announced
 - 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
+- 修复议题：#4384
 
 ## 53. card-announced-due
 
@@ -644,6 +671,7 @@
 - 放不下时：Keep the time and links whole. Cut the subscription name first.
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：no scene yet; no due line. [differs: native]
+- 修复议题：#4384
 
 ## 54. card-confirmed-reset
 
@@ -657,6 +685,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 引擎场景：confirmed_reset
 - 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
+- 修复议题：#4384
 
 ## 55. card-confirmed-reset-no-time
 
@@ -669,6 +698,7 @@
 - 放不下时：Keep the whole confirmation on one line.
 - 出处：#4573 #issuecomment-8275445782
 - 代码与设计不同处：no scene yet; the engine needs a confirmation time. The card can use the publication time. [differs: engine, native]
+- 修复议题：#4573
 
 ## 56. card-arrived-reset
 
@@ -682,6 +712,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 引擎场景：arrived-announced,arrived-confirmed,reset-on-account
 - 代码与设计不同处：The card still draws public status and a separate period line. Links can disappear with the news dot. [differs: native]
+- 修复议题：#4384
 
 ## 57. card-long-names
 
@@ -694,6 +725,7 @@
 - 放不下时：Card header: name up to 120 pt, "运行中" keeps its place at the right, the plan gets the rest and is cut first. Card grows downward and is kept inside the screen.
 - 出处：design v5
 - 引擎场景：run_out_long_name
+- 修复议题：#4313
 
 ## 58. card-suppressed
 
@@ -707,6 +739,7 @@
 - 出处：design v5
 - 引擎场景：empty
 - 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
+- 修复议题：#2645
 
 ## 59. strip-rest
 
@@ -720,6 +753,7 @@
 - 出处：design v5; decision (D835)
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
+- 修复议题：#3051
 
 ## 60. strip-hover
 
@@ -733,6 +767,7 @@
 - 出处：design v5
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
+- 修复议题：#3051
 
 ## 61. strip-keyboard-focus
 
@@ -758,6 +793,7 @@
 - 出处：design v5
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
+- 修复议题：#3051
 
 ## 63. strip-used-up
 
@@ -771,6 +807,7 @@
 - 出处：design v5
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
+- 修复议题：#3051
 
 ## 64. strip-failed
 
@@ -784,6 +821,7 @@
 - 出处：design v5; decision (D943); coordinator 2026-12-24 (D946)
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
+- 修复议题：#3051
 
 ## 65. strip-old
 
@@ -796,6 +834,7 @@
 - 放不下时：None.
 - 出处：design v5
 - 引擎场景：old
+- 修复议题：#3051
 
 ## 66. strip-unread
 
@@ -821,6 +860,7 @@
 - 出处：design v5
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
+- 修复议题：#3051
 
 ## 68. strip-label
 
@@ -858,6 +898,7 @@
 - 出处：design v5
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
+- 修复议题：#4466
 
 ## 71. a11y-key-and-add
 
@@ -871,6 +912,7 @@
 - 出处：design v5
 - 引擎场景：empty
 - 代码与设计不同处：engine label for the widget is "额度条 / Quota Bar"; native key label not matched to v5.
+- 修复议题：#2645
 
 ## 72. card-spend-no-balance
 

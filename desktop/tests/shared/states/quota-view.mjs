@@ -19,6 +19,7 @@ const FIELDS = [
   ['source', '出处'],
   ['open_question', '待定问题'],
   ['code_differs', '代码与设计不同处'],
+  ['repair', '修复议题'],
 ];
 
 export function renderView(table) {
