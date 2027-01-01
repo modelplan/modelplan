@@ -112,7 +112,10 @@ final class D166ResetCreditTests: XCTestCase {
         let en = EngineResetEventWording(english: true, calendar: shanghai)
         let zh = EngineResetEventWording(english: false, calendar: shanghai)
         let reset = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "schedule": NSNull(),
+            "confirms": "banked-2120410480204525936-1-1",
             "confirmedAt": "2026-11-12T01:10:00Z", "confirmedAtBasis": "published", "expiresAt": "2026-11-13T01:10:00Z"]))
+        XCTAssertEqual(reset.confirmedAtBasis, "published")
+        XCTAssertEqual(reset.confirmedAt, at("2026-11-12T01:10:00Z"))
         XCTAssertEqual(en.confirmedNotice(reset, now: wake), "extra reset 09:10 (confirmed)")
         XCTAssertEqual(zh.confirmedNotice(reset, now: wake), "09:10 额外重置（已确认）")
         XCTAssertEqual(en.cardTitle(reset, arrivedAt: wake.addingTimeInterval(-158 * 60), now: wake), "Reset on this account since 09:08")

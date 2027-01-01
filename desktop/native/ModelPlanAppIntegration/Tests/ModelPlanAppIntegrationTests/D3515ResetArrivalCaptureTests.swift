@@ -4,6 +4,7 @@
 // directories; each capture is skipped without its own.
 import AppKit
 import ImageIO
+import WebKit
 import XCTest
 @testable import ModelPlanCockpitWeb
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -26,6 +27,7 @@ import ModelPlanWire
         let event: [String: Any]
         var outOfDate = false
         let title: (english: String, chinese: String)
+        var compact: (english: String, chinese: String)? = nil
     }
 
     /// An open announcement that has arrived on the first account and not on the second.
@@ -46,9 +48,15 @@ import ModelPlanWire
             CardState(name: "arrived-earlier-day", event: scene.event(Self.reset, "confirmed", published: -30,
                 arrivals: [scene.arrived(Self.a, at: -86_400), scene.answer(Self.b, "not_arrived")]), title: arrived),
             CardState(name: "arrived-old-reading", event: Self.announced(scene), outOfDate: true, title: arrived),
-            CardState(name: "confirmed-cannot-tell", event: scene.event(Self.reset, "confirmed", published: -900,
+            CardState(name: "confirmed-cannot-tell", event: scene.confirmation(Self.reset, at: -900,
                 arrivals: [scene.answer(Self.a, "cannot_tell"), scene.answer(Self.b, "not_arrived")]),
                 title: (english: "Confirmation received ", chinese: "收到确认")),
+            CardState(name: "confirmed-reset", event: scene.confirmation(Self.reset, at: -120),
+                title: (english: "Confirmation received 11:58", chinese: "11:58 收到确认"),
+                compact: (english: "extra reset 11:58 (confirmed)", chinese: "11:58 额外重置（已确认）")),
+            CardState(name: "confirmed-reset-untimed", event: scene.event(Self.reset, "confirmed", published: -180),
+                title: (english: "Confirmation received", chinese: "收到确认"),
+                compact: (english: "extra reset (confirmed)", chinese: "额外重置（已确认）")),
         ]
         for state in states {
             for finish in Self.finishes {
@@ -65,6 +73,7 @@ import ModelPlanWire
         let out = try output("TEARRIVAL_DECK_OUTPUT")
         // The page reads this Mac's clock, so the Deck's scene is around the present instant.
         let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
+        let offset = max(-120, Calendar.current.startOfDay(for: scene.now).timeIntervalSince(scene.now))
         let waiting = scene.event(Self.reset, "announced", published: -3_600, through: 3_600,
                                   arrivals: [scene.answer(Self.a, "not_arrived"), scene.answer(Self.b, "not_arrived")])
         // The first account has already reset before the publication confirms it.
@@ -73,7 +82,9 @@ import ModelPlanWire
         ahead["confirmedAt"] = scene.iso(-30)
         ahead["confirmedAtBasis"] = "published"
         let states = [("arrived", try cockpit(scene, Self.announced(scene))),
-                      ("arrived-ahead", try cockpit(scene, ahead)), ("both-waiting", try cockpit(scene, waiting))]
+                      ("arrived-ahead", try cockpit(scene, ahead)), ("both-waiting", try cockpit(scene, waiting)),
+                      ("confirmed-reset", try cockpit(scene, scene.confirmation(Self.reset, at: offset), single: true)),
+                      ("confirmed-reset-untimed", try cockpit(scene, scene.event(Self.reset, "confirmed", published: -180), single: true))]
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -119,10 +130,26 @@ import ModelPlanWire
                 let deck = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
                 @MainActor func lamps() -> [String] { deck.lastFrame?.lamps.map(\.partId) ?? [] }
                 @MainActor func lit(_ id: String) -> Bool { deck.lastFrame?.lamps.first { $0.partId == id + "-lamp" }?.state == .orange }
-                // Both accounts have their key before the picture.
-                try await wait("the Quota page with both accounts") { lit("key-page-quota") && lamps().contains("key-sub-2-lamp") }
+                let single = data.subscriptions.count == 1
+                try await wait("the Quota page with its accounts") {
+                    lit("key-page-quota") && lamps().contains(single ? "key-sub-1-lamp" : "key-sub-2-lamp")
+                }
+                if single {
+                    let web = try XCTUnwrap(page.verificationWebView)
+                    let line = try await web.evaluateJavaScript("document.querySelector('.te-quota-conclusion').innerText") as? String
+                    let event = try XCTUnwrap(data.details?.resetEvents.first)
+                    let formatter = DateFormatter()
+                    formatter.locale = Locale(identifier: "en_US_POSIX")
+                    formatter.dateFormat = "HH:mm"
+                    let clock = event.confirmedAt.flatMap { ISO8601DateFormatter().date(from: $0.rawValue) }
+                        .map { formatter.string(from: $0) }
+                    let expected = language == .english ? "extra reset " + (clock.map { $0 + " " } ?? "") + "(confirmed)"
+                                                        : (clock.map { $0 + " " } ?? "") + "额外重置（已确认）"
+                    let visible = try XCTUnwrap(line)
+                    XCTAssertEqual(visible, "Codex " + expected, state)
+                }
                 try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
-                if state == "arrived-ahead" { continue }
+                if single || state == "arrived-ahead" { continue }
 
                 let alerts = try XCTUnwrap(deck.input.parts["key-alert"])
                 XCTAssertTrue(alerts.accessibilityPerformPress(), "the Alerts key took no press")
@@ -227,7 +254,7 @@ import ModelPlanWire
                 XCTAssertEqual(week.remainingFraction, 0.8, state.name)
                 let headline = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertEqual(headline.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算", state.name)
-                if state.name != "confirmed-cannot-tell" {
+                if state.compact == nil && state.name != "confirmed-cannot-tell" {
                     XCTAssertEqual(said.detail, language == .english ? "This Mac now reads the new weekly period"
                                                                     : "本机已读到新的每周周期", state.name)
                 }
@@ -235,6 +262,15 @@ import ModelPlanWire
                     ($0.value.contains("Can't read") || $0.value.contains("读不到")) }, state.name)
             }
             try presentSyntheticHostCard(host, id: Self.a)
+            if let compact = state.compact {
+                let expected = language == .english ? compact.english : compact.chinese
+                XCTAssertEqual(said.value, language == .english ? state.title.english : state.title.chinese, state.name)
+                XCTAssertEqual(said.teNotice, expected, state.name)
+                let field = try XCTUnwrap(host.card.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.row." + said.id + ".value"
+                })
+                XCTAssertEqual(field.stringValue, expected, state.name)
+            }
             if !state.outOfDate {
                 let lines = host.card.teLinesForChecks("te.conclusion")
                 XCTAssertEqual(lines.map(\.text), [language == .english ? "Can't tell yet if it will last" : "暂时无法估算"], state.name)
@@ -288,12 +324,24 @@ import ModelPlanWire
 
     /// The engine's cockpit reply with the card's rows and event: the checked-in wire capture, without its own sessions,
     /// alerts and history.
-    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], differentPlans: Bool = false) throws -> WireCockpitData {
+    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], differentPlans: Bool = false,
+                         single: Bool = false) throws -> WireCockpitData {
         let capture = Self.repository().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
         var projection = try XCTUnwrap(try scene.reply([event])["projection"] as? [String: Any])
         var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
         var accounts = try XCTUnwrap(rows.first?["accounts"] as? [[String: Any]])
+        if single {
+            accounts = [try XCTUnwrap(accounts.first)]
+            let verdict: [String: Any] = [
+                "state": "normal", "available": true, "payAsYouGo": false, "readingUsable": true,
+                "order": "000000000000000080.00", "limitingWindowId": "week", "tightestWindowId": "week",
+                "cells": [[:], ["windowId": "week"]], "windows": [["id": "week", "state": "normal"]],
+            ]
+            accounts[0]["quotaDisplay"] = [verdict]
+            rows[0]["accounts"] = accounts
+            projection["rows"] = rows
+        }
         if differentPlans {
             let second = try XCTUnwrap(accounts.firstIndex { $0["subscriptionRef"] as? String == Self.b })
             accounts[second]["plan"] = ["id": "plus", "name": ["en": "Plus", "zh": "Plus"]] as [String: Any]

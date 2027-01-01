@@ -1444,9 +1444,10 @@ test("the reset arrival child processes run the pull request's captures without 
   for (const [id, test, variable, names] of [
     ["3515-te-reset-arrival-card-states", "testCaptureTheResetArrivalCard", "TEARRIVAL_CARD_OUTPUT",
       ["card-arrived-announced", "card-arrived-confirmed", "card-arrived-earlier-day", "card-arrived-old-reading",
-        "card-confirmed-cannot-tell"]],
+        "card-confirmed-cannot-tell", "card-confirmed-reset", "card-confirmed-reset-untimed"]],
     ["3515-te-reset-arrival-deck", "testCaptureTheResetArrivalDeck", "TEARRIVAL_DECK_OUTPUT",
-      ["alerts-arrived", "quota-arrived", "quota-arrived-ahead", "alerts-both-waiting", "quota-both-waiting"]],
+      ["alerts-arrived", "quota-arrived", "quota-arrived-ahead", "alerts-both-waiting", "quota-both-waiting",
+        "quota-confirmed-reset", "quota-confirmed-reset-untimed"]],
   ]) {
     const p = plan("Design-captures: " + id, registry);
     assert.equal(p.error, undefined);
