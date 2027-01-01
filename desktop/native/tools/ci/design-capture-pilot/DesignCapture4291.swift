@@ -122,11 +122,14 @@ extension G1SettingsJourneys {
                 arguments: ["scope": "[data-first-row=\(tool)]", "words": [waits, place], "whole": "small"],
                 in: nil, contentWorld: .page)) as? Bool == true
         }
-        let listed = try await web.callAsyncJavaScript("return document.querySelector('.te-first-list')?.textContent ?? ''",
-                                                       arguments: [:], in: nil, contentWorld: .page) as? String
-        let list = try XCTUnwrap(listed)
-        XCTAssertFalse(list.isEmpty)
-        XCTAssertFalse(list.contains(locale == "en-US" ? "Sign-in found" : "找到登录"), list)
+        let listed = try await web.callAsyncJavaScript("""
+            return [document.querySelector('.te-first-list').textContent,
+                    document.querySelector('.te-first-foot h2').textContent];
+            """, arguments: [:], in: nil, contentWorld: .page) as? [String]
+        let text = try XCTUnwrap(listed)
+        XCTAssertEqual(text.last, waits)
+        let page = text.joined(separator: "\n")
+        XCTAssertFalse(page.contains(locale == "en-US" ? "Sign-in found" : "找到登录"), page)
         _ = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
         images.append(try await capture.capture(window, scenario: "first-run-list-waiting-\(suffix)", locale: locale, scale: 1))
         return images

@@ -31,8 +31,9 @@ export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !t
     another tool's grant is on its way, the row keeps its words and its key is only disabled. */
 const waiting = (tool: Tool) => tool.status === 'waiting' && tool.quotaConsent !== 'none';
 const askable = (tool: Tool) => waiting(tool) && tool.actions.includes('allow');
-/** What the heading counts: sign-ins that wait or are allowed, not tools that are refused, signed out or without quota. */
-const counted = (tool: Tool) => waiting(tool) || tool.quotaConsent === 'allowed' || tool.status === 'reading';
+// #4291: the engine has yet to check whether an older saved key is there.
+const savedKeyWaits = (tool: Tool) => waiting(tool) && tool.reason === 'saved_key_waits';
+const counted = (tool: Tool) => !savedKeyWaits(tool) && (waiting(tool) || tool.quotaConsent === 'allowed' || tool.status === 'reading');
 
 export function firstRunPanel(post: (message: string) => void) {
   /** The one tool whose consent is open; empty on the list. */
@@ -80,8 +81,7 @@ export function firstRunPanel(post: (message: string) => void) {
   };
 
   function state(words: Words, locale: Locale, tool: Tool) {
-    // #4291: nobody has looked yet whether an older saved key is there, so the row does not say that one was found.
-    if (waiting(tool) && !tool.notSaved && tool.reason === 'saved_key_waits') return teSubscriptionWords[locale].waiting;
+    if (savedKeyWaits(tool) && !tool.notSaved) return teSubscriptionWords[locale].waiting;
     if (waiting(tool)) return tool.notSaved ? words.notSaved : tool.quotaConsent === 'default' ? words.readByDefault : teConsentWords[locale].signInFound;
     if (tool.status === 'waiting') return words.noQuota;
     // The host cannot say whether a read runs right now, so an allowed tool without a reading does not claim one. The name
@@ -120,11 +120,13 @@ export function firstRunPanel(post: (message: string) => void) {
         <div class="te-empty-actions">${link(teCommonWords[locale].subscriptions + ' ⏎', 'connect-key', '', true)}</div></section>`;
     }
     const first = here.find(askable) ?? here.find(waiting);
-    const count = here.filter(counted).length;
+    const signIns = here.filter(counted);
+    const count = signIns.length;
     // A sign-in that is read, or may be read, without a decision: the heading must not promise to ask before reading.
-    const read = here.some(tool => waiting(tool) && (tool.quotaConsent === 'default' || tool.quotaConsent === 'unsure'));
+    const read = signIns.some(tool => waiting(tool) && (tool.quotaConsent === 'default' || tool.quotaConsent === 'unsure'));
     // Without a waiting sign-in no question comes any more.
-    const heading = !count ? words.emptyUnread : !first ? count === 1 ? words.allowedOne : fill(words.allowedTitle, { n: count }) : count === 1 ? read ? words.foundOneReading : words.foundOne :
+    const heading = !count ? (here.some(savedKeyWaits) ? teSubscriptionWords[locale].waiting : words.emptyUnread) :
+      !first ? count === 1 ? words.allowedOne : fill(words.allowedTitle, { n: count }) : count === 1 ? read ? words.foundOneReading : words.foundOne :
       fill(read ? words.foundTitleReading : words.foundTitle, { n: count });
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
       <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>

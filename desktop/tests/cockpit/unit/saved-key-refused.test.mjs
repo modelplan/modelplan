@@ -97,16 +97,38 @@ for (const [key, locale] of locales) {
     assert.doesNotMatch(list, /Waiting for consent|等你同意|data-first-action="ask"/);
   });
 
-  test(`a waiting saved key on the first run: its row does not say that a sign-in was found (${locale})`, () => {
+  test(`a waiting saved key on the first run: only found sign-ins count in the heading (${locale})`, () => {
     const place = key === 'en' ? 'A key saved earlier in ModelPlan, if there is one' : '以前在 ModelPlan 里保存的密钥（如有）';
     const tool = { id: 'opencodego', tool: 'opencodego', name: 'OpenCode Go', plan: '', last: '', location: '', localLocation: place,
       attached: true, status: 'waiting', quotaConsent: 'ask', routes: ['local', 'key'], actions: ['allow'], reason: 'saved_key_waits' };
-    const list = firstRunPanel(() => {}).render({ subscriptionTools: [tool], firstRunEngine: 'ready' }, locale);
+    const render = subscriptionTools => firstRunPanel(() => {}).render({ subscriptionTools, firstRunEngine: 'ready' }, locale);
+    const heading = page => page.match(/<div class="te-first-foot"><h2>([^<]+)<\/h2>/)[1];
+    const waits = key === 'en' ? 'Waiting for consent' : '等你同意';
+    const list = render([tool]);
     assert.ok(list.includes(place), list);
-    assert.ok(list.includes(key === 'en' ? 'Waiting for consent' : '等你同意'), list);
+    assert.ok(list.includes(`<small>${waits}</small>`), list);
     assert.doesNotMatch(list, /Sign-in found|找到登录/);
+    assert.match(list, /data-primary data-first-action="ask" data-first-id="opencodego"/);
+    assert.equal(heading(list), waits);
+
+    const keys = waiting['waits-no-variable'].rows.map(row => ({
+      ...tool, id: row.id, tool: row.id, name: row.name.en, reason: row.reason.code,
+    }));
+    assert.equal(heading(render(keys)), waits);
+    assert.equal(heading(render([{ ...tool, actions: [] }])), waits);
+    const signIns = ['cursor', 'grok'].map(id => ({
+      ...tool, id, tool: id, name: id, localLocation: '', routes: ['local'], reason: undefined,
+    }));
+    const one = key === 'en' ? 'Found 1 sign-in; we ask before reading it' : '找到 1 个订阅的登录，读之前先问你';
+    const two = key === 'en' ? 'Found 2 sign-ins; we ask about each one before reading' : '找到 2 个订阅的登录，读之前先逐个问你';
+    assert.equal(heading(render([...keys, signIns[0]])), one);
+    assert.equal(heading(render([tool, ...signIns])), two);
+    assert.equal(heading(render(signIns)), two);
+    assert.equal(heading(render([{ ...tool, status: 'signed-out', actions: [] }])),
+      key === 'en' ? 'No quota to show' : '没有额度可以显示');
+
     const { reason, ...found } = tool;
-    assert.match(firstRunPanel(() => {}).render({ subscriptionTools: [found], firstRunEngine: 'ready' }, locale), /Sign-in found|找到登录/);
+    assert.match(render([found]), /Sign-in found|找到登录/);
   });
 }
 
