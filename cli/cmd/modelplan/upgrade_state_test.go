@@ -5,12 +5,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/history"
 	"github.com/modelplan/modelplan/cli/internal/localusage"
@@ -147,6 +149,113 @@ func assertReleasedHistory(t *testing.T, cache string) {
 	if r.Origin != "import" || r.Source != "claude-code" || r.Model != "claude-opus-5-5" ||
 		r.Effort != "high" || r.Turns != 1 || r.TurnMs != 3000 || r.TurnOutputTokens != 200 {
 		t.Errorf("imported turn: %+v", r)
+	}
+}
+
+// #4449: exercise both directions with the previous standalone executable and
+// the candidate engine. The release harness supplies the two binaries.
+func TestSharedStoreAcrossAppUpdate(t *testing.T) {
+	old, app := os.Getenv("MODELPLAN_PREVIOUS_CLI"), os.Getenv("MODELPLAN_APP_ENGINE")
+	if old == "" && app == "" {
+		t.Skip("requires both standalone and app engine binaries")
+	}
+	if !filepath.IsAbs(old) || !filepath.IsAbs(app) {
+		t.Fatal("expected two absolute executable paths")
+	}
+	_, cache := releasedState(t, nil)
+	t.Setenv("MODELPLAN_BASE", "http://127.0.0.1:1")
+	command := func(binary string, args ...string) []byte {
+		t.Helper()
+		out, err := exec.Command(binary, args...).Output()
+		if err != nil {
+			t.Fatal(args, err)
+		}
+		return out
+	}
+	if got := strings.TrimSpace(string(command(old, "version"))); got != "modelplan "+strings.TrimPrefix(filepath.Base(pinnedUpgradeFixture(t)), "v") {
+		t.Fatal(got)
+	}
+	if got := string(command(app, "version")); !regexp.MustCompile(`^modelplan [0-9]+\.[0-9]+\.[0-9]+\+app\.[0-9a-f]{12}\n$`).MatchString(got) {
+		t.Fatal(got)
+	}
+	read := func() consentView {
+		t.Helper()
+		var view consentView
+		if err := json.Unmarshal(command(old, "consent", "--json"), &view); err != nil {
+			t.Fatal(err)
+		}
+		return view
+	}
+	before := read()
+	assertReleasedHistory(t, cache)
+	var ledger history.Ledger
+	if err := json.Unmarshal(command(old, "history", "--json", "--offline"), &ledger); err != nil || len(ledger.Cycles) == 0 {
+		t.Fatal("standalone history missing", err)
+	}
+	p := startQueryBinary(t, app)
+	var facts wire.Envelope[wire.ConsentFacts]
+	if err := json.Unmarshal(p.call("consent/get", map[string]any{})["result"], &facts); err != nil ||
+		facts.StoreEpoch != before.StoreEpoch || facts.ConsentGeneration != before.Generation {
+		t.Fatal("engine did not read the standalone store", err)
+	}
+	scope := []string{consent.ScopeClaudeLocalHistory}
+	grant := func(id string, params wire.ConsentGrantParams) {
+		t.Helper()
+		current := read()
+		params.RequestID, params.ExpectStoreEpoch = id, current.StoreEpoch
+		params.ExpectGeneration, params.TextVersion = current.Generation, current.ConsentTextVersion
+		params.Allow, params.Deny = []string{}, []string{}
+		response := p.call("consent/grant", params)
+		var result wire.Envelope[wire.ConsentReceipt]
+		if err := json.Unmarshal(response["result"], &result); err != nil || !result.Data.Committed || len(result.Data.CleanupPending) != 0 {
+			t.Fatal(id, err, string(response["error"]))
+		}
+		after := read()
+		if after.StoreEpoch != before.StoreEpoch || after.Generation != result.ConsentGeneration || after.Generation <= current.Generation {
+			t.Fatal("standalone command lost the committed generation")
+		}
+		if consent.Capture().State().AllowsScope(scope[0], consent.Automatic) {
+			t.Fatal("withdrawn scope still allowed")
+		}
+	}
+	grant("withdraw", wire.ConsentGrantParams{StopHistory: scope})
+	// StopHistory clears quota readings and preserves imported usage until Forget.
+	if !consent.Capture().State().HistoryStopped(scope[0]) {
+		t.Fatal("withdrawal lost the history retention marker")
+	}
+	if rows, ok := speed.LoadImported(cache); !ok || len(rows.Rows) != 1 {
+		t.Fatal("withdrawal lost imported history")
+	}
+	if err := json.Unmarshal(command(old, "history", "--json", "--offline"), &ledger); err != nil || len(ledger.Cycles) != 0 {
+		t.Fatal("standalone command exposed withdrawn history", err)
+	}
+	unlock, err := consent.ReaderLock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if second, err := consent.ReaderLock(); err == nil {
+		second()
+		unlock()
+		t.Fatal("reader lock admitted a second writer")
+	}
+	unlock()
+	grant("forget", wire.ConsentGrantParams{Forget: scope})
+	if consent.Capture().State().HistoryStopped(scope[0]) {
+		t.Fatal("Forget retained the history marker")
+	}
+	if raw, err := os.ReadFile(history.Path(cache)); err == nil {
+		var saved history.Ledger
+		if json.Unmarshal(raw, &saved) != nil || len(saved.Cycles) != 0 {
+			t.Fatal("quota history survived Forget")
+		}
+	} else if !os.IsNotExist(err) {
+		t.Fatal(err)
+	}
+	if rows, _ := speed.LoadImported(cache); len(rows.Rows) != 0 {
+		t.Fatal("imported history survived Forget")
+	}
+	if err := json.Unmarshal(command(old, "history", "--json", "--offline"), &ledger); err != nil || len(ledger.Cycles) != 0 {
+		t.Fatal("standalone command exposed forgotten history", err)
 	}
 }
 
