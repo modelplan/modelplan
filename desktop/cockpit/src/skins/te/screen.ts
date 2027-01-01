@@ -167,7 +167,7 @@ function lowerHalf(c: TE, { now, selected, pending, visible, key }: Choice, { pa
   const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
-    c.whereComparison && key ? compare(c, key, true) :
+    c.whereComparison && key ? compare(c, key, true, '', pageView?.comparisonDate) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;

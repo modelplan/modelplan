@@ -58,6 +58,7 @@ export function fitWhereLower(lower: HTMLElement) {
   const header = lower.querySelector<HTMLElement>('.te-where-projects h2');
   if (header) {
     header.removeAttribute('data-wrapped');
-    if (header.scrollWidth > header.clientWidth) header.setAttribute('data-wrapped', '');
+    const datedNote = header.querySelector('[data-role=te-where-retained]') && header.querySelector('[data-role=te-where-account]');
+    if (datedNote || header.scrollWidth > header.clientWidth) header.setAttribute('data-wrapped', '');
   }
 }

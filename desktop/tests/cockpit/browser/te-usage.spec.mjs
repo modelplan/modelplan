@@ -1304,7 +1304,8 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
     await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(mixed ? 3 : 0);
     await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
     await page.locator('[data-role=te-page-key]').nth(2).click();
-    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? '1 session without an account' : '没对上账号 · 1 个会话');
+    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? 'Unknown account' : '账号不明');
+    await expect(page.locator('[data-role=te-where-account]')).toHaveText(locale === 'en' ? '1 more with an unknown account' : '另有 1 个会话账号不明');
     await expect(page.locator('[data-reading-owner=unbound]')).toHaveCount(1);
     await expect(page.locator('.te-where-session')).toHaveCount(mixed ? 2 : 1);
     await expect(page.locator('.te-where-projects h2')).toContainText(locale === 'en' ?
@@ -1349,7 +1350,7 @@ for (const [scene, { keys, shown }] of Object.entries(unconfirmedScenes)) for (c
       const list = page.locator('[data-role=te-where-sessions]');
       const recordsOnly = scene === 'where-unconfirmed-full-records';
       await expect(line).toContainText(recordsOnly ?
-        (locale === 'en' ? 'Records without an account' : '没对上账号的记录') :
+        (locale === 'en' ? 'Records with an unknown account' : '账号不明的记录') :
         (locale === 'en' ? 'with an unknown account' : '账号不明'));
       expect(await list.evaluate(node => node.scrollTop)).toBe(0);
       const [notice, glass, sessions, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),

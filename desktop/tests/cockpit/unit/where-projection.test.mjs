@@ -86,6 +86,8 @@ test('Where never guesses a share from the listed tokens or the legacy fraction'
     assert.match(s.details.costHint, /models with a published price/);
   }
   const s = page([session({ costState: 'partial' })]).listedRows[0];
+  const zh = page([session({ costState: 'partial' })], { locale: 'zh-CN' }).listedRows[0];
+  assert.equal(zh.details.costHint, '有公开价格的模型估算费用为 $4.20。这次会话中的其他模型没有公开价格。');
   assert.equal(s.details.usage[1], '3.6M · partial est. $4.20');
   assert.deepEqual(page([session({ costState: 'unpriced', costUsd: null })]).listedRows[0].details.usage,
     ['18% of all tokens, last 7 days', '3.6M tokens']);
@@ -132,7 +134,7 @@ test('Where keeps private names out of every title and project, and keeps the di
   }
 });
 
-test('Where keeps unknown accounts out of the headline count, share and links in both scopes', () => {
+test('Where keeps unknown accounts out of the headline count, share and tool links in both scopes', () => {
   const unknown = session({ sessionRef: '00000000000000a2', subscriptionRef: null });
   for (const selected of [undefined, row]) {
     const view = page([session(), unknown], { selected });
@@ -143,7 +145,7 @@ test('Where keeps unknown accounts out of the headline count, share and links in
     assert.equal(s.unknownAccount, true);
     assert.equal(s.details.tool, 'Codex · unknown account');
     assert.equal(s.member, undefined);
-    assert.equal(s.modelID, undefined);
+    assert.equal(s.modelID, 'alpha');
     assert.equal(s.share, undefined);
   }
   const all = page([unknown], { locale: 'zh-CN' });

@@ -193,6 +193,58 @@ test('every state of the table has checks', () => {
   expect(Object.keys(STATES)).toEqual(table.map(row => row.id));
 });
 
+for (const locale of LOCALES) {
+  test(`Where retains the delivery day and emphasizes the share through comparison (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = share();
+    data.calculatedOn = '2026-12-29';
+    const [record] = data.history.usage.recent7d.sessions;
+    record.firstObservedAt = '2026-12-29T09:10:00Z';
+    record.lastObservedAt = '2026-12-29T12:15:00Z';
+    const { sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt } = record;
+    data.details.recentSessions = [{ sessionRef, source, subscriptionRef, model, effort, projectLabel, lastObservedAt }];
+    await open(d, data);
+    const date = page.locator('[data-role=te-where-retained]');
+    await expect(date).toBeVisible();
+    const short = await date.innerText(), full = await date.getAttribute('title');
+    expect(full).toContain('2026');
+    await details(d, '3.6');
+    const figure = page.locator('.te-where-details dd strong');
+    await expect(figure).toHaveText('18%');
+    await expect(date).toHaveText(short);
+    await expect(date).toHaveAttribute('title', full);
+    await page.locator('[data-role=te-model-key]').first().click();
+    await expect(page.locator('.te-comparison')).toBeVisible();
+    await expect(date).toBeVisible();
+    await expect(date).toHaveText(short);
+    await expect(date).toHaveAttribute('title', full);
+  });
+
+  test(`Where names an unknown account once in the selected scope (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await open(d, unknownAccount(), { subscription: 1 });
+    const group = page.locator('.te-where-unconfirmed');
+    await expect(group).toContainText(locale === 'en' ? 'Unknown account' : '账号不明');
+    await expect(group).not.toContainText(/\d/);
+    await expect(page.locator('[data-role=te-where-account]')).toHaveText(words('where-unknown-account-note', locale)[0]);
+    await d.never(locale === 'en' ? 'without an account' : '没对上账号');
+  });
+
+  test(`An unknown account's model opens Models and Back restores the row (${locale})`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await open(d, unknownAccount());
+    const row = d.session('3.6');
+    await expect(row.locator('.te-where-tool [role=link]')).toHaveCount(0);
+    const link = row.locator('.te-where-model [role=link]');
+    await expect(link.locator('.te-lead-mark')).toBeVisible();
+    await link.click();
+    await expect(page.locator('[data-role=te-page-key]').nth(3)).toHaveAttribute('aria-pressed', 'true');
+    await page.locator('[data-back]').click();
+    await expect(row).toBeVisible();
+    await expect(row).toBeFocused();
+  });
+}
+
 for (const row of table) for (const locale of LOCALES) {
   test(`state ${row.id} (${locale})`, async ({ page }) => {
     for (const c of STATES[row.id]) await test.step(c.name, () => c.run(deck(page, locale, { expect })));

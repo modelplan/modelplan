@@ -118,7 +118,7 @@ const BRANCHES = new Set(`-kept -no-updater -unconfirmed- 30d- 30d-announced-mon
   quota-payg-alone quota-payg-shared range retired-kept rows- rows-failed rows-long-plan rows-old rows-reading
   rows-top share-local-count share-no-record share-unassigned testHostedDesignCaptureStates unconfirmed unread-
   unread-keychain unread-network unread-retired unread-retired-kept unsubscribed-counts usage
-  usage-all-30d-record-before-range usage-all-7d-record-inside-range usage-all-today where where-unassigned
+  usage-all-30d-record-before-range usage-all-7d-record-inside-range usage-all-today where where-unassigned where-details
   window-kept usage-kept usage-unbound-name deck-no-tool where-no-project -long-name mcp-single-percentage`.split(/\s+/));
 
 // Count physical lines, including nested functions, but ignore braces in comments and Swift strings.
@@ -497,6 +497,19 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
   assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
+});
+
+test("Where details cover the ten views in both finishes and languages", () => {
+  const [scene] = plan("Design-captures: 4239-te-where-details", registry).scenarios;
+  assertListed(scene, ["where-details"]);
+  const harness = harnessText(scene);
+  const views = ["where-share-list", "where-details-running", "where-details-idle-partial-price",
+    "where-details-unknown-account", "where-details-subscription-today", "where-subscription-unknown-group",
+    "where-details-retained", "where-retained-unknown-note", "where-details-long-title", "where-details-comparison"];
+  for (const view of views) assert.ok(harness.includes('"' + view + '"'), view);
+  const outputs = views.flatMap(view => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `${view}-${finish}-${locale}.png`)));
+  assert.deepEqual(scene.outputs, ["manifest.json", ...outputs]);
 });
 
 test("Where captures wait for the account and overflow notices by their own roles", () => {

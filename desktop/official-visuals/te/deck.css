@@ -1306,6 +1306,8 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-where-details[data-wrapped] dl { line-height:16px }
 .te-deck .te-where-details dt, .te-deck .te-where-details dt:empty + dd { color:var(--te-muted) }
 .te-deck .te-where-details dd { display:flex; align-items:baseline; gap:3px; margin:0; white-space:nowrap }
+.te-deck .te-where-details dd strong { color:var(--te-ink); font-weight:700 }
+.te-deck :is(.te-where-details,.te-compare-head) [data-role=te-where-retained] { flex:none; white-space:nowrap; color:var(--te-muted); font:500 11px/16px var(--te-font) }
 .te-deck .te-where-details dd > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
 .te-deck .te-where-details dd > span + span, .te-deck .te-where-details dd > button + span { flex:none; max-width:65% }
 .te-deck .te-where-details .te-lead-name { max-width:100% }
@@ -1320,6 +1322,7 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-where-projects h2[data-wrapped] { flex-wrap:wrap; row-gap:0 }
 .te-deck .te-where-projects h2[data-wrapped] small { line-height:13px }
 .te-deck .te-where-projects h2[data-wrapped] small:has(+ small) { order:1 }
+.te-deck .te-where-projects h2[data-wrapped] small:has([data-role=te-where-retained]) { flex-basis:100% }
 .te-deck .te-where-projects h2[data-wrapped] + ul { top:37px }
 .te-deck .te-where-projects h2[data-wrapped] + ul li > * { line-height:15px }
 /* Nothing in the glass shows a system scroll bar; the reminder list keeps its own thin mark. */

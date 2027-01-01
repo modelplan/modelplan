@@ -444,5 +444,7 @@
 .te-where-details dl { display: grid; grid-template-columns: 50px minmax(0,1fr); align-content: start; margin: 0; line-height: 16px; }
 .te-where-details dt { color: var(--te-muted); }
 .te-where-details dd { margin: 0; }
+.te-where-details dd strong { color: var(--te-ink); font-weight: 700; }
+.te-where-details [data-role=te-where-retained] { flex: none; white-space: nowrap; }
 .te-where-details dd span { display: inline-block; max-width: 100%; vertical-align: bottom; }
 .te-where-details dd .te-lead-name { display: inline-flex; }

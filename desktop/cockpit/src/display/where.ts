@@ -165,7 +165,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       openModel: effort ? catalogue.whereOpenEffort(locale, { model: modelName, effort }) : catalogue.whereOpenModel(locale, { model: modelName }),
       current: currentReading(row, retained),
       member: !selected && row ? row.id : undefined,
-      modelID: row && published && used.model && modelIDs.has(used.model) ? used.model : undefined,
+      modelID: published && used.model && modelIDs.has(used.model) ? used.model : undefined,
     };
   };
   const listedRows = sessionList.map(projectSession).filter(row => row !== undefined);
@@ -199,13 +199,12 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
   // Imports and background reviews have no listed session: without a session count the label names records.
   const unboundLabel = (n: number, atLeast = false) => {
-    if (!n) return words.unboundHistory;
+    if (!n) return catalogue.whereUnknownRecords(locale);
     if (atLeast) return words.unboundAtLeast(n);
-    const label = n === 1 ? words.unboundOne : words.unboundCount;
-    return label.replace('{n}', String(n));
+    return n === 1 ? words.unboundOne : words.unboundCount(n);
   };
   const group = selected && unbound.length ? {
-    label: unboundLabel(unconfirmedCount), reason: unconfirmedReason(appearance.locale, unbound),
+    label: unconfirmedCount ? words.unknownAccount : unboundLabel(0), reason: unconfirmedReason(appearance.locale, unbound),
     sessions: unconfirmed.map(projectSession).filter(row => row !== undefined),
   } : undefined;
   if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;

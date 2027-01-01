@@ -30,6 +30,7 @@ export interface PageView {
   labels: string;
   top: string;
   lower: string;
+  comparisonDate?: string;
   /** The title bar's right-hand part; receives the page-bank marker ("1/2") to place. */
   header?: (marker: string) => string;
   /** The page keeps its lower area when the selected subscription failed to read. */
