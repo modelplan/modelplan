@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import test from "node:test";
 import { action, needsOrder } from "../issue-order.mjs";
@@ -13,6 +14,17 @@ const complete = {
   labels: labels("priority:P1", "cloud:codex"),
   body: "## Done when\n- [ ] The check passes"
 };
+
+test("a missing Design line leaves the caller's JSON on stdout", () => {
+  const module = new URL("../issue-order.mjs", import.meta.url);
+  const result = spawnSync(process.execPath, ["--input-type=module", "-e", `
+    import { needsOrder } from "${module}";
+    console.log(JSON.stringify(needsOrder(${JSON.stringify({ ...complete, number: 5 })}, "report")));
+  `, "caller"], { encoding: "utf8" });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout), false);
+  assert.match(result.stderr, /Design report: would refuse.*expected one Design:/);
+});
 
 test("one engine and a populated section, or a reason on its own line", () => {
   assert.equal(needsOrder(complete), false);
