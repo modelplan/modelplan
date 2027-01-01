@@ -1,4 +1,10 @@
 {
+  "about.cliTitle": "modelplan CLI",
+  "about.commandLine": "COMMAND LINE",
+  "about.folderUpdateCommand": "{folder}/modelplan update",
+  "about.olderFolderCLI": "{folder} {installed} is older than the app's {bundled} ·",
+  "about.olderTerminalCLI": "Terminal {installed} is older than the app's {bundled} ·",
+  "about.updateCommand": "modelplan update",
   "common.unknown": "unknown",
   "consent.waiting": "Waiting for consent",
   "glance.announcedReset": " announced reset ",

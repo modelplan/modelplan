@@ -1259,6 +1259,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const drawing = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift";
   assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
+  assert.ok(source.includes("settings-about-older-cli-"));
+  assert.ok(source.includes("settings-about-older-cli-folder-"));
   assert.ok(source.includes("settings-subs-wallet-"));
   assert.ok(source.includes("settings-subs-wallet-kept-"));
   assert.ok(source.includes("settings-subs-codex-installed-"));
@@ -1274,7 +1276,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about", "about-older-cli",
+    "about-older-cli-folder",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",

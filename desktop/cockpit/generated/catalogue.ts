@@ -4,6 +4,52 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "about.cliTitle": [
+      "modelplan CLI"
+    ],
+    "about.commandLine": [
+      "COMMAND LINE"
+    ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
+    "about.olderFolderCLI": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " is older than the app's ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " ·"
+    ],
+    "about.olderTerminalCLI": [
+      "Terminal ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " is older than the app's ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " ·"
+    ],
+    "about.updateCommand": [
+      "modelplan update"
+    ],
     "common.unknown": [
       "unknown"
     ],
@@ -86,6 +132,52 @@ const patterns = {
     ]
   },
   "zh-CN": {
+    "about.cliTitle": [
+      "modelplan CLI"
+    ],
+    "about.commandLine": [
+      "命令行"
+    ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
+    "about.olderFolderCLI": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      " ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " 比应用自带的 ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " 旧 ·"
+    ],
+    "about.olderTerminalCLI": [
+      "终端里的 ",
+      {
+        "name": "installed",
+        "type": "text"
+      },
+      " 比应用自带的 ",
+      {
+        "name": "bundled",
+        "type": "text"
+      },
+      " 旧 ·"
+    ],
+    "about.updateCommand": [
+      "modelplan update"
+    ],
     "common.unknown": [
       "未知"
     ],
@@ -174,6 +266,30 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function aboutCliTitle(locale: string): string {
+  return format(patterns, locale, "about.cliTitle", {});
+}
+
+export function aboutCommandLine(locale: string): string {
+  return format(patterns, locale, "about.commandLine", {});
+}
+
+export function aboutFolderUpdateCommand(locale: string, params: { folder: string }): string {
+  return format(patterns, locale, "about.folderUpdateCommand", params);
+}
+
+export function aboutOlderFolderCLI(locale: string, params: { bundled: string; folder: string; installed: string }): string {
+  return format(patterns, locale, "about.olderFolderCLI", params);
+}
+
+export function aboutOlderTerminalCLI(locale: string, params: { bundled: string; installed: string }): string {
+  return format(patterns, locale, "about.olderTerminalCLI", params);
+}
+
+export function aboutUpdateCommand(locale: string): string {
+  return format(patterns, locale, "about.updateCommand", {});
 }
 
 export function commonUnknown(locale: string): string {

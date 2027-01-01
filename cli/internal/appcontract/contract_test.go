@@ -29,6 +29,24 @@ func TestBinaryConformanceAndGoldenFixtures(t *testing.T) {
 	}
 }
 
+func TestReadOnlyCaptureDetectsEmptyDirectories(t *testing.T) {
+	home := t.TempDir()
+	before, err := tree(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(filepath.Join(home, "empty"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	after, err := tree(home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after) != len(before)+1 {
+		t.Fatal("a new empty directory escaped the read-only snapshot")
+	}
+}
+
 func TestSchemaRejectsContractDrift(t *testing.T) {
 	_, file, _, _ := runtime.Caller(0)
 	root := filepath.Clean(filepath.Join(filepath.Dir(file), "../../.."))

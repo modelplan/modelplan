@@ -19,6 +19,12 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"COMMAND LINE"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
+		"about.updateCommand": {"modelplan update"},
 		"common.unknown": {"unknown"},
 		"consent.waiting": {"Waiting for consent"},
 		"glance.announcedReset": {" announced reset "},
@@ -36,6 +42,12 @@ var patterns = []struct {
 		"widget.spokenLastRead": {". ", "{lastRead}"},
 	}},
 	{"zh-CN", map[string][]string{
+		"about.cliTitle": {"modelplan CLI"},
+		"about.commandLine": {"命令行"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
+		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.olderTerminalCLI": {"终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.updateCommand": {"modelplan update"},
 		"common.unknown": {"未知"},
 		"consent.waiting": {"等你同意"},
 		"glance.announcedReset": {" 官方公告 "},
@@ -78,6 +90,36 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// AboutCliTitle is the message "about.cliTitle".
+func AboutCliTitle() Message {
+	return Message{Key: "about.cliTitle", Params: map[string]any{}}
+}
+
+// AboutCommandLine is the message "about.commandLine".
+func AboutCommandLine() Message {
+	return Message{Key: "about.commandLine", Params: map[string]any{}}
+}
+
+// AboutFolderUpdateCommand is the message "about.folderUpdateCommand".
+func AboutFolderUpdateCommand(pFolder string) Message {
+	return Message{Key: "about.folderUpdateCommand", Params: map[string]any{"folder": pFolder}}
+}
+
+// AboutOlderFolderCLI is the message "about.olderFolderCLI".
+func AboutOlderFolderCLI(pBundled string, pFolder string, pInstalled string) Message {
+	return Message{Key: "about.olderFolderCLI", Params: map[string]any{"bundled": pBundled, "folder": pFolder, "installed": pInstalled}}
+}
+
+// AboutOlderTerminalCLI is the message "about.olderTerminalCLI".
+func AboutOlderTerminalCLI(pBundled string, pInstalled string) Message {
+	return Message{Key: "about.olderTerminalCLI", Params: map[string]any{"bundled": pBundled, "installed": pInstalled}}
+}
+
+// AboutUpdateCommand is the message "about.updateCommand".
+func AboutUpdateCommand() Message {
+	return Message{Key: "about.updateCommand", Params: map[string]any{}}
 }
 
 // CommonUnknown is the message "common.unknown".

@@ -1,4 +1,10 @@
 {
+  "about.cliTitle": "modelplan CLI",
+  "about.commandLine": "命令行",
+  "about.folderUpdateCommand": "{folder}/modelplan update",
+  "about.olderFolderCLI": "{folder} {installed} 比应用自带的 {bundled} 旧 ·",
+  "about.olderTerminalCLI": "终端里的 {installed} 比应用自带的 {bundled} 旧 ·",
+  "about.updateCommand": "modelplan update",
   "common.unknown": "未知",
   "consent.waiting": "等你同意",
   "glance.announcedReset": " 官方公告 ",
