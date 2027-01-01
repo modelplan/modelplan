@@ -383,6 +383,18 @@ session count is known. Unverified, stale, ambiguous, revoked or unrecorded
 data stay absent. Existing clients do not receive the field without the
 capability. These are local observed facts, not provider billing totals.
 
+`liveSpeedV1` (#4254) adds optional `liveSpeed`, the measured output speed ready to
+draw, on a cockpit session and on a rows account. `state` is `idle` (nothing runs, no
+value), `missing` (running, under 100 output tokens or no timing) or `measured`. Only a
+measured one carries `tokensPerSecond`, `measuredAt` (when the newest request behind
+it ended) and `text`, `short` and `spoken` in both languages; a session also carries
+`usualTokensPerSecond` when the same model, effort and speed mode have at least five
+requests in the last 28 days. An account's value pools all its sessions' answers of
+the last minute; it is never the sum of their speeds, and it is absent where no local
+session names the account. A client computes, cuts and classifies nothing. Without the
+capability the field is removed. The session's `rate` follows the same live rule with or
+without it, and is null for an idle session.
+
 `apiAccountsV1` (D544) permits `kind: "api"` on a rows account and
 `baseline`/`baselineSince` on its `credits`. An API account is prepaid
 pay-as-you-go money (DeepSeek): its `windows` are always empty and it has no
