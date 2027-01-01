@@ -44,6 +44,13 @@ The native caller supplies locale-formatted strings for non-plural values.
 The i18n test checks generated output, matching keys and parameter types, and
 that no surface keeps its own copy of a sentence that is here.
 
+It also compares visible literal counts with the Git base independently
+for Go rows and surfaces, native and client Swift, and Deck source and
+shared runtime. Moves within an area are allowed. A reduction in one area
+cannot offset growth in another. The scanner uses source context to distinguish
+labels from protocol values. It cannot detect one-for-one replacements or
+resolve every string passed through a variable.
+
 ## Glossary
 
 Every sentence here uses these words:
