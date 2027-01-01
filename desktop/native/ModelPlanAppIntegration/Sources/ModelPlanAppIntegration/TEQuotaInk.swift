@@ -46,16 +46,29 @@ import ModelPlanWire
         value.isEmpty ? 0 : Self.width(line(value, size: size, bold: bold, color: Self.light))
     }
 
+    /// Measure the same end-truncated line used for drawing, before a context is available.
+    func fittedWidth(_ value: String, width: CGFloat, size: CGFloat, bold: Bool) -> CGFloat {
+        guard width > 0, !value.isEmpty,
+              let shown = fittedLine(value, width: width, size: size, color: Self.light, bold: bold, cut: .end) else { return 0 }
+        return Self.width(shown.line)
+    }
+
+    private func fittedLine(_ value: String, width: CGFloat, size: CGFloat, color: NSColor, bold: Bool,
+                            cut: Cut) -> (line: CTLine, fits: Bool)? {
+        let full = line(value, size: size, bold: bold, color: color)
+        if Self.width(full) <= width + 0.05 { return (full, true) }
+        let token = line("…", size: size, bold: bold, color: color)
+        guard let shown = CTLineCreateTruncatedLine(full, Double(width), cut == .end ? .end : .middle, token) else { return nil }
+        return (shown, false)
+    }
+
     /// Draws one line on `baseline` and returns the width it took. It never leaves `width`: what is too long gets an
     /// ellipsis, in the middle where both ends matter.
     @discardableResult
     func text(_ value: String, x: CGFloat, baseline: CGFloat, width: CGFloat, size: CGFloat, color: NSColor,
               bold: Bool = false, align: Align = .left, cut: Cut = .end) -> CGFloat {
         guard width > 0, !value.isEmpty, let context = NSGraphicsContext.current?.cgContext else { return 0 }
-        let full = line(value, size: size, bold: bold, color: color)
-        let fits = Self.width(full) <= width + 0.05
-        let token = line("…", size: size, bold: bold, color: color)
-        guard let shown = fits ? full : CTLineCreateTruncatedLine(full, Double(width), cut == .end ? .end : .middle, token) else { return 0 }
+        guard let (shown, fits) = fittedLine(value, width: width, size: size, color: color, bold: bold, cut: cut) else { return 0 }
         let used = Self.width(shown)
         let left: CGFloat
         switch align {
@@ -181,7 +194,11 @@ import ModelPlanWire
         path.close()
         NSColor.black.setFill()
         path.fill()
-        path.lineWidth = 1
+        // Leave a dark gap between the light outline and a usable lane.
+        NSColor.black.setStroke()
+        path.lineWidth = 3
+        path.stroke()
+        path.lineWidth = 1.25
         Self.light.setStroke()
         path.stroke()
     }

@@ -35,6 +35,12 @@ public struct EngineMenuRefreshResult {
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
+        // The strip describes the current widget even during a time preview or without a status item.
+        let unread = teSurfaces.display.surfaces.widget.unread ?? 0
+        let hidden = latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? []
+        // The engine's total can include alerts for hidden subscriptions.
+        dock.teUnreadCount = hidden.isEmpty ? unread : min(unread,
+            EngineDockMenuApplication.teUnreadAlerts(store.snapshot.rows?.projection.unread, hidden: hidden))
         let key = try? Self.teWidgetKeyEncoder.encode(teSurfaces.widget)
         guard key != teWidgetKey else { return }
         teWidgetKey = key
@@ -243,7 +249,7 @@ public struct EngineMenuRefreshResult {
             updateReadExclusions(preferences.subscriptions.hiddenIDs)
         }
         latestSettings = value
-        setLanguage(preferences.language.rawValue)
+        setLanguage(preferences.language.rawValue, percentageMode: preferences.percentageMode)
         teSurfaces.configure(preferences)
         teSurfaces.setWidget(wanted: preferences.showDock)
         dock.apply(value)
@@ -323,6 +329,7 @@ public struct EngineMenuRefreshResult {
             self.deadlineDriver.close()
         }
         admittedCache.fallbackText = { [weak self] in self?.fallbackStatusText }
+        admittedCache.heldShowUsedPercent = { [weak self] in self?.adapter.percentageMode == .used }
         admittedCache.isCurrent = { [weak self] in
             guard let self else { return false }
             return self.pairedProjection.isCurrent(self.pairedProjection.generation)
@@ -420,16 +427,18 @@ public struct EngineMenuRefreshResult {
     private func presentedContent(at now: Date) -> DockContent {
         admittedCache.makeContent(.init(snapshot: nil, diagnostics: .init(), now: now))
     }
-    func setLanguage(_ language: String) {
-        guard adapter.language != language else { return }
+    func setLanguage(_ language: String, percentageMode: PercentageMode? = nil) {
+        let mode = percentageMode ?? adapter.percentageMode
+        guard adapter.language != language || adapter.percentageMode != mode else { return }
         adapter.language = language
+        adapter.percentageMode = mode
         if refreshCurrentPresentation(at:deadlineWall()) { return }
         pairedProjection.invalidate()
         if pairedProjection.isProjecting { pendingProjectionReplacement = true; return }
         if !deadlineLifecycleSuspended { deadlineDriver.replace() }
     }
     /// Re-evaluate only the current admitted source inside its original validity interval.
-    /// Countdown/age ticks and locale changes use the same atomic path; neither renews source freshness.
+    /// Countdown/age ticks and display changes use the same atomic path; neither renews source freshness.
     private func refreshCurrentPresentation(at now:Date) -> Bool {
         guard !deadlineLifecycleSuspended, !pairedProjection.isProjecting else { return false }
         let token=pairedProjection.generation

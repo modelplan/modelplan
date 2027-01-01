@@ -1,14 +1,15 @@
 // SPDX-License-Identifier: MIT
 import { comparableAcrossModels, shortModelName } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
-import { comparisonOf, plottable, pointEffort, tiers, type ModelFacts } from './models-entry.js';
+import { comparisonOf, pointEffort, tiers, type ModelFacts } from '../../display/model-facts.js';
+import { comparisonPoints, ladderPlan, modelPoints, referenceEffort, type Point } from '../../display/models-page.js';
+export { comparisonPoints };
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
-import { unusedEffort, type ModelKey } from './quota.js';
+import type { ModelKey } from '../../display/models.js';
 import { escapeHTML as html } from './tape.js';
 
 type Locale = keyof typeof teModelWords;
-type Point = { effort: string; label: string; ability: number; cost: number; speed: number | null; provisional?: boolean };
 type Position = readonly [number, number];
 type Annotation = { x: number; y: number; anchor: 'start' | 'middle' | 'end'; leader?: Segment; forced?: true };
 type Bounds = { left: number; right: number; top: number; bottom: number };
@@ -68,52 +69,13 @@ const axis = (values: number[]) => {
   return (value: number) => min === max ? 0.5 : (value - min) / (max - min);
 };
 
-function modelPoints(key: ModelKey): Point[] {
-  return key.model.efforts.filter(plottable).map(effort => {
-    const speed = effort.time !== null && effort.time > 0 ? 1 / effort.time : null;
-    return { effort: effort.effort, label: effort.label, ability: effort.ability, cost: effort.cost, speed, provisional: effort.provisional };
-  }).sort((a, b) => tiers.indexOf(a.effort) - tiers.indexOf(b.effort));
-}
-
-/** The entry view's points (#2098): every used model, the rings and the eight names, from the slice 1 function. */
-export function comparisonPoints(models: ModelKey[], chosen?: ModelKey, showAll = false, facts?: ModelFacts) {
-  const { mode, base, points } = comparisonOf(models, chosen?.model.id, showAll, facts);
-  const keys = new Map(models.filter(key => !key.chartExcluded).map(key => [key.model.id, key]));
-  const entries = points.map(({ modelId, effort, label, ability, cost, time, provisional, used, named, answer }) => {
-    const key = keys.get(modelId)!;
-    const point: Point = { effort, label, ability, cost, speed: time === null ? null : 1 / time, provisional };
-    return { key, point, used, named, answer, lit: key === chosen && effort === base?.effort };
-  });
-  return { mode, used: entries.filter(entry => entry.used), rings: entries.filter(entry => !entry.used),
-    named: new Set(entries.filter(entry => entry.named).map(entry => entry.key)),
-    count: models.filter(key => !key.unused && !key.chartExcluded).length };
-}
-
-/** The unstarred fallback tier, taken only from the levels the chart can plot. */
-const referenceEffort = (key: ModelKey | undefined) => key && unusedEffort(key) ? pointEffort(key) ?? null : null;
-
-/** Both views start with the comparison's models. A single model can contribute several levels. */
-function ladderPlan(models: ModelKey[], chosen: ModelKey | undefined, comparison: ReturnType<typeof comparisonPoints>) {
-  const drawn = new Set([...comparison.used, ...comparison.rings].map(entry => entry.key));
-  const ladders = models.filter(key => drawn.has(key) || key === chosen && !key.chartExcluded).map(key => {
-    const points = modelPoints(key);
-    const reference = points.find(point => point.effort === pointEffort(key));
-    const current = points.find(point => point.effort === (key.current ?? referenceEffort(key)));
-    // An unlit catalogue model stands at its published reference tier, without a current-use pole.
-    const catalogue = key.unused && key !== chosen && reference;
-    return { key, points, shown: catalogue ? [catalogue] : points, tip: catalogue ? undefined : current };
-  });
-  const available = ladders.flatMap(group => group.points);
-  const focused = ladders.find(group => group.key === chosen);
-  // #3292: a point with no published speed stands on the floor of the speed axis, so it takes no view away.
-  return { ladders, available, focused };
-}
-
-export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts, height = 192) {
+export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, preview: string | null, wantWireframe: boolean, locale: Locale, emptyNotice?: string, showAll = false, facts?: ModelFacts, height = 192,
+  projected?: ReturnType<typeof comparisonOf>) {
   const words = teModelWords[locale];
   const peerNames = models.map(key => key.model.name);
-  const comparison = comparisonPoints(models, chosen, showAll, facts);
-  const { ladders, available, focused } = ladderPlan(models, chosen, comparison);
+  const comparison = comparisonPoints(models, chosen, showAll, facts, projected);
+  const unfolded = !wantWireframe && (facts?.unfolded ?? preview !== null);
+  const { ladders, available, focused } = ladderPlan(models, chosen, comparison, unfolded);
   const wireframe = wantWireframe && available.length > 0;
   const threeD = !wantWireframe && !emptyNotice && available.length > 0;
   const view = wireframe ? 'wireframe' : 'ladder';
@@ -135,7 +97,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
 
   // #2098: on entry the page compares models, so no line is drawn and the lit one is a point like the others, only larger.
   // The knob unfolds its levels.
-  const entry = !wireframe && !(facts?.unfolded ?? preview !== null);
+  const entry = !wireframe && !unfolded;
   // Unfolded, the lit model's line draws its levels, so no ring or name of a level stays under it (#2887: one mark each).
   const flatPoints = [...comparison.rings.filter(({ key }) => entry || comparison.mode !== 'levels' || key !== chosen),
     ...comparison.used.filter(({ key }) => entry || key !== chosen)]
@@ -307,7 +269,9 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       const labelY = y + dy * shift + (ascent - descent) / 2 + (dy ? 0 : shiftAlong);
       const anchor = dx < 0 ? 'end' : dx > 0 ? 'start' : 'middle';
       const left = labelX - (dx < 0 ? width : dx === 0 ? width / 2 : 0);
-      const box = { left: left - .5, right: left + width + .5, top: labelY - ascent, bottom: labelY + descent };
+      // Leave a pixel of ink clearance on either side of a model name, including at fractional positions.
+      const margin = name ? 1.5 : .5;
+      const box = { left: left - margin, right: left + width + margin, top: labelY - ascent, bottom: labelY + descent };
       const reservation = { ...box, top: labelY - font, bottom: labelY + drop(font) };
       const attachment = nearest(box, origin);
       const gap = distance(origin, attachment);
@@ -341,7 +305,8 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     const { width } = labelMetrics(text, name, font);
     const rects = candidates.map(([x, y, anchor]) => {
       const left = anchor === 'end' ? x - width : anchor === 'middle' ? x - width / 2 : x;
-      return { x, y, anchor, box: { left: left - .5, right: left + width + .5, top: y - font, bottom: y + drop(font) } };
+      const margin = name ? 1.5 : .5;
+      return { x, y, anchor, box: { left: left - margin, right: left + width + margin, top: y - font, bottom: y + drop(font) } };
     }).filter(({ box }) => !accept || accept(box));
     const free = ({ box }: typeof rects[number]) => box.left >= (wireframe ? 4 : 32) && box.right <= 409 && box.top >= 3 && box.bottom <= labelBottom &&
       !occupied.some(other => box.left < other.right && box.right > other.left && box.top < other.bottom && box.bottom > other.top) &&

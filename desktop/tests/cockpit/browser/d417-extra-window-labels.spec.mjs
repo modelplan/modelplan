@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: MIT
-// D417: an extra window is named by what it is (MCP, Opus, Fable), never "其他"/"Other", and the name shows in full
-// even in the narrowest engine table (six columns). Synthetic data only.
+// D417: model-scoped and monthly quotas keep their names in the TE Deck.
 import {test,expect} from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import {appearance,commands,pageId,shell,excludePortholeFlicker} from '../fixture.mjs';
+import {appearance,commands,pageId,shell} from '../fixture.mjs';
 import {visualFixture} from '../visual-fixture.mjs';
 
-test.beforeEach(async({page})=>excludePortholeFlicker(page));
 const NOW=new Date('2026-11-24T12:30:00Z');
 const win=(id,role,seconds,label,limitKey,remaining,modelScope)=>({source:'saved_login',id,role,durationSeconds:seconds,label:{en:label,zh:label},limitKey,poolKey:'main',resetMode:'fixed',remainingPercent:remaining,resetsAt:'2026-11-26T12:00:00Z',observedAt:'2026-11-24T12:00:00Z',current:true,validUntil:'2030-01-01T00:00:00Z',...(modelScope?{modelScope:{models:modelScope}}:{})});
 function fixture(){
@@ -15,29 +13,37 @@ function fixture(){
  rows.splice(0,rows.length,
   clone('zcode','ZCode',[five(),week(),win('monthly:2592000:mcp:main','monthly',2592000,'MCP','mcp',42)]),
   clone('claude','Claude Code',[five(),week(),win('weekly:604800:other:main','weekly',604800,'Opus','other',31,['opus'])]),
-  clone('sonnet','Claude Max',[five(),week(),win('weekly:604800:other:main','weekly',604800,'Sonnet','other',64,['sonnet'])]),
+  clone('sonnet','Claude Max',[five(),week(),win('weekly:604800:other:main','weekly',604800,'Sonnet','other',34,['sonnet'])]),
   clone('s1','Spare 1',[five(),week()]),clone('s2','Spare 2',[five(),week()]),clone('s3','Spare 3',[five(),week()]));
  data.subscriptions=[];
  return data;
 }
 async function open(page,locale,data=fixture()){
+ for(const [index,row] of data.projection.rows.entries()){
+  Object.assign(row,{state:'fresh',consent:'allowed',expiresAt:'2026-11-24T15:00:00Z'});
+  for(const account of row.accounts){
+   Object.assign(account,{observedAt:'2026-11-24T12:00:00Z',freshUntil:'2026-11-24T15:00:00Z'});
+   account.subscriptionRef=account.accountLocator=String(index+1).padStart(16,'0');
+   for(const window of account.windows)window.resetsAt='2026-11-24T14:30:00Z';
+   data.subscriptions.push({subscriptionRef:account.subscriptionRef,accounts:[{tool:row.id,account:structuredClone(account)}]});
+  }
+ }
  await page.addInitScript(()=>{window.webkit={messageHandlers:{cockpit:{postMessage(){}}}};});
  await page.clock.setFixedTime(NOW);
- await page.goto('/?pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
+ await page.goto('/?skin=te&pageId='+pageId);await page.waitForFunction(()=>!!window.modelPlanCockpit);
  const send=commands(),receive=raw=>page.evaluate(raw=>window.modelPlanCockpit.receive(raw),raw);
  expect(await receive(send('load',{appearance:{...appearance,locale},shell,redBelow:25}))).toBe(true);
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
 }
 
-for(const locale of ['zh-CN','en'])test(`D417 extra windows are named in full, never Other (${locale})`,async({page})=>{
+for(const locale of ['zh-CN','en'])test(`D417 MCP, Opus and Sonnet remain named beside spare subscriptions (${locale})`,async({page})=>{
  await open(page,locale);
- const table=page.locator('.u11-engine-table');
- await expect(table.locator('[data-role=subscription-column][data-col]')).toHaveCount(locale==='en'?5:6);
- // The heading never reads the bare 其他/Other; D667: the heading is always the neutral 额外/Extra, whatever the columns name.
- await expect(table.locator('.lb-other')).toHaveText(locale==='en'?'Extra':'额外');
- const cells=await table.locator('.qcell[data-kind="extra"]').evaluateAll(list=>list.map(e=>{const col=e.closest('.ec').getBoundingClientRect(),t=e.querySelector('.qtxt'),r=t.getBoundingClientRect();
-  return {text:t.textContent,tag:e.dataset.tag,fits:t.scrollWidth<=t.clientWidth+1,inside:r.left>=col.left-1&&r.right<=col.right+1};}));
+ const table=page.locator('[data-role=te-deck]');
+ await expect(table.locator('.te-reading')).toHaveCount(4);
+ await expect(table.locator('.te-quota-home-labels')).not.toContainText(/其他|Other/);
+ const cells=await table.locator('.te-reading .te-label-name').evaluateAll(list=>list.map(t=>{const col=t.closest('.te-reading').getBoundingClientRect(),r=t.getBoundingClientRect();
+  return {text:t.textContent,fits:t.scrollWidth<=t.clientWidth+1,inside:r.left>=col.left-1&&r.right<=col.right+1};}));
  expect(cells.length).toBe(3);
  const joined=cells.map(c=>c.text).join('|');
  for(const name of ['MCP','Opus'])expect(joined,name).toContain(name);
@@ -55,8 +61,9 @@ for(const locale of ['zh-CN','en'])test(`Kiro's monthly credits and agent reques
  agent.label.zh='智能体';
  row.accounts[0].windows=[credit,agent];
  await open(page,locale,data);
- const cell=page.locator('.eng-cols .qcell[data-kind=extra]');
+ await page.locator('[data-role=te-subscription]').first().click();
+ const labels=page.locator('.te-window-row .te-home-window-label');
  const names=locale==='en'?['Credit','Agent']:['积分','智能体'];
- await expect(cell).toHaveAttribute('data-tag',new RegExp(names[0]));
- await expect(cell).toHaveAttribute('data-hc-facts',new RegExp(names[1]));
+ await expect(labels).toHaveCount(2);
+ for(const name of names)await expect(labels.filter({hasText:name})).toHaveCount(1);
 });

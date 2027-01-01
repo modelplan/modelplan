@@ -307,6 +307,7 @@ def touched_names(text: str, lines: set[int], repo_names: set[str]) -> set[str]:
 # The state tables (docs/design-reference.md), the scene that shows each row of the Glance, and the scenes themselves.
 STATE_TABLES = re.compile(r"^desktop/tests/shared/(states/[^/]+|glance-scenes)\.json$")
 SCENES = "schema/app-cli/surfaces/scenes.json"
+SURFACE_FIGURES = {"desktop/tests/shared/surface-figures.json", "desktop/tests/shared/surface-figures.generated.json"}
 # Native tests name a Glance row through the list of its scenes, not through its table.
 NAMED_THROUGH = {"desktop/tests/shared/states/glance.json": "desktop/tests/shared/glance-scenes.json"}
 
@@ -399,6 +400,8 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
     # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
+    if SURFACE_FIGURES.intersection(changed):
+        own.add("SurfaceFiguresTests")
     gui = set(suite.gui)
     rank = {name: 0 for name in own & gui}
     groups = [suite.referencing({name}) & gui for name in names]

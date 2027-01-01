@@ -73,6 +73,20 @@ const drawn = names => names.evaluate(node => {
 });
 
 for (const [locale, text] of Object.entries(words)) {
+  test('#3391 Where keeps the permission notice below the no-project row: ' + locale, async ({ page }) => {
+    const data = sessionsData(['claude']);
+    for (const session of data.history.usage.today.sessions) {
+      Object.assign(session, { projectRef: null, projectKind: 'none', projectState: 'none', projectLabel: null });
+    }
+    await open(page, data, { locale });
+    await page.keyboard.press('Meta+3');
+    const projects = page.locator('[data-role=te-where-projects]');
+    await expect(projects.locator('li')).toContainText(locale === 'en' ? 'No project' : '没有项目');
+    await expect(projects.locator('li strong')).toHaveText('10K');
+    await expect(projects.locator('h2')).not.toContainText(locale === 'en' ? '1 project' : '1 个项目');
+    await expect(projects.locator('[data-role=te-where-waiting]')).toHaveText(text.one);
+  });
+
   test('#2709 Models and Where name the waiting tools whole, or say how many: ' + locale, async ({ browser }) => {
     for (const [waiting, want] of [[['claude'], text.one], [['codex', 'claude'], text.two], [['claude', 'antigravity', 'copilot'], text.three]]) {
       const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
@@ -129,7 +143,7 @@ for (const [locale, text] of Object.entries(words)) {
     }
   });
 
-  test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale, async ({ browser }) => {
+  async function checkUsageNames(browser, peak) {
     const en = locale === 'en', name = id => en ? 'Not counted: ' + id : '未计入：' + id;
     for (const [states, want] of [
       [{ antigravity: 'not_counted' }, name('antigravity')],
@@ -139,7 +153,7 @@ for (const [locale, text] of Object.entries(words)) {
       // Two long names do not fit beside each other; their number does.
       [{ antigravity: 'not_counted', grok: 'not_counted', long: ' with a very long name of its own' }, en ? 'Not counted: 2 tools' : '未计入：2 个工具'],
       [{ antigravity: 'consent_required', grok: 'not_counted' }, (en ? 'Allow history: antigravity' : '历史待授权：antigravity') + ' · ' + name('grok')],
-    ]) for (const peak of [true, false]) {
+    ]) {
       const page = await browser.newPage({ timezoneId: 'UTC', viewport: { width: 580, height: 528 } });
       try {
         const data = sixData(peak), { long, ...tools } = states;
@@ -163,5 +177,12 @@ for (const [locale, text] of Object.entries(words)) {
         expect(at, want).toEqual({ cut: 0, inside: true, covers: 0 });
       } finally { await page.close(); }
     }
-  });
+  }
+
+  for (const peak of [true, false]) {
+    const variant = peak ? 'with peak' : 'without peak';
+    test('#2991 the line under the Usage chart names the tools left out of the total and never cuts a name: ' + locale + ' ' + variant, async ({ browser }) => {
+      await checkUsageNames(browser, peak);
+    });
+  }
 }

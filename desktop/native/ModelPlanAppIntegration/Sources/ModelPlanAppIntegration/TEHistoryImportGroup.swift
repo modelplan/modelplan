@@ -78,19 +78,20 @@ import ModelPlanTEShell
         let removeKey = key(HistoryImportText.removeButton, "remove", #selector(removeImported))
         remove = removeKey
         controls.append(removeKey)
-        var run = TESettingsRow(id: "historyImportRun", title: "", note: HistoryImportText.line(model).value(language), controls: controls)
+        var run = TESettingsRow(id: "historyImportRun", title: "", controls: controls)
+        let status = TESettingsRow(id: "historyImportStatus", title: "", note: HistoryImportText.line(model).value(language))
         run.hostEnabled = [start, cancel, removeKey].compactMap { $0 }
         var choice = TESettingsRow(id: "historyImport", title: HistoryImportText.daysLabel.value(language),
                                    note: HistoryImportText.subtitle.value(language), controls: [popup])
         choice.hostEnabled = [popup]
         return .init(id: "historyImport", title: language == .english ? HistoryImportText.title.english.uppercased()
                         : HistoryImportText.title.chinese,
-                     rows: [choice, run])
+                     rows: [choice, run, status])
     }
 
     /// Call after the page took the group.
     func update() {
-        page.update(row: "historyImportRun", enabled: true, note: HistoryImportText.line(model).value(language))
+        page.update(row: "historyImportStatus", enabled: true, note: HistoryImportText.line(model).value(language))
         days?.isEnabled = !model.isRunning
         start?.isEnabled = model.canStart
         cancel?.isEnabled = model.isRunning

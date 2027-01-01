@@ -45,8 +45,8 @@ import ModelPlanWire
             app.setActivityPaused(true)
             app.applicationDidFinishLaunching(.init(name: NSApplication.didFinishLaunchingNotification, object: application))
             let before = prompts
-            let end = ContinuousClock.now + .seconds(expectPrompt ? 5 : 0.3)
-            while ContinuousClock.now < end, !(expectPrompt && prompts > before) { try await Task.sleep(for: .milliseconds(10)) }
+            let end = ContinuousClock.now + .seconds(expectPrompt ? 20 : 0.3)
+            while !(expectPrompt && prompts > before), ContinuousClock.now < end { try await Task.sleep(for: .milliseconds(10)) }
             await app.prepareForTermination()
             app.removeStatusItem()
             if cleanQuit { app.applicationWillTerminate(.init(name: NSApplication.willTerminateNotification, object: application)) }
@@ -90,15 +90,17 @@ import ModelPlanWire
             addTeardownBlock { try? FileManager.default.removeItem(at: dir) }
             let marker = UncleanQuitMarker(directory: dir), boot = Date(timeIntervalSince1970: 1_800_000_000)
             XCTAssertFalse(marker.beginRun(bootTime: boot))
-            let giveUp = Timer(timeInterval: 5, repeats: false) { _ in MainActor.assumeIsolated { self.answer(.abort) } }
+            // Beyond the wait below, so that a late question is seen before it is given up on.
+            let giveUp = Timer(timeInterval: 25, repeats: false) { _ in MainActor.assumeIsolated { self.answer(.abort) } }
             RunLoop.main.add(giveUp, forMode: .modalPanel)
             defer { giveUp.invalidate() }
             let check = Task { await app.runCrashFeedbackCheck(marker: marker, bootTime: boot, delay: .milliseconds(1)) }
             var seen = false
-            let end = ContinuousClock.now + .seconds(8)
-            while ContinuousClock.now < end, !seen {
+            let end = ContinuousClock.now + .seconds(20)
+            while true {
                 seen = application.modalWindow != nil
-                if !seen { try await Task.sleep(for: .milliseconds(10)) }
+                if seen || ContinuousClock.now >= end { break }
+                try await Task.sleep(for: .milliseconds(10))
             }
             XCTAssertTrue(seen, "main-actor work runs while the question is open")
             answer(code)

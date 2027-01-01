@@ -261,7 +261,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
 
         let application = app.settingsHost.application
@@ -312,7 +312,7 @@ actor EntrySyntheticClient: EngineClient {
                 applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
                 dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare(); app.allowDockPresentation(); await app.composition.start()
             return app
         }
@@ -381,7 +381,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
         let first = "aaaaaaaaaaaaaaaa", second = "bbbbbbbbbbbbbbbb"
@@ -497,7 +497,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa"
         let composition = app.composition, dock = composition.dock
@@ -548,7 +548,7 @@ actor EntrySyntheticClient: EngineClient {
                     applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
                     dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
                     makeClient: { _, store in EntrySyntheticClient(store: store, rows: first) }, activateSettings: {})
-                addTeardownBlock { @MainActor in await app.composition.stop() }
+                tearDownOnMain { await app.composition.stop() }
                 await app.prepare(); app.allowDockPresentation(); await app.composition.start()
                 let view = app.composition.dock.dockView
                 XCTAssertEqual(view.presentedReadingsForChecks[id]?.remainingPercent, 33, name)
@@ -693,7 +693,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: readings) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
 
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock, view = dock.dockView
@@ -738,7 +738,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
 
         let dock = app.composition.dock, view = dock.dockView
@@ -812,7 +812,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock
         func weekly() throws -> String {
@@ -838,7 +838,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock
         func balance() throws -> DockCardRow {
@@ -869,7 +869,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: readings) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let id = "aaaaaaaaaaaaaaaa", dock = app.composition.dock, view = dock.dockView
         let placement = try XCTUnwrap(dock.edgePresentation?.placement)
@@ -904,7 +904,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
 
         let dock = app.composition.dock, view = dock.dockView
@@ -962,7 +962,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, view = dock.dockView
         let id = "aaaaaaaaaaaaaaaa"
@@ -1061,7 +1061,7 @@ actor EntrySyntheticClient: EngineClient {
                 dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
                 deadlineNow: { wall }, deadlineScheduling: EntryDeadlineTimer(),
                 makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-            addTeardownBlock { @MainActor in await app.composition.stop() }
+            tearDownOnMain { await app.composition.stop() }
             await app.prepare(); app.allowDockPresentation(); await app.composition.start()
             let dock = app.composition.dock, view = dock.dockView
             let id = "aaaaaaaaaaaaaaaa"
@@ -1125,7 +1125,7 @@ actor EntrySyntheticClient: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: display.id, pointer: pointer) },
             deadlineNow: { wall }, deadlineElapsed: { elapsed }, deadlineScheduling: EntryDeadlineTimer(),
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation()
         let dock = app.composition.dock
         var opened: [URL] = []
@@ -1262,7 +1262,7 @@ actor EntrySyntheticClient: EngineClient {
         app.displayList = { [] } // D635: one display, so no Move to items
         await app.prepare()
         await app.composition.start()
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         let editor = app.settingsHost.application.editor
 
         func items() throws -> [NSMenuItem] {
@@ -1390,6 +1390,40 @@ actor EntrySyntheticClient: EngineClient {
         await app.composition.stop()
     }
 
+    func testStatusTooltipCountsTheSameWeeklyShareAsTheTitle() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("status-tooltip-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: root) }
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z"))
+        let store = try await expandedWidgetSettingsStore(applicationSupport: root, preferredLanguages: ["en"])
+        let fixture = try Self.rows(weekly: 43, includeSession: false)
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
+        tearDownOnMain { await app.composition.stop() }
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+
+        let editor = app.settingsHost.application.editor
+        let button = NSButton()
+        func check(_ title: String, _ line: String, file: StaticString = #filePath, lineNumber: UInt = #line) {
+            let presentation = app.composition.menuPresentation
+            app.applyStatusContent(to: button, detail: presentation.detail)
+            XCTAssertEqual(button.title, title, file: file, line: lineNumber)
+            XCTAssertTrue(button.toolTip?.hasPrefix(line + " · ") == true, presentation.detail, file: file, line: lineNumber)
+        }
+        _ = try await editor.commit(SettingsB21Edit.menuDisplay(.tightest))
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        check("43%", "Synthetic account · Remaining 43%")
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.used))
+        check("57%", "Synthetic account · Used 57%")
+        _ = try await editor.commit(SettingsB21Edit.language(.chinese))
+        check("57%", "合成账户 · 已用 57%")
+        _ = try await editor.commit(SettingsB20Edit.percentageMode(.remaining))
+        check("43%", "合成账户 · 剩余 43%")
+    }
+
     func testV17StatusButtonUsesCommittedModeAndAdmittedRemainingQuota() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("status-display-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: root) }
@@ -1400,7 +1434,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
         await app.composition.start()
@@ -1490,7 +1524,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.menuDisplay(.tightest))
 
@@ -1529,7 +1563,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let button = NSButton(frame: .zero), dot = DockNoticeIndicatorView(frame: .zero)
         let icon = NSImage(size: .init(width: 16, height: 16))
@@ -1606,7 +1640,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
         await app.composition.start()
@@ -1637,7 +1671,7 @@ actor EntrySyntheticClient: EngineClient {
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: fixture) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.composition.stop() }
+        tearDownOnMain { await app.composition.stop() }
         await app.prepare()
         app.allowDockPresentation()
         await app.composition.start()

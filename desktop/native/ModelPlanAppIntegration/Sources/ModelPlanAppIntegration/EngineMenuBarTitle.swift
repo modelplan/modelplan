@@ -6,6 +6,27 @@ import ModelPlanSettings
 /// MENU-03 / MENU-04: the text beside the menu-bar icon. It reads the tightest visible
 /// subscription through the same evaluator as the Dock, and is empty without a reading.
 enum EngineMenuBarTitle {
+    static func percentage(remaining: Double, used: Bool) -> String {
+        let shown = used ? 100 - remaining : remaining
+        return "\(Int(shown.rounded()))%"
+    }
+
+    static func menuBasis(used: Bool, english: Bool) -> String {
+        used ? (english ? "Used" : "已用") : (english ? "Remaining" : "剩余")
+    }
+
+    static func menuPercentage(remaining: Double, input: DockInstrumentInput) -> String {
+        let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
+        let shown = percentage(remaining: remaining, used: input.showUsedPercent)
+        return "\(basis) \(shown)"
+    }
+
+    static func menuReadout(_ reading: DockInstrumentReading?, input: DockInstrumentInput) -> String {
+        guard let reading else { return "--" }
+        guard let remaining = reading.remainingPercent else { return reading.readout }
+        return menuPercentage(remaining: remaining, input: input)
+    }
+
     static func make(inputs: [DockInstrumentInput], preferences: SettingsPreferences, now: Date) -> String {
         if case .value(let title) = reading(inputs: inputs, preferences: preferences, now: now) { return title }
         return ""
@@ -27,7 +48,7 @@ enum EngineMenuBarTitle {
         }
         guard let tightest else { return .none }
         func shown(_ remaining: Double) -> String {
-            "\(Int((tightest.input.showUsedPercent ? 100 - remaining : remaining).rounded()))%"
+            percentage(remaining: remaining, used: tightest.input.showUsedPercent)
         }
         if preferences.menuDisplay == .twoWindows {
             func window(_ period: DockQuotaPeriod) -> Double? {
@@ -72,7 +93,7 @@ enum EngineMenuBarTitle {
             }
         }
         guard let tightest else { return .none }
-        let shown = "\(Int((tightest.input.showUsedPercent ? 100 - tightest.remaining : tightest.remaining).rounded()))%"
+        let shown = percentage(remaining: tightest.remaining, used: tightest.input.showUsedPercent)
         return .reading(.init(name: tightest.input.duplicateDisplayName, remaining: tightest.remaining, shown: shown,
                               alertLine: line, amber: tightest.status == .warning, full: tightest.full))
     }

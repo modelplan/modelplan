@@ -54,6 +54,7 @@ on:
       - mac pr
       - mac-compile runner smoke
       - macOS updater compile
+      - Quota lock recovery on macOS
     # GUI starts are advisory; completion and reconciliation still read their latest attempt.
     types: [completed]
   # D314: no job-level trigger (workflow_job is a webhook, not an Actions event). Hosted Mac legs never start in
@@ -267,6 +268,7 @@ jobs:
           AUTO_REVIEW_PROVIDER: ${{ vars.AUTO_REVIEW_PROVIDER }}
           CODEX_AUTO_REVIEW: ${{ vars.CODEX_AUTO_REVIEW }}
           CODEX_REVIEW_MODE: ${{ vars.CODEX_REVIEW_MODE }}
+          RELEASE_NOTES_MODE: ${{ vars.RELEASE_NOTES_MODE }}
           LOCAL_REVIEW_SCOPE: ${{ vars.LOCAL_REVIEW_SCOPE }}
           # D587 WP1: "train" judges merge groups without their macOS and GUI legs (scripts/merge-gates/queue-mac.mjs).
           QUEUE_MAC_MODE: ${{ vars.QUEUE_MAC_MODE }}

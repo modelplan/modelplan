@@ -23,6 +23,7 @@ if (result.complete_review !== true) fail("the reviewer did not finish the revie
 if (!/^[0-9a-f]{40}$/.test(env.HEAD_SHA ?? "")) fail("no head sha");
 
 const meta = { model: env.MODEL, effort: env.EFFORT, seconds: read(join(dir, "seconds")).trim() || "?", usage: usageFrom(read(join(dir, "events.jsonl"))), runUrl: env.RUN_URL };
+meta.notesMarker = read(join(dir, "reviewed-notes"));
 const { verdict, body } = renderComment({ result, head: env.HEAD_SHA, lane: env.LANE, mode: env.MODE, tier: env.TIER, meta });
 
 let literals = [];

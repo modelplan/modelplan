@@ -415,16 +415,16 @@ func TestStorageEnvelope(t *testing.T) {
 	_ = w.Close()
 	body := append([]byte{'M', 'P', 'G', 'Z', '1', 0, 0, 0, 0, 0}, compressed.Bytes()...)
 	binary.BigEndian.PutUint32(body[6:10], 5000)
-	out, err := decodeStorage(body)
+	out, err := decodeStorageLimit(body, maxObjectBytes)
 	if err != nil || !bytes.Equal(out, plain) {
 		t.Fatal("compressed body failed", err)
 	}
 	body[len(body)-1] ^= 1
-	if _, err := decodeStorage(body); err == nil {
+	if _, err := decodeStorageLimit(body, maxObjectBytes); err == nil {
 		t.Fatal("corrupt gzip accepted")
 	}
 	binary.BigEndian.PutUint32(body[6:10], maxObjectBytes+1)
-	if _, err := decodeStorage(body); err == nil {
+	if _, err := decodeStorageLimit(body, maxObjectBytes); err == nil {
 		t.Fatal("oversized decoded body accepted")
 	}
 }

@@ -104,6 +104,16 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 			if input == "" {
 				args = append(args, "--confirm")
 			}
+			// A release may already have marked a lock when it erased that lock's data (advicestate.Forget).
+			marked := map[string]int64{}
+			locks, _ := filepath.Glob(filepath.Join(cache, "observed", "*lock*"))
+			for _, path := range locks {
+				info, err := os.Stat(path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				marked[path] = info.Size()
+			}
 			code, out, errOut := consentRun(args, input)
 			if code != 0 || !strings.Contains(out, resetTexts["en"].done) || strings.Index(out, config) > strings.Index(out, resetTexts["en"].done) {
 				t.Fatalf("exit %d: %s %s", code, out, errOut)
@@ -115,12 +125,12 @@ func TestResetReturnsTheProfileToFirstRun(t *testing.T) {
 					t.Errorf("left %s in the settings folder", e.Name())
 				}
 			}
-			// The data folder keeps only lock files too, with nothing in them but the reset's two marks.
+			// The data folder keeps only lock files too, which the reset grows by no more than its two marks.
 			_ = filepath.WalkDir(cache, func(path string, d os.DirEntry, err error) error {
 				if err != nil || d.IsDir() {
 					return err
 				}
-				if info, err := d.Info(); err != nil || info.Size() > 2 || filepath.Dir(path) != filepath.Join(cache, "observed") || !strings.HasSuffix(path, "lock") {
+				if info, err := d.Info(); err != nil || info.Size() > marked[path]+2 || filepath.Dir(path) != filepath.Join(cache, "observed") || !strings.HasSuffix(path, "lock") {
 					t.Errorf("left %s in the data folder: %v", path, err)
 				}
 				return nil
