@@ -50,6 +50,9 @@ type usageRecord struct {
 	At       time.Time `json:"at"`
 	Model    string    `json:"model"`
 	usageBuckets
+	// Cumulative preserves the four Codex counters needed to distinguish a short
+	// replay from a new response with the same last_token_usage.
+	Cumulative [4]int64 `json:"cumulative,omitzero"`
 	// Review identifies cumulative and last counters on an automatic review notice.
 	// Only an identified response or a possible inherited opening notice carries it.
 	Review      string `json:"review,omitempty"`
@@ -89,6 +92,7 @@ type usageFile struct {
 	Pending       bool          `json:"pending,omitempty"`       // the file holds a response dated after the scan; it is read again until the clock passes it
 	Ownership     int           `json:"ownership,omitempty"`     // how far the records' Own is known: ownershipUnread and following (Codex only)
 	ReviewScanned bool          `json:"reviewScanned,omitempty"` // Codex fork read with review snapshot evidence
+	ReplayScanned bool          `json:"replayScanned,omitempty"` // Codex totals were available to the parser for short fork heads
 	Markers       bool          `json:"markers,omitempty"`       // the log's fork header and thread markers were read under the current rules (#2741); older Codex entries are rescanned
 	Copies        bool          `json:"copies,omitempty"`        // Claude Code: the records carry what tells copies apart (#4282); older entries are rescanned
 	Transcript    string        `json:"transcript,omitempty"`    // a Claude Code subagent's log: the file key of its session's transcript
@@ -325,7 +329,7 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 			failed = errors.New("accounting log unavailable; retry observation")
 			continue
 		}
-		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers || old.Parent != "" && !old.ReviewScanned) ||
+		unread := source == toolid.Codex && (old.Ownership == ownershipUnread || !old.Markers || !old.ReplayScanned || old.Parent != "" && !old.ReviewScanned) ||
 			source == toolid.ClaudeCodeSource && !old.Copies
 		if exists && old.LiveObserved && old.Source == source && sameEpoch(old.Epoch, epoch) && old.Tiered && !unread && !old.Pending && old.Size == fi.Size() && old.Modified == fi.ModTime().UnixNano() && old.Cutoff.Equal(start) && old.RetentionFrom != "" && retention >= old.RetentionFrom {
 			continue
@@ -430,6 +434,7 @@ func observeAccounting(cache, source, account string, paths []string, now time.T
 			}
 		}
 		next := usageFile{LiveObserved: true, Tiered: true, Ownership: ownership, Markers: source == toolid.Codex, ReviewScanned: p.parent != "", Pending: pending, Source: source, Epoch: epoch, Size: fi.Size(), Modified: fi.ModTime().UnixNano(), Records: records, Session: usageHash(p.session), Parent: p.parent, Started: p.started, Cutoff: start, RetentionFrom: retention}
+		next.ReplayScanned = source == toolid.Codex
 		next.Background = p.background
 		next.Copies = source == toolid.ClaudeCodeSource
 		if transcript != "" {
@@ -935,8 +940,12 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			CompactionResponseID string               `json:"compaction_response_id"`
 			ThreadUsage          map[string]int64     `json:"thread_token_usage"`
 			ResponseID           string               `json:"response_id"`
-			Usage                map[string]int64     `json:"usage"`
-			Info                 *struct {
+			RateLimits           struct {
+				ID   string `json:"limit_id"`
+				Name string `json:"limit_name"`
+			} `json:"rate_limits"`
+			Usage map[string]int64 `json:"usage"`
+			Info  *struct {
 				Last  map[string]int64 `json:"last_token_usage"`
 				Total map[string]int64 `json:"total_token_usage"`
 			} `json:"info"`
@@ -1235,11 +1244,33 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 			// A second event must confirm the opening snapshot, even on an append.
 			p.records[0].Review, p.records[0].ReviewHead = "", false
 		}
+		limits := e.Payload.RateLimits
+		if countUsage && !identified && !review && !strings.EqualFold(limits.ID, "base_model_inference") &&
+			!strings.EqualFold(limits.Name, "gpt-reserve") && !strings.EqualFold(filepath.Base(model), "gpt-reserve") {
+			record.Cumulative = replayTotals(e.Payload.Info.Total, e.Payload.Info.Last)
+		}
 		if review && countUsage && len(e.Payload.Info.Total) > 0 && len(e.Payload.Info.Last) > 0 {
 			p.reviewNotice(&record, e.Payload.Info.Total, e.Payload.Info.Last, identified)
 		}
 		p.records = append(p.records, record)
 	}
+}
+
+func replayTotals(total, last map[string]int64) [4]int64 {
+	if len(total) == 0 || len(last) == 0 {
+		return [4]int64{}
+	}
+	var counters [4]int64
+	for i, key := range []string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens"} {
+		if last[key] < 0 || total[key] < last[key] {
+			return [4]int64{}
+		}
+		counters[i] = total[key]
+	}
+	if last["cached_input_tokens"] > last["input_tokens"] || last["reasoning_output_tokens"] > last["output_tokens"] {
+		return [4]int64{}
+	}
+	return counters
 }
 
 // observeThread reads a marker naming the thread that wrote it. A fork's own marker ends the
@@ -1500,15 +1531,25 @@ func matchedReplay(f usageFile, l accountingLedger) (replayed int, responses map
 		back[i] = n
 	}
 	replayed, responses = 0, map[string]bool{}
+	var parent []usageRecord
+	parents, children := 0, 0
 	for _, candidate := range l.Files {
-		if candidate.Source != f.Source || candidate.Session != f.Parent {
+		if candidate.Source != f.Source {
 			continue
 		}
+		if candidate.Session == f.Session {
+			children++
+		}
+		if candidate.Session != f.Parent {
+			continue
+		}
+		parents++
+		parent = inLogOrder(candidate.Records)
 		// prefix: how far the replay follows the parent from its first record. tail: how much of
 		// the replay the parent's usage ends with. Both see the parent's usage before its first
 		// record later than the fork; a fork without a time sees all of it.
 		prefix, tail, compared, cut := 0, 0, 0, false
-		for _, r := range inLogOrder(candidate.Records) {
+		for _, r := range parent {
 			later := !f.Started.IsZero() && r.At.After(f.Started)
 			if r.Response {
 				if !later {
@@ -1536,7 +1577,61 @@ func matchedReplay(f usageFile, l accountingLedger) (replayed int, responses map
 		}
 		replayed = max(replayed, prefix, tail)
 	}
+	if replayed == 0 && parents == 1 && children == 1 && len(f.Records) > 0 && f.Records[0].Cumulative != [4]int64{} {
+		replayed = shortForkHead(f.Records, parent)
+	}
 	return replayed, responses
+}
+
+// Tokei dc2251e, usage.30s.py: _codex_fork_replays. Only a short burst with
+// unique, consecutive positions in the earlier parent can prove a middle copy.
+func shortForkHead(child, parent []usageRecord) int {
+	for _, r := range child {
+		if r.Own || r.Prior || r.Copied || r.Response || r.ReviewHead {
+			return 0
+		}
+	}
+	first := child[0].At
+	head := 0
+	for _, r := range child[:min(5, len(child))] {
+		elapsed := r.At.Sub(first)
+		if r.Cumulative == [4]int64{} || r.Cumulative[0] <= r.Input+r.CacheRead+r.CacheWrite ||
+			elapsed < 0 || elapsed >= time.Second || day(r.At) != day(first) {
+			break
+		}
+		head++
+	}
+	if head == 0 || head > 4 {
+		return 0
+	}
+	// One pass over the parent, tracking only the candidate keys.
+	var positions [4]int
+	for i, r := range parent {
+		for j, candidate := range child[:head] {
+			if r.Cumulative != candidate.Cumulative || r.usageBuckets != candidate.usageBuckets {
+				continue
+			}
+			if positions[j] != 0 || !r.At.Before(candidate.At) {
+				positions[j] = -1
+			} else {
+				positions[j] = i + 1
+			}
+		}
+	}
+	n := 0
+	for n < head && positions[n] > 0 && (n == 0 || positions[n] == positions[n-1]+1) {
+		n++
+	}
+	if n > 0 && n < len(child) {
+		next := child[n]
+		delta := [4]int64{next.Input + next.CacheRead + next.CacheWrite, next.CacheRead, next.Output + next.Reasoning, next.Reasoning}
+		for i, total := range next.Cumulative {
+			if total-delta[i] != child[n-1].Cumulative[i] {
+				return 0
+			}
+		}
+	}
+	return n
 }
 
 // unprovenReplay is the rule for a log whose thread ownership was not read yet: replay is the
@@ -1789,6 +1884,7 @@ func mergeImportedUsage(old, incoming usageFile, ranges []span) usageFile {
 		incoming.Tiered = old.Tiered
 		incoming.Pending = old.Pending
 		incoming.ReviewScanned = old.ReviewScanned
+		incoming.ReplayScanned = old.ReplayScanned
 		incoming.Copies, incoming.Transcript = old.Copies, old.Transcript
 		incoming.Markers = old.Markers // as Tiered: the next observation still reads an older scan again
 	}
