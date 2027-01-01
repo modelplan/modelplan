@@ -1031,6 +1031,11 @@ private actor SettingsSceneEngine: EngineClient {
         let app = try await launch(scenes, finish: finish, english: english)
         defer { app.settingsHost.suspend() }
         let editor = app.settingsHost.application.editor
+        // The capture runs in a process of its own, which has to be a regular app before it can be the active one.
+        let policy = NSApplication.shared.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.finishLaunching()
+        defer { NSApp.setActivationPolicy(policy) }
         var images = [[String: Any]]()
         images.append(try await picture(app, pane: "appearance", key: "section-appearance", scenes: scenes, prepare: { view in
             let frame = try XCTUnwrap(view as? TEWindowFrame)
@@ -1068,7 +1073,18 @@ private actor SettingsSceneEngine: EngineClient {
             XCTAssertNotNil(NSColor(named: "AccentColor", bundle: .main))
             window.makeKeyAndOrderFront(nil)
             NSApp.activate(ignoringOtherApps: true)
-            try await self.wait("the Quota Bar page is active and key") { NSApp.isActive && window.isKeyWindow }
+            // Activation and key focus arrive late: ask again while they are missing, as ModelsLaunchWindowTests does.
+            var asked = ContinuousClock.now
+            try await self.wait("the Quota Bar page is active and key") {
+                if NSApp.isActive && window.isKeyWindow { return true }
+                if ContinuousClock.now - asked >= .milliseconds(500) {
+                    asked = .now
+                    print("Settings capture not active yet: active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+                    NSApp.activate(ignoringOtherApps: true)
+                    window.makeKeyAndOrderFront(nil)
+                }
+                return false
+            }
             let frame = try XCTUnwrap(view as? TEWindowFrame)
             let table = try XCTUnwrap(frame.navigationTable)
             let selection = try XCTUnwrap(table.rowView(atRow: table.selectedRow, makeIfNecessary: true))
