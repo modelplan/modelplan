@@ -149,25 +149,8 @@ import ModelPlanTEShell
             return
         }
         let want = [entry.figure(basis) ?? ""]
-        let left: [String]
-        switch entry.id {
-        case "half-left": left = ["42.5%"]
-        case "half-used": left = ["41.5%"]
-        default: left = [(entry.left ?? "") + "%"]
-        }
         XCTAssertEqual(number, want, "menu-bar title: \(place): \(title)")
-        if basis == .used {
-            // #4375: the lines print what is left under either counting. Strict, as the marks of the list are: once the
-            // tooltip follows the setting, the expected failure finds none and the test fails until both lines go.
-            XCTExpectFailure("#4375: the tooltip prints what is left while percentages are counted as used") {
-                XCTAssertEqual(lines, want, "tooltip: \(place): \(tooltip)")
-            }
-        } else if left != want {
-            XCTExpectFailure("#4375: the tooltip prints the fractional share left instead of the rounded figure") {
-                XCTAssertEqual(lines, want, "tooltip: \(place): \(tooltip)")
-            }
-        }
-        XCTAssertEqual(lines, left, "tooltip: \(place): \(tooltip)")
+        XCTAssertEqual(lines, want, "tooltip: \(place): \(tooltip)")
         if entry.state == "old" {
             XCTAssertTrue(tooltip.contains(language == .chinese ? entry.reason.zh : entry.reason.en),
                           "tooltip: \(place): \(tooltip)")

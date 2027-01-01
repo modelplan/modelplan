@@ -95,8 +95,11 @@ extension SubscriptionRowsView {
         // An API account awaiting a key has a neutral status, but its Add key button still needs a line.
         let showStatus = row.needsAttention || row.isNeverRead || firstReading
             || (row.section == .notInstalled && offered != nil)
-        let line = capability?.line ?? (showStatus ? row.status : nil)
-        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
+        // Only added subscriptions have a visibility switch. Dismissing a tool alone need not pause reading.
+        let hidden = row.position != nil && !row.visible
+        let line = hidden ? SettingsText.hiddenReadingPaused : capability?.line ?? (showStatus ? row.status : nil)
+        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) }
+            : line.map { hidden ? $0 : statusLine($0, for: row) }
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
         if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,
@@ -105,9 +108,9 @@ extension SubscriptionRowsView {
         }
         if let lineText = reason {
             let status = SettingsHostedLabel(wrappingLabelWithString: text(lineText))
-            look.dress(status, capability?.hasProblem == true ? .name : .note)
+            look.dress(status, !hidden && capability?.hasProblem == true ? .name : .note)
             status.font = look.font(.note)
-            if row.needsAttention { status.textColor = look.color(.name) }
+            if row.needsAttention && !hidden { status.textColor = look.color(.name) }
             status.setAccessibilityIdentifier("subscriptions.status." + row.id)
             var links: [NSButton] = []
             if item?.needsInspection == true {
@@ -118,6 +121,7 @@ extension SubscriptionRowsView {
                       item?.pending != true, item?.actions.contains("restore") != true {
                 links.append(offered)
             } else if let primary, let shortcut = managementButton(primary, row: row) {
+                if hidden && primary == "restore" { styleAsLink(shortcut) }
                 // A named fix (install Node.js, check the sign-in) comes first; Retry stays beside it for the press after
                 // the fix. A fix that is itself Retry stands for both.
                 if primary == "retry", item?.pending != true, let offered {
@@ -261,7 +265,11 @@ extension SubscriptionRowsView {
         visibility.state = (readingSwitch ? reads : row.visible) ? .on : .off
         if !editable, let locked { visibility.toolTip = text(locked); visibility.setAccessibilityHelp(text(locked)) }
         visibility.setAccessibilityLabel(language == .english ? "Show \(row.name.english) in the Quota Bar and Deck" : "在额度条和完整面板显示 \(row.name.chinese)")
-        if editable { visibility.toolTip = language == .english ? "Show in the Quota Bar and Deck (display only)" : "在额度条和完整面板显示（仅影响显示）" }
+        if editable {
+            visibility.toolTip = language == .english
+                ? "Show in the Quota Bar and Deck; switching off pauses quota reading"
+                : "在额度条和完整面板显示；关掉后停止读取额度"
+        }
         if reads {
             visibility.setAccessibilityLabel(language == .english ? "Read \(row.name.english)" : "读取 \(row.name.chinese)")
             visibility.toolTip = language == .english ? "Switch off to stop reading this tool" : "关掉后不再读取这个工具"

@@ -509,15 +509,16 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let page = try SubscriptionPage(manager, entry: entry, update: { updates += 1 })
             defer { page.close() }
             let id = "0000000000000011"
-            func fail(_ code: String, updater: Bool = true) {
+            func fail(_ code: String, updater: Bool = true, tool: String = "codex") {
                 var context = manager.editor.context
                 context.capabilities.updateServiceAvailable = updater
                 // The engine reports this detection block outside the reader failure table.
                 let cause: ReaderCause = code == "update_required"
                     ? .init(code: code, kind: .notApplicable, reason: .init("Update ModelPlan to read this", "更新 ModelPlan 后才能读取"))
-                    : .words(code, tool: "codex")
-                context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
-                                               cause: cause, tool: "codex", readRoute: .runtimeRpc)]
+                    : .words(code, tool: tool)
+                let name = tool == "kiro" ? "Kiro" : "Codex"
+                context.subscriptions = [.init(id: id, name: .init(name, name), source: .unavailable,
+                                               cause: cause, tool: tool, readRoute: .runtimeRpc)]
                 manager.editor.update(context: context)
             }
             fail("file_unreadable")
@@ -532,6 +533,17 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                 try page.press("update." + id)
             }
             XCTAssertEqual(updates, 3)
+            for (tool, code) in [("kiro", "schema_changed"), ("codex", "parse_error")] {
+                fail(code, updater: false, tool: tool)
+                let step = language == .english ? "Update ModelPlan" : "更新 ModelPlan"
+                let status = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+                XCTAssertTrue(status.stringValue.hasSuffix(step), status.stringValue)
+                XCTAssertFalse(status.stringValue.contains(SubscriptionCapabilities.checkUpdate.value(language)))
+                XCTAssertNil(page.find("subscriptions.update." + id))
+                XCTAssertNil(page.find("subscriptions.fix." + id))
+                fail(code, tool: tool)
+                XCTAssertNotNil(page.find("subscriptions.update." + id))
+            }
             for cause in ["network", "timeout", "not_signed_in", "login_expired"] {
                 fail(cause)
                 // A fix that is itself Retry is the one button; a named fix keeps Retry beside it.
@@ -582,6 +594,85 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             try page.press("cancel.antigravity")
             let count = await client.grantCount()
             XCTAssertEqual(count, 0)
+        }
+    }
+
+    @MainActor func testHiddenSubscriptionPausesOnlyQuotaAndRestoreReturnsItsCell() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language, directory: root)
+            entry.acceptedFacts(try Self.facts([("codex.runtime_usage", "runtime_rpc", "allowed", false),
+                                                ("codex.local_history", "local_log", "allowed", false)]))
+            let data = try JSONSerialization.data(withJSONObject: Self.capture("WireRowsSnapshot.json"))
+            entry.controller.receiveAcceptedRows(try WireDecoder.decode(WireRowsSnapshot.self, from: data))
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let id = "0000000000000011"
+            let tooltip = language == .english
+                ? "Show in the Quota Bar and Deck; switching off pauses quota reading"
+                : "在额度条和完整面板显示；关掉后停止读取额度"
+            func checkCells(hidden: Bool) throws {
+                let toggle = try XCTUnwrap(page.find("subscriptions.visible." + id) as? NSSwitch)
+                XCTAssertEqual(toggle.toolTip, tooltip)
+                XCTAssertEqual(toggle.state, hidden ? .off : .on)
+                let synced = ["●", language == .english ? "Synced" : "已同步"]
+                for part in ["quota", "history"] {
+                    let cell = try XCTUnwrap(page.find("subscriptions.cap." + part + "." + id) as? NSStackView)
+                    let words = cell.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                    XCTAssertEqual(words, hidden && part == "quota" ? ["—"] : synced, part)
+                    if hidden && part == "quota" {
+                        let paused = language == .english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度"
+                        XCTAssertEqual(cell.toolTip, paused)
+                        XCTAssertEqual(cell.accessibilityLabel(), paused)
+                    }
+                }
+            }
+            try checkCells(hidden: false)
+            try page.press("details." + id)
+            try page.press("dismiss." + id)
+            try await page.wait { page.find("subscriptions.restore." + id) != nil }
+            try checkCells(hidden: true)
+            try page.press("restore." + id)
+            try await page.wait { (page.find("subscriptions.visible." + id) as? NSSwitch)?.state == .on }
+            try checkCells(hidden: false)
+        }
+    }
+
+    @MainActor func testHiddenReadingProblemShowsTheSameQuotaAndUsageInExpandedDetails() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            let (manager, entry, _) = try await Self.manager(.allowed, language: language, directory: root)
+            entry.acceptedFacts(try Self.facts([("codex.runtime_usage", "runtime_rpc", "allowed", false),
+                                                ("codex.local_history", "local_log", "allowed", false)]))
+            let data = try JSONSerialization.data(withJSONObject: Self.capture("WireRowsSnapshot.json"))
+            entry.controller.receiveAcceptedRows(try WireDecoder.decode(WireRowsSnapshot.self, from: data))
+            let id = "0000000000000011"
+            var context = manager.editor.context
+            let cause = ReaderCause.words("not_signed_in", tool: "codex")
+            context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
+                                           cause: cause, tool: "codex", readRoute: .runtimeRpc)]
+            manager.editor.update(context: context)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let quotaID = "subscriptions.cap.quota." + id
+            let quota = try XCTUnwrap(page.find(quotaID) as? NSStackView)
+            XCTAssertEqual((quota.arrangedSubviews.last as? NSTextField)?.stringValue, language == .english ? "Can't read" : "读不到")
+            try await manager.editor.commit(SettingsB21Edit.visible(id, false))
+            try await page.wait { page.find("subscriptions.restore." + id) != nil }
+            try page.press("details." + id)
+            let details = try XCTUnwrap(page.find("subscriptions.detailsBlock." + id) as? NSStackView)
+            let lines = details.arrangedSubviews.compactMap { ($0 as? NSTextField)?.stringValue }
+            for part in [ReaderCapability.quota, .history] {
+                let cell = try XCTUnwrap(page.find("subscriptions.cap." + part.rawValue + "." + id) as? NSStackView)
+                let word = try XCTUnwrap(cell.arrangedSubviews.last as? NSTextField).stringValue
+                let expected = part == .quota ? "—" : (language == .english ? "Synced" : "已同步")
+                XCTAssertEqual(word, expected)
+                XCTAssertTrue(lines.contains(part.title.value(language) + " · " + word), "\(lines)")
+            }
+            XCTAssertNil(page.find("subscriptions.diagnosis." + id))
+            XCTAssertFalse(try page.words(id).contains(cause.reason.value(language)))
         }
     }
 
@@ -645,6 +736,10 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             XCTAssertNil(page.find("subscriptions.notice." + id))
             XCTAssertNil(page.find("subscriptions.retry." + id))
             page.window.contentView?.layoutSubtreeIfNeeded()
+            let paused = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+            XCTAssertEqual(paused.stringValue, language == .english ? "Hidden · quota reading paused" : "已隐藏 · 已停止读取额度")
+            let size = try XCTUnwrap(paused.cell).cellSize(forBounds: NSRect(x: 0, y: 0, width: paused.bounds.width, height: 10_000))
+            XCTAssertGreaterThanOrEqual(paused.bounds.height + 0.5, size.height)
             let hidden = try XCTUnwrap(page.find("subscriptions.row." + id))
             let neighbour = try XCTUnwrap(page.find("subscriptions.row.claude"))
             XCTAssertEqual(hidden.convert(hidden.bounds, to: page.window.contentView).midY <
@@ -652,6 +747,8 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             try page.press("restore." + id)
             try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.isEmpty == true }
             XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .on)
+            XCTAssertNil(page.find("subscriptions.restore." + id))
+            XCTAssertEqual((page.find("subscriptions.status." + id) as? NSTextField)?.stringValue, reason)
         }
     }
 

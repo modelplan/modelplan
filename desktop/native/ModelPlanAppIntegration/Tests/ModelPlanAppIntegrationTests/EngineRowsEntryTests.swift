@@ -521,7 +521,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Quota: can't read · " + ReaderCause.words("parse_error").reason.english)
+                       "Quota: can't read · " + ReaderCause.words("parse_error").reason.english + " · Update ModelPlan")
         // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
         // updater (#1393) sets SubscriptionRowActions.checkUpdate. Until then the row has no button, not a misleading "Open Settings".
         XCTAssertNil(settingNode(view, id: "subscriptions.fix.codex"))
@@ -604,7 +604,7 @@ private actor RowsEntryClient: EngineClient {
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false }, screenLocked: { false })
         for _ in 0..<300 where app.lifecycleState?.reason != .awaitingConsent { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(app.lifecycleState?.reason, .awaitingConsent)
-        await app.settingsHost.present(paneID: "subscriptions", teSubscriptionsAllowed: false)
+        await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view
         view.layoutSubtreeIfNeeded()
         let status = try XCTUnwrap(settingNode(view, id: "subscriptions.status.codex") as? NSTextField).stringValue

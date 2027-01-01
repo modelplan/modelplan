@@ -5,6 +5,8 @@ import { compare, compareModels } from '../overlays/comparison.js';
 import { historySettingsHTML, historyNoticeHTML } from '../usage-data.js';
 import { pagesFor } from '../../../display/pages.js';
 import { modelMap } from '../models.js';
+import { launchShown } from '../launch-display.js';
+import { teLaunchWords } from '../../../strings/te/launch.js';
 import { modelLegend } from '../../../display/models-page.js';
 import { earlierMarks, entryLower, fitEntry, missingScore, undrawnLine } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
@@ -66,7 +68,7 @@ export function createModelsPage(): ModelsPage {
       const height = 192 - (line ? 24 : 0) - (settingsOffer ? 28 : 0) - (marks ? 24 : 0);
       const map = modelMap(keys, key, v.preview, wireframe, v.appearance.locale, chart.emptyNotice, c.showAllModels,
         facts, height, chart.comparison);
-      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true };
+      if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
       const comparison = key && chart.other && !map.wireframe && !unscored ? compareModels(c, key, chart.other, facts.read) : undefined;
       const entry = key && !map.wireframe && !facts.unfolded ?
         entryLower(keys, key, c.showAllModels, { ...facts, threeD: map.threeD }, v.appearance.locale, chart.comparison) : undefined;
@@ -77,7 +79,7 @@ export function createModelsPage(): ModelsPage {
         legend.nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const hint = map.wireframe ? `<span data-role="te-3d-hint">${html(key ? words.seeAll : words.singleOut)}</span>` : '';
       const lower = offer || (comparison ?? (!key ? hint : unscored ? missingScore(chart.selected!, keys, v.appearance.locale) :
-        entry ?? compare(c, key, true, map.hint, hint)));
+        entry ?? compare(c, key, true, map.wireframe && launchShown(c) ? teLaunchWords[v.appearance.locale].seeFlat : map.hint, hint)));
       // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
       // points no longer add up to it.
       const counted = unscoredCount ? words.withoutScore(count, unscoredCount) :
@@ -86,6 +88,7 @@ export function createModelsPage(): ModelsPage {
         `<button type="button" data-act="chart-more"><small data-role="te-model-count">${html(counted)}</small></button>` :
         map.legend && count > 8 ? `<small data-role="te-model-count">${html(counted)}</small>` : '';
       return {
+        offersHistory: chart.offerHistory,
         top: settingsNotice && !map.legend ? historySettingsHTML(settingsNotice, v.appearance.locale, ' data-role="te-effort-map" data-view="ladder"') :
           line + map.html + settingsOffer + marks + beside + (history && map.speedless && !beside ?
           `<p class="te-muted te-map-waiting" data-role="te-history-note">${html(history)}</p>` : ''),

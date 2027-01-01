@@ -74,10 +74,14 @@ type BandKind = 'available' | 'metered' | 'empty-rail' | 'forecast';
 /** A band holds its start; the last one of the strip holds the strip's end too. */
 const holds = (at: number, from: number, to: number, end: number) => from <= at && (at < to || at === to && to === end);
 
+/** #4311: the one certainty of the line and the rows at a chosen moment. A window read as empty is used up; one whose reading
+ *  still has quota and is only forecast to be empty by then is likely used up. */
+export const readEmpty = (window: QuotaWindow) => window.remaining === 0;
+
 /** The window behind an unavailable band at `at`: an empty one before one that is only expected to run out, the later reset first. */
 function blockedFact(row: QuotaRow, windows: QuotaWindow[], at: number, now: number, earlyReset = Infinity): MomentFact | undefined {
   const blocked = windows.filter(window => window.remaining !== null && unavailable(window, at, now, earlyReset));
-  const spent = blocked.filter(window => window.remaining === 0);
+  const spent = blocked.filter(readEmpty);
   const window = (spent.length ? spent : blocked).sort((a, b) => recovery(b, now) - recovery(a, now))[0];
   return window && { kind: spent.length ? 'used' : 'expected', row, window };
 }

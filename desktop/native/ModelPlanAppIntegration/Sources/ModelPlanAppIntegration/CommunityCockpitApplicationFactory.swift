@@ -56,12 +56,6 @@ import ModelPlanTEWindowLayout
     public static var verificationCockpitTrace: ((String) -> Void)?
     /// False measures the open without a prewarmed page, as before CKP-SHELL-20.
     static var verificationPrewarm = true
-    /// D709 report fixtures use the archived Rocket page in the pinned official bundle.
-    static var verificationFrozenRocket = false
-    /// SPI test apps can ask for the resource plugin (with a synthetic reader); every other test app leaves it out.
-    static var verificationResourcePlugin = false
-    /// The resource journey's synthetic reader.
-    static var verificationResourceReader: (() -> ResourceReader)?
     #endif
     public static func make(configuration: EngineClientConfiguration, settingsStore: SettingsStore,
                             createsNativePanels: Bool = true, bundleURL: URL = Bundle.main.bundleURL,
@@ -219,7 +213,7 @@ import ModelPlanTEWindowLayout
                 guard let owner else { return }
                 owner.coordinator?.updateAppearance(owner.appearance)
             }
-            let window: @MainActor (TEAuxiliaryPanel.Kind) async -> TEAuxiliaryPanel? = { [weak owner] kind in
+            application.settingsHost.makeFirstRunWindow = { [weak owner] in
                 guard let owner else { return nil }
                 owner.prepare()
                 await owner.awaitPreparedBundle()
@@ -228,10 +222,8 @@ import ModelPlanTEWindowLayout
                       let surface = (try? TELayout.decode(data))?.surfaces.first(where: { $0.id == "subscriptions" }) else {
                     return nil
                 }
-                return TEAuxiliaryPanel(bundle: bundle, surface: surface, kind: kind)
+                return TEAuxiliaryPanel(bundle: bundle, surface: surface)
             }
-            application.settingsHost.makeTEWindow = { await window(.subscriptions) }
-            application.settingsHost.makeFirstRunWindow = { await window(.firstRun) }
         }
         owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
@@ -334,13 +326,8 @@ import ModelPlanTEWindowLayout
         owner.canOpenGlance = { [weak application] in application?.canOpenGlanceFromDeck == true }
         owner.openGlance = { [weak application] in application?.openGlanceFromDeck() }
         // Only an entry with a resource surface opts in. The packaged entry has neither a ring nor a column.
-        #if MODELPLAN_TEST_ONLY_SPI
-        let installsResources = installsResourcePlugin || verificationResourcePlugin
-        #else
-        let installsResources = installsResourcePlugin
-        #endif
         installCockpitPlugins(application: application, owner: owner, settingsStore: settingsStore,
-                              installsResources: installsResources, resourceReader: resourceReader)
+                              installsResources: installsResourcePlugin, resourceReader: resourceReader)
         return application
     }
     /// macrevc-844-1: the saved plugin choices reach every cockpit page, page edits are saved, and the page's running
@@ -374,11 +361,7 @@ import ModelPlanTEWindowLayout
             application.settingsHost.attachCockpitPlugins(bridge)
             application.cockpitPluginModel = bridge.model
             if installsResources {
-                #if MODELPLAN_TEST_ONLY_SPI
-                let reader: ResourceReader = resourceReader?() ?? verificationResourceReader?() ?? SystemResourceReader()
-                #else
                 let reader: ResourceReader = resourceReader?() ?? SystemResourceReader()
-                #endif
                 let sampler = ResourceSampler(reader: reader,
                                               reduceMotion: { NSWorkspace.shared.accessibilityDisplayShouldReduceMotion })
                 let language: () -> ResourceLanguage = { [weak application] in
@@ -526,10 +509,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let betaCockpit = app?.object(forInfoDictionaryKey: "ModelPlanCockpitEntryEnabled") as? Bool == true
             && app?.object(forInfoDictionaryKey: "ModelPlanUpdateChannel") as? String == "beta"
         let hasDeck = (ownerTest || betaCockpit) && Self.supportsDeck(in: bundle)
-        var skin: CockpitAppearance.Skin? = hasDeck ? .teSystem : nil
-        #if MODELPLAN_TEST_ONLY_SPI
-        if CommunityCockpitApplicationFactory.verificationFrozenRocket { skin = nil }
-        #endif
+        let skin: CockpitAppearance.Skin? = hasDeck ? .teSystem : nil
         ownerDeckSkin = skin
         appearance = .init(theme: .night, locale: .en, profile: .full, skin: skin ?? .graphite)
     }
@@ -618,8 +598,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             self?.currentPage?.keepClearedPageAfterClose = true
         }
     }
-    /// What the page treats as hidden: Settings visibility and, in a TE build, what the Subscriptions window's Hide
-    /// recorded, which that window already lists as hidden.
+    /// What the page treats as hidden: Settings visibility and, in a TE build, what Hide in Settings › Subscriptions
+    /// recorded, which that page already lists as hidden.
     private func hiddenEntries(_ preferences: SettingsPreferences) -> [String] {
         Set(preferences.subscriptions.hiddenIDs).union(usesTE ? preferences.te.dismissedSubscriptions ?? [] : []).sorted()
     }
@@ -654,11 +634,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
         else { throw CockpitBridgeError.unavailable }
-        #if MODELPLAN_TEST_ONLY_SPI
-        guard usesTE || CommunityCockpitApplicationFactory.verificationFrozenRocket else { throw CockpitBridgeError.unavailable }
-        #else
         guard usesTE else { throw CockpitBridgeError.unavailable }
-        #endif
         let verified=try verifiedBundle ?? Self.admit(bundle:bundle,pins:CommunityCockpitApplicationFactory.manifestPins)
         verifiedBundle=verified
         return makePage(context:context,verified:verified)
