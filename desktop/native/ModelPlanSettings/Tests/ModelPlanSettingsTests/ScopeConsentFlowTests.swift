@@ -629,7 +629,7 @@ import ModelPlanWire
                 let english = language == .english
                 for name in ["Codex", "Claude Code"] {
                     let note = english
-                        ? "Lets \(name) know your quota: a hint before it runs out, a stronger model when there is room."
+                        ? "\(name) can warn you before your quota runs out, and suggest a stronger model when there is room."
                         : "让 \(name) 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"
                     XCTAssertTrue(viewTexts(view).contains(note))
                 }

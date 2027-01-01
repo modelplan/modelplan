@@ -753,11 +753,11 @@ import ModelPlanWire
             installCodex.setAccessibilityLabel(language == .english ? "Install Codex plugin" : "安装 Codex 插件")
             installClaude.setAccessibilityLabel(language == .english ? "Install Claude Code plugin" : "安装 Claude Code 插件")
             settingsRow(.init("Codex plugin", "Codex 插件"),
-                        note: .init("Lets Codex know your quota: a hint before it runs out, a stronger model when there is room.",
+                        note: .init("Codex can warn you before your quota runs out, and suggest a stronger model when there is room.",
                                     "让 Codex 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
                         result: codexInstalled, buttons: [installCodex], id: "scope.row.plugin.codex")
             settingsRow(.init("Claude Code plugin", "Claude Code 插件"),
-                        note: .init("Lets Claude Code know your quota: a hint before it runs out, a stronger model when there is room.",
+                        note: .init("Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.",
                                     "让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
                         buttons: [installClaude], id: "scope.row.plugin.claude")
         } else {
