@@ -50,7 +50,7 @@ const usageNoticeReady = `(() => {
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
 export const unconfirmedScenes = {
-  'usage-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
+  'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
     " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
     " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
   'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
@@ -68,7 +68,7 @@ export const unconfirmedScenes = {
 
 /** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
 function unconfirmedRecords(data, scenario, at, seed) {
-  const key = scenario === 'usage-zcode-key';
+  const key = scenario === 'usage-unconfirmed-zcode-key';
   if (key) {
     const plan = sub('zai', { ref: '0000000000000036', observed: at(-2), windows: [win('week', { reset: at(120) })] });
     const quota = scene([plan], { now: at(0) }).data;

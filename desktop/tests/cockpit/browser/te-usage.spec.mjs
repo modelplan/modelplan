@@ -1327,9 +1327,9 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
     await expect.poll(() => page.evaluate(shown)).toBe(true);
     await expect(page.locator('.te-ghost')).toHaveCount(0);
     await page.evaluate(() => document.fonts.ready.then(() => 0));
-    if (scene === 'usage-zcode-key' || scene === 'usage-unconfirmed-mixed' || scene === 'usage-unconfirmed-only') {
+    if (scene === 'usage-unconfirmed-zcode-key' || scene === 'usage-unconfirmed-mixed' || scene === 'usage-unconfirmed-only') {
       const notice = page.locator('[data-role=te-usage-unbound]');
-      const sentence = scene === 'usage-zcode-key'
+      const sentence = scene === 'usage-unconfirmed-zcode-key'
         ? (locale === 'en' ? 'Not counted under this API key: 1 ZCode session.' : '未计入这个 API 密钥：1 个 ZCode 会话。')
         : (locale === 'en' ? 'Excluded from this account: 2 sessions could not be verified.' : '未计入此账号：有 2 个会话无法确认归属。');
       await expect(notice).toContainText(sentence);

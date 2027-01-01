@@ -32,6 +32,7 @@ export type WireAccountActivity = {
   readonly "phase": "model" | "tool" | "finished" | "fallback";
   readonly "recordAt": string;
   readonly "sessionRef": string;
+  readonly "subagentAt"?: string;
   readonly "subscriptionRef": string;
 };
 
@@ -1203,6 +1204,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "sessionRef": {
+        "type": "string"
+      },
+      "subagentAt": {
+        "format": "date-time",
         "type": "string"
       },
       "subscriptionRef": {

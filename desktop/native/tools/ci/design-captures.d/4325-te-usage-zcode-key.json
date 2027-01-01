@@ -3,7 +3,8 @@
   "surfaces": [
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture4325UsageKey",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": ["usage-unconfirmed-zcode-key"],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
@@ -15,10 +16,10 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
-    "usage-zcode-key-silver-en-US.png",
-    "usage-zcode-key-silver-zh-CN.png",
-    "usage-zcode-key-black-en-US.png",
-    "usage-zcode-key-black-zh-CN.png"
+    "usage-unconfirmed-zcode-key-silver-en-US.png",
+    "usage-unconfirmed-zcode-key-silver-zh-CN.png",
+    "usage-unconfirmed-zcode-key-black-en-US.png",
+    "usage-unconfirmed-zcode-key-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }
