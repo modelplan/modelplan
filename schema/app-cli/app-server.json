@@ -202,6 +202,10 @@
         "sessionRef": {
           "type": "string"
         },
+        "subagentAt": {
+          "format": "date-time",
+          "type": "string"
+        },
         "subscriptionRef": {
           "type": "string"
         }

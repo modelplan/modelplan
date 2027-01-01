@@ -60,6 +60,7 @@ const copied = [
   "claude-code/skills/model-plan/cli-pin.json", "codex/skills/model-plan/cli-pin.json",
   "claude-code/.claude-plugin/plugin.json", "codex/.codex-plugin/plugin.json",
   `${native}/consent-cli-pin.json`, `${native}/tools/generate-consent-cli-identity.py`, consentTest,
+  `${native}/tools/distribution/source_cli.py`,
   `${native}/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentCLIIdentity.generated.swift`,
   `${native}/verification/u5-real-input-scenario.json`,
 ];
