@@ -154,7 +154,8 @@ A record written by an earlier version may carry a browser-session marker: the
 removed helper cached a session cookie in its own Keychain item. ModelPlan cannot
 clear that item any more. Disconnect or Forget revokes the permission and removes
 ModelPlan's readings for the tool, then reports the cleanup as incomplete and
-keeps the marker; remove the item yourself in Keychain Access. `disconnect` stops
+keeps the marker; remove the item yourself in Keychain Access. That tool then stays
+cleanup-pending: ModelPlan does not read it again, even after a new grant. `disconnect` stops
 erasing at such a tool after revoking every selected permission; run
 `modelplan consent cleanup --json` to erase the remaining tools' readings.
 
@@ -177,7 +178,7 @@ Passive 禁止自动导入工具凭据/钥匙串，Off 停止个人读取器。�
 里存有辅助程序的 GLM 选择而没有任何 GLM 授权记录，GLM 须先授权。断开和忘记仍会删除辅助程序缓存
 读数中该工具的条目，重置还会删除已下载的辅助程序。
 旧记录可能带有浏览器会话标记：辅助程序把会话 cookie 缓存在它自己的钥匙串条目里，ModelPlan 已无法清除。
-断开或忘记会撤销授权并删除该工具的读数，然后报告清理未完成并保留标记，请在“钥匙串访问”中自行删除。
+断开或忘记会撤销授权并删除该工具的读数，然后报告清理未完成并保留标记，请在“钥匙串访问”中自行删除。此后该工具保持待清理状态：即使重新授权，ModelPlan 也不再读取它。
 `disconnect` 撤销所有选中的授权后，删除到这类工具即停止；运行 `modelplan consent cleanup --json`
 删除其余工具的读数。确认前列出接收凭据的主机和所选地区；JSON 只预览，连接不触发读取或后台工作。
 

@@ -330,7 +330,7 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 			for _, id := range request.Deny {
 				r := s.Tools[id]
 				// Keep legacy cookie cleanup pending until it is resolved.
-				if err := forgetConsentTool(st, id, false); err != nil || r.BrowserCookieCache {
+				if err := forgetConsentTool(st, id, false); err != nil || s.CookieCleanupOwed(id) {
 					pending = append(pending, id)
 					continue
 				}

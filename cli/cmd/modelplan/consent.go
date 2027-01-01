@@ -255,6 +255,9 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 			for id := range current.Tools {
 				ids = append(ids, id)
 			}
+			for id := range current.CookieCleanup {
+				ids = append(ids, id)
+			}
 		}
 		sort.Strings(ids)
 		unique := ids[:0]
@@ -266,7 +269,7 @@ func disconnectTools(args []string, all bool, stdout, stderr io.Writer, st *stor
 		ids = unique
 		revokedAt := time.Now().UTC()
 		for _, id := range ids {
-			cookies[id] = current.Tools[id].BrowserCookieCache
+			cookies[id] = current.CookieCleanupOwed(id)
 			if err := consent.Set(current, id, false, "", "", revokedAt); err != nil {
 				return err
 			}

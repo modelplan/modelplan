@@ -64,6 +64,9 @@ type State struct {
 	Privacy        string            `json:"privacy"`
 	Tools          map[string]Record `json:"tools"`
 	Hinted         map[string]bool   `json:"hinted,omitempty"`
+	// CookieCleanup names the tools whose dropped helper record left a cached
+	// browser cookie to remove by hand. It is an obligation, never a permission.
+	CookieCleanup map[string]bool `json:"cookieCleanup,omitempty"`
 	// Requests is keyed by (storeEpoch, requestId). Schema-1 receipts migrate
 	// from their reserved Hinted namespace without changing their hashes/results.
 	Requests map[string]Receipt `json:"requests,omitempty"`
@@ -174,6 +177,7 @@ func (s *State) dropRetiredSelections() {
 		if r.Backend != "codexbar" && r.Backend != "codexbar-compat" && !strings.HasPrefix(r.ReaderID, "codexbar:") {
 			continue
 		}
+		s.keepCookieCleanup(id, r)
 		if !r.Allowed {
 			r.Backend, r.ReaderID = "", ""
 			s.Tools[id] = r
@@ -187,8 +191,12 @@ func (s *State) dropRetiredSelections() {
 		delete(s.Hinted, id)
 	}
 	for id, r := range s.Scopes {
-		if r.Allowed && (strings.HasSuffix(id, ".account_usage.codexbar") || strings.HasSuffix(id, ".account_usage.browser_session")) {
-			tool, _, _ := strings.Cut(id, ".")
+		if !strings.HasSuffix(id, ".account_usage.codexbar") && !strings.HasSuffix(id, ".account_usage.browser_session") {
+			continue
+		}
+		tool, _, _ := strings.Cut(id, ".")
+		s.keepCookieCleanup(tool, r)
+		if r.Allowed {
 			if _, decided := s.Tools[tool]; !decided {
 				if s.NeedsConsent == nil {
 					s.NeedsConsent = map[string]bool{}
@@ -199,6 +207,21 @@ func (s *State) dropRetiredSelections() {
 			delete(s.Scopes, id)
 		}
 	}
+}
+
+func (s *State) keepCookieCleanup(tool string, r Record) {
+	if !r.BrowserCookieCache {
+		return
+	}
+	if s.CookieCleanup == nil {
+		s.CookieCleanup = map[string]bool{}
+	}
+	s.CookieCleanup[tool] = true
+}
+
+// CookieCleanupOwed reports a legacy cached cookie that ModelPlan cannot remove.
+func (s State) CookieCleanupOwed(tool string) bool {
+	return s.Tools[tool].BrowserCookieCache || s.CookieCleanup[tool]
 }
 
 // The removed helper's GLM selection was stored beside consent.json. Without a recorded GLM
