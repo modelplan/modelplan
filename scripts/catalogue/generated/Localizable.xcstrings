@@ -1,5 +1,23 @@
 {
   "sourceLanguage": "en",
-  "strings": {},
+  "strings": {
+    "summary.readersOff": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Reading is off"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读取已关闭"
+          }
+        }
+      }
+    }
+  },
   "version": "1.0"
 }

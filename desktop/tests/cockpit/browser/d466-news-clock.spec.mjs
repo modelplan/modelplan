@@ -31,6 +31,47 @@ test.describe('TE Deck',()=>{
  const alert=page=>page.locator('[data-role=te-alert]');
  const line=page=>page.locator('[data-role=te-reminder-list] li[data-level=blue]');
  const announcement=()=>banked('announced','direct_reset');
+
+ // macrevb-1290-7: a routine rollover cannot retire the matching account's news.
+ test('a direct reset retires only when the engine says it reached this subscription',async({page})=>{
+  const data=visualFixture().data,row=data.projection.rows[0],account=row.accounts[0],week=account.windows[1];
+  data.projection.rows=data.projection.rows.slice(0,2);
+  data.subscriptions=data.subscriptions.slice(0,2);
+  data.details.subscriptions=data.details.subscriptions.slice(0,2);
+  data.details.sessions=[];data.details.forecasts=[];data.details.peaks=[];
+  for(const tool of data.projection.rows){
+   Object.assign(tool,{state:'fresh',consent:'allowed',expiresAt:iso(NOW+H)});
+   for(const a of tool.accounts){
+    Object.assign(a,{observedAt:iso(NOW-MIN),freshUntil:iso(NOW+H),valueState:'current'});
+    for(const w of a.windows)Object.assign(w,{current:true,validUntil:a.freshUntil});
+   }
+  }
+  const confirmedAt=NOW-10*MIN,cycle=start=>Object.assign(week,{durationSeconds:604800,resetsAt:iso(start+7*864e5)});
+  const event={version:1,id:'direct-1127',provider:'openai',rowId:row.id,kind:'direct_reset',status:'confirmed',
+   publishedAt:iso(confirmedAt-H),confirmedAt:iso(confirmedAt),expiresAt:iso(NOW+7*864e5),source:{kind:'publication',publicationId:'0123456789abcdef01234567'}};
+  data.details.resetEvents=[event];
+  cycle(confirmedAt-4*MIN);
+  const {send,receive}=await open(page,data);
+  const check=async expected=>{
+   await alert(page).click();
+   await expect(page.locator('[data-news="direct-1127#confirmed"]')).toHaveCount(expected?1:0);
+   await alert(page).click();
+  };
+  await check(true);
+  cycle(confirmedAt+MIN);
+  for(const [remaining,arrivals] of [[52,undefined],[51,[{subscriptionRef:account.subscriptionRef,state:'not_arrived'}]],
+   [50,[{subscriptionRef:account.subscriptionRef,state:'cannot_tell'}]],
+   [49,[{subscriptionRef:data.projection.rows[1].accounts[0].subscriptionRef,state:'arrived',arrivedAt:iso(NOW-MIN)}]]]){
+   event.arrivals=arrivals;week.remainingPercent=remaining;
+   expect(await receive(send('display',{data}))).toBe(true);
+   await expect(page.locator('[data-reading="'+account.subscriptionRef+':'+week.id+'"]')).toHaveAttribute('data-remaining',String(remaining));
+   await expect(page.locator('[data-reading="'+account.subscriptionRef+':'+week.id+'"]')).toHaveAttribute('data-reading-value',String(remaining));
+   await check(true);
+  }
+  event.arrivals=[{subscriptionRef:account.subscriptionRef,state:'arrived',arrivedAt:iso(confirmedAt+MIN)}];
+  expect(await receive(send('display',{data}))).toBe(true);
+  await check(false);
+ });
  const deadline=page=>page.evaluate(()=>window.__posts.filter(m=>m.type==='nextDeadline').at(-1)?.deadlineUnixMs);
  const tick=async(page,bridge,at)=>{
   await page.clock.setFixedTime(new Date(at));

@@ -2714,13 +2714,14 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
   const empty = structuredClone(data);
   empty.projection.rowsSummary = { ...empty.projection.rowsSummary, state: 'empty',
     reason: { code: 'no_dock_rows', text: { en: 'No Dock reading', zh: '尚无 Dock 读数' } } };
-  for (const [locale, disabled, noSubscriptions] of [
-    ['en', texts.en, 'No subscriptions yet'],
-    ['zh-CN', texts.zh, '还没有订阅'],
+  for (const [locale, disabled, catalogued, noSubscriptions] of [
+    ['en', texts.en, 'Reading is off', 'No subscriptions yet'],
+    ['zh-CN', texts.zh, '读取已关闭', '还没有订阅'],
   ]) {
     await test.step(locale, async () => {
       const { receive } = await open(page, 'day', { appearance: { ...appearance, locale, reduceMotion: true } });
       const heading = page.getByRole('heading', { name: disabled, exact: true });
+      const ownHeading = page.getByRole('heading', { name: catalogued, exact: true });
       const emptyHeading = page.getByRole('heading', { name: noSubscriptions, exact: true });
       expect(await receive('display', { data })).toBe(true);
       await expect(heading).toBeVisible();
@@ -2728,8 +2729,8 @@ test('D791 P2-58: Deck stays open and shows the engine’s readers-off message',
 
       expect(await receive('display', { data: empty })).toBe(true);
       await expect(emptyHeading).toBeVisible();
-      expect(await receive('shell', { ...shell, readersOffText: texts })).toBe(true);
-      await expect(heading).toBeVisible();
+      expect(await receive('shell', { ...shell, readersOff: true })).toBe(true);
+      await expect(ownHeading).toBeVisible();
       expect(await receive('shell', shell)).toBe(true);
       await expect(emptyHeading).toBeVisible();
       expect(await receive('display', { data: readings() })).toBe(true);

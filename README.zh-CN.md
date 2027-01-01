@@ -21,6 +21,8 @@
 <img src="desktop/official-visuals/readme/hero-zh.webp" alt="完整面板、速览和贴在屏幕右边的额度条，四个订阅的额度一目了然" width="100%">
 </picture>
 
+<sub>App 图片用的是演示数据，画面是下一版的样子。</sub>
+
 [功能](#它替你盯着什么) · [网站](#不装-app-也能用) · [安装](#安装) · [隐私](#隐私) · [常见问题](#常见问题) · [English](README.md)
 
 </div>
@@ -57,7 +59,7 @@
 
 官方预告要提前重置你的套餐，时间带上会标出时间和「待确认」。如果你的账号也在范围内，今天剩下的就放开用。
 
-<sub>图中引用的是 Tibo 在 X 上的[公开预告](https://x.com/thsottiaux/status/2134162240869916889)，额度和日期为演示数据。</sub>
+<sub>图中引用的是 OpenAI Codex 团队的 Tibo 在 X 上的[公开预告](https://x.com/thsottiaux/status/2134162240869916889)，额度和日期为演示数据。</sub>
 
 </td>
 <td width="50%" valign="top">
@@ -71,8 +73,6 @@
 </td>
 </tr>
 </table>
-
-<!-- 27 秒主片随 beta.8 放在这里 -->
 
 ### 三种形态，随你用
 
@@ -137,7 +137,7 @@ curl -fsSL https://raw.githubusercontent.com/modelplan/modelplan/main/install.sh
 - **没有账号，没有遥测。**
 - **只给建议。** 从不替你换模型或档位。
 
-[完整说明](https://modelplan.ai/privacy)
+[完整说明](https://modelplan.ai/privacy?lang=zh)
 
 ## 常见问题
 

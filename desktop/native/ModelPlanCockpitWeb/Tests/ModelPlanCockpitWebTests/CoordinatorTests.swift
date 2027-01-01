@@ -67,6 +67,8 @@ actor HeldClient: EngineClient {
   var restoredPins:[[String]]=[]
   func setPinnedModels(_ ids:[String]) { restoredPins.append(ids) }
   func setAckedCautions(_ ids:[String]) { restoredCautions.append(ids) }
+  var readersOffUpdates:[Bool]=[]
+  func setReadersOff(_ value:Bool) { readersOffUpdates.append(value) }
   var clearWaiter: CheckedContinuation<Void, Never>?
   var sequence = 0
   init(_ context: CockpitEngineContext) { state = CockpitBridgeState(context: context) }
@@ -145,6 +147,23 @@ final class CoordinatorTests: XCTestCase {
     XCTAssertEqual(opened, 1)
     XCTAssertEqual(unavailable, [.noDelivery], "Only the open before the engine was ready; no second failure")
     XCTAssertTrue(coordinator.diagnosticState.contains("pendingOpen=false"))
+    await coordinator.shutdown(); await client.stop()
+  }
+
+  /// #4248: a new page starts with the current state, and only a change is sent after that.
+  @MainActor func testReadersOffReachesTheNewPageAndEachChangeReachesTheOpenOne() async {
+    var pages: [PageProbe] = []
+    let coordinator = EngineCockpitCoordinator { let page = PageProbe($0); pages.append(page); return page }
+    let client = HeldClient(); coordinator.bind(client: client)
+    coordinator.readersOff = true
+    coordinator.open()
+    await coordinator.consume(.context(EngineDeliveryContext(
+      sessionID: "s-" + UUID().uuidString.lowercased(),
+      floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)))
+    XCTAssertEqual(pages.map(\.readersOffUpdates), [[true]])
+    coordinator.readersOff = true
+    coordinator.readersOff = false
+    XCTAssertEqual(pages.map(\.readersOffUpdates), [[true, false]])
     await coordinator.shutdown(); await client.stop()
   }
 

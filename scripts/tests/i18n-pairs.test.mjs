@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,copyFileSync} from 'node:fs';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,rmSync,copyFileSync,globSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {execFileSync} from 'node:child_process';
 import {pathToFileURL, fileURLToPath} from 'node:url';
-import {generate, load} from '../catalogue/generate.mjs';
+import {destinations, generate, load} from '../catalogue/generate.mjs';
 
 const product = { test: (title, ...rest) => test('reads product files: ' + title, ...rest) };
-const catalogue = fileURLToPath(new URL('../catalogue/', import.meta.url));
+const root = fileURLToPath(new URL('../../', import.meta.url));
 import {swiftFindings,tableFindings} from '../check-i18n-pairs.mjs';
 
 const dirWith=text=>{const d=mkdtempSync(join(tmpdir(),'i18n-'));mkdirSync(join(d,'S'));writeFileSync(join(d,'S/A.swift'),text);return d;};
@@ -26,8 +26,44 @@ test('the cockpit tables and the Swift tree have no unpaired Chinese outside the
 
 product.test('checked-in Go, TypeScript and Apple resources match the catalogue', () => {
   for (const [name, contents] of Object.entries(generate(load()))) {
-    assert.equal(readFileSync(join(catalogue, 'generated', name), 'utf8'), contents, name);
+    assert.equal(readFileSync(join(root, destinations[name]), 'utf8'), contents, name);
   }
+});
+
+/** The places in product source that write out a sentence of the catalogue in two of its languages. */
+function ownCopies(files, tables) {
+  const found = [];
+  const keys = [...tables.get('en').keys()];
+  const words = keys.map(key => [key, [...tables.values()].map(table => table.get(key).tokens).filter(tokens => tokens.length === 1)
+    .map(([text]) => text).filter(text => typeof text === 'string')]);
+  for (const [path, source] of files) {
+    const lines = source.split('\n');
+    for (const [key, [first, ...others]] of words) lines.forEach((line, i) => {
+      const near = lines.slice(Math.max(0, i - 2), i + 3).join('\n');
+      const quotes = (text, inside) => ['"', "'", '`'].some(mark => inside.includes(mark + text + mark));
+      if (first && quotes(first, line) && others.some(text => quotes(text, near))) found.push(path + ':' + (i + 1) + ' ' + key);
+    });
+  }
+  return found;
+}
+
+test('a surface with its own copy of a catalogue sentence is found, in Go, Swift and TypeScript', t => {
+  const {dir} = fixture(t);
+  const copies = [
+    ['a.go', 'CodeReady: {EN: "Ready", ZH: "就绪"},'],
+    ['b.swift', 'return english\n ? "Ready"\n : "就绪"'],
+    ['c.ts', "const words = { en: 'Ready', 'zh-CN': '就绪' };"],
+  ];
+  const clean = [['d.swift', 'Text("Ready for it", "就绪了")'], ['e.go', 'log("Ready")'], ['f.ts', "status(locale) // '就绪'"]];
+  assert.deepEqual(ownCopies([...copies, ...clean], load(dir)), ['a.go:1 status', 'b.swift:2 status', 'c.ts:1 status']);
+});
+
+product.test('no surface keeps its own language pair of a sentence that moved to the catalogue', () => {
+  const paths = globSync(['cli/**/*.go', 'clients/**/*.swift', 'desktop/native/**/*.swift', 'desktop/cockpit/{src,shared,generated}/**/*.{ts,js}',
+    'schema/app-cli/display-messages.json'], {cwd: root, exclude: name => ['node_modules', '.build', 'Tests'].includes(name)})
+    .filter(path => !/_test\.go$|Tests?\.swift$/.test(path) && !Object.values(destinations).includes(path));
+  assert.ok(paths.length > 500);
+  assert.deepEqual(ownCopies(paths.map(path => [path, readFileSync(join(root, path), 'utf8')]), load()), []);
 });
 
 function fixture(t) {
@@ -57,18 +93,54 @@ test('each locale must supply the same keys and typed parameters', t => {
   assert.throws(() => load(dir), /duplicate key/);
 });
 
+test('a plural branch keeps the space after its brace on every surface that formats it', async t => {
+  const {dir, put} = fixture(t);
+  put('en', {done: 'Processed{count, plural, one { # item} other { # items }}now'});
+  put('zh-CN', {done: '已处理{count, plural, other { # 项}}'});
+  const files = generate(load(dir));
+  const api = await compiled(dir, files);
+  assert.equal(api.done('en', {count: 1}), 'Processed 1 itemnow');
+  assert.equal(api.done('en', {count: 2}), 'Processed 2 items now');
+  assert.equal(api.done('zh-CN', {count: 2}), '已处理 2 项');
+  const {plural} = JSON.parse(files['Localizable.xcstrings']).strings.done.localizations.en.substitutions.count.variations;
+  assert.equal(plural.one.stringUnit.value, ' %1$lld item');
+  assert.equal(plural.other.stringUnit.value, ' %1$lld items ');
+});
+
+test('a key may name its area with a dot, but not the function of another key', t => {
+  const {dir, put} = fixture(t);
+  for (const locale of ['en', 'zh-CN']) put(locale, {'summary.ready': 'Ready'});
+  assert.match(generate(load(dir))['catalogue.go'], /func SummaryReady\(\) Message \{\n\treturn Message\{Key: "summary\.ready"/);
+  for (const table of [{'summary.ready': 'A', summaryReady: 'B'}, {'summary.': 'A'}, {'summary.Ready': 'A'}]) {
+    put('en', table);
+    assert.throws(() => load(dir), /Invalid key/);
+  }
+});
+
+async function compiled(dir, files) {
+  for (const name of ['generated', 'src']) mkdirSync(join(dir, name));
+  copyFileSync(join(root, 'desktop/cockpit/src/catalogue-format.ts'), join(dir, 'src/catalogue-format.ts'));
+  // Node runs the TypeScript source here, so the import names the file that tsc would compile.
+  for (const [name, contents] of Object.entries(files)) writeFileSync(join(dir, 'generated', name), contents.replace('catalogue-format.js', 'catalogue-format.ts'));
+  return import(pathToFileURL(join(dir, 'generated/catalogue.ts')));
+}
+
 test('a third locale needs one file and one list entry, with exact, base and English fallback', async t => {
   const {dir, put} = fixture(t);
   const detail = '{amount, number} / {day, date} / {elapsed, duration}';
+  const greeting = 'Hello {name}';
   for (const locale of ['en', 'zh-CN']) {
     const table = JSON.parse(readFileSync(join(dir, locale + '.json'), 'utf8'));
-    put(locale, {...table, detail});
+    put(locale, {...table, detail, greeting});
   }
   const before = generate(load(dir));
   put('locales', ['en', 'zh-CN', 'qaa']);
-  put('qaa', {status: 'Zor', report: '{name}: {count, plural, other {# zun}}', detail});
+  put('qaa', {status: 'Zor', report: '{name}: {count, plural, other {# zun}}', detail, greeting: '{name}, zo'});
   const files = generate(load(dir));
-  assert.equal(files['catalogue.go'], before['catalogue.go']);
+  // The functions the engine calls stay the same; only the table of texts grows.
+  const functions = go => go.slice(go.indexOf('// Text formats'));
+  assert.ok(functions(before['catalogue.go']).length);
+  assert.equal(functions(files['catalogue.go']), functions(before['catalogue.go']));
   const strings = JSON.parse(files['Localizable.xcstrings']).strings;
   assert.equal(strings.status.localizations.qaa.stringUnit.value, 'Zor');
   const plural = strings.report.localizations.qaa.substitutions.count;
@@ -76,10 +148,7 @@ test('a third locale needs one file and one list entry, with exact, base and Eng
   assert.equal(plural.variations.plural.other.stringUnit.value, '%1$lld zun');
   assert.equal(strings.report.localizations['zh-CN'].stringUnit.value, '%#@count@：%2$@');
 
-  mkdirSync(join(dir, 'generated'));
-  copyFileSync(join(catalogue, 'format.ts'), join(dir, 'format.ts'));
-  for (const [name, contents] of Object.entries(files)) writeFileSync(join(dir, 'generated', name), contents);
-  const api = await import(pathToFileURL(join(dir, 'generated/catalogue.ts')));
+  const api = await compiled(dir, files);
   assert.throws(() => api.report('en', {count: 1}), /Invalid catalogue parameter/);
   assert.equal(api.status('zh-cn'), '就绪');
   assert.equal(api.status('qaa'), 'Zor');
@@ -89,6 +158,10 @@ test('a third locale needs one file and one list entry, with exact, base and Eng
   assert.equal(api.report('en', {name: 'A', count: 1}), 'A: 1 item');
   assert.equal(api.report('en', {name: 'A', count: 2}), 'A: 2 items');
   assert.equal(api.report('qaa-AT', {name: 'A', count: 2}), 'A: 2 zun');
+  assert.equal(api.sentence('qaa-AT', 'status'), 'Zor');
+  assert.equal(api.sentence('en', 'newer.key'), undefined);
+  assert.equal(api.sentence('en', 'greeting'), undefined, 'a missing parameter');
+  assert.equal(api.sentence('en', 'greeting', {name: '{name}'}), 'Hello {name}');
   const values = {amount: 1234.5, day: 0, elapsed: 90};
   for (const locale of ['en', 'zh-CN']) {
     const expected = [
@@ -105,6 +178,13 @@ test('a third locale needs one file and one list entry, with exact, base and Eng
     'func TestMessage(t *testing.T) {',
     '  m := Report(2, "A")',
     '  if m.Key != "report" || m.Params["count"] != int64(2) || m.Params["name"] != "A" { t.Fatal(m) }',
+    '  if text, ok := m.Text("en"); ok || text != "" { t.Fatal("a plural is not formatted here", text) }',
+    '  for locale, want := range map[string]string{"zh-cn": "就绪", "qaa": "Zor", "qaa-AT": "Zor", "fr-CA": "Ready", "invalid_tag": "Ready", "": "Ready"} {',
+    '    if text, ok := Status().Text(locale); !ok || text != want { t.Fatal(locale, text) }',
+    '  }',
+    '  if text, ok := Greeting("{name}").Text("qaa-AT"); !ok || text != "{name}, zo" { t.Fatal(text) }',
+    '  if text, ok := (Message{Key: "greeting"}).Text("en"); ok || text != "" { t.Fatal("missing parameter", text) }',
+    '  if text, ok := (Message{Key: "newer.key"}).Text("en"); ok || text != "" { t.Fatal("unknown key", text) }',
     '}',
   ].join('\n'));
   execFileSync('go', ['test', 'catalogue.go', 'catalogue_test.go'], {cwd: go});

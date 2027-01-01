@@ -54,7 +54,7 @@ function choose(c: TE) {
   }
   followMonth(c);
   const pages = pagesFor(c.model);
-  const managedWaiting = !c.engineBusy && !c.readersOffText && pages.summary?.state !== 'readers_off';
+  const managedWaiting = !c.engineBusy && !c.readersOff && pages.summary?.state !== 'readers_off';
   // Hidden subscriptions are connected, so a page they leave without a column is not a first run.
   const detectionList = (!c.managedSubscriptions || managedWaiting) && pending.length > 0 && c.rows.every(row => row.consent) &&
     !(!c.rows.length && pages.hidden(c.detected));
