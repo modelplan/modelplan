@@ -96,6 +96,36 @@ test('Where gives the bilingual lower bound for capped unassigned sessions on ol
   assert.equal(notice('zh-CN'), '没对上账号 · 至少 2 个会话');
 });
 
+test('Where names a hidden No project row separately from the other project count in both languages', () => {
+  const { data, member, day, window } = sample();
+  const [scope] = window.subscriptionProjects;
+  scope.otherProjects = 0;
+  scope.sessionCount = 6;
+  scope.projects = ['A', 'B', 'C', 'D', 'E', null].map((label, index) => ({
+    kind: label ? 'repo' : 'none', label, sessions: 1, tokens: 6 - index,
+  }));
+  const page = locale => projectWhere(data, [member], [member], member, 'today',
+    { locale, showProjectNames: true }, day, day);
+  for (const [locale, heading, label] of [
+    ['en', '5 projects', '1 other project · No project'],
+    ['zh-CN', '5 个项目', '其余 1 个项目 · 没有项目'],
+  ]) {
+    const where = page(locale);
+    assert.ok(where.conclusion.includes(heading));
+    assert.deepEqual(where.shownProjects.map(project => project.name), ['A', 'B', 'C', 'D']);
+    assert.equal(where.remainder.count, 1);
+    assert.deepEqual(where.remainder.totals, { sessions: 2, tokens: 3 });
+    assert.ok(renderWhere(where, blank).lower.includes(label));
+  }
+
+  // The engine can report additional projects beyond the ranked rows.
+  scope.otherProjects = 1;
+  const capped = page('en');
+  assert.equal(capped.projectTotal, 6);
+  assert.equal(capped.remainder.label, '2 other projects · No project');
+  assert.equal(capped.remainder.totals, undefined);
+});
+
 test('Where retains omitted counts and strips hidden project titles before rendering', () => {
   const { data, member, day, window } = sample();
   const project = now => projectWhere(data, [member], [member], member, 'today',

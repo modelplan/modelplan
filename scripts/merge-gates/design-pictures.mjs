@@ -24,7 +24,7 @@ export function pictureReview(items, head) {
   if (!Number.isSafeInteger(run)) return null;
   const pictures = new Map();
   for (const line of source.body.slice(1)) {
-    if (!line || line.startsWith("DESIGN: ") || line === evidence) continue;
+    if (!line || line.startsWith("DESIGN: ") || line === evidence || /^Design-source: [a-f0-9]{64}$/.test(line)) continue;
     const match = picture.exec(line);
     if (!match) return null;
     const [, path, finish, language, row, revision, digest] = match;

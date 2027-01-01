@@ -18,10 +18,20 @@ def digest_file(path):
         raise ValueError('missing, linked or oversized helper')
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
-def metadata(source, raw, bundled):
-    if not re.fullmatch('[0-9a-f]{40}', source) or raw != SOURCE or not re.fullmatch('[0-9a-f]{64}', bundled):
+def metadata(source, raw, bundled, engine=None):
+    version, expected = VERSION, SOURCE
+    if engine is not None:
+        import sys
+        sys.path.insert(0, str(Path(__file__).resolve().parent / 'distribution'))
+        from source_cli import app_version
+        version, expected = app_version(source), engine['sourceSHA256ByArchitecture']
+        if engine['sourceCommit'] != source or engine['version'] != version:
+            raise ValueError('unverified release/source identity')
+    if (not re.fullmatch('[0-9a-f]{40}', source) or raw != expected or set(raw) != {'arm64', 'x86_64'}
+            or any(not re.fullmatch('[0-9a-f]{64}', digest) for digest in raw.values())
+            or not re.fullmatch('[0-9a-f]{64}', bundled)):
         raise ValueError('unverified release/source identity')
-    return {'ModelPlanPublicSource': source, 'ModelPlanHelperVersion': VERSION,
+    return {'ModelPlanPublicSource': source, 'ModelPlanHelperVersion': version,
             'ModelPlanSourceHelperSHA256ByArchitecture': dict(raw),
             'ModelPlanBundledHelperSHA256': bundled}
 
@@ -35,6 +45,7 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--app', type=Path)
     p.add_argument('--public-source')
+    p.add_argument('--engine', type=Path)
     p.add_argument('--arm64-input', type=Path)
     p.add_argument('--x86-64-input', type=Path)
     p.add_argument('--mode', choices=('release', 'unverified'), default='release',
@@ -55,7 +66,12 @@ def main():
         p.error('app, public-source and both raw helper inputs are required')
     raw = {'arm64': digest_file(a.arm64_input), 'x86_64': digest_file(a.x86_64_input)}
     bundled = digest_file(a.app / 'Contents/Helpers/modelplan')
-    fields = unverified_metadata(a.public_source, bundled) if a.mode == 'unverified' else metadata(a.public_source, raw, bundled)
+    if a.mode == 'unverified':
+        fields = unverified_metadata(a.public_source, bundled)
+    else:
+        if not a.engine or a.engine.is_symlink():
+            p.error('release requires the verified engine record')
+        fields = metadata(a.public_source, raw, bundled, json.loads(a.engine.read_text()))
     info_path = a.app / 'Contents/Info.plist'
     if info_path.is_symlink() or info_path.stat().st_size > 65536:
         raise ValueError('invalid bundle metadata')

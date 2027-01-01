@@ -14,7 +14,11 @@
     "where-no-project-silver-en-US.png",
     "where-no-project-silver-zh-CN.png",
     "where-no-project-black-en-US.png",
-    "where-no-project-black-zh-CN.png"
+    "where-no-project-black-zh-CN.png",
+    "where-no-project-rest-silver-en-US.png",
+    "where-no-project-rest-silver-zh-CN.png",
+    "where-no-project-rest-black-en-US.png",
+    "where-no-project-rest-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }
