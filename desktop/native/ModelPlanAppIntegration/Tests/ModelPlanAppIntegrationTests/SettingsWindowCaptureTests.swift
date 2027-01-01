@@ -731,7 +731,7 @@ private actor SettingsSceneEngine: EngineClient {
                     try await self.wait(details) { (self.control(details, in: frame) as? NSButton)?.isEnabled == true }
                     try XCTUnwrap(self.control(details, in: frame) as? NSButton).performClick(nil)
                 }
-                func line() -> String? { (self.control("readerkey.zai.keychain", in: frame) as? NSTextField)?.stringValue }
+                @MainActor func line() -> String? { (self.control("readerkey.zai.keychain", in: frame) as? NSTextField)?.stringValue }
                 if first {
                     try await self.wait("the unconfirmed pair") { line() == ReaderKeyStatus.unconfirmedLine.value(language) }
                     try XCTUnwrap(self.control("readerkey.zai.remove", in: frame) as? NSButton).performClick(nil)
