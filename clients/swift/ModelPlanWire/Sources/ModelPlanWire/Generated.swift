@@ -10962,19 +10962,22 @@ public struct WireSurfaceStripLane: Codable, Sendable {
 
 public struct WireSurfaceSubject: Codable, Sendable {
     public let `memberId`: String
+    public let `resetEventId`: String?
     public let `name`: RowsText
     public let `rest`: RowsText
     public let `mark`: WireSurfaceMark
     public let `spoken`: RowsText
     private enum CodingKeys: String, CodingKey {
         case `memberId`
+        case `resetEventId`
         case `name`
         case `rest`
         case `mark`
         case `spoken`
     }
-    public init(`memberId`: String, `name`: RowsText, `rest`: RowsText, `mark`: WireSurfaceMark, `spoken`: RowsText) throws {
+    public init(`memberId`: String, `resetEventId`: String? = nil, `name`: RowsText, `rest`: RowsText, `mark`: WireSurfaceMark, `spoken`: RowsText) throws {
         self.`memberId` = `memberId`
+        self.`resetEventId` = `resetEventId`
         self.`name` = `name`
         self.`rest` = `rest`
         self.`mark` = `mark`
@@ -10984,6 +10987,8 @@ public struct WireSurfaceSubject: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
+        if c.contains(.`resetEventId`), try c.decodeNil(forKey: .`resetEventId`) { throw WireDecodeError.invalidIdentity }
+        self.`resetEventId` = try c.decodeIfPresent(String.self, forKey: .`resetEventId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
         self.`rest` = try c.decode(RowsText.self, forKey: .`rest`)
         self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
@@ -10994,6 +10999,7 @@ public struct WireSurfaceSubject: Codable, Sendable {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`memberId`, forKey: .`memberId`)
+        try c.encodeIfPresent(`resetEventId`, forKey: .`resetEventId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`rest`, forKey: .`rest`)
         try c.encode(`mark`, forKey: .`mark`)

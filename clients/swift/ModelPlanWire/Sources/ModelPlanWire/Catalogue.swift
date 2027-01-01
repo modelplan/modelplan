@@ -7,6 +7,9 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "glance.announcedReset": [" announced reset "],
+            "glance.conditionalResetSeparator": [", announced reset by "],
+            "glance.extraReset": [" extra reset "],
             "launch.back": ["Return"],
             "launch.backLabel": ["Press to return to the Deck"],
             "launch.cancel": ["Press again to cancel"],
@@ -26,6 +29,9 @@ public enum WireCatalogue {
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "glance.announcedReset": [" 官方公告 "],
+            "glance.conditionalResetSeparator": ["，官方预告 "],
+            "glance.extraReset": [" 额外重置"],
             "launch.back": ["返回"],
             "launch.backLabel": ["按下返回面板"],
             "launch.cancel": ["再按取消"],
@@ -59,6 +65,18 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func glanceAnnouncedReset(locale: String) -> String {
+        sentence("glance.announcedReset", locale: locale)!
+    }
+
+    public static func glanceConditionalResetSeparator(locale: String) -> String {
+        sentence("glance.conditionalResetSeparator", locale: locale)!
+    }
+
+    public static func glanceExtraReset(locale: String) -> String {
+        sentence("glance.extraReset", locale: locale)!
     }
 
     public static func launchBack(locale: String) -> String {

@@ -411,7 +411,18 @@ private actor FeedTimer {
     func testNothingIsAskedBeforeConsentIsAccepted() async throws {
         let f = Fixture(), first = delivery(1)
         f.feed.configure(SettingsPreferences())
-        f.feed.setGlance(on: Self.display)
+        let content = TEGlanceNativeContent(environment: .init(
+            display: { (f.feed.display.surfaces.glance, false) },
+            want: { f.feed.setGlance(on: $0) },
+            alerts: { _, _, chinese, _ in TEGlanceAlerts(rows: [], ids: [], update: nil, chinese: chinese) },
+            acknowledge: { _, _ in }, chinese: { false }, dark: { false }, zaiMarkEnabled: false,
+            now: { Self.clock }, addSubscription: {}, manageSubscriptions: {}, reviewConsent: { _ in }))
+        f.feed.onChange = { [weak content] in content?.refresh() }
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        var ready = 0
+        content.willShow(offersDeck: false) { ready += 1 }
+        defer { content.didHide() }
+        XCTAssertEqual(view.face?.surface.state, .loading)
         await open(f, first)
         try await rows(f, first, sequence: 1)
         try await settle()
@@ -420,6 +431,8 @@ private actor FeedTimer {
         XCTAssertEqual(f.state, .loading)
         try await consent(f, first)
         try await until("accepted consent asks") { f.title == "page 1" }
+        XCTAssertEqual(view.face?.surface.title.en, "page 1")
+        XCTAssertEqual(ready, 1)
     }
 
     func testRevocationClearsTheRowsAndAsksOnlyUnderTheNewConsent() async throws {

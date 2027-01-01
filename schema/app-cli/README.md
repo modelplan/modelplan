@@ -492,6 +492,9 @@ records a look and replans queued reads under the usual limits. Widget queries,
 previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+When the Glance conclusion shows an announcement, including a conditional deadline,
+its optional `subject.resetEventId` names the selected reset event. Older clients
+can ignore it. Older engines omit it.
 For a live query, optional `glanceExpiries` gives successive Glance pictures in
 time order. At each entry's `at`, use its `glance` until the next entry or a new
 answer, even during a pending query. These pictures change expired readings

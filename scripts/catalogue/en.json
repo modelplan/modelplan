@@ -1,4 +1,7 @@
 {
+  "glance.announcedReset": " announced reset ",
+  "glance.conditionalResetSeparator": ", announced reset by ",
+  "glance.extraReset": " extra reset ",
   "launch.back": "Return",
   "launch.backLabel": "Press to return to the Deck",
   "launch.cancel": "Press again to cancel",

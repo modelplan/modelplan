@@ -19,6 +19,9 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"glance.announcedReset": {" announced reset "},
+		"glance.conditionalResetSeparator": {", announced reset by "},
+		"glance.extraReset": {" extra reset "},
 		"launch.back": {"Return"},
 		"launch.backLabel": {"Press to return to the Deck"},
 		"launch.cancel": {"Press again to cancel"},
@@ -38,6 +41,9 @@ var patterns = []struct {
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"glance.announcedReset": {" 官方公告 "},
+		"glance.conditionalResetSeparator": {"，官方预告 "},
+		"glance.extraReset": {" 额外重置"},
 		"launch.back": {"返回"},
 		"launch.backLabel": {"按下返回面板"},
 		"launch.cancel": {"再按取消"},
@@ -82,6 +88,21 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// GlanceAnnouncedReset is the message "glance.announcedReset".
+func GlanceAnnouncedReset() Message {
+	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
+}
+
+// GlanceConditionalResetSeparator is the message "glance.conditionalResetSeparator".
+func GlanceConditionalResetSeparator() Message {
+	return Message{Key: "glance.conditionalResetSeparator", Params: map[string]any{}}
+}
+
+// GlanceExtraReset is the message "glance.extraReset".
+func GlanceExtraReset() Message {
+	return Message{Key: "glance.extraReset", Params: map[string]any{}}
 }
 
 // LaunchBack is the message "launch.back".

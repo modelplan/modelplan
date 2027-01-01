@@ -164,7 +164,13 @@ import ModelPlanTEWindowLayout
                 return owner.shell.landing(at: point, glance: glance, size: owner.appearance.size, anchor: owner.anchor?())
             }
             application.setDeckArrival = { [weak owner] in owner?.shell.nextArrival = $0 }
-            application.mountNativeGlance(reviewConsent: { [weak coordinator] in coordinator?.requestConsentReview($0) },
+            application.mountNativeGlance(reviewConsent: { [weak application, weak coordinator] tool in
+                if let console = application?.console as? SharedEngineCockpitConsole {
+                    console.reviewGlanceConsent(tool)
+                } else {
+                    coordinator?.requestConsentReview(tool)
+                }
+            },
                                           addSubscription: { [weak application] in application?.openEmptyGlanceTarget() },
                                           deckPlace: { [weak owner] frame in
                 guard let owner else { return nil }
@@ -783,6 +789,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private var pageOpened = false
     /// P2-50: the Glance the next open comes from (see growFromGlance).
     private var glanceEntry: CockpitDeckPlacement.Entry?
+    private var glanceConsent: String?
     var fallback: EngineRowsConsole?
     private var appliedSettings: SettingsApplication?
     private let isForeground: @MainActor () -> Bool
@@ -822,6 +829,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         let onOpened = owner.coordinator?.onOpened
         owner.coordinator?.onOpened = { [weak self] in
             self?.pageOpened = true
+            if let self, let tool = self.glanceConsent {
+                self.glanceConsent = nil
+                self.owner.coordinator?.requestConsentReview(tool)
+            }
             self?.recovery.didOpenPage()
             self?.deckWasShown()
             onOpened?()
@@ -928,6 +939,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     func ownsWindow(_ window: NSWindow?) -> Bool { CockpitWindowController.owns(window) }
     var attachmentHintAnchor: CockpitAttachmentHintAnchor? { wantsVisible ? owner.coordinator?.attachmentHintAnchor : nil }
     func show() { show(fromStatusItem: false) }
+    /// A closing page can refuse the disclosure and a reopened page need not become ready again.
+    func reviewGlanceConsent(_ tool: String) {
+        guard let coordinator = owner.coordinator else { return }
+        if coordinator.isClosing || !coordinator.presented {
+            glanceConsent = tool
+        } else {
+            coordinator.requestConsentReview(tool)
+        }
+    }
     func show(fromStatusItem: Bool) {
         wantsVisible=true
         attempt += 1
@@ -973,6 +993,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     var onShowingChanged: (() -> Void)?
     /// The page closes through its normal transition; an open still waiting for its page is just cancelled.
     func requestClose() {
+        glanceConsent = nil
         DiagnosticsLog.shared.info("cockpit", "close requested pageOpened=\(pageOpened)")
         attempt += 1
         recovery.cancelPresentation()
@@ -981,6 +1002,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     func render() { fallback?.render() } // typed event delivery itself owns WK display.
     func hide() {
+        glanceConsent = nil
         if wantsVisible || pageOpened { DiagnosticsLog.shared.info("cockpit", "closed pageOpened=\(pageOpened) rebuilding=\(recovery.rebuilding)") }
         wantsVisible = false; glanceEntry = nil
         attempt += 1

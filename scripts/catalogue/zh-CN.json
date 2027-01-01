@@ -1,4 +1,7 @@
 {
+  "glance.announcedReset": " 官方公告 ",
+  "glance.conditionalResetSeparator": "，官方预告 ",
+  "glance.extraReset": " 额外重置",
   "launch.back": "返回",
   "launch.backLabel": "按下返回面板",
   "launch.cancel": "再按取消",
