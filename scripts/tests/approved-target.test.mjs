@@ -1342,6 +1342,10 @@ test("#4554: visual declarations require only the named surfaces", () => {
     ["none (the same picture, drawn when its first display pass is lost)", null],
     ["none, widget unchanged", null],
     ["no (Deck unchanged)", null],
+    ["none; order only", null],
+    ["none - the words stay", null],
+    ["no-balance widget hover card", ["widget"]],
+    ["no balance on the widget", ["widget"]],
     ["noteworthy", []],
     ["修改按钮颜色", []],
     ["widget-card", ["widget"]],
@@ -1365,6 +1369,9 @@ test("#4554: a page covers the Deck, but each named page needs its own source", 
   assert.deepEqual(check("none (the same picture, drawn when its first display pass is lost)", "none, internal"), []);
   assert.deepEqual(check("widget-card", "widget#tile-prepaid"), []);
   assert.match(check("widget-card", quota)[0], /missing.*widget/i);
+  assert.match(check("no-balance widget hover card", "none, internal")[0], /registered source/);
+  assert.match(check("no-balance widget hover card", quota)[0], /missing.*widget/i);
+  assert.deepEqual(check("no-balance widget hover card", "widget#card-spend-no-balance"), []);
 });
 
 test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {
