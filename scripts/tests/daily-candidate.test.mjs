@@ -104,6 +104,11 @@ test("daily delivery requests the updater on a beta release and stops before pub
   assert.match(release.jobs.feed.if, /inputs.daily_proof == ''/);
 });
 
+test("every job that judges a train may read the notes of a job that never got a runner", () => {
+  const daily = workflow("daily-candidate");
+  for (const job of ["plan", "request", "verify", "record"]) assert.equal(daily.jobs[job].permissions.checks, "read", job);
+});
+
 test("the independent monitor sees a missed start, escalates once, recovers and reopens the same issue", async () => {
   const checks = [run(1, "candidate-alarm", start),
     { ...run(0, "candidate-alarm", at(-100)), display_title: "Candidate alarm disabled" }];

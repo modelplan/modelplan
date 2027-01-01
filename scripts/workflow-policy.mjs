@@ -1573,14 +1573,14 @@ export function runnerInventoryProblems(text, path) {
 
 // Pin the dispatch, monitor and notification jobs, including their inputs and dependencies.
 const DAILY_WRITERS = {
-  ".github/workflows/daily-candidate.yml": { plan: "794636029634709c", request: "655635cc3d808dcb", dispatch: "389993e76ca12ce4", verify: "b15d3f469251bfc8", delivery: "e8c7f910a632bbb5", record: "13d9376acf279492" },
+  ".github/workflows/daily-candidate.yml": { plan: "41241de2829101b2", request: "4f52278a132646c0", dispatch: "389993e76ca12ce4", verify: "5f414c8e431a8c7d", delivery: "e8c7f910a632bbb5", record: "b2cee4e5e70c0c55" },
   ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
   ".github/workflows/candidate-watchdog.yml": { watchdog: "58555e53206d7cba" },
 };
 // U10 contracts runs without PyYAML. Accept only the reviewed workflow text there,
 // including the schedule gate, permissions and job bodies. Parse errors still fail.
 const DAILY_WORKFLOW_HASHES = {
-  ".github/workflows/daily-candidate.yml": "20449a3c47163caa",
+  ".github/workflows/daily-candidate.yml": "31e7e4e52332adfd",
   ".github/workflows/candidate-alarm.yml": "53bcead534bb1ee1",
   ".github/workflows/candidate-watchdog.yml": "f6a4132ac5753ac7",
 };
