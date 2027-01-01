@@ -91,10 +91,11 @@ private final class MemoryItems: ReaderKeyItems, @unchecked Sendable {
         if status == errSecSuccess { lock.withLock { markers[account] = .pending(earlier) } }
         return status
     }
-    func mark(_ account: String, accepted: Bool) -> OSStatus {
+    func mark(_ account: String, as marker: ReaderKeyMarker) -> OSStatus {
         lock.withLock {
+            guard keys[account] != nil else { return errSecItemNotFound }
             guard !refusesMarks else { return errSecInteractionNotAllowed }
-            markers[account] = accepted ? .accepted : .plain
+            markers[account] = marker
             return errSecSuccess
         }
     }
@@ -343,6 +344,25 @@ private actor VaultEngine: EngineClient {
         XCTAssertTrue(items.readAccounts.isEmpty)
         let repeated = await vault.resetKeys()
         XCTAssertTrue(repeated)
+    }
+
+    func testAppResetWithholdsTheEarlierRegionAfterPartialDeletion() async throws {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.setRecordedRegion(.china)
+        await s.engine.refuse(.lostWithoutACount)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        s.items.failDeletes()
+        let failed = await s.vault.resetKeys()
+        XCTAssertFalse(failed)
+        XCTAssertNil(s.items.key(spare))
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        let next = await relaunch(s)
+        let result = await agent(next).handle(try operation())
+        XCTAssertNil(result.accessToken)
+        s.items.allowDeletes()
+        let retried = await next.vault.resetKeys()
+        XCTAssertTrue(retried)
+        XCTAssertNil(s.items.key("zai"))
     }
 
     func testAppResetSignalStopsBeforeKeyDeletionAndReportsPreviewFailure() async {
@@ -1256,24 +1276,84 @@ private actor VaultEngine: EngineClient {
     }
 
     /// Remove while the engine or the Keychain does not answer. The status says what is still there.
-    func testARemovalThatFailsKeepsWhatIsLeftOfThePair() async {
+    func testARemovalThatFailsKeepsWhatIsLeftOfThePair() async throws {
         for answers in [true, false] {
             let s = setup(item: keyB, inKeychain: true)
+            await s.engine.setRecordedRegion(.china)
             await s.engine.refuse(.lostWithoutACount)
             _ = await s.backend.set(.zai, key: keyA, region: .global)
+            let region = await s.engine.recordedRegion
+            XCTAssertEqual(region, .global)
             await s.engine.answerStatus(answers)
             s.items.failDeletes(ofSpare: true)
             let none = await s.backend.remove(.zai)
             XCTAssertEqual(none.outcome, .keychainUnavailable); XCTAssertTrue(none.status.saveUnconfirmed, "answers \(answers)")
             XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai))
+            await s.engine.leaveOutTheCount(false)
+            let stillWaiting = await s.backend.status(.zai)
+            if answers { XCTAssertTrue(stillWaiting.saveUnconfirmed) }
+            let blocked = await agent(s).handle(try operation())
+            XCTAssertNil(blocked.accessToken)
+            await s.engine.leaveOutTheCount(true)
             s.items.failDeletes() // the replacement can be deleted now, the earlier key cannot
             let one = await s.backend.remove(.zai)
             XCTAssertEqual(one.outcome, .oneKeyRemoved)
-            XCTAssertFalse(one.status.saveUnconfirmed, "one key is left, and it is no longer blocked")
+            XCTAssertFalse(one.status.saveUnconfirmed, "one key is left, so the page shows a saved key")
             XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai))
-            let held = await s.vault.read("zai")
-            XCTAssertTrue(held == .key(keyB))
+            XCTAssertEqual(s.items.key("zai"), keyB)
+            XCTAssertNil(s.items.key(spare))
+            let next = await relaunch(s, settles: false)
+            for app in [s, next] {
+                let held = await app.vault.read("zai")
+                XCTAssertEqual(held, .unreadable(.interactionRequired))
+                let result = await agent(app).handle(try operation())
+                XCTAssertNil(result.accessToken)
+            }
+            let status = await next.backend.status(.zai)
+            XCTAssertEqual(status.region, .global)
+            let afterStatus = await agent(next).handle(try operation())
+            XCTAssertNil(afterStatus.accessToken)
+            s.items.allowDeletes()
+            let retry = await next.backend.remove(.zai)
+            XCTAssertEqual(retry.outcome, .removed)
+            XCTAssertFalse(retry.status.hasKey)
+            XCTAssertNil(s.items.key("zai"))
         }
+    }
+
+    func testARefusedPasteKeepsTheRemovalBlockedUntilANewSaveIsAccepted() async throws {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.setRecordedRegion(.china)
+        await s.engine.refuse(.lostWithoutACount)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        s.items.failDeletes()
+        _ = await s.backend.remove(.zai)
+        await s.engine.leaveOutTheCount(false)
+        await s.engine.refuse(.refused)
+        _ = await s.backend.set(.zai, key: keyA, region: .china)
+        let refused = await agent(s).handle(try operation())
+        XCTAssertNil(refused.accessToken)
+        await s.engine.refuse(.none)
+        let saved = await s.backend.set(.zai, key: keyA, region: .global)
+        XCTAssertEqual(saved.outcome, .saved)
+        let next = await relaunch(s)
+        let result = await agent(next).handle(try operation())
+        XCTAssertEqual(result.accessToken, keyA)
+        XCTAssertEqual(s.items.key("zai"), keyB, "cleanup is still refused")
+    }
+
+    func testARefusedRemovalMarkPreventsAnyDeletion() async {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.refuse(.lostWithoutACount)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        s.items.failMarks()
+        _ = s.journal.take()
+        let removed = await s.backend.remove(.zai)
+        XCTAssertEqual(removed.outcome, .keychainUnavailable)
+        XCTAssertTrue(removed.status.saveUnconfirmed)
+        XCTAssertFalse(s.journal.take().contains { $0.hasPrefix("delete") })
+        XCTAssertEqual(s.items.key("zai"), keyB)
+        XCTAssertEqual(s.items.key(spare), keyA)
     }
 
     /// Remove took one of two keys. The entry says so, and that a key is still saved, with and without an answer of the
@@ -1366,7 +1446,7 @@ private actor VaultEngine: EngineClient {
     }
 
     func testTheKeychainCommentRoundTripsAndAnOlderAppSeesNoRegionInIt() {
-        for marker in [.plain, .accepted, .pending(.generation(7)), .pending(.region("china")), .pending(.unknown)] as [ReaderKeyMarker] {
+        for marker in [.plain, .accepted, .removing, .retired, .pending(.generation(7)), .pending(.region("china")), .pending(.unknown)] as [ReaderKeyMarker] {
             XCTAssertEqual(ReaderKeyMarker(comment: marker.comment), marker)
         }
         XCTAssertEqual(ReaderKeyMarker(comment: nil), .plain)

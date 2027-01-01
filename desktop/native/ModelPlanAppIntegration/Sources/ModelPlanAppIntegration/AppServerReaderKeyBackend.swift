@@ -284,7 +284,8 @@ import ModelPlanWire
         if vault.keepsKeys {
             guard await vault.forget(wire(provider).rawValue) else {
                 guard stored.saveUnconfirmed else { return .init(outcome: .keychainUnavailable, status: stored) }
-                // One of two unconfirmed keys may be gone, and then the other one is no longer blocked.
+                // One of two unconfirmed keys may be gone. The vault withholds the survivor
+                // while the page still shows that a key is saved.
                 let oneLeft = await vault.holdsOneItem(wire(provider).rawValue)
                 if oneLeft { halfRemoved.insert(provider) }
                 return .init(outcome: oneLeft ? .oneKeyRemoved : .keychainUnavailable, status: await compared(provider, answer))
