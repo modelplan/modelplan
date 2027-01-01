@@ -10,6 +10,13 @@ const patterns = {
     "about.commandLine": [
       "COMMAND LINE"
     ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
     "about.olderFolderCLI": [
       {
         "name": "folder",
@@ -54,6 +61,13 @@ const patterns = {
     "about.commandLine": [
       "命令行"
     ],
+    "about.folderUpdateCommand": [
+      {
+        "name": "folder",
+        "type": "text"
+      },
+      "/modelplan update"
+    ],
     "about.olderFolderCLI": [
       {
         "name": "folder",
@@ -72,7 +86,7 @@ const patterns = {
       " 旧 ·"
     ],
     "about.olderTerminalCLI": [
-      "终端里的",
+      "终端里的 ",
       {
         "name": "installed",
         "type": "text"
@@ -105,6 +119,10 @@ export function aboutCliTitle(locale: string): string {
 
 export function aboutCommandLine(locale: string): string {
   return format(patterns, locale, "about.commandLine", {});
+}
+
+export function aboutFolderUpdateCommand(locale: string, params: { folder: string }): string {
+  return format(patterns, locale, "about.folderUpdateCommand", params);
 }
 
 export function aboutOlderFolderCLI(locale: string, params: { bundled: string; folder: string; installed: string }): string {

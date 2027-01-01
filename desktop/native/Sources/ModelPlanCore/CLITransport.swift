@@ -71,23 +71,43 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
         }
     }
 
-    public static func installedCLI(path: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser,
-                                    installFolders: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) async -> InstalledCLI? {
-        let pathKey = "PATH"
-        let systemPath = ["/usr/bin", "/bin"].joined(separator: ":")
+    private static let pathKey = "PATH"
+    private static let systemPath = ["/usr/bin", "/bin"].joined(separator: ":")
+
+    public static func installedCLIs(path: String? = nil, home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                     installFolders: [String] = ["/opt/homebrew/bin", "/usr/local/bin"]) async -> [InstalledCLI] {
         let search = (path ?? ProcessInfo.processInfo.environment[pathKey] ?? systemPath).components(separatedBy: ":")
         let local = home.appendingPathComponent(".local/bin").path
         var candidates: [URL] = []
         var seen = Set<String>()
         for directory in search + [local] + installFolders {
-            guard directory.hasPrefix("/") else { return nil }
+            guard directory.hasPrefix("/") else { continue }
             let candidate = URL(fileURLWithPath: directory).appendingPathComponent("modelplan")
             guard FileManager.default.isExecutableFile(atPath: candidate.path),
                   (try? candidate.resolvingSymlinksInPath().resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true,
                   seen.insert(candidate.standardizedFileURL.path).inserted else { continue }
             candidates.append(candidate)
         }
-        guard let candidate = candidates.first else { return nil }
+        // Keep search order even when a later copy answers first. Count unreadable
+        // copies too when deciding whether a single PATH result can be named Terminal.
+        let single = candidates.count == 1
+        return await withTaskGroup(of: (Int, InstalledCLI?).self) { group in
+            for (index, candidate) in candidates.enumerated() {
+                let directory = candidate.deletingLastPathComponent().path
+                let folder = directory == local ? "~/.local/bin" : directory
+                let source = single && search.contains(directory) ? nil : folder
+                group.addTask {
+                    let result = await probeVersion(candidate, folder: source)
+                    return (index, result)
+                }
+            }
+            var results = [InstalledCLI?](repeating: nil, count: candidates.count)
+            for await (index, result) in group { results[index] = result }
+            return results.compactMap { $0 }
+        }
+    }
+
+    private static func probeVersion(_ candidate: URL, folder: String?) async -> InstalledCLI? {
         // Older binaries open a store even for version. Give them a private cache
         // for this invocation without exposing the app's home or profile.
         let files = FileManager.default
@@ -98,13 +118,12 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
             return nil
         }
         defer { try? files.removeItem(at: cache) }
-        let probe = ProcessCLITransport(executable: candidate, environment: [pathKey: systemPath, "MODELPLAN_CACHE": cache.path])
+        let environment = [pathKey: systemPath, "MODELPLAN_CACHE": cache.path]
+        let probe = ProcessCLITransport(executable: candidate, environment: environment)
         guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
               result.exitCode == 0, result.stdout.count <= 256,
               let output = String(data: result.stdout, encoding: .utf8) else { return nil }
-        let directory = candidate.deletingLastPathComponent().path
-        let folder = directory == local ? "~/.local/bin" : directory
-        return InstalledCLI(output: output, folder: candidates.count == 1 && search.contains(directory) ? nil : folder)
+        return InstalledCLI(output: output, folder: folder)
     }
     public func readConsentJSON() async throws -> CommandResult {
         try await run(arguments: ["consent", "--json"], timeout: 10)

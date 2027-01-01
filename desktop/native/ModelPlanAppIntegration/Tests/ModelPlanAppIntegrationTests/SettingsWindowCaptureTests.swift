@@ -273,7 +273,7 @@ private actor SettingsSceneEngine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
-        app.settingsHost.aboutReader = { nil }
+        app.settingsHost.aboutReader = { [] }
         tearDownOnMain {
             app.settingsHost.suspend()
             await app.composition.stop()
@@ -529,7 +529,8 @@ private actor SettingsSceneEngine: EngineClient {
                          prepare: (@MainActor (NSView) async throws -> Void)? = nil, file: String, into folder: URL) async throws -> [String: Any] {
         if pane == "about" {
             let version = file.hasPrefix("settings-about-older-cli-") ? "0.5.30" : "0.5.31"
-            app.settingsHost.aboutReader = { .init(output: "modelplan " + version) }
+            let source = file.hasPrefix("settings-about-older-cli-folder-") ? "/Library/Application Support/ModelPlan/bin" : nil
+            app.settingsHost.aboutReader = { [.init(output: "modelplan " + version, folder: source)] }
         }
         await app.settingsHost.present(paneID: pane, origin: .userInitiated)
         try await invent(app, scenes, permission: permission, nineSubscriptions: nineSubscriptions)
@@ -578,6 +579,16 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertTrue(samples.contains { $0 != samples.first }, "\(file) is blank")
         if let notice {
             try checkNotice(notice, in: chrome, bitmap: bitmap, file: file)
+        }
+        if file.hasPrefix("settings-about-older-cli-") {
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage, file)
+            let command = try XCTUnwrap(page.subviews.compactMap { $0 as? TEWindowValueText }.last, file)
+            let field = try XCTUnwrap(command.subviews.first as? NSTextField, file)
+            XCTAssertTrue(field.isSelectable, file)
+            XCTAssertFalse(field.isEditable, file)
+            XCTAssertEqual(field.stringValue, command.text, file)
+            XCTAssertEqual(field.lineBreakMode, .byCharWrapping, file)
+            try checkNotice(field, in: chrome, bitmap: bitmap, file: file)
         }
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "section": key, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
@@ -1034,12 +1045,21 @@ private actor SettingsSceneEngine: EngineClient {
                         // Reopen the page with its own fixed reader, independent of the host's PATH.
                         await app.settingsHost.present(paneID: "general", origin: .userInitiated)
                         images.append(try await picture(app, pane: pane, key: key, scenes: scenes, prepare: { frame in
+                            let notice = english ? "Terminal 0.5.30 is older than the app's 0.5.31 ·"
+                                : "终端里的 0.5.30 比应用自带的 0.5.31 旧 ·"
                             try await self.wait("the older CLI command is visible") {
                                 let page = (frame as? TEWindowFrame)?.bodyView.subviews.first as? TESettingsPage
-                                return page?.subviews.compactMap { $0 as? TEWindowValueText }
+                                return self.says(notice, in: frame) && page?.subviews.compactMap { $0 as? TEWindowValueText }
                                     .contains { $0.text == "modelplan update" } == true
                             }
                         }, file: "settings-about-older-cli-" + suffix, into: folder))
+                        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
+                        images.append(try await picture(app, pane: pane, key: key, scenes: scenes, prepare: { frame in
+                            try await self.wait("the named folder and its command are visible") {
+                                self.says("/Library/Application Support/ModelPlan/bin 0.5.30", in: frame)
+                                    && self.says("/Library/Application\\ Support/ModelPlan/bin/modelplan update", in: frame)
+                            }
+                        }, file: "settings-about-older-cli-folder-" + suffix, into: folder))
                     }
                     if pane == "privacy" {
                         images += try await captureImportFailures(app, scenes: scenes, suffix: suffix, folder: folder)

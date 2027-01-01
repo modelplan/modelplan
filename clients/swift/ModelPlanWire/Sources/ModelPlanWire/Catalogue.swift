@@ -9,6 +9,7 @@ public enum WireCatalogue {
         "en": [
             "about.cliTitle": ["modelplan CLI"],
             "about.commandLine": ["COMMAND LINE"],
+            "about.folderUpdateCommand": ["{folder}", "/modelplan update"],
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.updateCommand": ["modelplan update"],
@@ -17,8 +18,9 @@ public enum WireCatalogue {
         "zh-cn": [
             "about.cliTitle": ["modelplan CLI"],
             "about.commandLine": ["命令行"],
+            "about.folderUpdateCommand": ["{folder}", "/modelplan update"],
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
-            "about.olderTerminalCLI": ["终端里的", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
+            "about.olderTerminalCLI": ["终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.updateCommand": ["modelplan update"],
             "summary.readersOff": ["读取已关闭"],
         ],

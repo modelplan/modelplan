@@ -13,14 +13,14 @@ import ModelPlanWire
     private let finish: TEWindowFrame.Finish
     private var observer: UUID?
     private var structure = ""
-    typealias Reader = @Sendable () async -> ProcessCLITransport.InstalledCLI?
+    typealias Reader = @Sendable () async -> [ProcessCLITransport.InstalledCLI]
     private let readPath: Reader
-    private var installed: ProcessCLITransport.InstalledCLI?
+    private var installed: [ProcessCLITransport.InstalledCLI] = []
     private var probe: Task<Void, Never>?
     private var activation: NSObjectProtocol?
 
     static let liveReader: Reader = {
-        await ProcessCLITransport.installedCLI()
+        await ProcessCLITransport.installedCLIs()
     }
 
     private static func releaseNumbers(_ version: String) -> [Int]? {
@@ -45,6 +45,21 @@ import ModelPlanWire
               let installed = releaseNumbers(String(fields[1])),
               let shipped = releaseNumbers(bundled), installed.lexicographicallyPrecedes(shipped) else { return nil }
         return String(fields[1])
+    }
+
+    private static func shellFolder(_ folder: String) -> String {
+        // Leave the home shorthand expandable. Quote newlines literally because
+        // a backslash followed by a newline would disappear in the shell.
+        if folder.first == "~" { return folder }
+        if folder.contains(where: \.isNewline) {
+            return "'" + folder.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        }
+        return folder.map { character in
+            if character.isLetter || character.isNumber || "-._/".contains(character) {
+                return String(character)
+            }
+            return "\\" + String(character)
+        }.joined()
     }
 
     /// The four update states of the prototype, plus the ones that cannot ask.
@@ -108,12 +123,23 @@ import ModelPlanWire
         let c = editor.context
         readIfReady()
         var notice = ""
-        if c.about.cliState == .ready, c.about.cliExecutablePath != nil, let installed,
-           let version = Self.olderVersion(installed.output, bundled: c.about.cliVersion) {
-            var params = ["installed": version, "bundled": c.about.cliVersion]
-            if let folder = installed.folder { params["folder"] = folder }
-            let key = installed.folder == nil ? "about.olderTerminalCLI" : "about.olderFolderCLI"
-            notice = WireCatalogue.sentence(key, locale: p.language.rawValue, params: params) ?? ""
+        var command = ""
+        if c.about.cliState == .ready, c.about.cliExecutablePath != nil {
+            for copy in installed {
+                guard let version = Self.olderVersion(copy.output, bundled: c.about.cliVersion) else { continue }
+                let locale = p.language.rawValue
+                var params = ["installed": version, "bundled": c.about.cliVersion]
+                if let folder = copy.folder {
+                    params["folder"] = folder
+                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale, params: params) ?? ""
+                    command = WireCatalogue.sentence("about.folderUpdateCommand", locale: locale,
+                                                     params: ["folder": Self.shellFolder(folder)]) ?? ""
+                } else {
+                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale, params: params) ?? ""
+                    command = WireCatalogue.aboutUpdateCommand(locale: locale)
+                }
+                break
+            }
         }
         let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
@@ -124,7 +150,7 @@ import ModelPlanWire
                    c.about.architecture == .intelUntested ? "intel" : "", c.diagnosticsExportFile?.path ?? ""].joined(separator: "|")
         guard key != structure else { return }
         structure = key
-        build(p, update: update, checked: checked, notice: notice)
+        build(p, update: update, checked: checked, notice: notice, command: command)
     }
 
     private func link(_ title: String, _ label: String, _ link: SettingsPublicLink) -> TEWindowLink {
@@ -146,7 +172,7 @@ import ModelPlanWire
         return key
     }
 
-    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String, notice: String) {
+    private func build(_ p: SettingsPreferences, update: UpdateRow, checked: String, notice: String, command: String) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
         func release(_ version: String) -> String {
@@ -200,8 +226,7 @@ import ModelPlanWire
         let locale = p.language.rawValue
         var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.aboutCliTitle(locale: locale),
                                    note: cliPath, controls: [cli], noteStyle: .path)
-        if !notice.isEmpty {
-            let command = WireCatalogue.aboutUpdateCommand(locale: locale)
+        if !notice.isEmpty, !command.isEmpty {
             cliRow.commandLine = (notice, TEWindowValueText(command, finish: finish, selectable: true))
         }
         let linkRows: [(String, String, String, SettingsPublicLink)] = [

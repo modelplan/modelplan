@@ -21,6 +21,7 @@ var patterns = []struct {
 	{"en", map[string][]string{
 		"about.cliTitle": {"modelplan CLI"},
 		"about.commandLine": {"COMMAND LINE"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.updateCommand": {"modelplan update"},
@@ -29,8 +30,9 @@ var patterns = []struct {
 	{"zh-CN", map[string][]string{
 		"about.cliTitle": {"modelplan CLI"},
 		"about.commandLine": {"命令行"},
+		"about.folderUpdateCommand": {"{folder}", "/modelplan update"},
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
-		"about.olderTerminalCLI": {"终端里的", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
+		"about.olderTerminalCLI": {"终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
 		"about.updateCommand": {"modelplan update"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
@@ -70,6 +72,11 @@ func AboutCliTitle() Message {
 // AboutCommandLine is the message "about.commandLine".
 func AboutCommandLine() Message {
 	return Message{Key: "about.commandLine", Params: map[string]any{}}
+}
+
+// AboutFolderUpdateCommand is the message "about.folderUpdateCommand".
+func AboutFolderUpdateCommand(pFolder string) Message {
+	return Message{Key: "about.folderUpdateCommand", Params: map[string]any{"folder": pFolder}}
 }
 
 // AboutOlderFolderCLI is the message "about.olderFolderCLI".

@@ -97,9 +97,9 @@ import ModelPlanWire
     private actor Versions {
         var answers: [String]
         init(_ answers: [String]) { self.answers = answers }
-        func next() -> ProcessCLITransport.InstalledCLI? {
-            guard !answers.isEmpty else { return nil }
-            return .init(output: "modelplan " + answers.removeFirst())
+        func next() -> [ProcessCLITransport.InstalledCLI] {
+            guard !answers.isEmpty else { return [] }
+            return [.init(output: "modelplan " + answers.removeFirst())]
         }
     }
 
@@ -157,8 +157,8 @@ import ModelPlanWire
         """
         try script.write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
-        let result = await ProcessCLITransport.installedCLI(path: home.path, home: home, installFolders: [])
-        XCTAssertEqual(result?.output, "modelplan 0.5.99\n")
+        let result = await ProcessCLITransport.installedCLIs(path: home.path, home: home, installFolders: [])
+        XCTAssertEqual(result.map(\.output), ["modelplan 0.5.99\n"])
         XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["modelplan"])
     }
 
@@ -169,22 +169,22 @@ import ModelPlanWire
         defer { try? FileManager.default.removeItem(at: home) }
         let editor = try await readyAboutEditor()
         let section = TEAboutSection(editor: editor, finish: .silver, readPath: {
-            await ProcessCLITransport.installedCLI(path: "/usr/bin:/bin:/usr/sbin:/sbin", home: home, installFolders: [])
+            await ProcessCLITransport.installedCLIs(path: "/usr/bin:/bin:/usr/sbin:/sbin", home: home, installFolders: [])
         })
         func status() -> String? { section.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text }
         let executable = bin.appendingPathComponent("modelplan")
         try "#!/bin/sh\necho modelplan 0.5.99\n".write(to: executable, atomically: true, encoding: .utf8)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
         section.shown()
-        try await waitUntil { status() == "modelplan update" }
+        try await waitUntil { status() == "~/.local/bin/modelplan update" }
         let other = home.appendingPathComponent("brew/bin")
         try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
         try FileManager.default.copyItem(at: executable, to: other.appendingPathComponent("modelplan"))
-        let copies = await ProcessCLITransport.installedCLI(path: other.path, home: home, installFolders: [])
-        XCTAssertEqual(copies?.folder, other.path)
+        let copies = await ProcessCLITransport.installedCLIs(path: other.path, home: home, installFolders: [])
+        XCTAssertEqual(copies.compactMap(\.folder), [other.path, "~/.local/bin"])
         let multiple = TEAboutSection(editor: editor, finish: .silver, readPath: { copies })
         try await waitUntil {
-            multiple.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text == "modelplan update"
+            multiple.page.subviews.compactMap { $0 as? TEWindowValueText }.last?.text == other.path + "/modelplan update"
         }
         multiple.page.setFrameSize(NSSize(width: 520, height: 1000))
         multiple.page.layoutSubtreeIfNeeded()
@@ -195,6 +195,45 @@ import ModelPlanWire
         try FileManager.default.removeItem(at: executable)
         section.shown()
         try await waitUntil { status() == "0.5.100 · OK" }
+    }
+
+    func testAboutFindsOlderInstallAfterCurrentLocalCopy() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let local = home.appendingPathComponent(".local/bin")
+        let other = home.appendingPathComponent("Brew Tools/bin")
+        defer { try? FileManager.default.removeItem(at: home) }
+        func install(_ version: String, in directory: URL) throws {
+            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            let executable = directory.appendingPathComponent("modelplan")
+            try "#!/bin/sh\necho modelplan \(version)\n".write(to: executable, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        }
+        try install("0.5.100", in: local)
+        try install("0.5.99", in: other)
+        let editor = try await readyAboutEditor()
+        let section = TEAboutSection(editor: editor, finish: .silver, readPath: {
+            await ProcessCLITransport.installedCLIs(path: "/usr/bin:/bin", home: home, installFolders: [other.path])
+        })
+        let page = section.page
+        page.setFrameSize(NSSize(width: 456, height: 1000))
+        func values() -> [TEWindowValueText] { page.subviews.compactMap { $0 as? TEWindowValueText } }
+        let command = other.path.replacingOccurrences(of: " ", with: "\\ ") + "/modelplan update"
+        try await waitUntil { values().last?.text == command }
+        page.layoutSubtreeIfNeeded()
+        let label = try XCTUnwrap(page.subviews.compactMap { $0 as? NSTextField }.first {
+            $0.stringValue == other.path + " 0.5.99 is older than the app's 0.5.100 ·"
+        })
+        let view = try XCTUnwrap(values().last)
+        let field = try XCTUnwrap(view.subviews.first as? NSTextField)
+        XCTAssertTrue(field.isSelectable)
+        XCTAssertFalse(label.isSelectable)
+        XCTAssertGreaterThanOrEqual(view.frame.minY, label.frame.maxY)
+        XCTAssertLessThanOrEqual(view.frame.maxX, page.bounds.maxX)
+        try install("0.5.100", in: other)
+        section.shown()
+        try await waitUntil { values().last?.text == "0.5.100 · OK" }
+        page.layoutSubtreeIfNeeded()
+        XCTAssertFalse(page.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.contains(other.path) })
     }
 
     func testAboutOffersToShowTheExportedDiagnostics() async throws {
@@ -1297,7 +1336,7 @@ import ModelPlanWire
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
                                                          ("models", TEModelsSection(editor: editor, finish: finish)),
-                                                         ("about", TEAboutSection(editor: editor, finish: finish, readPath: { nil })),
+                                                         ("about", TEAboutSection(editor: editor, finish: finish, readPath: { [] })),
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
             let logins = try await loginPages(finish, language)

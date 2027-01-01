@@ -278,14 +278,16 @@ public struct TESettingsGroup {
     guard let line = row.commandLine else { return rowHeight }
     let message = attributed(line.notice, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                              lineHeight: P.noteHeight, color: palette.ink2)
-    let size = line.command.intrinsicContentSize
-    let messageWidth = min(ceil(message.size().width), width - size.width - P.controlGap)
+    let size = line.command.size(fittingWidth: width)
+    let messageWidth = min(ceil(message.size().width), width)
+    let fits = messageWidth + P.controlGap + size.width <= width
     let messageHeight = height(of: message, width: messageWidth)
-    let lineHeight = max(messageHeight, size.height)
+    let lineHeight = fits ? max(messageHeight, size.height) : messageHeight + P.noteTop + size.height
     let y = top + rowHeight - P.rowPadY + P.noteTop
     let label = makeLabel(message, frame: NSRect(x: left, y: y, width: messageWidth, height: messageHeight))
     label.setAccessibilityElement(true)
-    place(line.command, in: NSRect(x: left + messageWidth + P.controlGap, y: y + lineHeight - size.height,
+    let commandX = fits ? left + messageWidth + P.controlGap : left
+    place(line.command, in: NSRect(x: commandX, y: y + lineHeight - size.height,
                                    width: size.width, height: size.height))
     return rowHeight + P.noteTop + lineHeight
   }
