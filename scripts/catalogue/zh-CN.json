@@ -1,3 +1,7 @@
 {
-  "summary.readersOff": "读取已关闭"
+  "summary.readersOff": "读取已关闭",
+  "glance.oneLasts": "其余 {all} 个里，{some} 个够用到下次重置",
+  "glance.failedReadingDate": "读不到 · 上次 {date}",
+  "common.unknown": "未知",
+  "glance.waitingForConsent": "等你同意 · 在完整面板里看要读什么"
 }

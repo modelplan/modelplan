@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -385,7 +386,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.reading:
 		row.Plan = text("读取中", "reading")
 	case m.waiting:
-		row.Plan = text("等你同意 · 在完整面板里看要读什么", "waiting for consent · open Full panel to see what is read")
+		row.Plan = catalogueText(catalogue.GlanceWaitingForConsent())
 		row.Value, row.Emphasis = text("还没读", "not read yet"), wire.SurfaceEmphasisPlan
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
@@ -421,7 +422,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.Plan, _ = b.readAt(m)
 		if at := m.readTime(); m.keptAfterFailure() && at != nil && b.daysSince(*at) > 0 {
 			// failed-reading-earlier-day: the date fits beside the reset, the tooltip keeps the clock.
-			row.Plan = wordf("读不到 · 上次 %s", "Can't read · last %s", b.timeOrDate(*at))
+			row.Plan = catalogueText(catalogue.GlanceFailedReadingDate(b.timeOrDate(*at).EN))
 		}
 		row.Emphasis = wire.SurfaceEmphasisNone
 	}

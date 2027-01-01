@@ -1,3 +1,7 @@
 {
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "glance.oneLasts": "{some} of the other {all} lasts to its reset",
+  "glance.failedReadingDate": "Can't read · last {date}",
+  "common.unknown": "unknown",
+  "glance.waitingForConsent": "waiting for consent · open Full panel to see what is read"
 }

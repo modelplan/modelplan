@@ -7,9 +7,17 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "common.unknown": ["unknown"],
+            "glance.failedReadingDate": ["Can't read · last ", "{date}"],
+            "glance.oneLasts": ["{some}", " of the other ", "{all}", " lasts to its reset"],
+            "glance.waitingForConsent": ["waiting for consent · open Full panel to see what is read"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "common.unknown": ["未知"],
+            "glance.failedReadingDate": ["读不到 · 上次 ", "{date}"],
+            "glance.oneLasts": ["其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"],
+            "glance.waitingForConsent": ["等你同意 · 在完整面板里看要读什么"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +35,14 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func commonUnknown(locale: String) -> String {
+        sentence("common.unknown", locale: locale)!
+    }
+
+    public static func glanceWaitingForConsent(locale: String) -> String {
+        sentence("glance.waitingForConsent", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

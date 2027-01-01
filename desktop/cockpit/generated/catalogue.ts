@@ -4,11 +4,62 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "common.unknown": [
+      "unknown"
+    ],
+    "glance.failedReadingDate": [
+      "Can't read · last ",
+      {
+        "name": "date",
+        "type": "text"
+      }
+    ],
+    "glance.oneLasts": [
+      {
+        "name": "some",
+        "type": "text"
+      },
+      " of the other ",
+      {
+        "name": "all",
+        "type": "text"
+      },
+      " lasts to its reset"
+    ],
+    "glance.waitingForConsent": [
+      "waiting for consent · open Full panel to see what is read"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "common.unknown": [
+      "未知"
+    ],
+    "glance.failedReadingDate": [
+      "读不到 · 上次 ",
+      {
+        "name": "date",
+        "type": "text"
+      }
+    ],
+    "glance.oneLasts": [
+      "其余 ",
+      {
+        "name": "all",
+        "type": "text"
+      },
+      " 个里，",
+      {
+        "name": "some",
+        "type": "text"
+      },
+      " 个够用到下次重置"
+    ],
+    "glance.waitingForConsent": [
+      "等你同意 · 在完整面板里看要读什么"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +70,22 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function commonUnknown(locale: string): string {
+  return format(patterns, locale, "common.unknown", {});
+}
+
+export function glanceFailedReadingDate(locale: string, params: { date: string }): string {
+  return format(patterns, locale, "glance.failedReadingDate", params);
+}
+
+export function glanceOneLasts(locale: string, params: { all: string; some: string }): string {
+  return format(patterns, locale, "glance.oneLasts", params);
+}
+
+export function glanceWaitingForConsent(locale: string): string {
+  return format(patterns, locale, "glance.waitingForConsent", {});
 }
 
 export function summaryReadersOff(locale: string): string {
