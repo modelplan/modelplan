@@ -8,7 +8,8 @@
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
-    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4422.swift"
   ],
   "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
   "npmBuild": true,

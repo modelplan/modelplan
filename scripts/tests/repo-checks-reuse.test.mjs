@@ -31,28 +31,14 @@ const markerFor = (number, head, base) => markerStep().name.replace("${{ github.
   .replace("${{ github.event.pull_request.head.sha }}", head).replace("${{ steps.proof.outputs.base }}", base);
 
 // A pull_request checkout: a merge commit whose parents are the base and the head.
-function fixture(t, { pinned = false } = {}) {
+function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "repo-checks-reuse-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd: dir, encoding: "utf8", stdio: "pipe" }).trim();
   git("init", "-q", "-b", "main");
-  if (pinned) {
-    const minimum = join(dir, "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineRowsEntry.swift");
-    mkdirSync(dirname(minimum), { recursive: true });
-    writeFileSync(minimum, 'let minimumAppServerVersion = "1.0.0"');
-    writeFileSync(join(dir, "desktop/native/consent-cli-pin.json"), '{"version":"1.0.0"}');
-    mkdirSync(join(dir, "cli"));
-    writeFileSync(join(dir, "cli/main.go"), "package main");
-    git("add", ".");
-  }
   git("commit", "-q", "--allow-empty", "-m", "base");
   const base = git("rev-parse", "HEAD");
   git("checkout", "-q", "-b", "pr");
-  if (pinned) {
-    git("tag", "v1.0.0", base);
-    writeFileSync(join(dir, "cli/main.go"), "package main\nfunc main() {}");
-    git("add", "cli/main.go");
-  }
   git("commit", "-q", "--allow-empty", "-m", "head");
   const head = git("rev-parse", "HEAD");
   git("checkout", "-q", "main");
@@ -301,9 +287,7 @@ test("#2740: only the expensive steps carry the guard; everything else runs on e
     ["actions/setup-python@v5", ""],
     // #3052: an issue can change while the head does not.
     ["approved target, and the issue a pull request belongs to (#3052)", "${{ !cancelled() && (github.event_name == 'pull_request' || github.event_name == 'merge_group') }}"],
-    ["CLI candidate pin: check out the PR head", EVERY_EVENT],
     [METADATA, EVERY_EVENT],
-    ["CLI candidate pin: compare candidate or changed native pin to its release tag", "${{ !cancelled() && steps.metadata.outputs.current == 'true' }}"],
     // #3314: judges the current body, and the merge group.
     ["source-policy: Swift-chosen texts do not grow (#3314)", CURRENT_OR_GROUP],
     // #3094: judges the current body, and the merge group.
@@ -384,8 +368,8 @@ test("#2740: the marker follows all expensive work, names PR, head and base, and
   for (const ref of ["github.event.pull_request.number", "github.event.pull_request.head.sha", "steps.proof.outputs.base"]) assert.ok(marker.name.includes(`\${{ ${ref} }}`), ref);
   assert.equal(steps.findLastIndex((s) => s.if.includes(GUARD)), index);
   assert.equal(at(PROOF), 1, "the evidence is read before repository code runs");
-  assert.ok(at("CLI candidate pin: check out the PR head") < at("CLI candidate pin: test the candidate gate"));
-  assert.ok(at(METADATA) + 1 === index && index + 1 === at("CLI candidate pin: compare candidate or changed native pin to its release tag"));
+  assert.equal(at(METADATA) + 1, index);
+  assert.ok(!steps.some(s => s.run?.includes("check_cli_pin_consistency.py")));
 });
 
 test("#3477: an overtaken run succeeds without a refreshed event, proof or downstream checks", async (t) => {
@@ -445,19 +429,15 @@ test("#3477: a superseded rerun on a shared head cannot clear another PR's faile
   assert.equal(report("2026-12-26T13:00:00Z", "failure", stale.outputs).name, required[0]);
 });
 
-test("#3477: missing labels fail the read before proof for a candidate with an unpinned CLI change", async (t) => {
-  const f = fixture(t, { pinned: true });
+test("#3477: missing labels fail the read before proof for a candidate", async (t) => {
+  const f = fixture(t);
   const candidate = f.pr({ labels: [{ name: "release-candidate" }] });
   const event = { pull_request: candidate };
   const read = current => runStep(f, METADATA, { event, routes: { "/pulls/7": current } });
-  const merge = f.git("rev-parse", "HEAD");
-  f.git("checkout", "-q", "--detach", f.head);
   const complete = await read(candidate);
   assert.equal(complete.status, 0, complete.log);
-  const checker = new URL("../../desktop/native/tools/distribution/check_cli_pin_consistency.py", import.meta.url).pathname;
   const refreshed = join(f.dir, "pr-event.json");
-  assert.throws(() => execFileSync("python3", [checker, "--repo", f.dir, "--merge", merge, "--event", refreshed], { stdio: "pipe" }),
-    error => error.status === 1 && error.stderr.toString().includes("differs from pinned CLI tag"));
+  assert.deepEqual(JSON.parse(readFileSync(refreshed)).pull_request.labels, candidate.labels);
 
   const partial = await read({ ...candidate, labels: undefined });
   assert.notEqual(partial.status, 0, partial.log);
@@ -505,25 +485,18 @@ test("#2740: metadata checks judge the current PR and unreadable metadata fails 
     assert.notEqual(stale.status, 0, why);
     assert.equal(stale.event, null, why);
   }
-  // The candidate check reads the refreshed event.
-  assert.match(step("CLI candidate pin: compare candidate or changed native pin to its release tag").run, /--event "\$RUNNER_TEMP\/pr-event\.json"$/);
 });
 
-test("#2740: the candidate check follows label addition and removal through the refreshed event", async (t) => {
+test("#2740: the refreshed event follows label addition and removal", async (t) => {
   const f = fixture(t);
-  const checker = new URL("../../desktop/native/tools/distribution/check_cli_pin_consistency.py", import.meta.url).pathname;
-  const merge = f.git("rev-parse", "HEAD");
-  f.git("checkout", "-q", "--detach", f.head); // the checker's repository is the PR head, as in the workflow
   const verdict = async (event, current) => {
     const result = await runStep(f, METADATA, { event: { pull_request: event }, routes: { "/pulls/7": current } });
     assert.equal(result.status, 0, result.log);
-    try { return execFileSync("python3", [checker, "--repo", f.dir, "--merge", merge, "--event", join(f.dir, "pr-event.json")], { encoding: "utf8", stdio: "pipe" }); }
-    catch (error) { return error.status; }
+    return JSON.parse(readFileSync(join(f.dir, "pr-event.json"))).pull_request.labels;
   };
   const labelled = f.pr({ labels: [{ name: "release-candidate" }] });
-  // The scratch repository has no pin, so a candidate fails and anything else is not judged.
-  assert.equal(await verdict(f.pr(), labelled), 1, "a stale removal cannot turn the candidate failure green");
-  assert.match(await verdict(labelled, f.pr()), /not a release candidate/);
+  assert.deepEqual(await verdict(f.pr(), labelled), labelled.labels);
+  assert.deepEqual(await verdict(labelled, f.pr()), []);
 });
 
 test("#2740: a stack failure after a metadata edit still fails the job", () => {

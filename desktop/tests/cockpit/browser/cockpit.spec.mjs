@@ -137,10 +137,13 @@ test('real WebKit callback counts stay zero while idle and on every visibility g
   }
   expect(await receive(page,send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
   await changed();await page.evaluate(()=>window.__setHidden(true));await count('document-hidden');
-  await page.evaluate(()=>{
+  const opening=await page.evaluate(()=>{
     window.__visibleAt=document.timeline.currentTime;
     window.__setHidden(false);
+    // Catch a Deck replay before it can finish and leave WebKit's list.
+    return document.getElementById('cockpit').getAnimations().map(a=>a.effect.getKeyframes());
   });
+  expect(opening,'visible-again-no-replay: Deck motion at visibility change').toEqual([]);
   await count('visible-again-no-replay');
   await changed();expect(await receive(page,send('clear',{viewRevision:'4'}),'clear')).toBe(true);await count('cleared');
   expect(await receive(page,send('unload',{viewRevision:'4'}))).toBe(true);await count('unloaded');

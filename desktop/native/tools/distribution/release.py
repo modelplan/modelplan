@@ -692,9 +692,9 @@ def publish_beta(output):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('stage', choices=('plan', 'fetch-cli', 'fetch-sparkle', 'check-archive',
+    parser.add_argument('stage', choices=('plan', 'fetch-sparkle', 'check-archive',
                                         'sign', 'notarize', 'appcast'))
-    parser.add_argument('--archive'); parser.add_argument('--app'); parser.add_argument('--output'); parser.add_argument('--pin'); parser.add_argument('--tool')
+    parser.add_argument('--archive'); parser.add_argument('--app'); parser.add_argument('--output'); parser.add_argument('--tool')
     args = parser.parse_args()
     if args.stage == 'plan':
         plan = release_plan(os.environ); print(json.dumps(plan, indent=2))
@@ -702,7 +702,6 @@ def main():
             for stage, decision in plan.items(): output.write(f'{stage}={str(decision["ready"]).lower()}\n')
         if os.environ.get('ADHOC_BETA_REQUESTED') == 'true':
             require_beta_configuration(os.environ)
-    elif args.stage == 'fetch-cli': fetch_cli(args.pin, args.output)
     elif args.stage == 'fetch-sparkle': fetch_sparkle(args.output)
     elif args.stage == 'check-archive': check_archive(args.archive)
     else:

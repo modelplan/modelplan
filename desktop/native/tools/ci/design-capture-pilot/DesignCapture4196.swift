@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: MIT
+// #4196: the Glance of a date-only reset announcement on its own day, drawn without a window. Staged by the
+// 4196-te-glance-date-reset scenario so it can share the Deck's Swift build.
 import CryptoKit
 import Foundation
 import XCTest
+@testable import ModelPlanAppIntegration
 
-// Stage the Glance helper only for this scene while sharing the Deck's Swift build.
 extension G1SettingsJourneys {
     func testHostedDesignCapture4196GlanceDateReset() throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
