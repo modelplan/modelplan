@@ -144,6 +144,85 @@ func TestFailedRefreshWaitsLongerAndOffMeansOff(t *testing.T) {
 	}
 }
 
+func TestIssue4489CodexPlanChangeAfterRepeatedRPCFailures(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	ctx := context.Background()
+	old, _ := fakeCodex(t, strings.Replace(acctResponse, `"usedPercent":12`, `"usedPercent":100`, 1))
+	if err := RefreshCodexAccount(ctx, cache, old, acctNow); err != nil {
+		t.Fatal(err)
+	}
+	failing := rpcErrorCodex(t, "something went wrong")
+	now := acctNow
+	for i := 0; i < 4; i++ {
+		now = now.Add(AccountEvery)
+		if !AccountDue(cache, now) {
+			t.Fatalf("read %d skipped at the five-minute boundary", i+1)
+		}
+		_ = RefreshCodexAccount(ctx, cache, failing, now)
+		if s := loadAccount(cache); s == nil || s.failureCode() != "rpc_error" || !s.ObservedAt.Equal(now) {
+			t.Fatalf("failure %d: %+v", i+1, s)
+		}
+	}
+	due := now.Add(AccountEvery)
+	before := due.Add(-time.Second)
+	if AccountDue(cache, before) {
+		t.Fatal("read due early")
+	}
+	var retained Report
+	applyAccount(&retained, cache, before)
+	if len(retained.Accounts) != 1 || len(retained.Accounts[0].Windows) == 0 {
+		t.Fatalf("missing retained quota: %+v", retained.Accounts)
+	}
+	a := &retained.Accounts[0]
+	Evaluate(a, before)
+	if !a.Stale || a.Plan != "pro" || !a.ObservedAt.Equal(acctNow) || *a.Windows[0].UsedPercent != 100 {
+		t.Fatalf("retained reading: %+v", a)
+	}
+	changed, _ := fakeCodex(t, strings.Replace(acctResponse, `"planType":"pro"`, `"planType":"plus"`, 1))
+	if err := RefreshCodexAccount(ctx, cache, changed, due); err != nil {
+		t.Fatal(err)
+	}
+	var fresh Report
+	applyAccount(&fresh, cache, due)
+	if len(fresh.Accounts) != 1 || len(fresh.Accounts[0].Windows) == 0 {
+		t.Fatalf("missing new quota: %+v", fresh.Accounts)
+	}
+	a = &fresh.Accounts[0]
+	Evaluate(a, due)
+	if a.Stale || a.Plan != "plus" || !a.ObservedAt.Equal(due) || *a.Windows[0].UsedPercent != 12 {
+		t.Fatalf("new reading: %+v", a)
+	}
+}
+
+func TestIssue4489CodexSavedBackoff(t *testing.T) {
+	isolateHome(t)
+	for _, code := range []string{"rpc_error", "timeout"} {
+		t.Run(code, func(t *testing.T) {
+			cache := t.TempDir()
+			if err := save(cache, &accountSnap{SchemaVersion: 1, Status: "error", ErrorCode: code, ObservedAt: acctNow}); err != nil {
+				t.Fatal(err)
+			}
+			hold := acctNow.Add(accountRetryAfter)
+			budget := readerAttempt{SchemaVersion: 1, AttemptAt: &acctNow, NextAttemptAt: hold}
+			if err := writeReaderAttempt(cache, "codex", budget); err != nil {
+				t.Fatal(err)
+			}
+			due := acctNow.Add(AccountEvery)
+			if AccountDue(cache, due.Add(-time.Second)) || !AccountDue(cache, due) {
+				t.Fatal("saved local backoff changed the account interval")
+			}
+			budget.ServerUntil = &hold
+			if err := writeReaderAttempt(cache, "codex", budget); err != nil {
+				t.Fatal(err)
+			}
+			if AccountDue(cache, due) || !AccountDue(cache, hold) {
+				t.Fatal("server deadline lost")
+			}
+		})
+	}
+}
+
 func TestAccountReadingMergesWithLogsAndAddsCredits(t *testing.T) {
 	isolateHome(t)
 	var resp rlResponse
@@ -1261,13 +1340,92 @@ func TestCodexRPCRejectsMalformedKeyStyles(t *testing.T) {
 	}
 }
 
+func TestCodexSavedLoginMonthlyOnly(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+	}{
+		{"root", `{"plan_type":"team","individual_limit":{"limit":200,"used":50,"resets_at":1793987862}}`},
+		{"rate limit", `{"plan_type":"team","rate_limit":{"primary_window":null,"individualLimit":{"limit":"200","remainingPercent":75,"resetsAt":1793987862}}}`},
+		{"spend control", `{"plan_type":"team","rate_limit":{},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			limits := codexUsageLimits([]byte(tc.body), acctNow)
+			if limits == nil {
+				t.Fatal("saved login rejected a monthly-only response")
+			}
+			s := snapFrom(&rlResponse{RateLimitsByLimitID: limits}, acctNow)
+			if s.Plan != "team" || s.UsageRead || s.Usage != nil || len(s.Windows) != 1 {
+				t.Fatalf("unexpected account: %+v", s)
+			}
+			w := s.Windows[0]
+			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedPercent == nil || *w.UsedPercent != 25 ||
+				!w.DurationUnreported || w.WindowMinutes != 0 || w.ResetMode != "fixed" || w.ResetsAt == nil || w.ResetsAt.Unix() != 1793987862 {
+				t.Fatalf("unexpected monthly window: %+v", w)
+			}
+		})
+	}
+}
+
+func TestCodexUncappedMonthlyCredits(t *testing.T) {
+	for _, tc := range []struct {
+		name, body string
+		want       float64
+	}{
+		{"saved login", `{"spend_control":{"individual_limit":{"used":"12.5"}}}`, 12.5},
+		{"runtime", `{"rateLimits":{"individualLimit":{"limit":null,"used":0}}}`, 0},
+		{"zero limit", `{"individual_limit":{"limit":0,"used":8}}`, 8},
+		{"inactive", `{"rateLimits":{"individualLimit":{"enforcementMode":"disabled","limit":0,"used":3}}}`, 3},
+		{"inactive with configured limit", `{"individual_limit":{"enforcement_mode":"off","limit":100,"used":4}}`, 4},
+		{"unreadable", `{"individual_limit":{"used":"NaN"}}`, -1},
+		{"bad limit", `{"individual_limit":{"limit":"unknown","used":5}}`, -1},
+		{"bad enforcement", `{"individual_limit":{"enforcement_mode":false,"used":5}}`, -1},
+		{"wrong unit", `{"individual_limit":{"balance_unit":"usd","used":5}}`, -1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := (codexAdapter{}).ParseWindows(json.RawMessage(tc.body), acctNow)
+			if tc.want < 0 && len(e.Windows) == 0 {
+				return
+			}
+			if e.Status != "ok" || len(e.Windows) != 1 {
+				t.Fatalf("unexpected reading: %+v", e)
+			}
+			a := Account{Windows: e.Windows, ObservedAt: acctNow}
+			Evaluate(&a, acctNow)
+			w := a.Windows[0]
+			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedUSD == nil || *w.UsedUSD != tc.want ||
+				w.LimitUSD != nil || w.UsedPercent != nil || w.RemainingPercent != nil {
+				t.Fatalf("unexpected monthly credits: %+v", w)
+			}
+		})
+	}
+}
+
+func TestCodexSavedLoginMonthlyOnlyRejectsInvalidResponses(t *testing.T) {
+	for _, body := range []string{
+		`{"individual_limit":{"limit":0,"used":0}}`,
+		`{"individual_limit":{"limit":100}}`,
+		`{"individual_limit":{"limit":100,"remaining_percent":101}}`,
+		`{"individual_limit":{"limit":100,"used":"NaN"}}`,
+		`{"individual_limit":{"limit":100,"used":25},"rate_limit":{"primary_window":{}}}`,
+		`{"individual_limit":{"limit":100,"used":25},"rate_limit":{"secondary_window":"invalid"}}`,
+		`{"plan_type":"team","rate_limit":{}}`,
+		`{"individual_limit":{"limit":100,"used":25}`,
+	} {
+		if codexUsageLimits([]byte(body), acctNow) != nil {
+			t.Errorf("accepted invalid response: %s", body)
+		}
+	}
+}
+
 func TestCodexMonthlyCreditLimit(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
 		oauth      bool
+		windows    int
 	}{
-		{"app server", `{"rateLimits":{"individualLimit":{"limit":"200","used":50,"resetsAt":1793987862}},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12}}}}`, false},
-		{"saved login", `{"plan_type":"team","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12}},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`, true},
+		{"app server", `{"rateLimits":{"individualLimit":{"limit":"200","used":50,"resetsAt":1793987862}},"rateLimitsByLimitId":{"codex":{"primary":{"windowDurationMins":300,"usedPercent":12}}}}`, false, 2},
+		{"saved login", `{"plan_type":"team","rate_limit":{"primary_window":{"limit_window_seconds":18000,"used_percent":12}},"spend_control":{"individual_limit":{"limit":200,"remaining_percent":"75","resets_at":1793987862}}}`, true, 2},
+		{"saved login monthly only", `{"plan_type":"team","individual_limit":{"limit":200,"used":50,"resets_at":1793987862}}`, true, 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
@@ -1289,8 +1447,14 @@ func TestCodexMonthlyCreditLimit(t *testing.T) {
 			applyAccount(&report, cache, acctNow)
 			Evaluate(&report.Accounts[0], acctNow)
 			row := replayRow(t, report, "codex", acctNow)
-			if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 2 {
-				t.Fatalf("expected session and monthly credit windows, got %+v", row)
+			if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != tc.windows {
+				t.Fatalf("expected %d windows, got %+v", tc.windows, row)
+			}
+			if tc.oauth {
+				s := loadAccount(cache)
+				if s == nil || s.Route != "oauth" || s.Credits == nil || s.Credits.Count != 2 {
+					t.Fatalf("missing saved-login reset credits: %+v", s)
+				}
 			}
 			for _, w := range row.Accounts[0].Windows {
 				if w.Role == rows.RoleMonthly && w.LimitKey == "credits" && w.RemainingPercent != nil && *w.RemainingPercent == 75 && w.ResetsAt != nil && w.ResetsAt.Unix() == 1793987862 {

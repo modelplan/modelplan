@@ -131,6 +131,55 @@ final class SeenSubscriptionsTests: XCTestCase {
         XCTAssertTrue(DockSeenSubscriptionsStore(url: url).ids.isEmpty)
     }
 
+    /// #3820: the record also keeps when a subscription was last read successfully and which tool listed it, in the same
+    /// consent scope: it survives a restart, a subscription no longer delivered loses it, and Forget or another scope
+    /// erases it.
+    func testLastReadDatesLiveAndDieWithTheRecord() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent("seen-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let url = directory.appendingPathComponent("seen-subscriptions.json")
+        let one = "0000000000000001", two = "0000000000000002", read = Date(timeIntervalSince1970: 1_800_000_000)
+        func relaunched(_ next: DockSeenScope) -> DockSeenSubscriptionsStore {
+            let store = DockSeenSubscriptionsStore(url: url)
+            store.keepLastReads([:]) // a pass before the first delivery keeps what is saved
+            XCTAssertNil(store.savedReads[one], "nothing before the scope is known")
+            store.adopt(next)
+            return store
+        }
+        let first = DockSeenSubscriptionsStore(url: url)
+        first.adopt(scope)
+        first.keepLastReads([one: read, "alice@example.com": read],
+                            tools: [one: "codex", two: "codex", "alice@example.com": "codex"])
+        XCTAssertNil(first.savedReads["alice@example.com"], "member keys only")
+        let saved = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+        XCTAssertEqual((saved["lastReads"] as? [String: Any])?.keys.sorted(), [one])
+        XCTAssertTrue((saved["lastReads"] as? [String: Any])?[one] is NSNumber, "the date and nothing else")
+        XCTAssertEqual(saved["lastReadTools"] as? [String: String], [one: "codex"], "the tool of each saved date only")
+
+        let second = relaunched(scope)
+        XCTAssertEqual(second.savedReads[one], read)
+        XCTAssertEqual(second.savedReadTools, [one: "codex"], "the tool is known right after a reopen")
+        second.keepLastReads([two: read], tools: [two: "cursor"])
+        XCTAssertNil(relaunched(scope).savedReads[one], "removed: gone from disk")
+        XCTAssertEqual(relaunched(scope).savedReadTools, [two: "cursor"])
+        XCTAssertEqual(relaunched(scope).savedReads[two], read)
+
+        XCTAssertNil(relaunched(DockSeenScope(storeEpoch: "epoch-a", generation: 4)).savedReads[two], "Forget while closed")
+        let third = relaunched(scope)
+        third.keepLastReads([one: read])
+        third.clear()
+        XCTAssertNil(third.savedReads[one])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: url.path))
+
+        // Over the bound the newest dates stay, whatever their keys.
+        let many = DockSeenSubscriptionsStore()
+        many.keepLastReads(Dictionary(uniqueKeysWithValues: (1...DockSeenSubscriptions.maxIDs + 1).map {
+            (String(format: "%016x", $0), read.addingTimeInterval(TimeInterval($0)))
+        }))
+        XCTAssertEqual(many.savedReads.count, DockSeenSubscriptions.maxIDs)
+        XCTAssertNil(many.savedReads[one], "the oldest goes")
+    }
+
     func testKeysAreMemberKeysOnlyAndBounded() {
         var set = DockSeenSubscriptions()
         XCTAssertFalse(set.insert("all"), "a scope, never a member")

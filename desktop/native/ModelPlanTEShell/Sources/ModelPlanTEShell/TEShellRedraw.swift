@@ -2,8 +2,9 @@
 import Foundation
 
 /// Whether the paused shell still owes the screen its newest state, and when to try again (#2487). A state change asks for
-/// one display pass. A pass that gets no drawable, or whose drawable is never shown, would otherwise be the last one: the
-/// animator reports a state only once. This holds no timer and no view, so every order is testable without a drawable.
+/// one display pass. A pass that never comes, gets no drawable, or whose drawable is never shown, would otherwise be the
+/// last one: the animator reports a state only once. This holds no timer and no view, so every order is testable without a
+/// drawable.
 struct TEShellRedraw {
   enum Visibility {
     case visible
@@ -17,8 +18,10 @@ struct TEShellRedraw {
   /// Some displays never report a presentation time, so a dropped picture is drawn again only a few times per state.
   static let dropTries = 3
   static let longestDelay: TimeInterval = 2
+  /// How long an asked-for pass may take before it counts as lost (#4096): several frames, so a normal one is never doubled.
+  static let lostPassDelay: TimeInterval = 0.1
 
-  /// The newest state is not on its way to the screen.
+  /// No picture of the newest state was handed over, or the system let go of it.
   private(set) var isOwed = false
   private var misses = 0
   private var drops = 0
@@ -26,8 +29,14 @@ struct TEShellRedraw {
   private(set) var wasHidden = false
   private var serial = 0
 
-  /// A new state was asked for; the tries of the one before no longer count.
-  mutating func stateChanged() { misses = 0; drops = 0 }
+  /// There is a new state: it is owed until `submitted`, and the tries of the one before no longer count.
+  mutating func stateChanged() { isOwed = true; misses = 0; drops = 0 }
+
+  /// A display pass was asked for. The delay until the one retry should it never come; nil when nothing is owed or nothing
+  /// can be shown. A lost retry is not followed by another: the debt waits for `cameOnScreen` or a new state.
+  func passAsked(_ visibility: Visibility) -> TimeInterval? {
+    isOwed && visibility != .offScreen ? Self.lostPassDelay : nil
+  }
 
   /// A display pass had no drawable. The delay until the next try; nil to wait for `cameOnScreen` or a new state.
   mutating func missed(_ visibility: Visibility) -> TimeInterval? {

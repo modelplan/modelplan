@@ -174,6 +174,10 @@ enum HostVerifiedWindowError: Error, Equatable {
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
             rows[input.id]?.actionLabel = row.actionLabel
             rows[input.id]?.failureCause = row.failureCause
+            if let subscription = subscriptions[input.id], !subscription.isUnstable,
+               subscription.source == .unavailable || admitted {
+                rows[input.id]?.cardFailure = row.cardFailure
+            }
             rows[input.id]?.expiryTimes = row.expiryTimes.filter { shownIDs.contains($0.key) && $0.value > now }
             // b8-owner-65: an announced official reset is public, like the reset notice above: kept without quota proof.
             rows[input.id]?.officialResets = row.officialResets
@@ -185,10 +189,16 @@ enum HostVerifiedWindowError: Error, Equatable {
             rows[input.id]?.mayRunOverWindowIDs = row.mayRunOverWindowIDs.intersection(shownIDs)
             rows[input.id]?.lastingWindowIDs = row.lastingWindowIDs.intersection(provenIDs)
             rows[input.id]?.widgetRefill = row.widgetRefill.flatMap { provenIDs.contains($0.windowID) ? $0 : nil }
-            rows[input.id]?.payAsYouGo = admitted && row.payAsYouGo
+            // A missing balance leaves the quota unavailable. Admit only the matching
+            // account's spend, separately from the wallet and the quota proofs.
+            let spendOnly = row.spendOnly && subscriptions[input.id].map {
+                !$0.isUnstable && $0.payAsYouGo && $0.source == .unavailable
+            } == true
+            rows[input.id]?.spendOnly = spendOnly
+            rows[input.id]?.payAsYouGo = (admitted || spendOnly) && row.payAsYouGo
             rows[input.id]?.walletObservedAt = admitted ? row.walletObservedAt : nil
-            rows[input.id]?.paidToday = admitted ? row.paidToday : nil
-            rows[input.id]?.paidWeek = admitted ? row.paidWeek : nil
+            rows[input.id]?.paidToday = admitted || spendOnly ? row.paidToday : nil
+            rows[input.id]?.paidWeek = admitted || spendOnly ? row.paidWeek : nil
         }
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
@@ -210,7 +220,8 @@ enum HostVerifiedWindowError: Error, Equatable {
         let lines = inputs.map { input -> String in
             let reading = try? DockInstrumentProjection.evaluate(input, now: now)
             let step = subscriptions[input.id]?.cause == nil ? nil : rows[input.id]?.nextStep
-            return [reading?.alias ?? reading?.name ?? input.name, reading?.readout ?? "--", rows[input.id]?.reason, step]
+            let number = EngineMenuBarTitle.menuReadout(reading, input: input)
+            return [reading?.alias ?? reading?.name ?? input.name, number, rows[input.id]?.reason, step]
                 .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
         }
         return .init(snapshot: snapshot, menuStatusLines: lines.isEmpty ? content.emptyText.map { [$0] } : lines,

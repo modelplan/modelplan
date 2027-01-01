@@ -155,6 +155,26 @@ test("an API account's key field is its one Add key, and is not optional (#3404)
   }
 });
 
+test('the subscription order note names the surfaces in each edition (#4054)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const hasDeck = found(native(app + 'EngineDockMenuApplication+Edition.swift'), /var editionHasDeck: Bool \{ (.+) \}/);
+  assert.match(native(app + 'EngineDockMenuApplication.swift'), /scopeConsentEntry\.view\.showsDeckColumns = editionHasDeck/);
+  assert.match(settings('SettingsScopeConsentView.swift'), /showsDeckColumns: showsDeckColumns/);
+  const rows = settings('SubscriptionRowsView.swift');
+  const note = found(rows, /let orderNote: SettingsText = ([\s\S]*?)\n\s*note\(orderNote, id: "subscriptions.added.note"\)/);
+  const words = edition => run(note.replaceAll('.init(', 'pair('), {
+    configuration: { showsDeckColumns: run(hasDeck, { edition }) }, pair: (en, zh) => [en, zh],
+  });
+  assert.deepEqual(words('official'), [
+    'The order sets the Quota Bar rings and the Deck columns. An alias changes only the displayed name.',
+    '顺序同时决定额度条的圈和完整面板的列。别名只改显示名。',
+  ]);
+  assert.deepEqual(words('neutral'), [
+    'The order sets the Quota Bar rings. An alias changes only the displayed name.',
+    '顺序决定额度条的圈。别名只改显示名。',
+  ]);
+});
+
 test('the collapsed list names tools and accounts (#3404)', () => {
   const rows = settings('SubscriptionRowsView.swift');
   const words = found(rows, /configuration\.notInstalledExpanded\n\s*\? \.init\("([^"]+", "[^"]+)"\)/).split('", "');

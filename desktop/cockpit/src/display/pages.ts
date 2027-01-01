@@ -7,10 +7,12 @@ import { hasConnected, hiddenState } from '../members.js';
 import { cautionItems } from '../caution.js';
 import { tapeInputs } from './events.js';
 import { projectModelChart, projectModels, type ModelOptions } from './model-facts.js';
+import { projectModelsPage, type ChartOptions } from './models-page.js';
 import type { ModelKey } from './models.js';
 import type { QuotaRow } from './quota.js';
 import { countedDay, projectUsage, sameLocalDay } from './usage.js';
-import { historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from './usage-data.js';
+import { observation, type ObservationFormat } from './observation.js';
+import { historyConsentPending, historyWaiting, localCountUnit, localCountWindows, providerHistoryNotice, usageNumber } from './usage-data.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
@@ -38,7 +40,6 @@ export function displayPages(data?: WireCockpitData) {
     deliveredAt,
     tape: tapeInputs(data ?? {}),
     summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
-    localHistory: data?.history?.coverage === 'local-history',
     connected: () => !!data && hasConnected(data),
     /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
      *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */
@@ -50,14 +51,18 @@ export function displayPages(data?: WireCockpitData) {
         COCKPIT_RANGES.some(range => localCountWindows(data, rows, undefined, range).length);
     },
     hidden: (detected: Detection) => data && hiddenState(data, detected),
-    models: (options: ModelOptions) => projectModels(data, options),
+    models: (options: Omit<ModelOptions, 'currentDay'>) => projectModels(data, {
+      ...options, currentDay: sameLocalDay(new Date(options.now), new Date(deliveredAt)),
+    }),
     homeUsage: (rows: readonly QuotaRow[], range: CockpitRange, now: number, locale: Appearance['locale'],
       currentDay: boolean, countedAt: number) => projectHomeUsage(data, rows, range, now, locale, currentDay, countedAt),
-    usage: (v: DisplayContext, detected: Detection) => projectUsage(data, v.selected ? [v.selected] : v.rows, v.visible,
-      v.selected, v.models, v.now, deliveredAt, v.range, v.appearance.locale, detected),
+    usage: (v: DisplayContext, detected: Detection, format?: ObservationFormat) =>
+      projectUsage(data, v.selected ? [v.selected] : v.rows, v.visible,
+        v.selected, v.models, v.now, deliveredAt, v.range, v.appearance.locale, detected,
+        row => observation(v.appearance.locale, row, v.now, true, format)),
     where: (v: DisplayContext, detected: Detection) => projectWhere(data, v.rows, v.visible, v.selected, v.range,
-      v.appearance, v.now, deliveredAt, detected),
-    chart(v: DisplayContext, range: CockpitRange, detected: Detection) {
+      v.appearance, v.now, deliveredAt, detected, new Set(v.models.map(entry => entry.model.id))),
+    chart(v: DisplayContext, range: CockpitRange, detected: Detection, options: ChartOptions = {}) {
       const waiting = historyWaiting(v.selected ? undefined : data, v.rows, v.appearance.locale, v.selected ? [] : detected);
       const chart = projectModelChart(data, v.selected ? [v.selected] : v.rows, !!v.selected,
         range, v.now, v.chartModels ?? v.models, waiting.tools);
@@ -76,7 +81,9 @@ export function displayPages(data?: WireCockpitData) {
         asOf,
         source.availability === 'partial' ? teUsageWords[locale].incomplete : '',
       ].filter(Boolean).join(' · ')).join(' · ');
-      return { ...chart, waiting, notice, providerNotice, toolUse };
+      const offerHistory = historyConsentPending(detected, v.selected?.row.id);
+      const settingsNotice = providerNotice === teUsageWords[locale].historyConsent ? providerNotice : undefined;
+      return projectModelsPage(v.modelKey, { ...chart, waiting, notice, providerNotice, toolUse, offerHistory, settingsNotice }, options);
     },
     alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;

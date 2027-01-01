@@ -34,6 +34,19 @@ test("D833 Deck and Glance expose the outer LCD cutouts as their canonical recta
   }
 });
 
+test("each Deck tier star clears the small display by at least 1.5 pt", () => {
+  const { deckPrint: { tierStarX, tierStarRadius, starEdge } } = readJSON(new URL("params/params.json", shared));
+  // The left tip is 72 degrees from vertical, with a round join extending half the stroke width.
+  const reach = tierStarRadius * Math.sin(2 * Math.PI / 5) + starEdge / 2;
+  for (const surface of decodeTELayout(document("deck")).surfaces) {
+    const opening = surface.parts.find(({ id }) => id === "lcd-model").rect;
+    for (const center of tierStarX) {
+      const gap = center - reach - (opening.x + opening.w);
+      assert.ok(gap >= 1.5, `${surface.id}: star at ${center} clears the opening by ${gap} pt`);
+    }
+  }
+});
+
 test("both Deck range layouts match the frozen measurements for all mapped hardware", () => {
   const { themes } = readJSON(new URL("params/params.json", shared));
   for (const [finish, parts] of Object.entries(themes)) {
@@ -48,7 +61,9 @@ test("both Deck range layouts match the frozen measurements for all mapped hardw
       const id = part.id === "lcd-main" ? "screen" : part.id;
       // the reference nudges the printed wordmark with a transform: the measured box includes it, the layout holds the box before it
       const [, , , , dx = 0, dy = 0] = /^matrix\((.+)\)$/.exec(parts[id].style?.transform ?? "")?.[1].split(",").map(Number) ?? [];
-      const box = { ...parts[id].box, x: parts[id].box.x - dx, y: parts[id].box.y - dy };
+      // #4273: the approved native knob stands 4 pt left of the measured reference, which is the web-drawn hull
+      const moved = id === "knob" ? -4 : 0;
+      const box = { ...parts[id].box, x: parts[id].box.x - dx + moved, y: parts[id].box.y - dy };
       for (const axis of ["x", "y", "w", "h"]) {
         assert.ok(Math.abs((part.bezel ?? part.rect)[axis] - box[axis]) <= 0.5, `${finish} ${id} ${axis}`);
       }
