@@ -1162,7 +1162,7 @@ function replayQueueJobs(path, extraSteps = []) {
     steps: e.key === "queue-scope" || e.key === "queue-reuse" ? [...outputs.map((out) => ({ name: SCOPE_DECISION(out, true), conclusion: "success" })), ...extraSteps] : [] }));
 }
 
-async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [] } = {}) {
+async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPaths = [], mainFiles = {} } = {}) {
   const { spawn } = await import("node:child_process");
   const { createServer } = await import("node:http");
   const dir = mkdtempSync(join(tmpdir(), "gate-pr-completion-"));
@@ -1250,6 +1250,11 @@ async function gateReplay(check, { extraGroup = false, firstPaths = [], secondPa
     git("config", "user.email", "test@example.test");
     git("config", "user.name", "Gate test");
     git("remote", "add", "origin", ".");
+    for (const [path, content] of Object.entries(mainFiles)) {
+      mkdirSync(join(dir, dirname(path)), { recursive: true });
+      writeFileSync(join(dir, path), content);
+      git("add", path);
+    }
     const tree = git("write-tree");
     const commit = (name, ...parents) => git("commit-tree", tree, "-m", name, ...parents.flatMap((p) => ["-p", p]));
     const base = commit("main");
@@ -9400,4 +9405,32 @@ test("#4554: the queue rejects a stale pass and a designer rejects the enlarged 
   const legacy = review("pass", "old review", "");
   assert.equal(evaluate([legacy]).state, R.FAILURE);
   assert.equal(evalPr({ files, designMode: "enforce", comments: [legacy] }).state, R.SUCCESS);
+});
+
+test("#4554: a report-only issue read failure leaves the gate publishable", async () => {
+  await gateReplay(async ({ replay, pulls, posts, first }) => {
+    pulls[0].body = "Closes #4126";
+    const result = await replay();
+    assert.equal(result.code, 0, result.out);
+    assert.match(result.out, /"designReport":"unavailable"/);
+    assert.equal(posts.get(first), R.SUCCESS);
+  });
+});
+
+test("#4554 B1: the evaluator resolves against the parent of each queued entry", async () => {
+  const image = "desktop/official-visuals/cockpit-baselines/launch/ignition.png";
+  const mainFiles = {
+    "docs/design-reference.md": `| Look | models / ignition / silver \`${image}\` | own pull request |\n`,
+    [image]: "first frame",
+  };
+  for (const selected of [true, false]) {
+    await gateReplay(async ({ replay, pulls, posts, descendant, intercept }) => {
+      pulls[1].body = "Closes #4126\nVisual-change: Models";
+      intercept(path => path === "/issues/4126" ? { number: 4126, body: "Design: ignition.png" } : undefined);
+      const result = await replay(undefined, "workflow_dispatch", { group_sha: descendant }, undefined, { DESIGN_SOURCE_CHECK: "on" });
+      assert.equal(result.code, 0, result.out);
+      assert.equal(posts.get(descendant), selected ? R.FAILURE : R.SUCCESS, result.out);
+      if (selected) assert.match(result.out, /queued parent changes the selected design/);
+    }, { mainFiles, firstPaths: [selected ? image : "docs/adr/unrelated.md"], secondPaths: ["scripts/tool.mjs"] });
+  }
 });

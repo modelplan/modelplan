@@ -539,25 +539,31 @@ async function currentReviewEvidence(number, head) {
 }
 
 // A queue evaluation re-reads the issue and main even with an unchanged PR head.
-async function currentDesign(pr, files, comments) {
+async function currentDesign(pr, files, comments, parent) {
   const mode = env.DESIGN_SOURCE_CHECK;
   if (mode === "off" || targetOnly(prPaths(files), pr.body)) return {};
   const named = ownIssues(pr.body, repo);
   if (!named.length) return {};
-  const issues = await Promise.all(named.map(n => gh.get(`/issues/${n}`)));
-  if (!mainFresh) refreshMain();
-  const main = G.git(cwd, ["rev-parse", MAIN]).trim();
-  const { problems, digest } = designSource(issues, main, repo, pr.body, (rev, path) => blob(rev, path, cwd));
-  if (digest) console.log(digest);
-  if (mode !== "on" && digest && designVerdict(feed(comments, []), pr.head.sha, digest) === "stale") {
-    problems.push(`Renew the design pass with ${digest}.`);
+  try {
+    if (mode !== "on" && named.length > 10) throw new Error("report limit");
+    const issues = await Promise.all(named.map(n => gh.get(`/issues/${n}`)));
+    if (!mainFresh) refreshMain();
+    const main = G.git(cwd, ["rev-parse", MAIN]).trim();
+    const { problems, digest } = designSource(issues, main, repo, pr.body, (rev, path) => blob(rev, path, cwd), parent);
+    if (digest) console.log(digest);
+    if (mode === "on") return { digest, problem: problems[0] };
+    if (digest && designVerdict(feed(comments, []), pr.head.sha, digest) === "stale") {
+      problems.push(`Renew the design pass with ${digest}.`);
+    }
+    for (const problem of problems) log({ pr: pr.number, wouldRefuse: problem });
+  } catch (error) {
+    if (mode === "on") throw error;
+    log({ pr: pr.number, designReport: "unavailable", reason: error.message });
   }
-  if (mode === "on") return { digest, problem: problems[0] };
-  for (const problem of problems) log({ pr: pr.number, wouldRefuse: problem });
   return {};
 }
 
-async function prResult(number, { strictGui = false, expectedHead, pulls } = {}) {
+async function prResult(number, { strictGui = false, expectedHead, pulls, parent } = {}) {
   const pr = await gh.get(`/pulls/${number}`);
   const head = pr.head.sha;
   if (!ready(pr) || (expectedHead && expectedHead !== head)) return { pr, result: null };
@@ -617,7 +623,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls } = {})
     if (sync.mirror.state !== SUCCESS) invalidateEvidence?.();
   }
   const generated = env.RELEASE_NOTES_MODE === "on" && await generatedRevert(pr, (n) => gh.get(`/issues/${n}`));
-  const source = await currentDesign(pr, files, comments);
+  const source = await currentDesign(pr, files, comments, parent);
   let result = evaluatePr({ designSource: source.digest, generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
   if (source.problem) result = { ...result, state: FAILURE, why: source.problem };
   if (carryUnreadable) {
@@ -1149,9 +1155,10 @@ async function groupResultOnce(groupSha, reads) {
     const pulls = associated.filter((x) => x?.state === "open" && x.head?.sha === p[1]);
     if (pulls.length !== 1) return { state: PENDING, why: `no single open PR has head ${p[1].slice(0, 8)}` };
     // The groups stacked on one another read the same PRs: one reading per PR and exact head in this pass.
-    const { result, pr, release, reviewEvidence } = await reads.once(prKey(pulls[0].number, p[1]), async () => {
+    const parent = env.DESIGN_SOURCE_CHECK === "off" ? undefined : p[0];
+    const { result, pr, release, reviewEvidence } = await reads.once(prKey(pulls[0].number, p[1], parent), async () => {
       const release = await readRelease(pulls[0].number);
-      return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen }), release };
+      return { ...await prResult(pulls[0].number, { strictGui: true, expectedHead: p[1], pulls: readOpen, parent }), release };
     });
     if (pr.head.sha !== p[1]) return { state: PENDING, why: `#${pr.number} head moved` };
     if (!result) return { state: PENDING, why: `#${pr.number} is draft, held or closed` };

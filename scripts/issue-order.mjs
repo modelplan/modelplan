@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { execFileSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
-import { designMaterial, hasDoneWhen } from "./approved-target.mjs";
+import { designSource, hasDoneWhen } from "./approved-target.mjs";
 
 const label = "needs-order";
 
@@ -26,7 +26,7 @@ export function needsOrder(issue, mode = process.env.DESIGN_SOURCE_CHECK) {
 
   if (!hasDoneWhen(body)) return true;
   if (mode === "off") return false;
-  const { problem } = designMaterial(issue.number, body, main, repo, undefined, read);
+  const { problems: [problem] } = designSource([issue], main, repo, undefined, read);
   if (problem && mode !== "on") console.log(`Design report: would refuse. ${problem}`);
   return mode === "on" && Boolean(problem);
 }

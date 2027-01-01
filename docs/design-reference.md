@@ -142,7 +142,14 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 
 First open a decision issue with `Design: target only`. In its own pull request, add the approved pictures under
 `desktop/official-visuals/cockpit-baselines/` and list each full PNG path in backticks in the **Place** cell of the
-**Look** row. Say which surface, state and finish each picture shows. Someone other than the author reviews the
+**Look** row. Use one entry per picture, separated by semicolons, in the form `surface / state / finish` followed by the quoted path.
+For example, a registration could read
+
+```text
+models / ignition / silver `desktop/official-visuals/cockpit-baselines/launch/ignition.png`
+```
+
+Someone other than the author reviews the
 pictures against the decision before the registration merges. A folder, a regression capture or an approval in a
 comment alone registers nothing. The same separate review applies when replacing a picture.
 
@@ -153,20 +160,26 @@ Use commas between IDs and spaces between references. For example
 Design: desktop/tests/shared/states/widget.json#tile-prepaid,card-prepaid
 ```
 
-For a look, use the full registered PNG paths in place of the table and IDs. A change to words and appearance can
+A unique table stem such as `widget#tile-prepaid` or a unique registered picture name such as `ignition.png` also works.
+For a look, use the registered PNG paths in place of the table and IDs. A change to words and appearance can
 name both. Use `Design: none, <reason>` only for work nobody sees. A visible `Visual-change:` on the pull request
-rules out that answer. The target-only exception applies to the registration itself.
+requires a matching surface among the named issues. An invisible issue can accompany that order. Tables cover the
+area named by the file. Widget includes the hover card, and presses and movements cover the Deck.
+The target-only exception applies to the registration itself.
 
 Fetch main and run `node scripts/approved-target.mjs --issue <number>`. The checks job prints one
 `Design-source: <sha256>` line for the named material in the pull request. Copy that line into the trusted
 design-conformance review alongside the exact-head `DESIGN: pass @ <head>` and `EVIDENCE:` lines. The reviewer
 compares the actual result to the named material. If a selected row or picture changes, repeat the review against
-main, even for an unchanged head.
+main, even for an unchanged head. If a queued parent changes the selected material, wait for it to land first.
+After renewal, rerun failed checks with `gh run rerun <run-id> --failed` using the run ID in the refusal.
 
 The repository variable `DESIGN_SOURCE_CHECK` defaults to `report`. It prints what would be refused.
 `off` skips the source check. After correcting the gaps, set it to `on` to enforce the rule at start, in
 `checks` and in the merge queue. Run `node scripts/approved-target.mjs --dry-run 4` with the GitHub CLI
-for the open beta.8 issues and pull requests.
+for the open beta.8 orders and pull requests. The inventory includes issues with an engine or `needs-order` label,
+except those with a reason for no order. A local start reads the variable with `gh` unless it is set in the shell.
+If GitHub denies the read, the command warns and reports. Supply the known mode explicitly in that case.
 
 ## What the cockpit pictures prove
 

@@ -400,35 +400,41 @@ const INDEX = "docs/design-reference.md";
 export const blob = (main, path, cwd = process.cwd()) => execFileSync("git", ["cat-file", "blob", `${main}:${path}`],
   { cwd, maxBuffer: 64 * 1024 * 1024, stdio: "pipe" });
 
-export function designMaterial(number, body, main, repo, prBody, read = blob) {
+const areas = new Map([["widget", ["widget", "hover-card"]], ["presses", ["presses", "deck"]], ["movements", ["movements", "deck"]]]);
+
+function designMaterial(number, body, main, repo, read) {
   const lines = [...visible(body).matchAll(/^[ \t]*Design:[ \t]*(.*)$/gmi)];
   const reject = (reason) => ({ problem: `Issue #${number}: ${reason}. Name registered state rows or pictures in one Design: line from ${repo}'s ${INDEX} on main, or write "Design: none, <reason>" for invisible work.` });
   if (lines.length !== 1) return reject("expected one Design: line");
   const value = lines[0][1].trim();
-  const visual = parseVisualChange(visible(prBody)).areas.length > 0;
-  if (value === "target only" && prBody === undefined) return {};
-  if (/^none,.*[\p{L}\p{N}]/u.test(value)) {
-    return visual ? { problem: `Issue #${number}: Visual-change names a visible change. Replace Design: none with its registered source on main.` } : {};
-  }
+  if (value === "target only") return { registration: true };
+  if (/^none,.*[\p{L}\p{N}]/u.test(value)) return {};
   const material = [];
   try {
     const index = read(main, INDEX).toString().split("\n");
     const place = (fact) => index.find((line) => line.startsWith(`| ${fact} |`))?.split("|")[2];
     const states = place("Words, states, actions, movement");
-    const look = place("Look");
+    const look = place("Look") ?? "";
+    const pictures = [...look.matchAll(/(?:^|;)\s*([\w-]+) \/ ([\w-]+) \/ ([\w-]+) `(desktop\/official-visuals\/cockpit-baselines\/[\w./-]+\.png)`(?=\s*(?:;|$))/g)];
     for (const reference of value.split(/\s+/)) {
-      const [path, ids, extra] = reference.split("#");
+      const [name, ids, extra] = reference.split("#");
+      const path = /^[\w-]+$/.test(name) ? `desktop/tests/shared/states/${name}.json` : name;
       if (STATE_TABLE.test(path) && ids && !extra && states?.includes("`desktop/tests/shared/states/*.json`")) {
+        const surface = path.split("/").at(-1).slice(0, -5);
         const table = rows(read(main, path).toString());
         for (const id of ids.split(",")) {
-          const matches = table.filter((row) => row.id === id);
+          const matches = table.filter(row => row.id === id);
           if (!id || matches.length !== 1) return reject(`unknown state row ${path}#${id}`);
-          material.push([path, matches[0]]);
+          material.push([surface, path, matches[0]]);
         }
-      } else if (/^desktop\/official-visuals\/cockpit-baselines\/[\w./-]+\.png$/.test(reference)
-          && !path.includes("..") && look?.includes("`" + path + "`")) {
-        material.push([path, read(main, path).toString("base64")]);
-      } else return reject(`unregistered reference "${reference}"`);
+        continue;
+      }
+      const matches = pictures.filter(([, , , , file]) => file === reference ||
+        file.split("/").at(-1) === reference || file.split("/").at(-1).slice(0, -4) === reference);
+      if (matches.length !== 1) return reject(`unregistered or ambiguous reference "${reference}"`);
+      const [, surface, state, finish, file] = matches[0];
+      if (file.includes("..")) return reject(`invalid picture path "${file}"`);
+      material.push([surface.toLowerCase(), state, finish, file, read(main, file).toString("base64")]);
     }
   } catch {
     return reject("cannot read the referenced material on main");
@@ -444,19 +450,38 @@ export function targetOnly(paths, body) {
   return paths.some(isTarget) && !paths.some(isProduct) && !parseVisualChange(visible(body)).areas.length;
 }
 
-export function designSource(issues, main, repo, prBody, read) {
+export function designSource(issues, main, repo, prBody, read = blob, parent) {
   const problems = [], material = [];
   for (const { number, body } of issues) {
-    const result = designMaterial(number, body, main, repo, prBody, read);
+    const result = designMaterial(number, body, main, repo, read);
     if (result.problem) problems.push(result.problem);
+    if (result.registration && prBody !== undefined) problems.push(`Issue #${number}: reserve Design: target only for a registration. Name the source or give a reason for invisible work.`);
     if (result.material) material.push(...result.material);
   }
-  return { problems, digest: designDigest(material) };
+  const visual = parseVisualChange(visible(prBody)).areas;
+  const covered = new Set(material.flatMap(([surface]) => areas.get(surface) ?? [surface]));
+  if (visual.length && !visual.some(area => covered.has(area))) {
+    problems.push(`Visual-change names ${visual.join(", ")}. The sources cover ${[...covered].join(", ") || "no visible surface"}. Replace Design: none or the unrelated reference with a registered source for this change.`);
+  }
+  const digest = designDigest(material);
+  if (digest && parent && parent !== main && designSource(issues, parent, repo, prBody, read).digest !== digest) {
+    problems.push("The queued parent changes the selected design. Wait for it to land, then review against main again.");
+  }
+  return { problems, digest };
+}
+
+function checkDesign(mode, problems, ...args) {
+  if (mode === "off") return;
+  const result = designSource(...args);
+  if (mode === "on") problems.push(...result.problems);
+  else for (const problem of result.problems) console.log(`Design report: would refuse. ${problem}`);
+  if (result.digest) console.log(result.digest);
+  return result.digest;
 }
 
 // What is wrong with one issue, each with its repair; [] when work on it may go on. `issue` is a node of readBatch, null when
 // the number is no issue here.
-export function issueProblems(number, issue, repo, main, { mode = "report", prBody, material = [], read } = {}) {
+export function issueProblems(number, issue, repo, main, { mode = "report", prBody, read } = {}) {
   if (!issue) return [`#${number} is not an issue of this repository. Name the issue, not a pull request.`];
   const problems = [];
   if (issue.state !== "OPEN") problems.push(`Issue #${number} is closed. Reopen it if work is left, or name the open issue this work belongs to.`);
@@ -479,14 +504,7 @@ export function issueProblems(number, issue, repo, main, { mode = "report", prBo
   // #4251: dropped work is not done work. GitHub's summary counts open blockers only, so the list alone tells of it.
   const dropped = issue.blockedBy.nodes.filter((node) => node?.state === "CLOSED" && node.stateReason === "NOT_PLANNED");
   if (dropped.length) problems.push(`Issue #${number} has a blocker closed as not planned (${named(dropped, dropped.length)}), so that work was not done. Remove the "blocked by" link if it no longer holds, or reopen the blocker and finish it.`);
-  if (mode !== "off") {
-    const result = designMaterial(number, issue.body, main, repo, prBody, read);
-    if (result.problem) {
-      if (mode === "on") problems.push(result.problem);
-      else console.log(`Design report: would refuse. ${result.problem}`);
-    }
-    if (result.material) material.push(...result.material);
-  }
+  checkDesign(mode, problems, [{ number, body: issue.body }], main, repo, prBody, read);
   return problems;
 }
 
@@ -616,7 +634,7 @@ export async function judgeIssues(members, { env, group, off = false, main = "or
       verdicts.set(n, { pull, problems: ['The body names no issue this pull request belongs to. Write "Closes #<n>" when it finishes the issue, or "Part of #<n>, left: ..." when it does not. "Refs #<n>" only mentions one.'] });
       continue;
     }
-    const problems = [], material = [];
+    const problems = [], ordered = [];
     if (!member.draft && member.base && env.DESIGN_SOURCE_CHECK !== "off") {
       member.comparison = judgeCommits(member.base, member.head);
       const { targets, product } = member.comparison;
@@ -627,10 +645,12 @@ export async function judgeIssues(members, { env, group, off = false, main = "or
     for (const issue of issues) {
       const found = read.issues.get(issue);
       if (found instanceof ReadError) error = found;
-      else problems.push(...issueProblems(issue, found, repo, main, { mode, material, prBody: pull.body }));
+      else {
+        problems.push(...issueProblems(issue, found, repo, main, { mode: "off" }));
+        if (found) ordered.push(found);
+      }
     }
-    const digest = designDigest(material);
-    if (digest) console.log(digest);
+    const digest = checkDesign(mode, problems, ordered, main, repo, pull.body, blob, group ? member.base : undefined);
     verdicts.set(n, { pull, problems, error, digest });
   }
   return verdicts;
@@ -706,15 +726,25 @@ async function preflight([base, head, bodyFile], env, repo) {
   }
 }
 
+function startMode(env, repo) {
+  if (env.DESIGN_SOURCE_CHECK) return env.DESIGN_SOURCE_CHECK;
+  try {
+    const mode = execFileSync("gh", ["api", `repos/${repo}/actions/variables/DESIGN_SOURCE_CHECK`, "--jq", ".value"],
+      { encoding: "utf8", stdio: "pipe", timeout: 13000 }).trim();
+    if (["off", "report", "on"].includes(mode)) return mode;
+  } catch {
+    // A local token may lack access to repository variables.
+  }
+  console.log("Cannot read DESIGN_SOURCE_CHECK from GitHub. Using report mode. Set DESIGN_SOURCE_CHECK explicitly if known.");
+  return "report";
+}
+
 async function startOfWork(argv, env, repo) {
   const number = argv.length === 2 && argv[0] === "--issue" && /^[1-9]\d{0,8}$/.test(argv[1]) ? Number(argv[1]) : null;
   if (!number) throw new Error("usage: approved-target.mjs [--issue <number>]");
   const found = (await readBatch({ issues: [number] }, env)).issues.get(number);
   if (found instanceof ReadError) throw found;
-  const material = [];
-  const problems = issueProblems(number, found, repo, "origin/main", { mode: env.DESIGN_SOURCE_CHECK, material });
-  const digest = designDigest(material);
-  if (digest) console.log(digest);
+  const problems = issueProblems(number, found, repo, "origin/main", { mode: startMode(env, repo) });
   for (const problem of problems) annotate(ISSUE_TITLE, problem);
   if (!problems.length) console.log(`Issue #${number}: work may start.`);
 }
@@ -726,6 +756,7 @@ async function checkPass({ number, head }, digest, env, repo) {
   const api = env.GITHUB_API_URL || "https://api.github.com";
   try {
     for (let page = 1; ; page++) {
+      if (page > 10 && env.DESIGN_SOURCE_CHECK !== "on") throw new Error("report limit");
       const response = await fetch(`${api}/repos/${repo}/issues/${number}/comments?per_page=100&page=${page}`, {
         headers: { authorization: `Bearer ${env.GITHUB_TOKEN || env.GH_TOKEN}` }, signal: AbortSignal.timeout(13000),
       });
@@ -740,7 +771,7 @@ async function checkPass({ number, head }, digest, env, repo) {
     if (env.DESIGN_SOURCE_CHECK === "on") return annotate("design source", text);
     return console.log(`Design report: would refuse. ${text}`);
   }
-  const text = `Pull request #${number}: renew the design pass for this head with ${digest}.`;
+  const text = `Pull request #${number}: renew the design pass for this head with ${digest}. Then rerun checks with gh run rerun ${env.GITHUB_RUN_ID || "<run-id>"} --failed.`;
   if (env.DESIGN_SOURCE_CHECK === "on") annotate("design source", text);
   else console.log(`Design report: would refuse. ${text}`);
 }
@@ -780,20 +811,25 @@ async function judgeEvent(env, repo) {
   if (red) console.log("A changed issue starts no check: re-run this job after the repair. A changed pull request body starts it by itself.");
 }
 
+export function orderedIssue(issue) {
+  return issue.labels.some(({ name }) => ["cloud:auto", "cloud:codex", "needs-order"].includes(name))
+    && !/^No order:[ \t]*\S/m.test(visible(issue.body));
+}
+
 // Read-only rollout inventory. GitHub's issues endpoint includes pull requests.
 function dryRun(repo, main, milestone) {
   const api = (path) => execFileSync("gh", ["api", `repos/${repo}/${path}`, "--paginate", "--jq", "if type == \"array\" then .[] else . end"],
     { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 }).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
   const entries = api(`issues?state=open&milestone=${milestone}&per_page=100`).sort((a, b) => a.number - b.number);
-  const issues = entries.filter((item) => !item.pull_request);
+  const issues = entries.filter(item => !item.pull_request && orderedIssue(item));
   const pulls = entries.filter((item) => item.pull_request);
   const gaps = [], accepted = [];
   for (const issue of issues) {
-    const { problem } = designMaterial(issue.number, issue.body, main, repo);
-    if (problem) gaps.push(issue.number);
+    const { problems } = designSource([issue], main, repo);
+    if (problems.length) gaps.push(issue.number);
     else accepted.push(issue.number);
   }
-  console.log(`Main ${main}. Open issues: ${issues.length}, pull requests: ${pulls.length}.`);
+  console.log(`Main ${main}. Open orders: ${issues.length}, pull requests: ${pulls.length}.`);
   console.log(`Issues accepted: ${accepted.join(", ") || "none"}`);
   console.log(`Issues that would be refused: ${gaps.join(", ") || "none"}`);
   for (const pull of pulls) {
