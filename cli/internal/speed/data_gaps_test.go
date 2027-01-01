@@ -147,11 +147,11 @@ func TestConcurrentLiveSessionsAndShortRate(t *testing.T) {
 	for _, s := range sessions {
 		refs[s.Ref] = true
 		if s.Model == "m" {
-			if s.Status != "running" || s.Rate.N != 5 || s.Rate.Value == nil || *s.Rate.Value != 100 || s.Rate.Window != "60s" {
+			if s.Status != "running" || s.Rate.N != 5 || s.Rate.Value == nil || *s.Rate.Value != 100 || s.Rate.Window != "5m" {
 				t.Fatalf("%+v", s)
 			}
 		}
-		if s.Model == "child-model" && (s.Status != "idle" || s.Rate.Status != "insufficient") {
+		if s.Model == "child-model" && (s.Status != "idle" || s.Rate.Value != nil || s.Rate.Reason != "idle") {
 			t.Fatalf("%+v", s)
 		}
 	}
@@ -164,16 +164,13 @@ func TestConcurrentLiveSessionsAndShortRate(t *testing.T) {
 			t.Fatal("live leak", canary)
 		}
 	}
-	v.Now = now.Add(time.Minute)
-	for _, s := range v.LiveSessions() {
-		if s.Rate.Value != nil {
-			t.Fatal("old 60s samples retained")
-		}
-	}
 	v.Now = now.Add(LiveWithin)
 	for _, s := range v.LiveSessions() {
 		if s.Status != "idle" || s.InProgress {
 			t.Fatal("past the live window a session is idle", s)
+		}
+		if s.Rate.Value != nil {
+			t.Fatal("samples past the live window retained", s)
 		}
 	}
 	v.Now = now.Add(LiveIdleKeep)
@@ -222,7 +219,8 @@ func TestDatabaseTokenKindsAndLiveUnknownRate(t *testing.T) {
 		t.Fatal(k)
 	}
 	live := v.LiveSessions()
-	if len(live) != 1 || live[0].Rate.Value != nil || live[0].Rate.Reason != "no-eligible-generation" {
+	// The request is finished, so the session is idle and has no value; its sample is no generation sample either.
+	if len(live) != 1 || live[0].Rate.Value != nil || live[0].Rate.Reason != "idle" || len(v.Ledger.Live[0].Samples) != 1 || v.Ledger.Live[0].Samples[0].Eligible {
 		t.Fatal(live)
 	}
 	b, _ := json.Marshal(live)
@@ -345,14 +343,15 @@ func TestLiveRateRejectsInvalidAndOverflowingCachedSamples(t *testing.T) {
 		{name: "zero-output", out: 0, ms: 100, invalid: 5},
 		{name: "negative-duration", out: 10, ms: -100, invalid: 5},
 		{name: "zero-duration", out: 10, ms: 0, invalid: 5},
-		{name: "insufficient-valid", out: -10, ms: 100, valid: 4, invalid: 1, wantN: 4},
-		{name: "overflow-output", out: maxInt64, ms: 100, invalid: 5, wantN: 1},
-		{name: "overflow-duration", out: 10, ms: maxInt64, invalid: 5, wantN: 1},
-		{name: "rounded-zero", out: 1, ms: 100000, invalid: 5, wantN: 5, wantValue: floatPtr(0)},
+		{name: "four-valid-one-invalid", out: -10, ms: 100, valid: 4, invalid: 1, wantN: 4, wantValue: floatPtr(100)},
+		{name: "below-the-token-floor", out: 99, ms: 1000, invalid: 1, wantN: 1},
+		{name: "overflow-output", out: maxInt64, ms: 100, invalid: 5},
+		{name: "overflow-duration", out: 10, ms: maxInt64, invalid: 5},
+		{name: "few-tokens-over-long-durations", out: 1, ms: 100000, invalid: 5, wantN: 5},
 		{name: "valid-positive", out: 100, ms: 1000, invalid: 5, wantN: 5, wantValue: floatPtr(100)},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			r := LiveRecord{Ref: "0123456789abcdef", Source: "codex", Model: "synthetic", LastAt: now.Add(-time.Second)}
+			r := LiveRecord{Ref: "0123456789abcdef", Source: "codex", Model: "synthetic", LastAt: now.Add(-time.Second), Running: true}
 			for i := 0; i < tc.valid; i++ {
 				r.Samples = append(r.Samples, liveSample{At: now.Add(-time.Second), Out: 100, GenMs: 1000, Eligible: true})
 			}

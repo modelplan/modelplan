@@ -2091,7 +2091,7 @@ extension G1SettingsJourneys {
     /// Waits until the page, the native frame and the hull on screen show the same lamps. The hull is a paused Metal view:
     /// it can keep an older drawing after the page and the native frame moved on, and no DOM wait sees that.
     /// `hullCovered`: a page dialog lies over some lamps, so only the page and the native frame are compared.
-    private func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
+    func edgeLampsSettled(_ window: NSWindow, _ mount: NativeDeckMount, _ web: WKWebView, scenario: String,
                                   hullCovered: Bool = false, holdingComparison: Bool = false,
                                   seconds: Double = 10, allowUnsettled: Bool = false) async throws {
         /// What differs now; nil when all lamps agree.
@@ -2232,7 +2232,7 @@ extension G1SettingsJourneys {
     }
 }
 
-private actor EdgeRouteClient: EngineClient {
+actor EdgeRouteClient: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { false }
     var stops=0
     var holdCockpit=true

@@ -34,9 +34,9 @@ function earlyGap(gap){
  return minutes<60?{en:`${minutes} min`,zh:`${minutes} 分钟`}:hours<24?{en:`${hours} h`,zh:`${hours} 小时`}:{en:`${days} day${days===1?'':'s'}`,zh:`${days} 天`};
 }
 function headline(windows,current,at){
- const shown=windows.filter(w=>w.shown);
+ const shown=windows.filter(w=>w.shown&&!(w.wire.role==='monthly'&&w.wire.limitKey==='mcp')); // the MCP count never speaks
  if(!shown.length||shown.some(w=>w.plan&&PLAN_KEYS[w.wire.role]?.includes(w.wire.limitKey)))return;
- const after=w=>Number(w.full||!!w.wire.oneTime||w.wire.role==='monthly'&&w.wire.limitKey==='mcp');
+ const after=w=>Number(w.full||!!w.wire.oneTime);
  const w=[...shown].sort((a,b)=>after(a)-after(b)||a.left-b.left)[0]; // a stable sort: a tie keeps the rows' order
  const en=cutMiddle(w.wire.label?.en??''),zh=cutMiddle(w.wire.label?.zh??''),left=Math.round(w.left),reset=ms(w.wire.resetsAt);
  const safe=w.forecast&&!w.forecast.runsOutAt&&['on_track','surplus','full'].includes(w.forecast.pace)&&reset>at;
@@ -80,7 +80,8 @@ function decide(row,account,forecasts,at){
  const recentRetained=!timedOut&&row.reason?.code!=='estimated'&&account.valueState==='retained'&&ms(account.observedAt)<=at&&!old(account.observedAt);
  const windows=(account.windows??[]).map(wire=>{
   const left=wire.remainingPercent,forecast=forecasts.find(f=>f.windowId===wire.id),full=wire.full===true;
-  const w={wire,forecast,left,full,plan:!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,
+  const count=wire.role==='monthly'&&wire.limitKey==='mcp';
+  const w={wire,forecast,left,full,count,plan:!count&&!(wire.modelScope?.models?.length>0)&&wire.poolKey==='main',horizon:left===0?0:Infinity,
    shown:!consent&&admitted&&left!==null&&left!==undefined&&before(at,wire.displayUntil)};
   if(!w.shown)return {...w,left:Infinity,horizon:Infinity};
   const out=ms(forecast?.runsOutAt),reset=ms(wire.resetsAt);
@@ -92,11 +93,13 @@ function decide(row,account,forecasts,at){
  });
  const compare=(a,b)=>a===b?0:a<b?-1:1;
  const tighter=(a,b)=>compare(a.horizon,b.horizon)||compare(a.left,b.left);
- const usable=w=>w.shown&&!w.full,rank=(a,b)=>Number(usable(b))-Number(usable(a))||tighter(a,b);
+ const usable=w=>w.shown&&!w.full;
  const plan=windows.filter(w=>w.plan&&w.shown),hard=plan.filter(w=>!w.full),api=account.kind==='api';
  // Of two used-up windows the one that comes back last; an unknown reset is later than any known one.
  const returns=w=>ms(w.wire.resetsAt)||Infinity;
- const limiting=[...hard].sort((a,b)=>tighter(a,b)||(a.left<=0?compare(returns(b),returns(a)):0)||Number(b.state==='used_up')-Number(a.state==='used_up'))[0];
+ const limits=(a,b)=>tighter(a,b)||(a.left<=0?compare(returns(b),returns(a)):0)||Number(b.state==='used_up')-Number(a.state==='used_up');
+ const rank=(a,b)=>Number(usable(b))-Number(usable(a))||(usable(a)?limits(a,b):tighter(a,b));
+ const limiting=[...hard].sort(limits)[0];
  const balance=!consent&&before(at,account.credits?.displayUntil)?account.credits?.balance??null:null;
  const room=api?balance>0:plan.length>0&&hard.every(w=>w.left>0),payAsYouGo=api?room:plan.some(w=>w.full&&w.left<=0);
  const shown=windows.filter(w=>w.shown);
@@ -104,11 +107,17 @@ function decide(row,account,forecasts,at){
  const state=consent?'consent':keptOld&&(shown.length||balance!==null)?'stale':failed&&!keptOld&&(account.valueState!=='none'||placeholder)?'failed':account.valueState==='none'||!shown.length&&balance===null?'none':!fresh&&!recentRetained?'stale':
   api&&balance!==null&&!room?'used_up':limiting?.state??'normal';
  const age=at-ms(account.observedAt);
- const readingUsable=!failed&&!['consent','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
+ const countOnly=!api&&plan.length===0&&shown.some(w=>w.count);
+ const readingUsable=!countOnly&&!failed&&!['consent','none'].includes(state)&&(fresh||age>=0&&age<=HOUR);
  const short=w=>['session','daily'].includes(w.wire.role)||w.wire.role==='other'&&w.wire.durationSeconds!=null&&w.wire.durationSeconds<=86_400;
+ // The plan's own reading of a column, as in Go: the five hours or the week, then the month, then the first to stop the user.
+ const own=group=>(plan.find(w=>w.wire.role===(group?'session':'weekly'))??(group?undefined:plan.find(w=>w.wire.role==='monthly'))??
+  plan.filter(w=>short(w)===group).sort(rank)[0])?.wire.id;
  const chosen=[true,false].map(group=>{
   const options=windows.filter(w=>short(w)===group),primary=options.filter(w=>w.plan).sort(rank)[0];
-  return primary&&(options.filter(w=>!w.plan&&usable(w)&&w.left>0&&rank(w,primary)<0).sort(rank)[0]??primary);
+  if(!primary)return;
+  const scoped=options.filter(w=>!w.plan&&!w.count&&usable(w)&&w.left>0&&rank(w,primary)<0).sort(rank)[0];
+  return scoped?{...scoped,planWindowId:own(group)}:primary;
  });
  const tightest=chosen.filter(w=>w&&usable(w)).sort(tighter)[0];
  const horizon=Math.min(Infinity,...hard.filter(w=>w.state==='runs_out').map(w=>w.horizon)),strength=Math.min(100,...hard.map(w=>w.left));
@@ -117,7 +126,7 @@ function decide(row,account,forecasts,at){
  return {...(said?{headline:said}:{}),...(words?{balance:words}:{}),state,available:readingUsable&&room,payAsYouGo,readingUsable,
   order:`${Number(payAsYouGo)}${Number(api)}${String(late).padStart(13,'0')}${(100-strength).toFixed(2).padStart(6,'0')}`,
   ...(limiting?{limitingWindowId:limiting.wire.id}:{}),...(tightest?{tightestWindowId:tightest.wire.id}:{}),
-  cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true})}:{}),
+  cells:chosen.map(w=>w&&state!=='none'?{windowId:w.wire.id,...(w.plan?{}:{scoped:true,...(w.planWindowId?{planWindowId:w.planWindowId}:{})})}:{}),
   windows:shown.map(w=>({id:w.wire.id,state:w.state,...(w.state==='runs_out'?{runsOutAt:new Date(w.horizon).toISOString()}:{})}))};
 }
 

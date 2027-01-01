@@ -11,6 +11,12 @@ const src = '../../../cockpit/.tmp/compiled/src/';
 const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
 const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
 const { tapeEventTime, tapeHTML } = await import(src + 'skins/te/tape.js');
+const { conclusions } = await import(src + 'skins/te/pages/quota.js');
+const golden = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+const sceneAt = Date.parse(golden.now);
+const readScene = name => quotaRows({
+  projection: golden.scenes.find(scene => scene.name === name).projection, subscriptions: [],
+}, sceneAt);
 const table = JSON.parse(readFileSync(new URL('../../../../cli/internal/rows/testdata/quota-display.json', import.meta.url)));
 const now = Date.parse(table.now);
 const minute = m => new Date(now + m * 60_000).toISOString();
@@ -20,6 +26,48 @@ function member(state, instant = now) {
   const tool = { ...row, name: { en: state, zh: state }, surfaces: ['dock'], accounts: [{ ...account, quotaDisplay: display }] };
   return quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, instant)[0];
 }
+
+test('the Deck uses the count-only notice in the overview and for the chosen subscription', () => {
+  const at = sceneAt;
+  const [count] = readScene('count-only');
+  const notice = count.display.availabilityNotice;
+  assert.equal(notice.heading.en, 'Quota availability is unknown');
+  assert.equal(tapeConclusion([], [count], count, at, 0).notice, notice);
+  assert.equal(tapeConclusion([], [count], undefined, at, 0).notice, notice);
+  const render = selected => conclusions({
+    appearance: { locale: 'zh-CN' }, rows: [count], models: [], scope: selected?.id ?? 'all',
+    tapeOffset: 0, range: '7d', page: 0, root: { dataset: {} }, model: { now: at }, local: text => text.zh,
+  }, selected, [count], at, false);
+  assert.match(render(count), /暂不清楚额度是否可用/);
+  assert.match(render(undefined), /暂不清楚哪些订阅可用/);
+  const mixed = readScene('count-only-beside-used-up');
+  const spent = mixed.find(row => row.display.state === 'used_up');
+  assert.equal(tapeConclusion([], mixed, spent, at, 0).notice, undefined);
+  assert.equal(tapeConclusion([], mixed, undefined, at, 0).notice, mixed.find(row => row !== spent).display.availabilityNotice);
+  const old = readScene('count-only-old');
+  assert.equal(tapeConclusion([], old, undefined, at, 0).notice.heading.en, 'Readings are out of date');
+  const available = old.find(row => row.display.available);
+  assert.equal(tapeConclusion([], [available, count], undefined, at, 0).notice, undefined);
+});
+
+test('a selected usable reading still shows its expired plan notice', () => {
+  const [old] = readScene('count-only-old').filter(row => row.display.availabilityNotice?.showWithAvailable);
+  const notice = old.display.availabilityNotice;
+  const usable = member('normal');
+  const selected = { ...usable, display: { ...usable.display, availabilityNotice: notice } };
+  assert.equal(selected.display.readingUsable, true);
+  const conclusion = tapeConclusion([], [selected], selected, sceneAt, 0);
+  assert.equal(conclusion.notice, notice);
+  assert.equal(conclusion.named, true);
+});
+
+test('a selected API account without a wallet has no availability notice', () => {
+  const rows = readScene('spent_today');
+  const selected = rows.find(row => row.account?.kind === 'api' && !row.display.balance);
+  assert.equal(selected.display.availabilityNotice.heading.en, 'Quota availability is unknown');
+  assert.deepEqual(selected.windows, []);
+  assert.equal(tapeConclusion([], rows, selected, sceneAt, 0).notice, undefined);
+});
 
 test('#4142 a day at the left edge stays on the strip while later quota changes lead the conclusion', () => {
   const row = member('runs_out');

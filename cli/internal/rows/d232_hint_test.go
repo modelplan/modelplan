@@ -89,7 +89,7 @@ func TestD232SignInAndInstallHints(t *testing.T) {
 		}
 	}
 	// No hint: another cause, a tool without a compiled command, or a fresh row.
-	for _, c := range [][2]string{{"codex", "timeout"}, {"cursor", "not_signed_in"}, {"copilot", "not_found"}, {"grok", "unsupported_login"}} {
+	for _, c := range [][2]string{{"codex", "timeout"}, {"cursor", "not_signed_in"}, {"copilot", "not_found"}, {"grok", "unsupported_login"}, {"antigravity", "http_401"}} {
 		in := failedInput(c[0], c[1])
 		out := Build(in)
 		if err := Validate(in, out); err != nil && c[1] != "not_signed_in" {
