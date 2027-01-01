@@ -214,15 +214,19 @@ private actor RetryPictureEngine: EngineClient {
         button.performClick(nil)
     }
 
-    private func pictureNodes(_ app: EngineDockMenuApplication, _ id: String) -> [NSView] {
+    /// Every view of the window: the subscription rows have their own card, outside the consent view.
+    private func pictureViews(_ app: EngineDockMenuApplication) -> [NSView] {
         func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
-        return all(app.scopeConsentEntry.view).filter { $0.accessibilityIdentifier() == id }
+        return app.settingsHost.window?.contentView.map(all) ?? []
+    }
+
+    private func pictureNodes(_ app: EngineDockMenuApplication, _ id: String) -> [NSView] {
+        pictureViews(app).filter { $0.accessibilityIdentifier() == id }
     }
 
     /// The rows the pane holds now, so that a failed wait says whether a row is missing or drawn twice.
     private func pictureSeen(_ app: EngineDockMenuApplication) -> String {
-        func all(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(all) }
-        let ids = all(app.scopeConsentEntry.view).map { $0.accessibilityIdentifier() }.filter { $0.hasPrefix("subscriptions.row.") }
+        let ids = pictureViews(app).map { $0.accessibilityIdentifier() }.filter { $0.hasPrefix("subscriptions.row.") }
         return "\(ids.count) rows drawn: " + ids.joined(separator: ", ")
     }
 

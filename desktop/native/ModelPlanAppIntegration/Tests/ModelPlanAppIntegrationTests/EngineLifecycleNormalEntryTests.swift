@@ -445,17 +445,18 @@ private actor LifecycleEngine: EngineClient {
         try await untilReading(app)
     }
 
-    /// What Settings draws for Codex: its row, and the words under it.
-    private func drawn(_ view: NSView) -> (row: Bool, note: String?) {
+    /// What Settings draws for Codex: its row, and the words under it. The window holds the rows in their own card,
+    /// outside the consent view; while there is no window they are in the consent view.
+    private func drawn(_ app: EngineDockMenuApplication) -> (row: Bool, note: String?) {
         func all(_ node: NSView) -> [NSView] { [node] + node.subviews.flatMap(all) }
-        let nodes = all(view)
+        let nodes = [app.settingsHost.window?.contentView, app.scopeConsentEntry.view].compactMap { $0 }.flatMap(all)
         let note = nodes.first { $0.accessibilityIdentifier() == "subscriptions.notice.codex" } as? NSTextField
         return (nodes.contains { $0.accessibilityIdentifier() == "subscriptions.row.codex" }, note?.stringValue)
     }
 
     private func assertDrawn(_ app: EngineDockMenuApplication, waits: RetryNotice.Wait, _ moment: String,
                              file: StaticString = #filePath, line: UInt = #line) {
-        let shown = drawn(app.scopeConsentEntry.view), words = RetryNotice.waiting(waits).text
+        let shown = drawn(app), words = RetryNotice.waiting(waits).text
         XCTAssertTrue(shown.row, "no row " + moment, file: file, line: line)
         XCTAssertTrue(shown.note == words.english || shown.note == words.chinese,
                       "\(moment): \(shown.note ?? "no note")", file: file, line: line)

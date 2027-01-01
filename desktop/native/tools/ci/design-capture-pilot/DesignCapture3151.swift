@@ -45,7 +45,8 @@ final class DesignCapture3151: XCTestCase {
             try files.copyItem(at: bundle, to: resources.appendingPathComponent(bundle.lastPathComponent))
         }
         let xctest = URL(fileURLWithPath: try runTool(["xcrun", "--find", "xctest"]))
-        try files.copyItem(at: xctest, to: executable)
+        // xcrun may name a relative symbolic link; a copy of the link itself would point at nothing here.
+        try files.copyItem(at: xctest.resolvingSymlinksInPath(), to: executable)
         let library = xctest.deletingLastPathComponent().appendingPathComponent("../../Library").standardizedFileURL
         environment["DYLD_FRAMEWORK_PATH"] = [library.appendingPathComponent("Frameworks").path,
             library.appendingPathComponent("PrivateFrameworks").path, environment["DYLD_FRAMEWORK_PATH"]].compactMap { $0 }.joined(separator: ":")
