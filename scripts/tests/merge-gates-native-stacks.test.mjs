@@ -10,6 +10,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { ANCHOR_WORKFLOW, QUEUE_WORKFLOWS, TRUSTED, evaluatePr, parseDesignConf } from "../merge-gates/rules.mjs";
 import { SCOPE_DECISION, TRAIN_REQUIRED, WEBKIT_SHARDS } from "../merge-gates/queue-mac.mjs";
+import { readStackMembership } from "../merge-gates/native-stacks.mjs";
+import { client } from "../merge-gates/github.mjs";
 
 const run = promisify(execFile);
 const script = (name) => fileURLToPath(new URL(`../merge-gates/${name}.mjs`, import.meta.url));
@@ -131,7 +133,16 @@ async function fixture(t, depth = 2) {
       if (path.endsWith("/comments")) return send(state.comments.get(Number(path.split("/")[2])) ?? []);
       return send([]);
     }
-    if (path.startsWith("/compare/")) return send({ files: state.files.get(path.split("...").at(-1)) ?? [{ filename: "README.md" }] });
+    if (path.startsWith("/compare/")) {
+      const [base, head] = path.slice("/compare/".length).split("...");
+      const files = state.files.get(head) ?? [{ filename: "README.md" }];
+      if (base === child.base.sha && head === parent.head.sha && base !== head) {
+        const behind = Number(git("rev-list", "--count", head + ".." + base));
+        const ahead = Number(git("rev-list", "--count", base + ".." + head));
+        return send({ files, status: behind ? "diverged" : "ahead", behind_by: behind, ahead_by: ahead });
+      }
+      return send({ files });
+    }
     if (path === "/rate_limit") return send({ resources: { core: { remaining: 5000 } } });
     if (path.startsWith("/contents/")) return send({}, 404);
     if (path === "/actions/runs") {
@@ -510,6 +521,53 @@ test("a waiting parent in a native stack hides nothing that is wrong with its ch
   f.child.base = f.parent.head;
   assert.equal(await f.verdict(f.child), `PR #11: undeclared dependency #12: waits for it, this head merged its commits; land it first or drop them`);
   await f.refuses(f.child, waits(f.child, owner));
+});
+
+test("#4654 a lagging draft blocks its suffix while the pushed parent passes checks and gate", async (t) => {
+  const f = await fixture(t, 3);
+  f.git("switch", "lower");
+  f.parent.head = ref("lower", f.commit("parent pushed"));
+  f.child.draft = true;
+  const gh = client({ repo, api: f.env.GITHUB_API_URL, token: f.env.GITHUB_TOKEN });
+  const membership = async () => readStackMembership({ gh, repo, pr: await gh.get("/pulls/10") });
+  const admission = await membership();
+  assert.equal(admission.state, "success");
+  assert.deepEqual(admission.stack.members.map(m => m.number), [10]);
+  assert.deepEqual(admission.stack.blocked.map(m => m.number), [11, 12]);
+  const check = async pr => run(process.execPath, [script("native-stacks"), String(pr.number), pr.head.sha], { cwd: f.cwd, env: f.env });
+  await check(f.parent);
+  assert.deepEqual(states(await f.evaluate("--pr", 10)), ["success"]);
+  for (const pr of [f.child, f.prs[2]]) {
+    await assert.rejects(check(pr), /#11 blocks the rest of the stack/);
+  }
+
+  const { head, base } = f.child;
+  f.stacks[1] = { ...f.child };
+  for (const change of [
+    { head: { ...head, ref: "renamed" } },
+    { head: { ...head, repo: { full_name: "other/fork" } } },
+    { base: { ...base, repo: { full_name: "other/fork" } } },
+    { base: { ...base, ref: "different-parent" } },
+    { base: { ...base, sha: f.main } },
+    { base: { ...base, sha: f.prs[2].head.sha } },
+  ]) {
+    Object.assign(f.child, { head, base }, change);
+    assert.equal((await membership()).state, "pending");
+  }
+  Object.assign(f.child, { head, base });
+  f.prs[2].base = ref("wrong-branch", head.sha);
+  assert.equal((await membership()).state, "pending");
+  f.prs[2].base = head;
+  // Sharing a later commit beyond the recorded base must still trigger the dependency check.
+  f.git("switch", "-C", "upper", "lower");
+  f.child.head = ref("upper", f.commit("child shares a later commit"));
+  f.stacks[1] = f.child;
+  f.prs[2].base = f.child.head;
+  f.git("switch", "lower");
+  f.parent.head = ref("lower", f.commit("parent pushes again"));
+  await assert.rejects(check(f.parent), /undeclared dependency #11/);
+  f.prs.pop();
+  assert.equal((await membership()).state, "pending");
 });
 
 test("two layers of a native stack are judged as before", async (t) => {

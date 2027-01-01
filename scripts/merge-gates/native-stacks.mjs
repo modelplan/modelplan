@@ -11,7 +11,7 @@ export const MAIN_REF = "refs/remotes/origin/main";
 export const EVALUATION_BUDGET = 20;
 
 // pending: the reads failed, are incomplete or contradict each other, so they establish nothing. failure: consistent reads
-// establish a policy violation. The lander lets only a failure release lower priorities (async.mjs collectStack).
+// establish a policy violation. The lander also releases lower priorities for drafts and conflicting heads.
 const pending = (why) => ({ state: "pending", why });
 const fail = (why) => ({ state: "failure", why });
 const known = (stack = null) => ({ state: "success", stack });
@@ -37,7 +37,13 @@ export function samePr(a, b) {
     && a?.state === b?.state && a?.draft === b?.draft && held(a) === held(b);
 }
 
-function resolve(pr, repo, stacks, pulls) {
+// A branch name alone cannot distinguish a stale base from a rewritten history.
+export async function advancedFrom(gh, before, after) {
+  const c = await gh.get(`/compare/${before}...${after}?per_page=1`);
+  return c?.status === "ahead" && c?.behind_by === 0 && c?.ahead_by > 0;
+}
+
+async function resolve(gh, pr, repo, stacks, pulls) {
   if (!validHead(pr) || !SHA.test(pr.base?.sha ?? "") || pr.base?.repo?.full_name !== repo
     || typeof pr.base.ref !== "string" || !pr.base.ref) return pending("PR head or base is unavailable");
   const live = new Map();
@@ -75,25 +81,43 @@ function resolve(pr, repo, stacks, pulls) {
   // GitHub lists a stacked PR with its stack number and omits the field on any other PR, so a missing number means it left.
   const members = [];
   let blocked = null;
+  const blockSuffix = i => active.slice(i).map(next => ({
+    number: next.number, sha: next.head.sha, live: live.get(next.number)?.head.sha,
+  }));
   for (const [i, e] of active.entries()) {
     const p = live.get(e.number);
     const parent = members.at(-1);
-    // A closed middle layer or a moved head with an open successor blocks the suffix. Keep the
-    // entire snapshot for revalidation, and admit only the independently verified lower prefix.
-    if (parent && active.slice(i + 1).some(next => next.state === "open") &&
-        (!p || (p.stack?.number === stack.number && p.head.ref === e.head.ref && p.head.sha !== e.head.sha))) {
-      blocked = active.slice(i).map(next => ({ number: next.number, sha: next.head.sha, live: live.get(next.number)?.head.sha }));
+    // A closed middle layer or a moved head with an open successor blocks the suffix.
+    const hasSuccessor = parent && active.slice(i + 1).some(next => next.state === "open");
+    if (!p && hasSuccessor) {
+      blocked ??= blockSuffix(i);
       break;
     }
-    if (!p || p.head.ref !== e.head.ref || p.head.sha !== e.head.sha || p.head.repo?.full_name !== repo
+    if (!p || p.head.ref !== e.head.ref || p.head.repo?.full_name !== repo
+      || (p.head.sha !== e.head.sha && !hasSuccessor)
       || p.base?.repo?.full_name !== repo || p.base.ref !== (parent?.ref ?? stack.base.ref)
       || p.stack?.number !== stack.number
-      || !SHA.test(p.base.sha ?? "") || (parent && p.base.sha !== parent.sha)
+      || !SHA.test(p.base.sha ?? "")
       || members.some((m) => m.ref === p.head.ref || m.sha === p.head.sha)) {
       return pending(`#${e.number} head or immediate base disagrees with its GitHub stack`);
     }
+    if (p.head.sha !== e.head.sha) {
+      blocked ??= blockSuffix(i);
+      break;
+    }
+    if (parent && p.base.sha !== parent.sha) {
+      if (members.some(m => m.baseSha === p.base.sha) || !await advancedFrom(gh, p.base.sha, parent.sha)) {
+        return pending(`#${e.number} head or immediate base disagrees with its GitHub stack`);
+      }
+      // Continue checking the suffix for other disagreements, but admit only the prefix.
+      if (!blocked) {
+        blocked = blockSuffix(i);
+        blocked[0].baseSha = p.base.sha;
+      }
+    }
     members.push({ number: p.number, ref: p.head.ref, sha: p.head.sha, base: p.base.ref, baseSha: p.base.sha });
   }
+  if (blocked) members.length = active.length - blocked.length;
   if (stack.base.ref !== "main") return fail("native stack must target main");
   if (!members.some(m => m.number === pr.number)) return pending(`#${blocked[0].number} blocks the rest of the stack`);
   const landed = historical.map((p) => ({ number: p.number, sha: p.head.sha }));
@@ -122,6 +146,10 @@ function dependencies(pr, stack, pulls, commits) {
   const index = stack?.members.findIndex((m) => m.number === pr.number) ?? -1;
   const parent = index > 0 ? stack.members[index - 1] : null;
   const successors = new Set(index < 0 ? [] : stack.members.slice(index + 1).map((m) => m.number));
+  // A lagging successor can share the old base without containing the new head.
+  // Keep checking any shared work beyond that base for undeclared dependencies.
+  const lag = index >= 0 && stack.blocked?.[0]?.baseSha;
+  const downstream = new Set(lag ? stack.blocked.map(m => m.number) : []);
   const head = commits(pr.head.sha);
   if (parent && !head.has(parent.sha)) return pending(`#${pr.number} does not contain current parent #${parent.number}; update the stack`);
   const inherited = parent ? commits(parent.sha) : new Set();
@@ -133,7 +161,8 @@ function dependencies(pr, stack, pulls, commits) {
     if (other.number === pr.number || other.number === parent?.number || successors.has(other.number)) continue;
     const foreign = commits(other.head.sha);
     if (other.head.sha !== pr.head.sha && foreign.has(pr.head.sha)) continue;
-    const shared = own.filter((sha) => foreign.has(sha));
+    const inheritedByChild = downstream.has(other.number) ? commits(lag) : null;
+    const shared = own.filter((sha) => foreign.has(sha) && !inheritedByChild?.has(sha));
     if (!shared.length || owns(shared, pr.head.sha, other.head.sha, commits)) continue;
     if (!owns(shared, other.head.sha, pr.head.sha, commits)) {
       undirected.push({ number: other.number, shared });
@@ -170,7 +199,7 @@ export function commitReader(cwd, main, cache = new Map()) {
 
 async function membership(gh, repo, pr, pulls) {
   const [stacks, open] = await Promise.all([completeList(gh, `/stacks?pull_request=${pr.number}`), pulls()]);
-  return { admission: resolve(pr, repo, stacks, open), open };
+  return { admission: await resolve(gh, pr, repo, stacks, open), open };
 }
 
 // GitHub membership only, without the Git ancestry proof. The lander has no PR history; the modelplan-gates status
