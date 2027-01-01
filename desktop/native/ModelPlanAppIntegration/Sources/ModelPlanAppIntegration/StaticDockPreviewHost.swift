@@ -2775,8 +2775,8 @@ struct DockHelpInteraction: Equatable {
         purpose == .production || model?.presentationRows[id] != nil
     }
     private func currentCardSourceLinks(for id: String, at now: Date) -> [DockCardLink] {
-        guard let expiry = attentionSignals.first(where: { $0.id == id })?.reset?.expiresAt, now < expiry else { return [] }
-        return model?.presentationRows[id]?.links ?? []
+        guard let row = model?.presentationRows[id], !row.resetNotices(at: now).isEmpty else { return [] }
+        return row.links
     }
     var teGlassCardStyle: DockCardStyle {
         var style = DockCardStyle()

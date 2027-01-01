@@ -35,6 +35,10 @@ public struct EngineMenuRefreshResult {
         now: { [clock] in clock.now() })
     private var teWidgetKey: Data?
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
+    private func currentWidgetKey() -> Data? {
+        let widget = teSurfaces.widget
+        return try? Self.teWidgetKeyEncoder.encode([widget.rows, widget.restRows, teSurfaces.dockRows, teSurfaces.previewCards])
+    }
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
         // The strip describes the current widget even during a time preview or without a status item.
@@ -43,8 +47,7 @@ public struct EngineMenuRefreshResult {
         // The engine's total can include alerts for hidden subscriptions.
         dock.teUnreadCount = hidden.isEmpty ? unread : min(unread,
             EngineDockMenuApplication.teUnreadAlerts(store.snapshot.rows?.projection.unread, hidden: hidden))
-        let key = try? Self.teWidgetKeyEncoder.encode([teSurfaces.widget.rows, teSurfaces.widget.restRows,
-                                                      teSurfaces.dockRows, teSurfaces.previewCards])
+        let key = currentWidgetKey()
         guard key != teWidgetKey else { return }
         teWidgetKey = key
         // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
@@ -136,6 +139,9 @@ public struct EngineMenuRefreshResult {
                 self.emptyClearInputs = nil
                 self.faceAwaitingReinstall = false
                 self.admittedCache.install(content, evaluatedAt: evaluatedAt)
+                // Record what this install draws, even when the engine has yet to
+                // answer. A first consent can start a query without changing a pixel.
+                self.teWidgetKey = self.currentWidgetKey()
                 self.dock.refreshDockContent()
                 self.traceProjectionInstalled(.widget)
                 self.menuDidChange?()
@@ -368,9 +374,8 @@ public struct EngineMenuRefreshResult {
                 self.menuDidChange?()
                 return
             }
-            // A new sequence withdraws the previous answer even when the next
-            // surfaces/query returns identical bytes. Rebind it to the new proofs.
-            if self.replacedInputs?.rowsSequence != inputs.rowsSequence { self.teWidgetKey = nil }
+            // dockRows excludes the previous sequence during the install. Its
+            // next answer therefore rebinds even when the widget bytes repeat.
             self.replacedInputs = nil
             self.adapter.scrubInvalidatedMenus()
             let previous = self.pairedProjection.acceptedDelivery

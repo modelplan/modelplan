@@ -150,10 +150,11 @@ enum HostVerifiedWindowError: Error, Equatable {
             let keptIDs = keptIDsByMember[input.id] ?? []
             let shownIDs = provenIDs.union(keptIDs)
             let safeResetTimes = row.resetTimes.filter { shownIDs.contains($0.key) && $0.value > now }
-            let admitted = subscriptions[input.id].map {
+            let subscription = subscriptions[input.id]
+            let admitted = subscription.map {
                 !$0.isUnstable && ($0.source == .fresh || $0.source == .stale)
             } ?? false
-            let unproved = input.dataState == .unavailable && subscriptions[input.id]?.source == .fresh
+            let unproved = input.dataState == .unavailable && subscription?.source == .fresh
             let reason = unproved ? "" : row.reason
             let nextStep = unproved ? "" : row.nextStep
             rows[input.id] = .init(input: input, reason: reason, nextStep: nextStep,
@@ -173,12 +174,17 @@ enum HostVerifiedWindowError: Error, Equatable {
                 // A forecast is about a current reading only.
                 runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
+            rows[input.id]?.resetNoticeUntil = row.resetNoticeUntil
             // A finished line is indivisible. Reject the whole card if any value in it has
             // lost its proof. Matching the member alone would allow a previous account's text.
             // A missing timestamp can still have an engine explanation without a figure.
-            if let card = row.surfaceCard,
-               (admitted && !unproved || !card.hasFigures ||
-                (row.admitsSpendOnly && subscriptionIsSpendOnly(subscriptions[input.id], card))),
+            let spendOnly = row.surfaceCard.map { row.admitsSpendOnly && subscriptionIsSpendOnly(subscription, $0) } ?? false
+            let wrongSpend = row.surfaceCard?.hasSpend == true && subscription?.payAsYouGo != true
+            if wrongSpend, let subscription, !subscription.isUnstable, subscription.source != .denied {
+                rows[input.id]?.spendUnavailable = true
+            }
+            if let card = row.surfaceCard, !wrongSpend,
+               (admitted && !unproved || !card.hasFigures || spendOnly),
                card.matches(input, now: now, preview: false, missing: row.missingWindowDeadlines) {
                 rows[input.id]?.surfaceCard = card
                 rows[input.id]?.missingWindowDeadlines = row.missingWindowDeadlines
@@ -192,12 +198,12 @@ enum HostVerifiedWindowError: Error, Equatable {
                 }
                 // The preview may change a number, but cannot introduce a window that this
                 // same subscription's live answer did not prove.
-                if admitted, !unproved, let preview = row.previewCard,
+                if admitted, !unproved, let preview = row.previewCard, !preview.hasSpend || subscription?.payAsYouGo == true,
                    preview.matches(input, now: now, preview: true, missing: row.missingWindowDeadlines) {
                     rows[input.id]?.previewCard = preview
                 }
             }
-            if let subscription = subscriptions[input.id], !subscription.isUnstable,
+            if let subscription, !subscription.isUnstable,
                subscription.source == .unavailable || admitted {
                 rows[input.id]?.cardFailure = row.cardFailure
             }
@@ -272,10 +278,14 @@ private func subscriptionIsSpendOnly(_ subscription: SettingsSubscription?, _ ca
 }
 
 extension WireSurfaceCard {
+    var hasSpend: Bool {
+        !today.en.isEmpty || !today.zh.isEmpty || !sevenDays.en.isEmpty || !sevenDays.zh.isEmpty
+    }
+
     /// A local presentation locator can identify an explanation, but cannot prove a quota, balance or spend.
     var hasFigures: Bool {
         !windows.isEmpty || mainWindowId != nil || hoverReserve != nil || reserve != nil ||
-            [balance, today, sevenDays, legendQuota, legendTime].contains { !$0.en.isEmpty || !$0.zh.isEmpty }
+            hasSpend || [balance, legendQuota, legendTime].contains { !$0.en.isEmpty || !$0.zh.isEmpty }
     }
 
     /// A preview can advance an admitted window, never supply a new one. The live answer must also match its value.

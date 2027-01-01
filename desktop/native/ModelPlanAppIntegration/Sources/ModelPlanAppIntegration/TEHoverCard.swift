@@ -14,18 +14,31 @@ extension EngineDockMenuApplication {
 extension StaticDockPreviewHost {
     func teCardContent(for row: DockContentRow?, previewing: Bool, now: Date, language: SettingsLanguage,
                        revision: UInt64, links: () -> [DockCardLink]) throws -> DockCardContent? {
-        // An engine-backed tile has no hover content until its own answer arrives.
         guard let row else { return nil }
-        guard let card = previewing ? row.previewCard : row.surfaceCard else { return nil }
         // A late timer must never redraw a finished line past its own window's proof.
-        guard card.windows.allSatisfy({ window in
+        if let card = previewing ? row.previewCard : row.surfaceCard, card.windows.allSatisfy({ window in
             guard let fact = row.input.windows.first(where: { $0.id == window.windowId }) else { return false }
             if window.remainingFraction == nil {
                 return row.missingWindowDeadlines[fact.id].map { now < $0 } == true
             }
             return DockInstrumentProjection.admittedRemaining(fact, in: row.input, now: now) != nil
-        }) else { return nil }
-        return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links())
+        }) {
+            return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links())
+        }
+        // The public notice has its own member, plan and lifetime. A missing
+        // private answer must not take the notice or its sources with it.
+        var lines = row.resetNotices(at: now)
+        if lines.isEmpty, !previewing, row.spendUnavailable {
+            let unavailable = WireCatalogue.sentence("hover.legacyUnavailable", locale: language.rawValue)!
+            lines = [.init(id: "te.conclusion", kind: .event, label: "", value: unavailable)]
+        }
+        guard !lines.isEmpty else { return nil }
+        let input = memberSafePreferences.applying(to: row.input)
+        let content = DockCardContent(subscriptionID: input.id, revision: revision, name: input.duplicateDisplayName,
+            rows: lines, links: links(), enterLabel: EngineRowsText.cockpitAction.value(language),
+            dismissLabel: EngineRowsText.contextClose.value(language))
+        try content.validate()
+        return content
     }
 
     func teCardContent(_ card: WireSurfaceCard, row: DockContentRow, now: Date, language: SettingsLanguage,
@@ -57,7 +70,7 @@ extension StaticDockPreviewHost {
             lines.append(.init(id: "reserve", kind: .reserve, label: words(reserve.name),
                                value: words(reserve.value), detail: words(reserve.expiry)))
         }
-        lines += row.additionalRows.filter { $0.kind == .notice && $0.id.hasPrefix("reset-event:") }
+        lines += row.resetNotices(at: now)
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
         if state != .loading, state != .error, let peak = row.peaks.first(where: {
             !$0.tentative && $0.from <= now && ($0.to.map { now < $0 } ?? true)
@@ -66,7 +79,8 @@ extension StaticDockPreviewHost {
                                value: TEWidgetCardWords.peakNow(until: peak.to, chinese: language == .chinese)))
         }
         let age = isLegacySnapshot && words(card.headerAge).isEmpty
-            ? CommunityObservationAge.cardHeaderText(observedAt: row.originalObservedAt, now: now, english: language == .english)
+            ? CommunityObservationAge.cardHeaderText(observedAt: row.originalObservedAt, now: now,
+                                                     english: language == .english, connectionOnly: row.input.windows.isEmpty)
             : words(card.headerAge)
         var content = DockCardContent(subscriptionID: id, revision: revision, name: words(card.name),
             plan: words(card.plan), sourceAndAge: age, stateLabel: words(card.stateLabel), rows: lines, links: links,

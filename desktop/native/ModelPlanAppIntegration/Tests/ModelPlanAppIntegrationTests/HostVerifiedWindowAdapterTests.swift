@@ -145,6 +145,37 @@ import ModelPlanWire
         XCTAssertNil(withheld.snapshot.presentationRows["member"]?.surfaceCard)
     }
 
+    /// card-spend-no-balance and card-confirmed-reset: the public event belongs to
+    /// the member even when a spend answer cannot belong to its subscription.
+    func testPublicResetSurvivesRejectedSpendUntilItsOwnDeadline() throws {
+        let base = fixture(source: .fresh, state: .fresh)
+        let input = try XCTUnwrap(base.snapshot.inputs.first)
+        let notice = DockCardRow(id: "reset-event:one:confirmed", kind: .notice, label: "Reset", value: "Confirmed")
+        var row = DockContentRow(input: input, reason: "", nextStep: "", additionalRows: [notice])
+        row.surfaceCard = try teHoverCard("spent_today")
+        row.resetNoticeUntil = now.addingTimeInterval(60)
+        let content = DockContent(snapshot: .init(inputs: [input], subscriptions: base.snapshot.subscriptions,
+                                                  presentationRows: [input.id: row]))
+        let checked = try HostVerifiedWindowAdapter.apply(content, proofs: [proof()], now: now, sourceToken: 1,
+                                                           sourceIsCurrent: { $0 == 1 })
+        let safe = try XCTUnwrap(checked.snapshot.presentationRows[input.id])
+        XCTAssertNil(safe.surfaceCard)
+        XCTAssertNil(safe.admittedMenuLine)
+        let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        for preview in [false, true] {
+            let card = try host.teCardContent(for: safe, previewing: preview, now: now, language: .english,
+                                              revision: 1, links: { [] })
+            XCTAssertEqual(card?.rows, [notice])
+            XCTAssertEqual(card?.name, input.name)
+        }
+        let expired = try host.teCardContent(for: safe, previewing: false, now: now.addingTimeInterval(60),
+                                             language: .english, revision: 1, links: { [] })
+        XCTAssertEqual(expired?.rows.map(\.id), ["te.conclusion"])
+        XCTAssertNil(expired?.teLegend)
+        XCTAssertTrue(expired?.rows.allSatisfy { $0.remainingFraction == nil } == true)
+    }
+
     // The proof is supplied by the producer; malformed versus genuinely absent reset
     // must be distinguished before the producer issues it. Host never infers that distinction.
     func testProducerVerifiedAbsentResetUsesExplicitUntil() throws {

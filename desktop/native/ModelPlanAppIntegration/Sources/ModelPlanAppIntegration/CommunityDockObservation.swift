@@ -50,9 +50,13 @@ enum CommunityObservationAge {
         case .older: return .older
         }
     }
-    static func cardHeaderText(observedAt: Date?, now: Date, english: Bool) -> String {
+    static func cardHeaderText(observedAt: Date?, now: Date, english: Bool, connectionOnly: Bool = false) -> String {
         let observedAge = age(observedAt, now: now)
-        if case .unknown = observedAge { return unknown(language: english ? .english : .chinese) }
+        // A connection without an account has yet to be read. A reading with a
+        // missing or invalid timestamp has an unknown age.
+        if case .unknown = observedAge, !connectionOnly || observedAt != nil {
+            return unknown(language: english ? .english : .chinese)
+        }
         return WidgetCardText.updated(widgetCardAge(observedAge)).value(english ? .english : .chinese)
     }
     static func text(observedAt: Date?, now: Date, language: SettingsLanguage = .english) -> String {
@@ -97,6 +101,6 @@ enum CommunityDockObservation {
     static func cardHeaderText(input: DockInstrumentInput, snapshot: JoinedSnapshot?, model: CommunityDockSnapshot?, now: Date,
                                language: SettingsLanguage = .english) -> String {
         CommunityObservationAge.cardHeaderText(observedAt: originalObservedAt(input: input, snapshot: snapshot, model: model, now: now),
-                                               now: now, english: language == .english)
+                                               now: now, english: language == .english, connectionOnly: input.windows.isEmpty)
     }
 }

@@ -158,15 +158,10 @@ public enum EngineDeadlineFacts {
             // D166: the confirmed dot ends before the event does; recompute then on the existing deadline path.
             if event.status == "confirmed" {
                 includeDate((event.confirmedAt ?? event.publishedAt).addingTimeInterval(DockResetSignal.confirmedDotHardCap))
-            } else if let through = event.scheduledThrough {
-                // The card turns to "awaiting confirmation" when the forecast window ends, and drops the record at the pending cap.
-                includeDate(through)
-                // The pending cap counts only while the event itself is still live (expiry was included above).
-                let cap = through.addingTimeInterval(EngineResetEvent.pendingRetention)
-                if cap < event.expiresAt { includeDate(cap) }
             } else {
-                let cap = event.publishedAt.addingTimeInterval(EngineResetEvent.undatedRetention)
-                if cap < event.expiresAt { includeDate(cap) }
+                // The card turns to "awaiting confirmation" when the forecast window ends, and drops the record at the pending cap.
+                if let through = event.scheduledThrough { includeDate(through) }
+                if let cap = event.pendingDeadline, cap < event.expiresAt { includeDate(cap) }
             }
         }
         if let next { return .scheduled(next, hasUnknownDeadline: unknown) }
@@ -531,7 +526,7 @@ public enum EngineDeadlineFacts {
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: resetPill(confirmed: event.status == "confirmed", pending: pending, isNews: isNews))
                 notice.teResetArrived = arrivedAt != nil
-                if arrivedAt == nil, event.status == "confirmed" {
+                if arrivedAt == nil, event.status == "confirmed", !event.isResetCredit {
                     notice.teNotice = wording.confirmedNotice(event, now: context.now)
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
                     // Keep a deadline's qualifier with the clock in the compact card.
@@ -623,6 +618,7 @@ public enum EngineDeadlineFacts {
                 windowObservations: observations, cardReadingState: cardState,
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
+            presentation.resetNoticeUntil = cardShownEvent.map { min($0.expiresAt, $0.pendingDeadline ?? $0.expiresAt) }
             presentation.expiryTimes=expiries
             if readFailed && !hasReading {
                 presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])

@@ -21,6 +21,8 @@ public struct DockContentRow: Sendable {
     var missingWindowDeadlines: [String: Date] = [:]
     /// A stable, consented API account can have priced history without a balance or a reading.
     var admitsSpendOnly = false
+    /// A rejected spend answer can still leave a named cell with no usable card reading.
+    var spendUnavailable = false
     var admittedMenuLine: String?
     var heldMenuLine: String?
     var heldUsedMenuLine: String?
@@ -38,6 +40,12 @@ public struct DockContentRow: Sendable {
     public let additionalRows:[DockCardRow]
     let resetCountExpiry: Date?
     public let links: [DockCardLink]
+    /// The matching public event and its sources outlive the news dot.
+    var resetNoticeUntil: Date?
+    func resetNotices(at now: Date) -> [DockCardRow] {
+        guard let resetNoticeUntil, now < resetNoticeUntil else { return [] }
+        return additionalRows.filter { $0.kind == .notice && $0.id.hasPrefix("reset-event:") }
+    }
     public let windowObservations: [String: DockWindowObservation]?
     public let cardReadingState: DockCardReadingState
     var cardFailure: DockCardFailure?
