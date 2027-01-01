@@ -12,7 +12,8 @@
 //   - TokenMonitor@9c63e554 cliQuota.js:findAgy -> antigravityAgyLookup.
 // Matched (behaviour, own code):
 //   - Pulse@7e248229 Sources/Pulse/Providers/AntigravityCLIUsage.swift:weigh (Apache-2.0): asked only
-//     when no language server produced figures; a CLI failure keeps the language server's reason.
+//     when no language server produced figures; a CLI failure keeps the language server's reason
+//     unless agy reports a sign-out (#4453).
 //   - CodexBar@a26ca57b AntigravityProviderDescriptor.swift:runPrintUsage (MIT): `open`/`xdg-open`
 //     stubs that exit 1 in a private 0700 directory first on PATH, BROWSER pointed at the stub; no run
 //     when the stubs cannot be written; version cached per executable identity (AgyVersionCache).
@@ -30,9 +31,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"io"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -228,9 +229,38 @@ func antigravityAgyStubs() (string, error) {
 }
 
 var (
-	errAntigravityAgyOutput  = errors.New("agy output too large")
-	errAntigravityAgyRevoked = errors.New("agy consent no longer admitted")
+	errAntigravityAgyOutput    = errors.New("agy output too large")
+	errAntigravityAgyRevoked   = errors.New("agy consent no longer admitted")
+	errAntigravityAgySignedOut = errors.New("agy signed out")
 )
+
+// Match CodexBar@7c8d56de6 AntigravityCLIPrintFailure.swift:nonZeroExitError,
+// including AntigravityCLIAuthenticationPrompt.contains and CLIUsageCommand.requiresSignIn.
+var agyAuthPrompt = regexp.MustCompile(`(?i)select\s+login\s+method|you\s+are\s+not\s+logged\s+into\s+antigravity|keyring\s*auth\s*:\s*timed\s+out\b`)
+
+func agySignedOut(output []byte) bool {
+	ascii := bytes.Map(func(r rune) rune {
+		if r >= 128 {
+			return ' '
+		}
+		return r
+	}, output)
+	if agyAuthPrompt.Match(ascii) {
+		return true
+	}
+	// This notice can precede automatic recovery. A separate blocking marker still counts.
+	text := strings.ReplaceAll(strings.ToLower(string(output)), "you are currently not signed in", "")
+	for _, marker := range []string{
+		"not logged in", "not signed in", "unauthenticated", "authentication required",
+		"login required", "please log in", "please sign in", "no credential is configured",
+		"invalid_grant", "token has been expired or revoked",
+	} {
+		if strings.Contains(text, marker) {
+			return true
+		}
+	}
+	return false
+}
 
 // runAntigravityAgy starts one agy process. Consent admission is re-checked immediately before every launch: a
 // Deny, revoke or privacy downgrade committed by another process after the refresh was admitted (the reader lock
@@ -247,8 +277,8 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 	}
 	cmd.Dir, cmd.Env = dir, env
 	cmd.Stdin = nil // /dev/null
-	cmd.Stderr = io.Discard
-	var b bytes.Buffer
+	var b, stderr bytes.Buffer
+	cmd.Stderr = &limited{w: &stderr, n: antigravityAgyMaxOutput}
 	cmd.Stdout = &limited{w: &b, n: antigravityAgyMaxOutput + 1}
 	err = toolcli.Run(cmd)
 	// Starting a usage subprocess spends the quota attempt even if it exits
@@ -260,6 +290,10 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 		return nil, ctx.Err() // a deadline is a timeout, whatever the killed child exited with
 	}
 	if err != nil {
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && (agySignedOut(stderr.Bytes()) || agySignedOut(b.Bytes())) {
+			return nil, errAntigravityAgySignedOut
+		}
 		return nil, err
 	}
 	if b.Len() > antigravityAgyMaxOutput {
@@ -272,7 +306,11 @@ func runAntigravityAgy(ctx context.Context, bin, dir string, env []string, timeo
 // codes only: no stderr, no vendor text.
 func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	fail := func(code string) codexbarEntry {
-		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext("not_detected")}
+		state := "not_detected"
+		if code == "not_signed_in" {
+			state = code
+		}
+		return codexbarEntry{Status: "error", ErrorCode: code, ObservedAt: now.UTC(), Error: antigravityNext(state)}
 	}
 	revoked := codexbarEntry{Status: "error", ObservedAt: now.UTC(), Error: antigravityNext("consent_required")}
 	if _, blocked := antigravityAdmission(ctx); blocked != "" {
@@ -307,6 +345,9 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 		if errors.Is(err, errAntigravityAgyRevoked) {
 			return revoked
 		}
+		if errors.Is(err, errAntigravityAgySignedOut) {
+			return fail("not_signed_in")
+		}
 		if err != nil {
 			return fail("runtime_missing")
 		}
@@ -330,7 +371,9 @@ func fetchAntigravityAgy(ctx context.Context, now time.Time) codexbarEntry {
 	}
 	if err != nil {
 		code := "rpc_error"
-		if errors.Is(err, context.DeadlineExceeded) {
+		if errors.Is(err, errAntigravityAgySignedOut) {
+			code = "not_signed_in"
+		} else if errors.Is(err, context.DeadlineExceeded) {
 			code = "timeout"
 		} else if errors.Is(err, errAntigravityAgyOutput) {
 			code = "schema_changed"

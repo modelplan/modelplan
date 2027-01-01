@@ -246,11 +246,11 @@ func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wi
 	}
 	if showBalance {
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
+		row.Detail = text("余额", "Balance") // a real Credits.Balance only; a kept amount keeps the word (#3744)
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
-		caption(text("余额", "Balance")) // a real Credits.Balance only
-		row.Detail = row.Label
+		caption(row.Detail)
 		return row
 	}
 	if m.left == nil {

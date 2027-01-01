@@ -9040,6 +9040,101 @@
         "zh": ""
       }
     },
+    "bare:cause:schema_changed:Answer format changed; needs a ModelPlan update": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "error",
+      "reason": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "guidance": {
+        "en": "Update ModelPlan",
+        "zh": "更新 ModelPlan"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "legendQuota": {
+        "en": "",
+        "zh": ""
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Kiro · Last reading",
+        "zh": "Kiro · 上次读数"
+      },
+      "conclusion": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "basis": {
+        "en": "",
+        "zh": ""
+      },
+      "menuLine": {
+        "en": "Kiro · Answer format changed; needs a ModelPlan update · Update ModelPlan",
+        "zh": "Kiro · 返回格式变了，需更新 ModelPlan · 更新 ModelPlan"
+      },
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [],
+      "lastOk": {
+        "en": "",
+        "zh": ""
+      },
+      "cause": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "bare:cause:schema_changed:The Codex CLI is too old; please update it": {
       "headerAge": {
         "en": "",
@@ -9113,101 +9208,6 @@
       "cause": {
         "en": "The Codex CLI is too old; please update it",
         "zh": "Codex 命令行过旧，请更新"
-      },
-      "nextStep": {
-        "en": "",
-        "zh": ""
-      },
-      "today": {
-        "en": "",
-        "zh": ""
-      },
-      "sevenDays": {
-        "en": "",
-        "zh": ""
-      },
-      "balance": {
-        "en": "",
-        "zh": ""
-      },
-      "resetEvent": {
-        "en": "",
-        "zh": ""
-      }
-    },
-    "bare:cause:schema_changed:The returned format changed": {
-      "headerAge": {
-        "en": "",
-        "zh": ""
-      },
-      "heldNote": {
-        "en": "Last known reading",
-        "zh": "上次读数"
-      },
-      "readingState": "error",
-      "reason": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
-      },
-      "guidance": {
-        "en": "Update ModelPlan",
-        "zh": "更新 ModelPlan"
-      },
-      "actionLabel": {
-        "en": "Read again",
-        "zh": "重新读取"
-      },
-      "keptReason": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
-      },
-      "legendQuota": {
-        "en": "",
-        "zh": ""
-      },
-      "legendTime": {
-        "en": "",
-        "zh": ""
-      },
-      "stateLabel": {
-        "en": "",
-        "zh": ""
-      },
-      "dimmed": true,
-      "dimmedHeadline": false,
-      "wrapBasis": true,
-      "heldMenuLine": {
-        "en": "Kiro · Last reading",
-        "zh": "Kiro · 上次读数"
-      },
-      "conclusion": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
-      },
-      "basis": {
-        "en": "",
-        "zh": ""
-      },
-      "menuLine": {
-        "en": "Kiro · The returned format changed · Update ModelPlan",
-        "zh": "Kiro · 返回格式变了 · 更新 ModelPlan"
-      },
-      "name": {
-        "en": "Codex",
-        "zh": "Codex"
-      },
-      "plan": {
-        "en": "",
-        "zh": ""
-      },
-      "windows": [],
-      "lastOk": {
-        "en": "",
-        "zh": ""
-      },
-      "cause": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
       },
       "nextStep": {
         "en": "",
@@ -17767,6 +17767,162 @@
         "zh": ""
       }
     },
+    "cause:schema_changed:Answer format changed; needs a ModelPlan update": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "errorLastGood",
+      "reason": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "guidance": {
+        "en": "Update ModelPlan",
+        "zh": "更新 ModelPlan"
+      },
+      "actionLabel": {
+        "en": "Read again",
+        "zh": "重新读取"
+      },
+      "keptReason": {
+        "en": "Last good reading 2h ago · cause: Answer format changed; needs a ModelPlan update",
+        "zh": "上次成功读取：2 小时前 · 原因：返回格式变了，需更新 ModelPlan"
+      },
+      "legendQuota": {
+        "en": "quota left 34%",
+        "zh": "额度剩 34%"
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": true,
+      "heldMenuLine": {
+        "en": "Kiro · Last reading · 34%",
+        "zh": "Kiro · 上次读数 · 34%"
+      },
+      "conclusion": {
+        "en": "Weekly was 34%",
+        "zh": "周额度上次剩 34%"
+      },
+      "basis": {
+        "en": "Answer format changed; needs a ModelPlan update · last ok yesterday",
+        "zh": "返回格式变了，需更新 ModelPlan · 上次成功 昨天"
+      },
+      "menuLine": {
+        "en": "Kiro · 34% · Answer format changed; needs a ModelPlan update · Update ModelPlan",
+        "zh": "Kiro · 34% · 返回格式变了，需更新 ModelPlan · 更新 ModelPlan"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "",
+        "zh": ""
+      },
+      "windows": [
+        {
+          "hover": {
+            "age": {
+              "en": "last yesterday",
+              "zh": "上次 昨天"
+            },
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "detail": {
+              "en": "in 1d",
+              "zh": "1天后"
+            }
+          },
+          "remainingFraction": 0.34,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 5
+          },
+          "tooltip": {
+            "en": "last ok 11/15 23:00",
+            "zh": "上次成功 11/15 23:00"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok yesterday",
+        "zh": "上次成功 昨天"
+      },
+      "cause": {
+        "en": "Answer format changed; needs a ModelPlan update",
+        "zh": "返回格式变了，需更新 ModelPlan"
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
     "cause:schema_changed:The Codex CLI is too old; please update it": {
       "headerAge": {
         "en": "",
@@ -17901,162 +18057,6 @@
       "cause": {
         "en": "The Codex CLI is too old; please update it",
         "zh": "Codex 命令行过旧，请更新"
-      },
-      "nextStep": {
-        "en": "",
-        "zh": ""
-      },
-      "today": {
-        "en": "",
-        "zh": ""
-      },
-      "sevenDays": {
-        "en": "",
-        "zh": ""
-      },
-      "balance": {
-        "en": "",
-        "zh": ""
-      },
-      "resetEvent": {
-        "en": "",
-        "zh": ""
-      }
-    },
-    "cause:schema_changed:The returned format changed": {
-      "headerAge": {
-        "en": "",
-        "zh": ""
-      },
-      "heldNote": {
-        "en": "Last known reading",
-        "zh": "上次读数"
-      },
-      "readingState": "errorLastGood",
-      "reason": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
-      },
-      "guidance": {
-        "en": "Update ModelPlan",
-        "zh": "更新 ModelPlan"
-      },
-      "actionLabel": {
-        "en": "Read again",
-        "zh": "重新读取"
-      },
-      "keptReason": {
-        "en": "Last good reading 2h ago · cause: The returned format changed",
-        "zh": "上次成功读取：2 小时前 · 原因：返回格式变了"
-      },
-      "legendQuota": {
-        "en": "quota left 34%",
-        "zh": "额度剩 34%"
-      },
-      "legendTime": {
-        "en": "",
-        "zh": ""
-      },
-      "stateLabel": {
-        "en": "",
-        "zh": ""
-      },
-      "dimmed": true,
-      "dimmedHeadline": false,
-      "wrapBasis": true,
-      "heldMenuLine": {
-        "en": "Kiro · Last reading · 34%",
-        "zh": "Kiro · 上次读数 · 34%"
-      },
-      "conclusion": {
-        "en": "Weekly was 34%",
-        "zh": "周额度上次剩 34%"
-      },
-      "basis": {
-        "en": "The returned format changed · last ok yesterday",
-        "zh": "返回格式变了 · 上次成功 昨天"
-      },
-      "menuLine": {
-        "en": "Kiro · 34% · The returned format changed · Update ModelPlan",
-        "zh": "Kiro · 34% · 返回格式变了 · 更新 ModelPlan"
-      },
-      "mainWindowId": "weekly:604800:main:main",
-      "name": {
-        "en": "Codex",
-        "zh": "Codex"
-      },
-      "plan": {
-        "en": "",
-        "zh": ""
-      },
-      "windows": [
-        {
-          "hover": {
-            "age": {
-              "en": "last yesterday",
-              "zh": "上次 昨天"
-            },
-            "name": {
-              "en": "Week",
-              "zh": "周额"
-            },
-            "value": {
-              "en": "34%",
-              "zh": "34%"
-            },
-            "detail": {
-              "en": "in 1d",
-              "zh": "1天后"
-            }
-          },
-          "remainingFraction": 0.34,
-          "windowId": "weekly:604800:main:main",
-          "name": {
-            "en": "Week",
-            "zh": "周"
-          },
-          "value": {
-            "en": "34",
-            "zh": "34"
-          },
-          "unit": {
-            "en": "%",
-            "zh": "%"
-          },
-          "detail": {
-            "en": "",
-            "zh": ""
-          },
-          "period": {
-            "en": "every 7d",
-            "zh": "每 7 天"
-          },
-          "pace": {
-            "en": "",
-            "zh": ""
-          },
-          "paceBasis": {
-            "en": "",
-            "zh": ""
-          },
-          "mark": "none",
-          "emphasis": "none",
-          "bar": {
-            "lit": 5
-          },
-          "tooltip": {
-            "en": "last ok 11/15 23:00",
-            "zh": "上次成功 11/15 23:00"
-          }
-        }
-      ],
-      "lastOk": {
-        "en": "last ok yesterday",
-        "zh": "上次成功 昨天"
-      },
-      "cause": {
-        "en": "The returned format changed",
-        "zh": "返回格式变了"
       },
       "nextStep": {
         "en": "",
@@ -101131,6 +101131,511 @@
       }
     },
     {
+      "name": "wallet_kept",
+      "projection": {
+        "rowsVersion": 1,
+        "consentGeneration": 0,
+        "rows": [
+          {
+            "id": "deepseek",
+            "kind": "tool",
+            "order": 15,
+            "name": {
+              "en": "DeepSeek API",
+              "zh": "DeepSeek API"
+            },
+            "vendorKey": null,
+            "surfaces": [
+              "dock",
+              "menu",
+              "settings"
+            ],
+            "consent": "allowed",
+            "state": "stale",
+            "reason": {
+              "code": "stale_reading",
+              "class": "reading",
+              "text": {
+                "en": "Showing the last reading",
+                "zh": "显示的是上次读到的数"
+              }
+            },
+            "nextStep": {
+              "action": "refresh",
+              "text": {
+                "en": "Refresh later",
+                "zh": "稍后再刷新"
+              }
+            },
+            "accounts": [
+              {
+                "kind": "api",
+                "route": "api_key_api",
+                "subscriptionRef": "0000000000000001",
+                "accountLocator": null,
+                "plan": {
+                  "id": "unknown"
+                },
+                "beta": false,
+                "credits": {
+                  "balance": 18.46,
+                  "unit": "money",
+                  "currency": "USD",
+                  "observedAt": "2026-12-15T01:10:00Z"
+                },
+                "valueState": "retained",
+                "observedAt": "2026-12-15T01:10:00Z",
+                "freshUntil": "2026-12-15T01:40:00Z",
+                "lastFailure": {
+                  "code": "network",
+                  "at": "2026-12-15T02:29:00Z",
+                  "class": "nothing_to_do",
+                  "text": {
+                    "en": "Can't reach the service",
+                    "zh": "连不上服务"
+                  },
+                  "action": "refresh",
+                  "nextStep": {
+                    "en": "Check the connection; it retries on its own",
+                    "zh": "请检查网络，会自动重试"
+                  }
+                },
+                "windows": [],
+                "quotaDisplay": [
+                  {
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": true,
+                    "readingUsable": false,
+                    "order": "110000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 01:10",
+                        "zh": "上次成功 01:10"
+                      }
+                    }
+                  },
+                  {
+                    "from": "2026-12-16T00:00:00Z",
+                    "state": "stale",
+                    "available": false,
+                    "payAsYouGo": true,
+                    "readingUsable": false,
+                    "order": "110000000000000000.00",
+                    "cells": [
+                      {},
+                      {}
+                    ],
+                    "windows": [],
+                    "availabilityNotice": {
+                      "priority": 2,
+                      "heading": {
+                        "en": "Quota availability is unknown",
+                        "zh": "暂不清楚哪些订阅可用"
+                      }
+                    },
+                    "balance": {
+                      "label": {
+                        "en": "Wallet balance",
+                        "zh": "钱包余额"
+                      },
+                      "amount": {
+                        "en": "$18.46",
+                        "zh": "$18.46"
+                      },
+                      "read": {
+                        "en": "last read 12/15 01:10",
+                        "zh": "上次成功 12/15 01:10"
+                      }
+                    }
+                  }
+                ]
+              }
+            ],
+            "expiresAt": null,
+            "stateAfterExpiry": null
+          }
+        ],
+        "rowsSummary": {
+          "state": "ok",
+          "reason": {
+            "code": "ok",
+            "text": {
+              "en": "Readings and actions are available",
+              "zh": "读数或操作可用"
+            }
+          },
+          "text": {
+            "en": "Readings and actions are available",
+            "zh": "读数或操作可用"
+          },
+          "nextStep": null
+        }
+      },
+      "surfaces": {
+        "glance": {
+          "state": "ready",
+          "title": {
+            "en": "Quota · All",
+            "zh": "额度 · 全部"
+          },
+          "range": {
+            "en": "7d",
+            "zh": "7天"
+          },
+          "rangeDays": 7,
+          "columns": {
+            "short": {
+              "en": "",
+              "zh": ""
+            },
+            "long": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "sentence": {
+            "en": "Nothing can be read now",
+            "zh": "现在都读不到"
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "reason": {
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "deepseek",
+              "markDimmed": false,
+              "name": {
+                "en": "DeepSeek API",
+                "zh": "DeepSeek API"
+              },
+              "plan": {
+                "en": "Can't read · last 09:10",
+                "zh": "读不到 · 上次 09:10"
+              },
+              "label": {
+                "en": "",
+                "zh": ""
+              },
+              "labelLong": {
+                "en": "",
+                "zh": ""
+              },
+              "value": {
+                "en": "$18.46",
+                "zh": "$18.46"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "balance",
+                "zh": "余额"
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "peak": false,
+              "spoken": {
+                "en": "DeepSeek API, pay as you go, balance $18.46. can't read, last read 09:10, Return opens the Deck on it",
+                "zh": "DeepSeek API，按量付费，余额 $18.46。读不到，上次成功 09:10，按回车打开完整面板并选中"
+              },
+              "tooltip": {
+                "en": "Can't reach the service · last ok 09:10",
+                "zh": "连不上服务 · 上次成功 09:10"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": [
+            {
+              "label": {
+                "en": "now",
+                "zh": "今"
+              }
+            },
+            {
+              "at": "2026-12-16T04:00:00Z",
+              "label": {
+                "en": "Wed",
+                "zh": "三"
+              }
+            },
+            {
+              "at": "2026-12-17T04:00:00Z",
+              "label": {
+                "en": "Thu",
+                "zh": "四"
+              }
+            },
+            {
+              "at": "2026-12-18T04:00:00Z",
+              "label": {
+                "en": "Fri",
+                "zh": "五"
+              }
+            },
+            {
+              "at": "2026-12-19T04:00:00Z",
+              "label": {
+                "en": "Sat",
+                "zh": "六"
+              }
+            },
+            {
+              "at": "2026-12-20T04:00:00Z",
+              "label": {
+                "en": "Sun",
+                "zh": "日"
+              }
+            },
+            {
+              "at": "2026-12-21T04:00:00Z",
+              "label": {
+                "en": "Mon",
+                "zh": "一"
+              }
+            }
+          ],
+          "lanes": []
+        },
+        "widget": {
+          "state": "ready",
+          "title": {
+            "en": "Quota Bar",
+            "zh": "额度条"
+          },
+          "range": {
+            "en": "",
+            "zh": ""
+          },
+          "sentence": {
+            "en": "",
+            "zh": ""
+          },
+          "note": {
+            "en": "",
+            "zh": ""
+          },
+          "rows": [
+            {
+              "reason": {
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
+              },
+              "card": {
+                "headerAge": {
+                  "en": "",
+                  "zh": ""
+                },
+                "heldNote": {
+                  "en": "Last known reading",
+                  "zh": "上次读数"
+                },
+                "readingState": "errorLastGood",
+                "reason": {
+                  "en": "Can't reach the service",
+                  "zh": "连不上服务"
+                },
+                "guidance": {
+                  "en": "",
+                  "zh": ""
+                },
+                "actionLabel": {
+                  "en": "",
+                  "zh": ""
+                },
+                "keptReason": {
+                  "en": "Last good reading 1h ago · cause: Can't reach the service",
+                  "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+                },
+                "legendQuota": {
+                  "en": "",
+                  "zh": ""
+                },
+                "legendTime": {
+                  "en": "",
+                  "zh": ""
+                },
+                "stateLabel": {
+                  "en": "",
+                  "zh": ""
+                },
+                "dimmed": true,
+                "dimmedHeadline": true,
+                "wrapBasis": false,
+                "heldMenuLine": {
+                  "en": "DeepSeek API · Last reading",
+                  "zh": "DeepSeek API · 上次读数"
+                },
+                "conclusion": {
+                  "en": "$18.46 Wallet balance",
+                  "zh": "$18.46 钱包余额"
+                },
+                "basis": {
+                  "en": "Last read 09:10",
+                  "zh": "上次读数 09:10"
+                },
+                "menuLine": {
+                  "en": "DeepSeek API · $18.46 · Can't reach the service",
+                  "zh": "DeepSeek API · $18.46 · 连不上服务"
+                },
+                "name": {
+                  "en": "DeepSeek API",
+                  "zh": "DeepSeek API"
+                },
+                "plan": {
+                  "en": "API",
+                  "zh": "API"
+                },
+                "windows": [],
+                "lastOk": {
+                  "en": "last ok 09:10",
+                  "zh": "上次成功 09:10"
+                },
+                "cause": {
+                  "en": "Can't reach the service",
+                  "zh": "连不上服务"
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                },
+                "today": {
+                  "en": "",
+                  "zh": ""
+                },
+                "sevenDays": {
+                  "en": "",
+                  "zh": ""
+                },
+                "balance": {
+                  "en": "$18.46",
+                  "zh": "$18.46"
+                },
+                "resetEvent": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "speech": {
+                "name": {
+                  "en": "DeepSeek API",
+                  "zh": "DeepSeek API"
+                },
+                "tag": {
+                  "en": "",
+                  "zh": ""
+                },
+                "window": {
+                  "en": "",
+                  "zh": ""
+                },
+                "value": {
+                  "en": "",
+                  "zh": ""
+                },
+                "state": {
+                  "en": "quota can't be read",
+                  "zh": "读不到额度"
+                },
+                "timing": {
+                  "en": "",
+                  "zh": ""
+                },
+                "running": {
+                  "en": "",
+                  "zh": ""
+                },
+                "lastRead": {
+                  "en": "can't read · last ok 09:10",
+                  "zh": "读不到 · 上次成功 09:10"
+                },
+                "nextStep": {
+                  "en": "",
+                  "zh": ""
+                }
+              },
+              "kind": "subscription",
+              "memberId": "0000000000000001",
+              "rowId": "deepseek",
+              "markDimmed": false,
+              "name": {
+                "en": "DeepSeek API",
+                "zh": "DeepSeek API"
+              },
+              "plan": {
+                "en": "",
+                "zh": ""
+              },
+              "label": {
+                "en": "old",
+                "zh": "旧"
+              },
+              "labelLong": {
+                "en": "old",
+                "zh": "旧"
+              },
+              "value": {
+                "en": "$18.46",
+                "zh": "$18.46"
+              },
+              "unit": {
+                "en": "",
+                "zh": ""
+              },
+              "detail": {
+                "en": "Balance",
+                "zh": "余额"
+              },
+              "mark": "none",
+              "emphasis": "none",
+              "tile": "kept",
+              "spokenPlain": {
+                "en": "DeepSeek API, pay as you go. can't read, last read 09:10",
+                "zh": "DeepSeek API，按量付费。读不到，上次成功 09:10"
+              },
+              "peak": false,
+              "spoken": {
+                "en": "DeepSeek API, pay as you go, balance $18.46. can't read, last read 09:10",
+                "zh": "DeepSeek API，按量付费，余额 $18.46。读不到，上次成功 09:10"
+              }
+            }
+          ],
+          "restRows": [],
+          "days": []
+        },
+        "nextChangeAt": "2026-12-15T03:10:00Z"
+      }
+    },
+    {
       "name": "one_week",
       "projection": {
         "rowsVersion": 1,
@@ -171947,8 +172452,8 @@
             "zh": ""
           },
           "detail": {
-            "en": "",
-            "zh": ""
+            "en": "Balance",
+            "zh": "余额"
           },
           "mark": "none",
           "emphasis": "none",

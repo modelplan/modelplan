@@ -87,7 +87,10 @@ import ModelPlanWire
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, target in EntrySyntheticClient(store: target, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in await entry.composition.stop(); entry.composition.dock.close() }
+        tearDownOnMain {
+            await entry.composition.stop()
+            entry.composition.dock.close()
+        }
         await entry.prepare(); entry.allowDockPresentation(); await entry.composition.start()
         try teAnswerAgain(entry.composition, [observed ? "native-hours" : "native-no-time"])
         let id = try XCTUnwrap(entry.composition.presentedContent.snapshot.inputs.first?.id)

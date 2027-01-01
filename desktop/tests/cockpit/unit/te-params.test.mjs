@@ -227,12 +227,13 @@ test('the Metal uniform struct and Swift agree on every colour slot and the bloc
   const fields = [...shader.split('struct TEUniforms {')[1].split('};')[0].matchAll(/^\s*float4 (\w+)(?:\[(\d+)\])?;/gm)];
   const colors = [...packing.split('let colors = [')[1].split(']')[0].matchAll(/"(\w+)"/g)].map(m => m[1]);
   assert.equal(colors.length, number('colorSlots'));
-  assert.deepEqual(fields.filter(m => !m[2]).slice(number('scalarSlots')).map(m => m[1]), colors);
-  assert.equal(fields.reduce((sum, field) => sum + Number(field[2] ?? 1), 0), number('scalarSlots') + number('colorSlots') + 4 * number('partSlots'));
+  assert.deepEqual(fields.filter(m => !m[2]).slice(number('scalarSlots'), -number('turnSlots')).map(m => m[1]), colors);
+  assert.equal(fields.reduce((sum, field) => sum + Number(field[2] ?? 1), 0), number('scalarSlots') + number('colorSlots') + 4 * number('partSlots') + number('turnSlots'));
+  assert.deepEqual(fields.slice(-number('turnSlots')).map(m => m[1]), ['turn', 'arcs']);
   const out = build(table());
   for (const key of ['silverScene', 'blackScene']) {
     const scene = JSON.parse(out[key]);
-    const scalar = [...packing.matchAll(/s\("(u\w+)"/g)].map(m => m[1]).filter(n => n !== 'uDock' && n !== 'uTrackLineOn');
+    const scalar = [...packing.matchAll(/s\("(u\w+)"/g)].map(m => m[1]).filter(n => !['uDock', 'uTrackLineOn', 'uTurn', 'uArcs'].includes(n));
     assert.deepEqual(scene.uniforms.uTrackLine, table().deckPrint[scene.theme].rangeLine);
     assert.deepEqual(Object.keys(scene.uniforms).sort(), [...scalar, ...colors, 'uB', 'uBP', 'uW', 'uWP'].sort());
     for (const name of colors) {
