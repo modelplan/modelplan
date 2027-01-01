@@ -1240,11 +1240,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   const [scenario] = p.scenarios;
   const file = "desktop/native/tools/ci/design-capture-pilot/DesignCapture3151.swift";
   const drawing = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SettingsWindowCaptureTests.swift";
-  assert.deepEqual(scenario.harnessFiles, [
-    file, drawing,
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
-  ]);
+  assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
   assert.ok(source.includes("settings-subs-wallet-kept-"));

@@ -4,7 +4,6 @@
   "filter": "DesignCapture4042/testLightChinese",
   "harnessFiles": [
     "desktop/native/tools/ci/design-capture-pilot/DesignCapture4042.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CauseWordsTable.swift"
   ],
   "swiftFlags": [],

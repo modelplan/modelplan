@@ -384,12 +384,12 @@ extension SubscriptionRowsView {
         super.init(frame: .zero)
         orientation = .horizontal; spacing = 0
         key.dress = .init(look: look, face: .name)
-        key.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         key.target = self; key.action = #selector(open)
         key.setAccessibilityIdentifier("subscriptions.name." + row.id)
         key.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         addArrangedSubview(key)
         addArrangedSubview(well)
+        key.widthAnchor.constraint(lessThanOrEqualTo: widthAnchor).isActive = true
         well.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         title()
         show(editing: field.editing || field.hasUnsavedDraft)

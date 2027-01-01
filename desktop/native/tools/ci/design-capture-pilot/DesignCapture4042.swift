@@ -66,12 +66,10 @@ import ModelPlanShell
         }
     }
 
-    func testSubscriptionsAddEmpty() throws {
-        try runSettingsCapture {
-            for dark in [false, true] {
-                for language in [SettingsLanguage.english, .chinese] {
-                    try await self.capture(language, dark: dark, emptyAdd: true)
-                }
+    func testSubscriptionsAddEmpty() async throws {
+        for dark in [false, true] {
+            for language in [SettingsLanguage.english, .chinese] {
+                try await capture(language, dark: dark, emptyAdd: true)
             }
         }
     }
