@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanDock
+import ModelPlanWire
 
 /// D166: the words for a public Codex reset event on the Quota Gauges card and in its one notification.
 /// Banked resets issued (a reset credit) and a direct limit reset are named apart; a forecast shows its
@@ -8,6 +9,7 @@ import ModelPlanDock
 /// "重置卡" / "reset card" is banned (LBL-2.2-11, D428): the product word is 额外重置次数 / banked resets; a direct reset keeps its own wording (D166).
 public struct EngineResetEventWording: Sendable {
     public let english: Bool
+    private var locale: String { english ? "en" : "zh-CN" }
     public var calendar: Calendar
     public init(english: Bool, calendar: Calendar = .modelPlan) { self.english = english; self.calendar = .modelPlan(of: calendar) }
 
@@ -23,6 +25,21 @@ public struct EngineResetEventWording: Sendable {
         return "Reset on this account since " + at
     }
 
+    private func confirmationTime(_ event: EngineResetEvent, now: Date) -> Date? {
+        guard event.confirmedAtBasis != "observed", event.confirmedAtBasis != "firstSeen",
+              let at = event.confirmedAt, at <= now else { return nil }
+        return at
+    }
+
+    func confirmedNotice(_ event: EngineResetEvent, now: Date) -> String {
+        guard let date = confirmationTime(event, now: now) else {
+            return WireCatalogue.sentence("reset.confirmed", locale: locale)!
+        }
+        let clock = TEWidgetCardWords.resetClock(date, now: now, chinese: !english, calendar: calendar)
+        return WireCatalogue.sentence("reset.confirmedAt", locale: locale, params: ["time": clock])
+            ?? WireCatalogue.sentence("reset.confirmed", locale: locale)!
+    }
+
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
         // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
         if let since = arrivedAt {
@@ -31,8 +48,10 @@ public struct EngineResetEventWording: Sendable {
         }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
-            let at = event.confirmedAt ?? event.publishedAt
-            return english ? "Confirmation received " + time(at, now: now) : time(at, now: now) + " 收到确认"
+            let at = confirmationTime(event, now: now)
+            let clock = at.map { time($0, now: now) } ?? ""
+            return english ? "Confirmation received" + (clock.isEmpty ? "" : " " + clock)
+                           : (clock.isEmpty ? "" : clock + " ") + "收到确认"
         }
         guard let from = event.scheduledFrom, let through = event.scheduledThrough else {
             // 12-03 design: no schedule at all says "time to be set"; the line's label already names the kind.
@@ -58,8 +77,11 @@ public struct EngineResetEventWording: Sendable {
     /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
     /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
-        let at = pastTime(event.confirmedAt ?? event.publishedAt, now: now)
-        return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 spare reset" : at + " 发放，可用重置次数 +1"
+        let added = WireCatalogue.sentence("reset.spareAdded", locale: locale)!
+        guard let date = confirmationTime(event, now: now) else { return added }
+        let at = pastTime(date, now: now)
+        let clock = english ? at.replacingOccurrences(of: "Today ", with: "today ") : at
+        return WireCatalogue.sentence("reset.spareIssued", locale: locale, params: ["time": clock]) ?? added
     }
 
     /// Reset lifecycle: a banked confirmation first seen late, before this Mac's inventory shows a new count.

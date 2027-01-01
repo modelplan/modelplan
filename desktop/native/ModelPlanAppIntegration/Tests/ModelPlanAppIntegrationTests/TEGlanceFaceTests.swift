@@ -126,6 +126,19 @@ import XCTest
         XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: [], clock: clock, now: later))
     }
 
+    func testUntimedConfirmationRetiresAfterTheNewsGracePeriod() throws {
+        let (surface, now) = try Self.glance("confirmed_reset_untimed")
+        let subject = try XCTUnwrap(surface.subject)
+        let event = EngineResetEvent(id: "reset", rowID: "codex", provider: "codex", status: "confirmed",
+                                     publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                     planIDs: nil, confirms: "announcement")
+        XCTAssertNil(event.confirmedAt)
+        let clock = DockNewsClockStore()
+        clock.look([DockNewsClock.key(eventID: event.id, status: event.status)], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1799)))
+        XCTAssertTrue(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1800)))
+    }
+
     func testRetiredResetStaysOutOfGlanceOnTheNextAnswer() throws {
         let clock = DockNewsClockStore()
         let (surface, now) = try Self.glance("confirmed_reset")

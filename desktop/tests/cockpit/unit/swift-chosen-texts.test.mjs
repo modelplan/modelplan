@@ -17,10 +17,10 @@ const ROWS = APP + 'CommunityUnboundDockRows.swift'; // hover card
 const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
 
-// #3278: the texts these two files of the hover card still choose by themselves, 105 in all. The number may only go down:
+// #3278: the texts these two files of the hover card still choose by themselves, 103 in all. The number may only go down:
 // a change that takes texts out lowers it here, and #4313 brings the quota words to zero. An addition is red even with a
 // `Swift-texts:` line in the pull request body.
-const LEFT = { [CARD]: 59, [ROWS]: 46 };
+const LEFT = { [CARD]: 57, [ROWS]: 46 };
 
 test('#3278: the hover card files choose no more texts than recorded, and a lower count is recorded', () => {
   for (const [file, left] of Object.entries(LEFT)) {

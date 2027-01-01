@@ -92,7 +92,7 @@ func (b *builder) when(at time.Time, forecast bool) rows.Text {
 // the next change is further away.
 func (b *builder) glanceTime(at time.Time, forecast bool) rows.Text {
 	when := b.when(at, forecast)
-	if days := -b.daysSince(at); days > 0 && days <= 6 {
+	if days := -b.daysSince(at); days != 0 && days >= -6 && days <= 6 {
 		when.ZH = "周" + when.ZH
 	}
 	return when
