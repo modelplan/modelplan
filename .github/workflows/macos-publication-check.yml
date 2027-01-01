@@ -1,20 +1,33 @@
 name: macOS publication check
 # #2755: a signed update can wait as a draft, or the live feed can still serve the previous build, while every check is
 # green. Daily, read-only: prints one publication record per signed build and fails when a step is past its deadline
-# (desktop/native/update/README.md). It uploads and publishes nothing; publication stays a manual step of the owner.
+# (desktop/native/update/README.md). The separate macos-update-publish.yml workflow handles uploads.
+# #4346: a dispatch with update_rehearsal_run walks the app update on a throwaway hosted Mac instead, from public beta.7 to
+# the signed files of that release run; update_rehearsal_start checks the start alone
+# (desktop/native/verification/update-rehearsal/README.md). Both only read. GitHub shows a draft release only to a token with
+# contents: write, so the rehearsal job has that permission and only its fetching step is given the token (the checkout does not keep it).
 on:
   schedule:
     - cron: "37 7 * * *"
   workflow_dispatch:
+    inputs:
+      update_rehearsal_start:
+        description: "Check the start of the app update rehearsal with public beta.7 (off: the publication check)"
+        type: boolean
+        default: false
+      update_rehearsal_run:
+        description: "Rehearse the app update from public beta.7 to the signed files of this macos-release.yml run ID"
+        type: string
+        default: ""
 permissions:
   contents: read
   actions: read
 concurrency:
-  group: macos-publication-check
+  group: macos-publication-check${{ (inputs.update_rehearsal_start || inputs.update_rehearsal_run) && '-rehearsal' || '' }}
   cancel-in-progress: false
 jobs:
   check:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && !inputs.update_rehearsal_start && inputs.update_rehearsal_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -28,3 +41,59 @@ jobs:
         run: |
           set -euo pipefail
           python3 desktop/native/tools/distribution/update_publish.py publication | tee -a "$GITHUB_STEP_SUMMARY"
+  update-rehearsal:
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && (inputs.update_rehearsal_start || inputs.update_rehearsal_run != '') }}
+    runs-on: macos-15
+    timeout-minutes: 90
+    permissions:
+      contents: write   # to read the draft; nothing here writes
+      actions: read
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      # The only step that is given the token. The older version comes from its public release, never from the live host. The
+      # run's artifact cannot be replaced: it gives the feed and the digests. Since #4337 it holds no archive; then the archive
+      # comes from the run's GitHub release, while that is still a draft, and must have the digest that the artifact names.
+      - name: Fetch the public older version and the signed files of the run
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN: ${{ inputs.update_rehearsal_run }}
+        run: |
+          set -euo pipefail
+          gh release download macos-v1.0.0-beta.7-b14697 -R "$GITHUB_REPOSITORY" --dir "$RUNNER_TEMP/start"
+          [ -n "$RUN" ] || exit 0
+          [[ "$RUN" =~ ^[0-9]+$ ]]
+          facts=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN" --jq '[(.path | split("@")[0]), .event, .head_branch, .conclusion, .head_repository.full_name] | join(" ")')
+          [ "$facts" = ".github/workflows/macos-release.yml workflow_dispatch main success $GITHUB_REPOSITORY" ] || { echo "::error::run $RUN is no successful release run of main"; exit 1; }
+          target="$RUNNER_TEMP/target"
+          gh run download "$RUN" -R "$GITHUB_REPOSITORY" --name modelplan-macos-update-signed --dir "$target"
+          archive=$(awk '$2 ~ /^ModelPlan-.*-arm64\.zip$/ {print $2}' "$target/SHA256SUMS")
+          [[ "$archive" =~ ^ModelPlan-([0-9A-Za-z.-]+)-([0-9]+)-arm64\.zip$ ]] || { echo "::error::run $RUN names no signed archive"; exit 1; }
+          [ -f "$target/$archive" ] && exit 0
+          tag="macos-v${BASH_REMATCH[1]}-b${BASH_REMATCH[2]}"
+          gh release download "$tag" -R "$GITHUB_REPOSITORY" --dir "$target" --pattern "$archive" \
+            || { echo "::error::the artifact of run $RUN holds no archive (#4337) and release $tag has none that can be read; nothing was tested"; exit 1; }
+          (cd "$target" && awk -v f="$archive" '$2 == f' SHA256SUMS | shasum -a 256 -c -) || { echo "::error::$archive of release $tag is not the file that run $RUN signed; nothing was tested"; exit 1; }
+      - name: Build the input helper
+        run: swiftc -O desktop/native/verification/walkthrough/walkthrough_input.swift -o "$RUNNER_TEMP/walkthrough_input"
+      - name: Rehearse
+        env:
+          RUN: ${{ inputs.update_rehearsal_run }}
+        run: |
+          set -euo pipefail
+          # The candidate must be higher than the last public build.
+          if [ -n "$RUN" ]; then set -- --target "$RUNNER_TEMP/target" --above 14697; else set --; fi
+          python3 desktop/native/verification/update-rehearsal/rehearse.py --start "$RUNNER_TEMP/start" --start-build 14697 "$@" \
+            --helper "$RUNNER_TEMP/walkthrough_input" --work "$RUNNER_TEMP/rehearsal"
+      - name: Summarise
+        if: always()
+        run: cat "$RUNNER_TEMP/rehearsal/out/SUMMARY.md" >> "$GITHUB_STEP_SUMMARY" || true
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: always()
+        with:
+          name: update-rehearsal-${{ inputs.update_rehearsal_run || 'start' }}-${{ github.run_attempt }}
+          # Evidence only: never a package, a profile or the certificate's keys.
+          path: ${{ runner.temp }}/rehearsal/out/
+          if-no-files-found: warn
+          retention-days: 30

@@ -1,22 +1,19 @@
 // SPDX-License-Identifier: MIT
 import { expiredRows, type EventKind } from '../../display/events.js';
 import { teGlanceConclusion, teGlanceWords } from '../../strings/te/quota.js';
+import { laneMemberName } from '../../display/member-labels.js';
 import { readAt } from './page.js';
-import type { QuotaRow } from './quota.js';
+import { type QuotaRow } from './quota.js';
 import type { TE } from './state.js';
 
 export { isTapeEstimate, quotaEvents } from '../../display/events.js';
 export const tapeEventMark = (kind: EventKind) => kind === 'forecast' ? '····' : kind === 'announced' ? '◇' : kind === 'confirmed' ? '◆' : '│';
 
-/** Two subscriptions of one tool are told apart by their plan. */
-function memberName(c: TE, row: QuotaRow) {
-  const twin = row.account?.plan.name && c.rows.filter(other => other.row.id === row.row.id).length > 1 ? c.local(row.account.plan.name) : '';
-  return [c.local(row.row.name), twin].filter(Boolean).join(' ');
-}
+export { sharedKeySuffix, subscriptionKeyNumber } from '../../display/member-labels.js';
 
 /** #2708: the expiry notice's sentence with the old subscriptions named. */
 export const expiredHeading = (c: TE, old: readonly QuotaRow[]) => teGlanceConclusion[c.appearance.locale]
-  .expired(old.map(row => memberName(c, row)).join(c.text('listSeparator')), old.length);
+  .expired(old.map(row => laneMemberName(c.rows, row, c.local)).join(c.text('listSeparator')), old.length);
 
 /** #2708: what an expired row of an All list says where its plan stood, so that it reads as old whatever leads the line:
  *  when it was last read, else that it is out of date. Empty for any other row. */

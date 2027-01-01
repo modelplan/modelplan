@@ -232,14 +232,14 @@ export function paintKeys(c: TE, selected: QuotaRow | undefined, detectionList: 
   c.subKeys.forEach((button, index) => {
     const row = detectionList ? undefined : visible[index];
     const detectedOnly = detectionList ? visiblePending[index] : undefined;
-    const { name, label } = subscriptionKey(c.appearance.locale, index, row, detectedOnly?.name);
+    const { name, number, label } = subscriptionKey(c.appearance.locale, index, row, detectedOnly?.name);
     button.disabled = !row && !detectedOnly;
     button.dataset.running = String(!!row?.workingUntil);
     button.dataset.exhausted = String(!!row && (row.failed || row.display.state === 'used_up'));
     button.setAttribute('aria-pressed', String((!!row && row === selected) || c.scope === "consent:" + detectedOnly?.id));
     button.setAttribute('aria-label', label);
     const mark = row ? brandID(row) : detectedOnly?.id;
-    const { text } = print(c, button, { text: String(index + 1), ...(mark === undefined ? {} : brandLegend(mark, name)),
+    const { text } = print(c, button, { text: String(number), ...(mark === undefined ? {} : brandLegend(mark, name)),
       ...(mark === undefined || button.dataset.exhausted === 'true' ? { dimmed: true } : {}) });
     writeKey(button, `<b>${text}</b>${mark === undefined ? '' : brand(mark, name)}${button.disabled ? '' : '<i class="te-running-lamp" aria-hidden="true"></i>'}`);
   });

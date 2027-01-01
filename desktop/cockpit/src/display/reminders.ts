@@ -113,11 +113,11 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const action = item.settings ? retry ? 'reminder-retry' : 'reminder-settings' : undefined;
     const member = rows.find(row => row.id === item.member && !row.consent);
-    const word = member?.row.name[lang];
+    const word = member && (item.announced?.name[lang] ?? item.resetName?.[lang] ?? member.row.name[lang]);
     const at = word ? sentence.indexOf(word) : -1;
     return {
       stable: item.stable, member: item.member, unreadID: item.unreadID, level: item.level, news: item.news,
-      sentence, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang], date: date(item.at),
+      sentence, explicitLink: !!item.resetName, linkStart: at, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang], date: date(item.at),
     } as const;
   });
 }

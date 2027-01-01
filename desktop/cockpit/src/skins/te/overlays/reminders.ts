@@ -55,7 +55,9 @@ function reminderRows(c: TE, items: DisplayReminder[]) {
     const date = item.date ? `<time datetime="${item.date.datetime}">${html(item.date.label)}</time>` : '';
     const news = item.news ? ` data-news="${html(item.news)}"` : '';
     const link = linkEnd ? leadRow(item.stable, item.member) : '';
-    const text = link ? html(sentence.slice(0, linkEnd)) + '<span class="te-lead-mark" aria-hidden="true"></span>' +
+    const lead = item.explicitLink ? html(sentence.slice(0, item.linkStart)) +
+      '<span data-lead-action>' + html(sentence.slice(item.linkStart, linkEnd)) + '</span>' : html(sentence.slice(0, linkEnd));
+    const text = link ? lead + '<span class="te-lead-mark" aria-hidden="true"></span>' +
       html(sentence.slice(linkEnd)) : html(sentence);
     const record = link && item.unreadID ? ` data-unread-id="${html(item.unreadID)}"` : '';
     return `<li${news}${link}${record} data-level="${item.level}" data-newest="${item === firstUnread}" data-unread="${unread}" data-forecast="${forecast}"${tip}>

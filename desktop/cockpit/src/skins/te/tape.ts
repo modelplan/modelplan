@@ -20,7 +20,7 @@ export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow;
 /** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
 export interface Moment { at: number; facts: MomentFact[] }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
-export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment }
+export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment; members?: readonly QuotaRow[] }
 export { escapeHTML } from './label.js';
 
 // D24 laneSub0 and blockWin: the recovery markers follow the weekly window, unless
@@ -179,7 +179,7 @@ export function tapeHTML(source: TapeInputs, rows: QuotaRow[], selected: QuotaRo
       to === undefined ? (kind === 'reset' ? ` data-tape-event="${from}"` : '') :
         ` data-tape-right="${100 - parseFloat(x(to))}%"`}></span>`;
   const inputs = tapeFacts(source);
-  const { lanes, noMonthlyWindows } = tapeLanes(inputs, rows, selected, now, range, locale, local);
+  const { lanes, noMonthlyWindows } = tapeLanes(inputs, rows, selected, now, range, locale, local, view.members);
   // #2710: what the strip says in text: rows whose peak rules are missing, and the hours of the hatching drawn.
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;

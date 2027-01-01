@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWords, teTapeLegend, teShortWindow } from '../strings/te/quota.js';
 import { teCopy } from '../strings/te/common.js';
+import { sharedKeySuffix } from './member-labels.js';
 import { HOUR, type TapeInputs, type TapeLabel } from './events.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
@@ -67,7 +68,7 @@ function planTag(plan: string, peers: string[]) {
 
 type Locale = keyof typeof teCopy;
 export function tapeLanes(inputs: TapeInputs, rows: QuotaRow[], selected: QuotaRow | undefined, now: number,
-    range: CockpitRange, locale: Locale, local: (name: TapeLabel) => string) {
+    range: CockpitRange, locale: Locale, local: (name: TapeLabel) => string, members: readonly QuotaRow[] = rows) {
   const month = range === '30d';
   const words = teTapeWords[locale], legend = teTapeLegend[locale];
   const eventStamp = (at: number) => tapeEventTime(locale, at, now).text;
@@ -89,12 +90,13 @@ export function tapeLanes(inputs: TapeInputs, rows: QuotaRow[], selected: QuotaR
       ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
       : [];
     const plan = twins.length && row.account?.plan.name ? local(row.account.plan.name) : '';
-    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const suffix = selected ? '' : sharedKeySuffix(members, row, local);
+    const label = (plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain) + suffix;
     const rules = inputs.peaks.filter(peak => peak.rowId === row.row.id);
     const missingRules = row.row.id === zcodeRowID && row.account && !row.consent && !rules.length;
     // Appended to what the line above the strip shows on pointing at this lane.
     const unknown = missingRules ? ' · ' + teTapeLegend[locale].peakMissing : '';
-    const tag = plan ? planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) : '';
+    const tag = plan ? planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) + suffix : '';
     const bandTip = (kind: 'available' | 'metered' | 'empty-rail' | 'forecast') => label + ' · ' + legend[kind] + unknown;
     const resetTip = (at: number, measured = true) =>
       label + ' · ' + (measured ? words.tapeRecovery : words.tapeProjectedRecovery) + ' ' + eventStamp(at);

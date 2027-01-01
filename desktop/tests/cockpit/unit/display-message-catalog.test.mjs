@@ -2,19 +2,24 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
-import { definitions, displayMessages } from '../../../cockpit/.tmp/compiled/generated/wire.js';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { capture as delivery } from '../fixture.mjs';
-import { resolveMessage, summaryText } from '../../../cockpit/.tmp/compiled/src/display/messages.js';
+import { sentence } from '../../../cockpit/.tmp/compiled/generated/catalogue.js';
+import { definitions, displayMessages } from '../../../cockpit/.tmp/compiled/generated/wire.js';
+import { resolveMessage, summarySentence, summaryText } from '../../../cockpit/.tmp/compiled/src/display/messages.js';
 import { conforms } from '../../../cockpit/.tmp/compiled/src/schema.js';
+
+linkCompiledStudy();
+const { readersOffMessage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
 
 const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/WireDisplayMessage.json', import.meta.url)));
 
 test('the catalog covers every Go key with matching named parameters in both languages', () => {
   const keys = definitions.DisplayMessage.properties.key.enum;
-  assert.deepEqual(Object.keys(displayMessages).sort(), [...keys].sort());
+  const catalogued = keys.filter(key => sentence('en', key));
+  assert.deepEqual([...Object.keys(displayMessages), ...catalogued].sort(), [...keys].sort());
   const params = template => [...template.matchAll(/\{(\w+)\}/g)].map(match => match[1]).sort();
-  for (const key of keys) {
+  for (const key of Object.keys(displayMessages)) {
     const { en, zh } = displayMessages[key];
     assert.deepEqual(params(en), params(zh), key);
     const args = Object.fromEntries(params(en).map(slot => [slot, capture.args[slot]]));
@@ -37,7 +42,6 @@ test('Go label arguments stay literal and a missing or mismatched domain message
   assert.deepEqual(summaryText({ ...data, summaryMessage: { key: 'summary.readersOff', args: {} } }), text);
 });
 
-linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { deckModel } = await import(src + 'deck-model.js');
 const { pageTitle, waitingTitle, backTitle, subscriptionKey, consentTitle, consentReview } = await import(src + 'display/messages.js');
@@ -62,8 +66,9 @@ for (const locale of ['en', 'zh-CN']) {
     assert.equal(waitingTitle(locale, 3, local(name)), en ? 'Models · Tool waiting for consent' : '模型 · 工具 等你同意');
     assert.equal(backTitle(locale, 0, false, row), en ? 'Back to Quota · Tool' : '返回 额度 · 工具');
     assert.equal(backTitle(locale, 0, true), en ? 'Back to Alerts' : '返回 提醒');
-    assert.deepEqual(subscriptionKey(locale, 0, row), { name: local(name), label: '1 · ' + local(name) });
-    assert.deepEqual(subscriptionKey(locale, 1), { name: '', label: '2' });
+    assert.deepEqual(subscriptionKey(locale, 0, row), { name: local(name), number: 1, label: '1 · ' + local(name) });
+    assert.deepEqual(subscriptionKey(locale, 1), { name: '', number: 2, label: '2' });
+    assert.equal(subscriptionKey(locale, 4, row).label, '1 · ' + local(name));
     assert.equal(consentTitle(locale, local(name)), en ? 'Tool · We ask before reading' : '工具 · 读之前先问你');
     assert.equal(consentReview(locale, local(name)), en ? 'See what Tool reads ⏎' : '先看 工具 要读什么 ⏎');
   });
@@ -83,6 +88,10 @@ for (const locale of ['en', 'zh-CN']) {
       'Tool: The Keychain is temporarily unavailable; it will retry on its own', 'Tool weekly used up',
       'Tool: 1 spare reset · expires in 1h', 'Tool is now in peak', 'Unknown',
     ] : ['工具：钥匙串暂时不可用，稍后自动重试', '工具 周额已用完', '工具 可重置 1 次 · 1时后到期', '工具 正处于高峰', '未知']);
+    const resetName = { en: 'Tool 2', zh: '工具 2' };
+    const [reset] = projectReminders([{ ...item, text: resetName, resetName }], [row], now, locale);
+    assert.equal(reset.explicitLink, true);
+    assert.equal(reset.sentence.slice(reset.linkStart, reset.linkEnd), local(resetName));
     assert.equal(alerts[0].last, en ? 'Last successful read 11:20' : '上次成功 11:20');
     assert.equal(alerts[0].date.label, '11:20');
     assert.equal(alerts[0].tip, local(name));
@@ -96,6 +105,9 @@ for (const locale of ['en', 'zh-CN']) {
   test(locale + ' tape labels distinguish retained and unread lanes and preserve the held reset note', () => {
     const stale = { ...row, stale: true, failed: true };
     const { lanes: [lane] } = tapeLanes(deck.tape, [stale], undefined, now, '7d', locale, local);
+    const twin = { ...stale, id: 'other' };
+    const [first] = tapeLanes(deck.tape, [stale], undefined, now, '7d', locale, local, [stale, twin]).lanes;
+    assert.equal(first.label, local(name) + ' 1');
     assert.equal(lane.failedRead, true);
     assert.equal(lane.spoken, local(name));
     assert.equal(lane.retained, en ? 'Tool · No current reading' : '工具 · 没有当前读数');
@@ -133,3 +145,31 @@ for (const locale of ['en', 'zh-CN']) {
     assert.equal(point.flat('', false, true), en ? 'Model A · Ability ↑ 80 · Cost → ×2.0 · Speed ↗ —' : 'Model A · 能力 ↑ 80 · 成本 → ×2.0 · 速度 ↗ —');
   });
 }
+
+const delivered = { en: 'Reader access is off', zh: '读取功能已关闭' };
+const readersOff = (summaryMessage, locale) => readersOffMessage({
+  rows: [], appearance: { locale }, local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
+  model: { data: { projection: { rows: [], rowsSummary: { state: 'readers_off', text: delivered } }, subscriptions: [],
+    ...(summaryMessage && { summaryMessage }) } },
+});
+
+test('the Deck takes the words of a catalogue key from the catalogue, in the locale, its base language, else English', () => {
+  const message = { key: 'summary.readersOff', args: {} };
+  for (const [locale, text] of [['en', 'Reading is off'], ['en-GB', 'Reading is off'], ['zh-CN', '读取已关闭'], ['fr-CA', 'Reading is off']]) {
+    assert.equal(readersOff(message, locale), text);
+  }
+});
+
+test('an engine without the key, or with a key newer than the page, still puts its delivered sentence on the Deck', () => {
+  for (const message of [undefined, { key: 'summary.new', args: {} }]) {
+    assert.equal(summarySentence({ summaryMessage: message }, 'en'), undefined);
+    assert.equal(readersOff(message, 'en'), delivered.en);
+    assert.equal(readersOff(message, 'zh-CN'), delivered.zh);
+  }
+});
+
+test('when only the host knows that reading is off, the Deck says the same sentence', () => {
+  const page = { rows: [], appearance: { locale: 'zh-CN' }, model: undefined, readersOff: true };
+  assert.equal(readersOffMessage(page), '读取已关闭');
+  assert.equal(readersOffMessage({ ...page, readersOff: false }), undefined);
+});

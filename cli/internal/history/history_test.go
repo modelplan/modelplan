@@ -16,6 +16,93 @@ import (
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
 
+func TestPastQuotaWeeks(t *testing.T) {
+	for _, tc := range []struct {
+		name, state             string
+		used                    []float64
+		ranOut, lasted, average int
+	}{
+		{"none recorded", "insufficient", nil, 0, 0, 0},
+		{"exactly two", "insufficient", []float64{100, 60}, 1, 1, 40},
+		{"exactly three", "some_ran_out", []float64{99.6, 80, 50}, 1, 2, 35},
+		{"half rounds up", "none_ran_out", []float64{99.5, 0, 80}, 0, 3, 40},
+		{"all ran out", "all_ran_out", []float64{100, 99.6, 100}, 3, 0, 0},
+		{"average before rounding", "none_ran_out", []float64{89.5, 89.5, 90.4}, 0, 3, 10},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := PaceGroup{Kind: "weekly", Plan: "plus"}
+			for i, used := range tc.used {
+				reset := now.Add(-time.Duration(i) * 7 * 24 * time.Hour)
+				g.Cycles = append(g.Cycles, PaceCycleView{Closed: true, Readings: 1, ResetsAt: reset,
+					FirstObservedAt: reset.Add(-time.Hour), LastObservedAt: reset.Add(-time.Hour), LastUsed: used})
+			}
+			got := g.PastQuotaWeeks(10)
+			if got.State != tc.state || got.Counted != len(tc.used) || got.RanOut != tc.ranOut || got.Lasted != tc.lasted {
+				t.Fatalf("weeks = %+v", got)
+			}
+			if tc.average == 0 && got.AverageLeft != nil || tc.average != 0 && (got.AverageLeft == nil || *got.AverageLeft != tc.average) {
+				t.Fatalf("average left = %v, want %d", got.AverageLeft, tc.average)
+			}
+		})
+	}
+}
+
+func TestPastQuotaWeeksExcludeInterruptedAndIncompleteWeeks(t *testing.T) {
+	const week = 7 * 24 * time.Hour
+	cycle := func(reset time.Time) PaceCycleView {
+		return PaceCycleView{Closed: true, ResetsAt: reset, FirstObservedAt: reset.Add(-week + time.Hour),
+			LastObservedAt: reset.Add(-GapLimit("weekly")), Readings: 2, LastUsed: 70}
+	}
+	for _, tc := range []struct {
+		name   string
+		change func(*PaceCycleView)
+	}{
+		{"corrected", func(c *PaceCycleView) { c.HadDrop = true }},
+		{"meter reset", func(c *PaceCycleView) { c.Drops = 1 }},
+		{"missing last reading", func(c *PaceCycleView) { c.LastObservedAt = time.Time{} }},
+		{"no readings", func(c *PaceCycleView) { c.Readings = 0 }},
+		{"too early", func(c *PaceCycleView) { c.LastObservedAt = c.LastObservedAt.Add(-time.Second) }},
+		{"cut short", func(c *PaceCycleView) {
+			c.ResetsAt = c.ResetsAt.Add(-2 * 24 * time.Hour)
+			c.LastObservedAt = c.ResetsAt.Add(-time.Hour)
+		}},
+		{"open", func(c *PaceCycleView) { c.Closed = false }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			g := PaceGroup{Kind: "weekly", Plan: "plus", Cycles: []PaceCycleView{
+				cycle(now), cycle(now.Add(-week)), cycle(now.Add(-2 * week)),
+			}}
+			tc.change(&g.Cycles[0])
+			if got := g.PastQuotaWeeks(10); got.State != "insufficient" || got.Counted != 2 || got.Lasted != 2 {
+				t.Fatalf("weeks = %+v", got)
+			}
+		})
+	}
+}
+
+func TestPastQuotaWeeksExcludeSupersededReset(t *testing.T) {
+	g := PaceGroup{Kind: "weekly", Plan: "plus", Cycles: []PaceCycleView{
+		{ResetsAt: now.Add(7 * 24 * time.Hour), FirstObservedAt: now.Add(-time.Minute)},
+		{Closed: true, Readings: 2, ResetsAt: now, LastObservedAt: now.Add(-time.Hour), LastUsed: 100},
+	}}
+	if got := g.PastQuotaWeeks(10); got.Counted != 0 || got.RanOut != 0 {
+		t.Fatalf("superseded reset counted: %+v", got)
+	}
+}
+
+func TestPastQuotaWeeksUnavailable(t *testing.T) {
+	for _, g := range []PaceGroup{
+		{Kind: "monthly", Plan: "plus"},
+		{Kind: "weekly"},
+		{Kind: "weekly", Plan: "plus", Status: "off"},
+		{Kind: "weekly", Plan: "plus", Status: "unavailable"},
+	} {
+		if got := g.PastQuotaWeeks(10); got.State != "unavailable" || got.Counted != 0 || got.AverageLeft != nil {
+			t.Fatalf("group %+v: %+v", g, got)
+		}
+	}
+}
+
 func reading(source, model, effort, tier string, used float64, at, reset time.Time) quota.Report {
 	return quota.Report{Accounts: []quota.Account{{Source: source, Harness: &quota.Harness{Model: model, Effort: effort, ServiceTier: tier},
 		Windows: []quota.Window{{Kind: "weekly", UsedPercent: &used, WindowMinutes: 10080, ResetsAt: &reset, ObservedAt: at}}}}}

@@ -1,17 +1,20 @@
 // SPDX-License-Identifier: MIT
+import { sentence } from '../../generated/catalogue.js';
 import { displayMessages, type WireCockpitData, type WireDisplayMessage, type WireText } from '../../generated/wire.js';
 
 import { teCopy, tePageNames } from '../strings/te/common.js';
 import { teConsentWords } from '../strings/te/consent.js';
 import { providerMarkFile } from '../provider-marks.js';
+import { subscriptionKeyNumber } from './member-labels.js';
 import type { QuotaRow } from './quota.js';
 
 export type MessageRef = WireDisplayMessage;
 
 /** Replace the catalog's slots once. A display name may itself contain braces or dollar signs. */
 export function resolveMessage({ key, args }: MessageRef): WireText | undefined {
-  const template = displayMessages[key];
-  if (!template || !Object.hasOwn(displayMessages, key)) return;
+  const messages: Partial<Record<MessageRef['key'], WireText>> = displayMessages;
+  const template = Object.hasOwn(messages, key) ? messages[key] : undefined;
+  if (!template) return;
   let complete = true;
   const format = (locale: keyof WireText) => template[locale].replace(/\{(tools|action)\}/g, (_, name: keyof MessageRef['args']) => {
     const label = args[name];
@@ -42,7 +45,8 @@ export function memberBrand(row: QuotaRow) {
 
 export function subscriptionKey(locale: Locale, index: number, row?: QuotaRow, detectedName = '') {
   const name = row ? memberName(row, locale) : detectedName;
-  return { name, label: name ? `${index + 1} · ${name}` : String(index + 1) };
+  const number = subscriptionKeyNumber(index);
+  return { name, number, label: name ? `${number} · ${name}` : String(number) };
 }
 
 export function pageTitle(locale: Locale, page: number, selected?: QuotaRow, scope?: string) {
@@ -65,4 +69,10 @@ export function consentTitle(locale: Locale, name: string) {
 
 export function consentReview(locale: Locale, name: string) {
   return teConsentWords[locale].reviewFirst(name);
+}
+
+/** The summary by its key, in the requested locale. Undefined when the text catalogue does not hold that key: an older
+ *  engine sent none, or a newer one sent a key this build does not know. The caller then shows `summaryText`. */
+export function summarySentence(data: WireCockpitData, locale: string): string | undefined {
+  return data.summaryMessage && sentence(locale, data.summaryMessage.key);
 }

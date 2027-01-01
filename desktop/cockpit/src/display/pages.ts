@@ -17,7 +17,8 @@ import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
 import { projectReminders } from './reminders.js';
-import { summaryText } from './messages.js';
+import { resetAlertName } from './member-labels.js';
+import { summarySentence, summaryText } from './messages.js';
 
 export interface DisplayContext {
   readonly now: number;
@@ -40,7 +41,8 @@ export function displayPages(data?: WireCockpitData) {
   return {
     deliveredAt,
     tape: tapeInputs(data ?? {}),
-    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
+    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data),
+      sentence: (locale: string) => summarySentence(data, locale) },
     connected: () => !!data && hasConnected(data),
     /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
      *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */
@@ -90,7 +92,8 @@ export function displayPages(data?: WireCockpitData) {
         locale: Appearance['locale'], shortTime?: (at: number) => string) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;
       const items = data ? cautionItems(data, now, red, yellow, true, (member, window) =>
-        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
+        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null,
+        (member, language) => resetAlertName(rows, member, language))
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
       return projectReminders(items, rows, now, locale, shortTime);
     },

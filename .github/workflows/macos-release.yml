@@ -9,12 +9,12 @@ name: macOS release signing
 # commit SHA because the sign job's runner later holds the Developer ID key.
 #
 # D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
-# feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
+# feed below; after notarization the feed job, bound to the separate macos-update environment (owner
 # approval again), signs the stapled archive with the Sparkle EdDSA key, writes the channel's feed (appcast-beta.xml for
 # beta; appcast.xml and appcast-beta.xml for stable, R1393-9) and leaves a draft GitHub release. Each feed holds this one
-# release only (CR-1796701374: no earlier entries are carried forward). Nothing is uploaded to the update host: the
-# owner runs update_publish.py check-upload --run-id, which compares the draft with this run's own artifact and with the
-# live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
+# release only (CR-1796701374: no earlier entries are carried forward). After the prerelease is public and rehearsed,
+# macos-update-publish.yml compares the files with this run's artifact and the live feeds, then uploads the verified
+# archive and feeds in order (desktop/native/update/README.md). The package's
 # default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 #
 # #3059: an approval can wait while a newer train at the accepted commit fails. So sign and feed, right before their first

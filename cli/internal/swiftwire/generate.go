@@ -100,7 +100,7 @@ func load(root string) (*model, error) {
 		}
 		files := []string{"types.go", "enums.go"}
 		if pkg == "rows" {
-			files = append(files, "reset_events.go")
+			files = append(files, "reset_events.go", "live_speed.go")
 		}
 		if pkg == "wire" {
 			files = append(files, "cockpit.go", "cockpit_history.go", "results.go", "unread.go", "surfaces.go", "desktop_notices.go")
@@ -215,7 +215,7 @@ func (m *model) swiftType(pkg string, e ast.Expr) (string, error) {
 	}
 }
 func strict(name, field string) bool {
-	if strings.HasPrefix(name, "RowsResetCard") || name == "RowsAccountToday" || name == "RowsAccount" && (field == "resetCards" || field == "today") {
+	if strings.HasPrefix(name, "RowsResetCard") || name == "RowsAccountToday" || name == "RowsLiveSpeed" || name == "RowsAccount" && (field == "resetCards" || field == "today" || field == "liveSpeed") {
 		return true
 	}
 	if strings.HasPrefix(name, "WireCockpit") {
@@ -619,8 +619,12 @@ func emitDisplayMessages(b *bytes.Buffer, keys []string) {
 	catalog := rows.SummaryCatalog()
 	fmt.Fprintln(b, "public extension WireDisplayMessage {\n    var resolvedText: RowsText? {\n        switch key {")
 	for _, key := range keys {
-		text := catalog[rows.SummaryMessageKey(key)]
+		text, ok := catalog[rows.SummaryMessageKey(key)]
 		fmt.Fprintf(b, "        case .%s:\n", ident(enumCase(key)))
+		if !ok {
+			fmt.Fprintln(b, "            return nil // a sentence of WireCatalogue")
+			continue
+		}
 		for _, arg := range []string{"tools", "action"} {
 			if strings.Contains(text.EN, "{"+arg+"}") {
 				fmt.Fprintf(b, "            guard let %s = args.%s else { return nil }\n", arg, arg)

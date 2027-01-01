@@ -411,3 +411,20 @@ test('#4122 Shanghai: the local day stays on a cached strip until the exclusive 
  assert.deepEqual(calendar(end).map(x=>x.kind),['confirmed']);
  assert.deepEqual(tapeInputs(data).notices.map(x=>x.confirmed),[true]);
 });
+
+test('#3956 calendar data keeps a reset span for the account still waiting, and none once every account has arrived',()=>{
+ const {data,ref}=display(),iso=t=>new Date(t).toISOString(),row=data.projection.rows[0];
+ const second={...structuredClone(row.accounts[0]),subscriptionRef:'00000000000000cc'};
+ row.accounts.push(second);
+ data.subscriptions=[ref,second.subscriptionRef].map(subscriptionRef=>({subscriptionRef,accounts:[]}));
+ const at=iso(NOW+HOUR),event={version:1,id:'a',rowId:'claude',provider:'anthropic',kind:'direct_reset',status:'announced',
+  publishedAt:iso(NOW-HOUR),expiresAt:iso(NOW+24*HOUR),source:{kind:'publication',publicationId:'p'},schedule:{from:at,through:at,precision:'exact'},
+  arrivals:[{subscriptionRef:ref,state:'arrived',arrivedAt:iso(NOW)},{subscriptionRef:second.subscriptionRef,state:'not_arrived'}]};
+ data.details.resetEvents=[event];
+ const waiting=()=>calendarFromCockpit(data,NOW).spans.filter(x=>x.kind==='announced').map(x=>x.sub);
+ assert.deepEqual(waiting(),[1]);
+ event.arrivals[1]={...event.arrivals[0],subscriptionRef:second.subscriptionRef};
+ assert.deepEqual(waiting(),[]);
+ delete event.arrivals;
+ assert.deepEqual(waiting(),[0],'no answer keeps the announcement');
+});
