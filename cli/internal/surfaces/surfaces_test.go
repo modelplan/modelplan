@@ -1251,6 +1251,23 @@ func TestTheBarAndTickShowWhatIsLeftInBothBases(t *testing.T) {
 }
 
 // The running lamp follows the account's own fresh activity and goes out with it.
+func TestClaudeSubagentLampUsesChildWrite(t *testing.T) {
+	claude := codexOK
+	claude.tool = "claude"
+	p := project(claude)
+	activity := &p.Rows[0].Accounts[0].Activity[0]
+	activity.RecordAt = now.Add(-12 * time.Minute)
+	child := now.Add(-9 * time.Minute)
+	activity.SubagentAt = &child
+	activity.ExpiresAt = child.Add(10 * time.Minute)
+	if end := at(p, now).Widget.Rows[0].RunningUntil; end == nil || !end.Equal(activity.ExpiresAt) {
+		t.Fatalf("subagent lamp deadline: %v", end)
+	}
+	if at(p, activity.ExpiresAt).Widget.Rows[0].RunningUntil != nil {
+		t.Fatal("expired subagent lamp stayed on")
+	}
+}
+
 func TestRunningLampEnds(t *testing.T) {
 	p := project(codexOK)
 	s := at(p, now)

@@ -265,6 +265,7 @@ def make_certificate(folder):
     config.write_text("[req]\ndistinguished_name=dn\nprompt=no\n[dn]\nCN=ModelPlan update rehearsal\n"
                       "[ca]\nbasicConstraints=critical,CA:TRUE\nkeyUsage=critical,keyCertSign\nsubjectKeyIdentifier=hash\n"
                       "[leaf]\nbasicConstraints=CA:FALSE\nextendedKeyUsage=serverAuth\nkeyUsage=digitalSignature,keyEncipherment\n"
+                      "subjectKeyIdentifier=hash\nauthorityKeyIdentifier=keyid\n"
                       "subjectAltName=DNS:%s,DNS:%s\n" % (HOST, PROVIDER))
 
     def openssl(*arguments):

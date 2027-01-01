@@ -1,7 +1,8 @@
 {
   "id": "4207-te-deck-range",
   "surfaces": ["desktop/native/ModelPlanTEShell/Sources/"],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture4207Range",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": ["range"],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
