@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { historyConsentHTML } from '../overlays/consent.js';
 import type { TEPage } from '../page.js';
-import { bar, pageHeading, rowBrand } from '../page.js';
+import { bar, lowerCovered, pageHeading, rowBrand } from '../page.js';
 import { pagesFor } from '../../../display/pages.js';
 import { renderUsage } from '../usage.js';
 
@@ -23,8 +23,7 @@ export function createUsagePage(): TEPage {
       const usage = pagesFor(v.model).usage(v, c.detected, { shortTime: c.shortTime, since: c.since });
       if (usage.offerHistory) return { top: '', lower: historyConsentHTML(usage.locale), labels: '',
         heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
-      const view = renderUsage(usage, row => rowBrand(c, row), bar,
-        c.alerts || !!c.more || !!v.preview || !!c.lockHint);
+      const view = renderUsage(usage, row => rowBrand(c, row), bar, lowerCovered(c, v));
       return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
   };

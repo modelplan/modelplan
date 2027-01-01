@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { historyConsentHTML } from '../overlays/consent.js';
 import type { TEPage } from '../page.js';
-import { pageHeading, rowBrand } from '../page.js';
+import { lowerCovered, pageHeading, rowBrand } from '../page.js';
 import { pagesFor } from '../../../display/pages.js';
 import { bindRowRange } from '../row-range.js';
 import { keepWhereScroll, renderWhere } from '../where.js';
@@ -24,7 +24,7 @@ export function createWherePage(): TEPage {
       const where = pagesFor(v.model).where(v, c.detected);
       if (where.offerHistory) return { top: '', lower: historyConsentHTML(where.locale), labels: '',
         heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
-      const view = renderWhere(where, row => rowBrand(c, row));
+      const view = renderWhere(where, row => rowBrand(c, row), lowerCovered(c, v));
       return { ...view, heading: pageHeading(c, v, view.scopeLabel), showsFailed: true };
     },
   };
