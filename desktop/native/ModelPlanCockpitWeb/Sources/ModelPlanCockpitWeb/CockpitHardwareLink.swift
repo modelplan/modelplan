@@ -37,6 +37,10 @@ import ModelPlanShellInterface
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
+  #if MODELPLAN_TEST_ONLY_SPI
+    /// A lit key can still belong to the frame before the click, even after WebKit returned from receive().
+    var verificationAwaitingFrame: Bool { !unanswered.isEmpty }
+  #endif
   /// What the page must still hear before the next input: terminations, and at most one focus change and one display.
   private var owed: [Input] = []
   /// The newest frame, waiting for its turn, and the last one shown. Neither carries its focus.

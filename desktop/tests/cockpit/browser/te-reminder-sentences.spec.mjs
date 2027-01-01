@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #2068: the TE Alerts list reads as the signed design does, one line per sentence, in both languages.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
+import { join } from 'node:path';
 import { appearance, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
 import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
@@ -78,8 +79,8 @@ async function openDeck(page, data, locale, clock, range = '7d', theme = appeara
   return display;
 }
 
-async function openList(page, data, locale, clock = now) {
-  const display = await openDeck(page, data, locale, clock);
+async function openList(page, data, locale, clock = now, theme = appearance.theme) {
+  const display = await openDeck(page, data, locale, clock, '7d', theme);
   await page.locator('[data-role=te-alert]').press('Enter');
   const list = page.locator('[data-role=te-reminder-list]');
   await expect(list).toBeVisible();
@@ -109,6 +110,72 @@ const sentences = list => list.locator('li > span').evaluateAll(spans =>
     }
     return text.trim();
   }));
+
+// WebKit counterpart of D3515ResetArrivalCaptureTests.testCaptureTheResetArrivalDeck.
+for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
+  for (const state of ['arrived', 'both-waiting', 'different-plans', 'offset-key'])
+  test(`#3956 the TE alert names the waiting account or the tool (${state}, ${theme}, ${locale})`, async ({ page }) => {
+    const data = listFixture();
+    const row = data.projection.rows[0], first = row.accounts[0], second = structuredClone(first);
+    second.subscriptionRef = 'fedcba9876543210';
+    second.accountLocator = second.subscriptionRef;
+    first.plan.name = second.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+    if (state === 'different-plans') second.plan.name = { en: 'Plus', zh: 'Plus' };
+    for (const account of [first, second]) for (const window of account.windows) window.remainingPercent = 80;
+    row.accounts = [first, second];
+    const other = data.projection.rows[2];
+    other.accounts = [{ ...structuredClone(first), subscriptionRef: '00000000000000ab', accountLocator: '00000000000000ab' }];
+    data.projection.rows = state === 'offset-key' ? [other, row] : [row];
+    data.subscriptions = data.projection.rows.flatMap(tool => tool.accounts.map(account => ({
+      subscriptionRef: account.subscriptionRef, accounts: [{ tool: tool.id, account: structuredClone(account) }],
+    })));
+    data.details.subscriptions = [];
+    data.details.forecasts = [];
+    data.details.resetEvents = [{ version: 1, id: 'reset', rowId: row.id, provider: 'openai', kind: 'direct_reset',
+      status: 'announced', publishedAt: later(-1), expiresAt: later(24),
+      schedule: { from: later(-1), through: later(1), precision: 'window' },
+      arrivals: [{ subscriptionRef: first.subscriptionRef, state: 'arrived', arrivedAt: later(-1/6) },
+        { subscriptionRef: second.subscriptionRef, state: 'not_arrived' }],
+      source: { kind: 'publication', publicationId: '0123456789abcdef01234567' } }];
+    if (state === 'both-waiting') data.details.resetEvents[0].arrivals[0] = { subscriptionRef: first.subscriptionRef, state: 'not_arrived' };
+    const { list } = await openList(page, data, locale, now, theme);
+    const alert = list.locator('[data-news]');
+    await expect(alert).toHaveCount(1);
+    const key = await page.locator('[data-role=te-subscription] b').nth(state === 'offset-key' ? 2 : 1).innerText();
+    const name = state === 'both-waiting' ? 'Codex' : state === 'different-plans' ? 'Codex Plus' : 'Codex Pro 200 ' + key;
+    const sentence = locale === 'en' ? name + ' announced reset ~12:30' : name + ' 官方公告约 12:30 重置';
+    await expect(alert.locator(':scope > span')).toHaveText(sentence);
+    const link = alert.getByRole('link');
+    await expect(link).toHaveText(name);
+    await expect(link.locator('+ .te-lead-mark')).toHaveCount(1);
+    expect(await wrapped(list)).toEqual([]);
+    await page.locator('[data-role=te-alert]').press('Enter');
+    const rows = page.locator('.te-quota-home-row .te-reading-name').filter({ hasText: 'Codex' });
+    const lanes = page.locator('[data-role=tape-lane] > span').filter({ hasText: 'Codex' });
+    const keys = await page.locator('[data-role=te-subscription] b').allInnerTexts();
+    const numbers = keys.slice(state === 'offset-key' ? 1 : 0, state === 'offset-key' ? 3 : 2);
+    if (state === 'different-plans') {
+      await expect(rows).toHaveText(['Codex', 'Codex']);
+      await expect(lanes).toHaveText(['Codex Pro 200', 'Codex Plus']);
+    } else {
+      await expect(rows).toHaveText(numbers.map(number => 'Codex ' + number));
+      await expect(lanes).toHaveText(numbers.map(number => 'Codex 200 ' + number));
+      for (const label of [...await rows.all(), ...await lanes.all()]) {
+        expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth &&
+          [...node.children].every(part => part.scrollWidth <= part.clientWidth))).toBe(true);
+      }
+    }
+    const directory = process.env.MODELPLAN_ROCKET_RESET_CAPTURE_OUT;
+    const suffix = (theme === 'day' ? 'silver' : 'black') + '-' + (locale === 'en' ? 'en-US' : locale);
+    if (directory && (state === 'arrived' || state === 'both-waiting')) {
+      const file = view => join(directory, '3515-te-reset-arrival-deck', view + '-' + state + '-' + suffix + '.png');
+      await page.screenshot({ path: file('quota') });
+      await page.locator('[data-role=te-alert]').press('Enter');
+      await expect(alert).toBeVisible();
+      await page.screenshot({ path: file('alerts') });
+    }
+  });
+}
 
 const expected = {
   en: {

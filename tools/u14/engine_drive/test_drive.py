@@ -13,10 +13,11 @@ import tarfile
 import tempfile
 import time
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import run as drive
 import release
+from engine_process import EngineFailure
 
 
 class DriverClock:
@@ -144,6 +145,67 @@ class DriveTests(unittest.TestCase):
         self.assertEqual(result['scenarios'][0]['reason'], 'scenario-deadline')
         self.assertEqual(result['cleanup']['outcome'], 'cleaned', result['cleanup'])
         self.assertFalse((self.args.output / '.work').exists())
+
+    def pressure_home(self, exit_code, code, committed=True, replay_generation=3):
+        home = MagicMock()
+        request = dict(requestId='revoke', expectStoreEpoch='epoch', expectGeneration=2,
+                       deny=['copilot.runtime_usage'])
+        home.request.return_value = request
+        receipt = dict(requestId='revoke', storeEpoch='epoch', committed=committed,
+                       committedGeneration=3, code=code)
+        if code == 'cleanup_pending':
+            receipt.update(cleanupError='cleanup_incomplete', cleanupPending=['copilot.runtime_usage'])
+
+        def cli(args, payload, check=False):
+            if check and exit_code:
+                raise AssertionError('nonzero CLI exit')
+            return subprocess.CompletedProcess(args, exit_code, json.dumps(receipt))
+
+        home.run.side_effect = cli
+        home.state.return_value = dict(requests={'epoch/revoke': dict(result=receipt)})
+        pressure, replay = MagicMock(), MagicMock()
+        home.engine.side_effect = [pressure, replay]
+        pressure.__enter__.return_value.send.side_effect = [None] * 24 + [EngineFailure('input-pipe-closed')]
+        replay.__enter__.return_value.request.return_value = dict(
+            result=dict(data=dict(receipt, committedGeneration=replay_generation)))
+        return home
+
+    def test_pressure_replays_committed_revoke_when_reader_delays_cleanup(self):
+        home = self.pressure_home(1, 'cleanup_pending')
+        result = drive.run('U3-backpressure-receipt', home)
+        self.assertTrue(result['durableReceiptReplay'])
+        self.assertEqual(result['unreadRequests'], 24)
+
+    def test_pressure_rejects_uncommitted_or_inconsistent_receipts(self):
+        for exit_code, code, committed, check in [
+                (1, 'cleanup_pending', False, 'pressure-revoke-not-committed'),
+                (1, 'ok', True, 'pressure-revoke-exit'),
+                (1, 'invalid_request', False, 'pressure-revoke-unexpected-code')]:
+            with self.subTest(check=check), self.assertRaisesRegex(EngineFailure, check):
+                drive.run('U3-backpressure-receipt', self.pressure_home(exit_code, code, committed))
+
+    def test_pressure_reports_observed_replay_generation(self):
+        home = self.pressure_home(0, 'ok', replay_generation=4)
+        with self.assertRaisesRegex(EngineFailure, 'pressure-receipt-recommitted') as failure:
+            drive.run('U3-backpressure-receipt', home)
+        self.assertEqual((failure.exception.expected, failure.exception.received), (3, 4))
+
+    def test_pressure_failure_values_reach_log(self):
+        stub = self.root / 'stub_worker.py'
+        stub.write_text('import json, sys\n'
+                        'c = json.load(open(sys.argv[2]))\n'
+                        "json.dump(dict(outcome='fail', reason='scenario-assertion',"
+                        " checkCode='pressure-input-not-delivered', expected=24, received=17),"
+                        " open(c['result'], 'w'))\n")
+        self.args.scenario_timeout = 15
+        log = io.StringIO()
+        with patch.object(drive, 'IDS', ['U3-backpressure-receipt']), patch.object(drive, '__file__', str(stub)), \
+             contextlib.redirect_stderr(log):
+            status, _ = self.execute()
+        self.assertEqual(status, 1)
+        failure = json.loads(log.getvalue().splitlines()[-1])
+        self.assertEqual(failure['checkCode'], 'pressure-input-not-delivered')
+        self.assertEqual((failure['expected'], failure['received']), (24, 17))
 
     def test_failed_scenario_surfaces_its_check_code_in_log_and_manifest(self):
         # A hosted-runner flake showed only the generic scenario-assertion; the specific require() code

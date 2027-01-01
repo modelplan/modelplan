@@ -24,7 +24,7 @@ const perModel=()=>{
 };
 const page=row=>({appearance:{locale:'en'},local:text=>text.en,text:key=>key,since:String,shortTime:String,
  tapeOffset:0,gap:false,preview:false,holdingDial:false,page:0,rows:[row],models:[],modelID:'',scope:'',range:'7d',
- model:undefined,note:undefined,engineBusy:false,readersOffText:undefined});
+ model:undefined,note:undefined,engineBusy:false,readersOff:false});
 
 test('#3206: the Deck leads with the headline, not with "unknown" above the per-model quotas',()=>{
  const row=perModel(),html=conclusions(page(row),row,[row],now,false);

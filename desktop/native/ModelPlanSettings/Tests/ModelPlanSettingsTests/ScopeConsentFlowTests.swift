@@ -596,14 +596,51 @@ import ModelPlanWire
             commands: [["codex", "one"], ["codex", "two"]], completed: 2, docs: "https://example.invalid")
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
         await engine.finishPlugin(); await task.value
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
+        let hint = "Installed. Open Codex and allow the ModelPlan hook to get quota hints."
+        XCTAssertFalse(viewTexts(view).contains(hint))
         controller.receiveAcceptedPluginResult(requestID: .string("other-request"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
+        XCTAssertFalse(viewTexts(view).contains(hint))
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertTrue(viewTexts(view).contains { $0.contains("The plugin is installed") })
+        XCTAssertTrue(viewTexts(view).contains(hint))
         controller.clearAcceptedPrivateState()
         controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
-        XCTAssertFalse(viewTexts(view).contains { $0.contains("The plugin is installed") })
+        XCTAssertFalse(viewTexts(view).contains(hint))
+    }
+    func testPluginRowsShowQuotaNotesAndOnlyCodexNeedsHookApproval() async throws {
+        for tool in [WirePluginTool.codex, .claudeCode] {
+            let engine = ScopeConsentTestClient()
+            await engine.holdPlugin()
+            let controller = ScopeConsentController(commands: EngineClientScopeConsentCommands(client: engine, ready: { true }))
+            let view = SettingsScopeConsentView(controller: controller, language: .english, compactTools: true)
+            view.setSubscriptionRows(.init(subscriptions: [], orderedIDs: [], hiddenIDs: [], canSave: false))
+            let id = tool == .codex ? "codex" : "claude"
+            try await activate(view, "scope.plugin." + id)
+            let confirm = try XCTUnwrap(control(view, "scope.plugin.confirm") as? ScopeConsentButton)
+            let task = Task { await confirm.invoke?() }
+            await engine.waitForPluginStart()
+            let result = try WirePluginInstallResult(schemaVersion: 1, tool: tool, status: .installed,
+                commands: [["one"], ["two"]], completed: 2, docs: "https://example.invalid")
+            controller.receiveAcceptedPluginResult(requestID: .string("rpc-u8"), result: result)
+            XCTAssertFalse(viewTexts(view).contains { $0.contains("ModelPlan hook") })
+            await engine.finishPlugin()
+            await task.value
+            for language in [SettingsLanguage.english, .chinese] {
+                view.apply(language: language)
+                let english = language == .english
+                for name in ["Codex", "Claude Code"] {
+                    let note = english
+                        ? "\(name) can warn you before your quota runs out, and suggest a stronger model when there is room."
+                        : "让 \(name) 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"
+                    XCTAssertTrue(viewTexts(view).contains(note))
+                }
+                let hint = english ? "Installed. Open Codex and allow the ModelPlan hook to get quota hints."
+                    : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。"
+                XCTAssertEqual(viewTexts(view).contains(hint), tool == .codex)
+                if tool == .claudeCode {
+                    XCTAssertTrue(viewTexts(view).contains(english ? "The plugin is installed. Check it in that tool." : "插件装好了，请在那个工具里看一下。"))
+                }
+            }
+        }
     }
     func testOffscreenScopeControlRequiresConfirmationAndOnlyAcceptedFactsAuthorize() async throws {
         let engine = ScopeConsentTestClient()

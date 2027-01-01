@@ -2,7 +2,7 @@
 import type { WireAccount, WireCockpitData, WireDisplayEventCandidate, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
 import { teMonth } from '../strings/te/quota.js';
 import { cockpitMembers, isHiddenTool, memberOrder, unavailableMember } from '../members.js';
-import { beforeDisplayDeadline, forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
+import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
 import { accountWorkingUntil } from '../session-activity.js';
 import { cardFacts } from '../calendar-data.js';
 
@@ -72,76 +72,26 @@ const time = (value?: string | null) => value ? Date.parse(value) : NaN;
 export const monthlyQuota = (window: DisplayWindow): boolean => window.role === 'monthly' && window.limitKey !== 'mcp';
 const mcpCount = (window: DisplayWindow): boolean => window.role === 'monthly' && window.limitKey === 'mcp';
 
-function legacyQuotaCells(windows: WireWindow[]): WireQuotaDisplay['cells'] {
-  const rank = (a: WireWindow, b: WireWindow) => Number(a.full === true) - Number(b.full === true) ||
-    (a.remainingPercent ?? Infinity) - (b.remainingPercent ?? Infinity);
-  return [true, false].map(short => {
-    const options = windows.filter(window => isShort(window) === short).sort(rank);
-    const primary = options.find(window => !scopedWindow(window));
-    if (!primary) return {};
-    const tighterScope = options.find(window => scopedWindow(window) && !window.full && (window.remainingPercent ?? 0) > 0 && rank(window, primary) < 0);
-    return { windowId: (tighterScope ?? primary).id };
-  });
+/** Only visible values count, including a reported MCP count of zero. */
+export function onlyMcpCount(row: QuotaRow): boolean {
+  const valued = row.windows.filter(window => window.remaining != null || window.wire.mcpRemaining != null);
+  return valued.length > 0 && valued.every(window => mcpCount(window.wire));
 }
 
-/** Engines before quotaDisplayV1 supply kept readings without a verdict. */
+/** A missing verdict carries no quota data. */
 export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now: number): WireQuotaDisplay {
   const timeline = (account ? account.quotaDisplay : row.quotaDisplay) ?? [];
   const entry = timeline.filter(entry => !entry.from || time(entry.from) <= now).at(-1);
   if (entry) return entry;
-  const consent = row.state === 'needs_consent' || row.consent === 'denied' || row.consent === 'unset' || row.reason.code === 'consent_changed';
-  const kept = consent ? [] : (account?.windows ?? [])
-    .filter(window => window.remainingPercent !== null && beforeDisplayDeadline(window, now));
   return {
-    state: consent ? 'consent' : account && account.valueState !== 'none' ? 'stale' : 'none',
+    state: 'none',
     available: false, payAsYouGo: false, readingUsable: false, order: '',
-    cells: legacyQuotaCells(kept), windows: kept.map(({ id }) => ({ id, state: 'stale' })),
+    cells: [{}, {}], windows: [],
   };
 }
 
 export const isShort = ({ role, durationSeconds }: DisplayWindow) => role === 'session' || role === 'daily' ||
   (role === 'other' && typeof durationSeconds === 'number' && durationSeconds <= 86_400);
-
-/** A hard limit precedes an overage. Of two exhausted limits, the last to recover comes first. */
-export function stopsFirst(a: QuotaWindow, b: QuotaWindow): number {
-  const horizon = (window: QuotaWindow) => window.remaining === 0 ? 0 : window.runOut ?? Infinity;
-  const back = (window: QuotaWindow) => Number.isFinite(window.reset) ? window.reset : Infinity;
-  const compare = (x: number, y: number) => x === y ? 0 : x < y ? -1 : 1;
-  return Number(a.full) - Number(b.full) || compare(horizon(a), horizon(b)) || compare(a.remaining!, b.remaining!) ||
-    (a.remaining === 0 ? compare(back(b), back(a)) : 0);
-}
-
-/** #2607: keep the MCP count out of the Deck's plan verdict and its two overview cells. */
-function planDisplay(display: WireQuotaDisplay, windows: readonly QuotaWindow[]): WireQuotaDisplay {
-  const shown = windows.filter(window => window.remaining !== null);
-  const count = shown.filter(window => mcpCount(window.wire));
-  const plan = shown.filter(planWide).sort(stopsFirst);
-  const held = shown.find(window => window.wire.id === display.cells[1]?.windowId);
-  const isCount = (id?: string) => count.some(window => window.wire.id === id);
-  let { cells, tightestWindowId } = display;
-  if (held && (isCount(held.wire.id) || planWide(held) && held.remaining === 0)) {
-    const primary = plan.find(window => !isShort(window.wire));
-    // A one-time grant (#2866) lapses and limits nothing.
-    const scoped = primary && shown.filter(window => scopedWindow(window.wire) && lapsesAt(window) === Infinity && !isShort(window.wire) && !window.full && window.remaining! > 0)
-      .sort(stopsFirst)[0];
-    const long = scoped && stopsFirst(scoped, primary) < 0 ? scoped : primary;
-    if (long !== held) {
-      cells = [cells[0], long ? { windowId: long.wire.id, ...(long === scoped ? { scoped: true } : {}) } : {}];
-      tightestWindowId = shown.filter(window => !window.full && cells.some(cell => cell.windowId === window.wire.id)).sort(stopsFirst)[0]?.wire.id;
-    }
-  }
-  if (!count.length) return cells === display.cells ? display : { ...display, cells, tightestWindowId };
-  if (!plan.length) return { ...display, cells, tightestWindowId, limitingWindowId: undefined, available: false, readingUsable: false,
-    state: ['used_up', 'runs_out'].includes(display.state) ? 'normal' : display.state, availabilityNotice: undefined,
-    headline: isCount(display.headline?.windowId) ? undefined : display.headline };
-  const limit = plan.find(window => !window.full);
-  const limitingWindowId = isCount(display.limitingWindowId) ? limit?.wire.id : display.limitingWindowId;
-  const available = display.available || display.readingUsable && plan.every(window => window.full || window.remaining! > 0);
-  const state = !['normal', 'used_up', 'runs_out'].includes(display.state) || !isCount(display.limitingWindowId) ? display.state :
-    display.windows.find(window => window.id === limitingWindowId)?.state ?? 'normal';
-  return { ...display, cells, tightestWindowId, limitingWindowId, available, state,
-    availabilityNotice: available && !display.available ? undefined : display.availabilityNotice };
-}
 
 /** The account's last read failed. The wire also carries the code "ok" for a read that did not. */
 export const lastReadFailed = (account: DisplayAccount | undefined): boolean => (account?.lastFailure?.code ?? 'ok') !== 'ok';
@@ -210,7 +160,7 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
       pace: stale || kept || !shown ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const { events, ...withoutEvents } = verdict;
-  const display = planDisplay(events ? withoutEvents : verdict, windows);
+  const display = events ? withoutEvents : verdict;
   // A date starts at local midnight and remains live until its projected expiry.
   const eventCandidates = events?.filter(event => time(event.expiresAt) > now && (time(event.at) > now || (event.dateOnly && event.kind === 'announced')))
     .map(({ kind, status, priority, dateOnly, windowId, at, expiresAt }) =>
@@ -302,11 +252,7 @@ export function quotaDeadline(rows: QuotaRow[], now: number): number | null {
 
 /** The named plan columns use the plan's own reading when Go's cell highlights a narrower scope. */
 export function planSlot(row: QuotaRow, window: QuotaWindow | undefined, index: number) {
-  if (!window || planWide(window)) return window;
-  const own = row.windows.filter(candidate => planWide(candidate) && candidate.remaining !== null);
-  return own.find(candidate => candidate.wire.role === (index === 0 ? 'session' : 'weekly')) ??
-    (index === 1 ? own.find(candidate => monthlyQuota(candidate.wire)) : undefined) ??
-    own.filter(candidate => isShort(candidate.wire) === (index === 0)).sort(stopsFirst)[0] ?? window;
+  return windowOf(row, row.display.cells[index]?.planWindowId) ?? window;
 }
 
 export const columnCells = (row: QuotaRow) => quotaCells(row).fields.map((window, index) => planSlot(row, window, index));
