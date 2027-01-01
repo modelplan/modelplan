@@ -110,13 +110,12 @@ test('#3028 the All view keeps the plain MCP name whole in the fourth column on 
   };
   const cases = [3, 1000].flatMap(count => [
     { name: 'fresh ' + count, fixture: zcodeQuota(30, count, {}, { allView: true }), en: 'MCP · in 12d', zh: 'MCP · 12 天后' },
-    { name: 'kept after a failed read ' + count,
-      fixture: zcodeQuota(30, count, { observed: SEEN_0920, failure: 'network' }, { allView: true }),
-      en: 'MCP · in 12d', zh: 'MCP · 12 天后' },
     { name: 'kept window ' + count, fixture: keptWindow(count), en: 'MCP · read 10:28', zh: 'MCP · 10:28 读到' },
   ]);
   const { receive, settings } = await openDeck(page, cases[0].fixture, 'en', { expect });
-  const line = page.locator('[data-role=te-deck] .te-quota-home-row .te-home-usage-value [data-role=quota-value] small');
+  const row = page.locator('[data-role=te-deck] .te-quota-home-row');
+  const verdict = row.locator('[data-role=quota-verdict]');
+  const line = verdict.locator('[data-role=quota-value] small');
 
   for (const locale of ['en', 'zh-CN']) {
     await receive('appearance', { ...settings, locale });
@@ -129,6 +128,13 @@ test('#3028 the All view keeps the plain MCP name whole in the fourth column on 
       // Where the line lets its label give way for the time, the label still has all of its room.
       for (const name of await line.locator('.te-label-name').all()) expect(await whole(name), reading.name).toBe(true);
     }
+
+    // all-unreadable: the last plan readings stay visible, but a failed read leaves column four empty.
+    const failed = zcodeQuota(30, 3, { observed: SEEN_0920, failure: 'network' }, { allView: true });
+    await receive('display', { data: failed.data });
+    await expect(row).toContainText('09:20');
+    await expect(row.locator('[data-role=reading-number]')).toHaveText(['75%', '75%']);
+    await expect(verdict).toBeEmpty();
   }
 });
 
