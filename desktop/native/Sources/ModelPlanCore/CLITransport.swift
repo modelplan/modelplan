@@ -86,7 +86,17 @@ public actor ProcessCLITransport: CLITransport, ConsentJSONTransport, PluginInst
             candidates.append(candidate)
         }
         guard let candidate = candidates.first else { return nil }
-        let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin"])
+        // Older binaries open a store even for version. Give them a private cache
+        // for this invocation without exposing the app's home or profile.
+        let files = FileManager.default
+        let cache = files.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        do {
+            try files.createDirectory(at: cache, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+        } catch {
+            return nil
+        }
+        defer { try? files.removeItem(at: cache) }
+        let probe = ProcessCLITransport(executable: candidate, environment: ["PATH": "/usr/bin:/bin", "MODELPLAN_CACHE": cache.path])
         guard let result = try? await probe.run(arguments: ["version"], timeout: 2),
               result.exitCode == 0, result.stdout.count <= 256,
               let output = String(data: result.stdout, encoding: .utf8) else { return nil }

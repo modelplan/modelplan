@@ -142,6 +142,26 @@ import ModelPlanWire
         try await waitUntil { values().last?.text == "0.5.100 · OK" }
     }
 
+    func testAboutProbesOlderCLIWithIsolatedCache() async throws {
+        let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: home, withIntermediateDirectories: false)
+        defer { try? FileManager.default.removeItem(at: home) }
+        let executable = home.appendingPathComponent("modelplan")
+        // Simulate the older Go CLI's store.Open before it prints the version.
+        let script = """
+        #!/bin/sh
+        [ "$1" = version ] && [ -n "$MODELPLAN_CACHE" ] || exit 1
+        [ -z "$HOME" ] && [ -z "$MODELPLAN_PROFILE_ROOT" ] || exit 1
+        mkdir -p "$MODELPLAN_CACHE/objects" || exit 1
+        echo modelplan 0.5.99
+        """
+        try script.write(to: executable, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: executable.path)
+        let result = await ProcessCLITransport.installedCLI(path: home.path, home: home, installFolders: [])
+        XCTAssertEqual(result?.output, "modelplan 0.5.99\n")
+        XCTAssertEqual(try FileManager.default.contentsOfDirectory(atPath: home.path), ["modelplan"])
+    }
+
     func testAboutFinderSearchAndMissingCLI() async throws {
         let home = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         let bin = home.appendingPathComponent(".local/bin")

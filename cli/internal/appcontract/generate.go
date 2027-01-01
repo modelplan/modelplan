@@ -451,6 +451,8 @@ func tree(root string) (map[string]string, error) {
 			return err
 		}
 		if d.IsDir() {
+			// Track empty directories without treating a host trace's parent mtime as a write.
+			result[path] = "directory"
 			return nil
 		}
 		var b []byte

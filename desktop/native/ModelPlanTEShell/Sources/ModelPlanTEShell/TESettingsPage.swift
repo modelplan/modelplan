@@ -113,15 +113,15 @@ public struct TESettingsGroup {
         controls.append(accessory)
       }
       for row in group.rows {
-        if let command = row.commandLine?.command {
-          addSubview(command)
-          controlViews.append(command)
-        }
         for control in row.controls {
           addSubview(control)
           controlViews.append(control)
           let focus = (control as? TEWindowRocker)?.focusView ?? control
           if focus.acceptsFirstResponder || focus is NSControl { controls.append(focus) }
+        }
+        if let command = row.commandLine?.command {
+          addSubview(command)
+          controlViews.append(command)
         }
       }
     }
