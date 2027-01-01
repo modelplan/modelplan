@@ -19,6 +19,7 @@ import ModelPlanWire
         var dark: @MainActor () -> Bool
         var zaiMarkEnabled: Bool
         var now: @MainActor () -> Date
+        var retiredReset: @MainActor (WireSurfaceSubject, Date) -> Bool = { _, _ in false }
         var addSubscription: @MainActor () -> Void
         var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
@@ -114,6 +115,7 @@ import ModelPlanWire
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
         next.deckPlace = environment.deckPlace()
+        if let subject = surface.subject { next.retiredReset = environment.retiredReset(subject, now) }
         next.hovered = interaction.hovered
         next.pressed = interaction.pressed
         if holdingPanel, next.pressed != .panelKey { endPanelPress() }

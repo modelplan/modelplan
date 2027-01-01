@@ -76,6 +76,29 @@ import XCTest
         return (try XCTUnwrap(all.scenes.first { $0.name == name }, name).surfaces.glance, all.now)
     }
 
+    func testRetiredResetStaysOutOfGlanceOnTheNextAnswer() throws {
+        let clock = DockNewsClockStore()
+        let (surface, now) = try Self.glance("confirmed_reset")
+        let event = EngineResetEvent(id: "reset", rowID: "tool", provider: "tool", status: "confirmed",
+                                     publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                     planIDs: nil, confirms: "announcement", confirmedAt: now)
+        let subject = try XCTUnwrap(surface.subject)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now))
+        clock.look([DockNewsClock.key(eventID: event.id, status: event.status)], at: now)
+        let later = now.addingTimeInterval(1800)
+        for chinese in [false, true] {
+            var face = TEGlanceFace(surface: surface, now: later, chinese: chinese, dark: false,
+                                    zaiMarkEnabled: false, panelWord: Self.panelWord(chinese))
+            let notice = chinese ? surface.sentence.zh : surface.sentence.en
+            XCTAssertTrue(face.summary.contains(notice))
+            face.retiredReset = TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: later)
+            XCTAssertFalse(face.summary.contains(notice))
+            XCTAssertNil(face.conclusionTip)
+            XCTAssertFalse(face.elements.contains { $0.target == .conclusion })
+            XCTAssertTrue(face.elements.contains { $0.target == .panelKey })
+        }
+    }
+
     /// The six calm subscriptions have three lanes. Remove the last unlaned row for the five-row capture.
     private static func fiveSubscriptions() throws -> WireSurface {
         let six = try shows("rows-5-8").0
