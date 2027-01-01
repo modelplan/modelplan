@@ -399,6 +399,20 @@ extension G1SettingsJourneys {
                                      "text": ["en": "Showing the last reading", "zh": "显示的是上次读到的数"]]
                 rows[0]["nextStep"] = ["action": "refresh", "text": ["en": "Refresh", "zh": "刷新"],
                                        "availableAt": NSNull(), "disabledReason": NSNull()]
+                // The Deck reads Go's verdict and nothing else (#4164). The -kept states keep a reading through a
+                // failed read that asks nothing of the user: Go calls it old and not one to count on.
+                if area.contains("-kept") {
+                    var accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
+                    let window = try XCTUnwrap((accounts.first?["windows"] as? [[String: Any]])?.first?["id"] as? String)
+                    accounts[0]["quotaDisplay"] = [[
+                        "state": "stale", "available": false, "payAsYouGo": false, "readingUsable": false,
+                        "order": "000000000000000066.00", "limitingWindowId": window, "tightestWindowId": window,
+                        "cells": [[String: String](), ["windowId": window]], "windows": [["id": window, "state": "stale"]],
+                        "availabilityNotice": ["priority": 2, "heading": ["en": "Quota availability is unknown",
+                                                                          "zh": "暂不清楚哪些订阅可用"]]
+                    ] as [String: Any]]
+                    rows[0]["accounts"] = accounts
+                }
             }
             if !kept {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
