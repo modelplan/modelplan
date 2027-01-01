@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"quota.conclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"quota.conclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +52,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// QuotaConclusionPreview is the message "quota.conclusionPreview".
+func QuotaConclusionPreview() Message {
+	return Message{Key: "quota.conclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

@@ -85,6 +85,9 @@ func TestQuotaConclusionStates(t *testing.T) {
 		{"an old reading of a used-up window still is used up", func(_ *Row, a *Account) { a.ObservedAt = q2In(-StaleHintAfter); spent(a, 0) },
 			&QuotaConclusion{State: QuotaConclusionUsedUp, WindowID: "s", ReturnsAt: q2In(2 * time.Hour)}},
 		{"a plan value withdrawn before its reset is not judged", func(_ *Row, a *Account) { a.Windows[1].DisplayUntil = q2In(-time.Minute) }, cannot},
+		{"a renewed week is unknown while the session still lasts", func(_ *Row, a *Account) {
+			a.Windows[1].ResetsAt, a.Windows[1].DisplayUntil = q2In(0), q2In(0)
+		}, cannot},
 		{"a model's quota nobody judged does not stop the plan", func(_ *Row, a *Account) {
 			a.Windows = append(a.Windows, scopedWindow("m", 30, 48*time.Hour))
 			a.Windows[2].Forecast = nil
@@ -257,6 +260,8 @@ func TestLongQuota(t *testing.T) {
 		{"monthly only", func(_ *Row, a *Account) { a.Windows = []Window{month} }, "mo"},
 		{"no long quota", func(_ *Row, a *Account) { a.Windows = a.Windows[:1] }, ""},
 		{"a failed read", func(_ *Row, a *Account) { a.LastFailure = &Failure{Code: CodeHTTP401} }, ""},
+		{"a retained reading after a network failure", zaiKept(CodeNetwork), ""},
+		{"a stale reading", func(_ *Row, a *Account) { a.ObservedAt = q2In(-StaleHintAfter) }, ""},
 	} {
 		row, account := q2Base()
 		c.change(&row, &account)

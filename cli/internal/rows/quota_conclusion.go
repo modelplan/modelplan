@@ -46,8 +46,11 @@ func claims(a Account, shown []QuotaWindowDisplay) []claim {
 }
 
 // LongQuota is the subscription's weekly quota, else its monthly one, as the verdict of now shows it: the window the
-// used figures of a cycle and of a day are counted on (#4253). A failed read shows no value, and then there is none.
+// used figures of a cycle and of a day are counted on (#4253). Only a current reading can supply the cycle total.
 func (a Account) LongQuota(now time.Time) (Window, bool) {
+	if a.ValueState != ValueStateCurrent {
+		return Window{}, false
+	}
 	var shown []QuotaWindowDisplay
 	for i, display := range a.QuotaDisplay {
 		if i == 0 || display.From != nil && !display.From.After(now) {
@@ -56,7 +59,7 @@ func (a Account) LongQuota(now time.Time) (Window, bool) {
 	}
 	var long []claim
 	for _, c := range claims(a, shown) {
-		if c.long() && c.state != QuotaStateFailed && (c.ResetsAt == nil || c.ResetsAt.After(now)) {
+		if c.long() && c.state != QuotaStateFailed && c.state != QuotaStateStale && (c.ResetsAt == nil || c.ResetsAt.After(now)) {
 			long = append(long, c)
 		}
 	}
@@ -66,11 +69,14 @@ func (a Account) LongQuota(now time.Time) (Window, bool) {
 	return slices.MinFunc(long, longFirst).Window, true
 }
 
-// withdrawnEarly: a quota of the plan lost its value while its cycle still runs, so nobody can speak for it.
-func withdrawnEarly(a Account, at time.Time) bool {
+// A withdrawn plan value is unknown until reset. A renewed week or month stays unknown until the next reading.
+func unjudgedPlanQuota(a Account, at time.Time) bool {
 	return slices.ContainsFunc(a.Windows, func(w Window) bool {
 		gone := w.expiredValue || w.RemainingPercent != nil && w.DisplayUntil != nil && !at.Before(*w.DisplayUntil)
-		return PlanWide(w) && gone && (w.ResetsAt == nil || w.ResetsAt.After(at))
+		if !gone || !PlanWide(w) {
+			return false
+		}
+		return w.ResetsAt == nil || w.ResetsAt.After(at) || w.Role == RoleWeekly || w.Role == RoleMonthly && w.LimitKey != "mcp"
 	})
 }
 
@@ -175,7 +181,7 @@ func quotaPreview(a Account, present QuotaDisplay, now time.Time) []QuotaConclus
 	if present.Conclusion == nil {
 		return nil
 	}
-	judged, unjudged := claims(a, present.Windows), withdrawnEarly(a, now)
+	judged, unjudged := claims(a, present.Windows), unjudgedPlanQuota(a, now)
 	pools := !slices.ContainsFunc(judged, func(c claim) bool { return c.plan })
 	var instants []time.Time
 	for _, c := range judged {

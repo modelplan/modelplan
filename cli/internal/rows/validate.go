@@ -9,6 +9,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // Validate checks wire fields against their own provenance/vocabulary, not a
@@ -118,7 +120,7 @@ func Validate(in Input, out Projection) error {
 				return fail("account quota display")
 			}
 			if !reflect.DeepEqual(a.QuotaConclusionPreview, quotaPreview(a, quotaTimeline(row, a, in.Now)[0], in.Now)) {
-				return fail("account quota conclusion preview")
+				return fail(deliveredText(catalogue.QuotaConclusionPreview()).EN)
 			}
 			if a.ValueState == ValueStateCurrent {
 				expiry = earlier(expiry, a.FreshUntil)

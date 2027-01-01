@@ -4,11 +4,17 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "quota.conclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "quota.conclusionPreview": [
+      "账户额度结论预览"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -19,6 +25,10 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function quotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "quota.conclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {
