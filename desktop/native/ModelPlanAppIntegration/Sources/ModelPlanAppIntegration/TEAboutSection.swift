@@ -189,21 +189,19 @@ import ModelPlanWire
             summary: t("一台看得见额度、能比较档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
-        func versionNote(_ message: String, _ version: String) -> String {
-            let shown = release(version)
-            return WireCatalogue.sentence(message, locale: p.language.rawValue, params: ["version": shown]) ?? shown
-        }
         func installKey() -> NSButton {
             key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))
         }
         switch update {
         case .available(let v):
-            updateNote = release(v) == "unknown" ? t("新版本可安装", "An update is available")
-                : versionNote("about.updateAvailable", v)
+            let shown = release(v)
+            updateNote = shown == "unknown" ? t("新版本可安装", "An update is available")
+                : WireCatalogue.sentence("about.updateAvailable", locale: p.language.rawValue, params: ["version": shown]) ?? shown
             if !p.automaticUpdates && !checked.isEmpty { updateNote += " · " + checked }
             updateKeys = [installKey()]
         case .skipped(let v):
-            updateNote = versionNote("about.updateSkipped", v)
+            let shown = release(v)
+            updateNote = WireCatalogue.sentence("about.updateSkipped", locale: p.language.rawValue, params: ["version": shown]) ?? shown
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         case .checking:
             updateNote = t("正在检查…", "Checking…")

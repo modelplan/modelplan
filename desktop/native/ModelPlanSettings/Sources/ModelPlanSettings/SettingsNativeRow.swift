@@ -15,9 +15,10 @@ public extension SettingsPageContext {
         var parts = [WireCatalogue.sentence("about.updateFailed", locale: locale)!]
         if !checked.isEmpty { parts.append(checked) }
         if let version = availableUpdateVersion ?? skippedUpdateVersion {
-            let key = availableUpdateVersion == nil ? "about.updateSkipped" : "about.updateAvailable"
             let shown = SettingsAbout.releaseVersion(version, language: language)
-            parts.append(WireCatalogue.sentence(key, locale: locale, params: ["version": shown]) ?? shown)
+            let known = availableUpdateVersion == nil ? WireCatalogue.sentence("about.updateSkipped", locale: locale, params: ["version": shown])
+                : WireCatalogue.sentence("about.updateAvailable", locale: locale, params: ["version": shown])
+            parts.append(known ?? shown)
         }
         return parts.joined(separator: " · ")
     }
