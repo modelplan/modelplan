@@ -69,8 +69,8 @@ class Packages(unittest.TestCase):
 
     def test_a_withheld_or_too_low_target_is_refused(self):
         withheld = json.loads((ROOT / "desktop/native/tools/distribution/withheld-builds.json").read_text())
-        self.assertEqual(rehearse.target_problems("15000", 14010, withheld), [])
-        self.assertEqual(len(rehearse.target_problems("14010", 14010, withheld)), 1)
+        self.assertEqual(rehearse.target_problems("15000", 14697, withheld), [])
+        self.assertEqual(len(rehearse.target_problems("14697", 14697, withheld)), 1)
         self.assertEqual(rehearse.target_problems("9237", 0, withheld), ["build 9237 is withheld"])
 
     def test_a_package_without_feed_carries_no_updater(self):
@@ -145,6 +145,46 @@ class Kept(unittest.TestCase):
     def test_a_key_in_two_places_or_nowhere_is_said(self):
         self.assertEqual([rehearse.key_place(*at) for at in ((True, []), (False, ["f"]), (True, ["f"]), (False, []))],
                          ["Keychain", "file", "both", "nowhere"])
+
+    def file_backed_rows(self, facts, when, role):
+        with tempfile.TemporaryDirectory() as home:
+            walk = rehearse.Rehearsal(None, None, home, home)
+            path = Path(home, rehearse.KEY_FILE)
+            path.parent.mkdir(parents=True)
+            path.write_text(json.dumps({"providers": {"zai": {"key": walk.key}}}))
+            walk.state = lambda: {"keyItem": False, "keyFiles": walk.key_files()}
+            walk.until = lambda *args: None
+            walk.key_used = lambda *args: (True, "1 read with the saved key")
+            walk.key_rows(when, facts, 0, role=role)
+            return [row["status"] for row in walk.result["rows"]]
+
+    def test_a_working_file_key_fails_for_an_eligible_candidate(self):
+        info = {**Packages.INFO, "CFBundleVersion": "15000", "CFBundleShortVersionString": "1.0.0-beta.8"}
+        facts = rehearse.package_facts(info, Packages.SIGNED, Packages.GATE)
+        self.assertEqual(rehearse.package_problems(facts, KEY), [])
+        self.assertEqual(rehearse.target_problems(facts["build"], 14697, {}), [])
+        rows = self.file_backed_rows(facts, "after the update", "target")
+        self.assertEqual(rows[-1], "pass")
+        self.assertEqual(rows, ["fail", "fail", "pass"])
+
+    def test_beta_3_can_start_with_a_file_key(self):
+        facts = {"build": "8230"}
+        self.assertEqual(self.file_backed_rows(facts, "before the update", "start"), ["pass", "pass"])
+
+    def test_beta_7_requires_the_keychain_at_start(self):
+        rows = self.file_backed_rows({"build": "14697"}, "before the update", "start")
+        self.assertEqual(rows, ["fail", "fail", "pass"])
+
+    def test_final_reports_are_scanned(self):
+        for field in ("stopped", "privateDetail"):
+            with self.subTest(field=field), tempfile.TemporaryDirectory() as folder:
+                out = Path(folder)
+                result = {"rows": [], field: "secret"}
+                rehearse.write_evidence(out, result, "secret")
+                self.assertIn("removed", result["stopped"])
+                self.assertEqual(rehearse.leaks(out, "secret"), [])
+                self.assertIn("removed", (out / "SUMMARY.md").read_text())
+                self.assertIn("removed", json.loads((out / "result.json").read_text())["stopped"])
 
     def test_the_old_file_may_stay_only_without_the_key(self):
         with tempfile.TemporaryDirectory() as home:
@@ -271,7 +311,9 @@ class Fence(unittest.TestCase):
         self.assertIn("!inputs.update_rehearsal_start && inputs.update_rehearsal_run == '' }}", WORKFLOW.split("\n  update-rehearsal:\n", 1)[0])
         walk = job.split("- name: Rehearse\n", 1)[1].split("- name:", 1)[0]
         self.assertNotIn("GH_TOKEN", walk)
-        self.assertIn("--above 14010", walk)
+        self.assertIn("gh release download macos-v1.0.0-beta.7-b14697", job)
+        self.assertIn("--start-build 14697", walk)
+        self.assertIn("--above 14697", walk)
 
     def test_the_summary_has_one_line_per_row(self):
         text = rehearse.summary({"rows": [{"case": "a", "row": "b", "status": "pass", "detail": "x|y\nz"}], "stopped": "why"})

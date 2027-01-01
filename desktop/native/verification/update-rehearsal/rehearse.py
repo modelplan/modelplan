@@ -105,10 +105,7 @@ def read_package(app):
     subprocess.run(["codesign", "--verify", "--deep", "--strict", str(app)], check=True)
     signed = subprocess.run(["codesign", "-dvv", str(app)], capture_output=True, text=True, check=True).stderr
     gate = subprocess.run(["spctl", "-a", "-vv", str(app)], capture_output=True, text=True)
-    facts = package_facts(info, signed, gate.stdout + gate.stderr if gate.returncode == 0 else "")
-    # The key moves to the Keychain only in a build that knows the item; read that from the program, not from its source.
-    facts["knowsKeychainItem"] = KEY_SERVICE.encode() in (app / EXECUTABLE).read_bytes()
-    return facts
+    return package_facts(info, signed, gate.stdout + gate.stderr if gate.returncode == 0 else "")
 
 
 def verify_sums(folder):
@@ -401,7 +398,7 @@ class Rehearsal:
     def row(self, row, ok, detail=""):
         status = ok if isinstance(ok, str) else "pass" if ok else "fail"
         self.result["rows"].append({"case": self.case, "row": row, "status": status, "detail": detail})
-        print("%s | %s | %s | %s" % (self.case, row, status, detail), flush=True)
+        print(("%s | %s | %s | %s" % (self.case, row, status, detail)).replace(self.key, "[redacted]"), flush=True)
 
     # The app as a person sees it
 
@@ -614,7 +611,7 @@ class Rehearsal:
         self.launch()
         self.settle()
         self.quit()
-        # Last, so that every case starts with the key where beta.3 keeps it; a newer starting build moves it by itself.
+        # Seed the legacy file last so the starting app can migrate it on launch.
         key = self.home / KEY_FILE
         key.write_text(json.dumps({"schemaVersion": 1, "providers": {"zai": {"key": self.key, "region": "global"}}}))
         key.chmod(0o600)
@@ -648,9 +645,10 @@ class Rehearsal:
         later = self.feed.key_uses(self.case)[earlier:]
         return bool(later) and all(later), "%d reads, %d with the saved key" % (len(later), sum(later))
 
-    def key_rows(self, when, facts, earlier):
+    def key_rows(self, when, facts, earlier, *, role):
         """Place first, then use: the engine reads on its own schedule, at most every ten minutes."""
-        if facts["knowsKeychainItem"]:
+        # Only the original beta.3 start predates migration. Every candidate must use the Keychain.
+        if role != "start" or facts["build"] != "8230":
             self.until(lambda: self.state()["keyItem"] and not self.key_files(), 90, 3)
             state = self.state()
             self.row("the saved key is in the Keychain " + when, state["keyItem"] and self.key_record(), key_place(state["keyItem"], state["keyFiles"]))
@@ -705,7 +703,7 @@ class Rehearsal:
     def update(self, start, target, offer):
         self.launch()
         self.settle()
-        self.key_rows("before the update", start, 0)
+        self.key_rows("before the update", start, 0, role="start")
         before, place, old = self.state(), self.widget(), self.pid
         state, words = self.check_for_updates()
         self.row("the update is offered", state == "offer" and any(offer["version"] in word for word in words), state)
@@ -744,7 +742,7 @@ class Rehearsal:
         self.row("Open at Login is kept", before["loginItem"] == after["loginItem"], "registered: %s" % after["loginItem"])
         self.row("macOS permission questions", "not-run", "Notifications and Accessibility need a person; see the pictures for any question shown")
         self.fetched(FEED_PATH, "/macos/" + offer["archive"])
-        self.key_rows("after the update", target, uses)
+        self.key_rows("after the update", target, uses, role="target")
         self.shot("after-key")
 
     def check_start(self, old, feed):
@@ -756,7 +754,7 @@ class Rehearsal:
         self.begin(self.case, old["app"], snapshot)
         self.launch()
         self.settle()
-        self.key_rows("before the update", self.result["packages"]["start"], 0)
+        self.key_rows("before the update", self.result["packages"]["start"], 0, role="start")
         state, _ = self.check_for_updates()
         self.row("the published version is the newest", state == "current", state)
 
@@ -840,7 +838,7 @@ class Rehearsal:
 
 def target_problems(build, above, withheld):
     """A real rehearsal takes only a build that may be published and that is newer than every package people have."""
-    problems = [] if int(build) > above else ["build %s is not higher than %d, the newest owner test package" % (build, above)]
+    problems = [] if int(build) > above else ["build %s is not higher than %d, the starting build" % (build, above)]
     return problems + ["build %s is withheld" % build for entry in withheld if str(entry["build"]) == build]
 
 
@@ -855,6 +853,21 @@ def published(folder, unpacked):
         raise Stop("the feed and the archive of %s do not belong together" % offer["build"])
     subprocess.run(["ditto", "-x", "-k", str(archive), str(unpacked)], check=True)
     return {"feed": feed, "archive": archive, "app": Path(unpacked) / "ModelPlan.app", "digests": digests, "offer": offer}
+
+
+def write_evidence(out, result, secret):
+    report, notes = out / "result.json", out / "SUMMARY.md"
+    report.write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
+    notes.write_text(summary(result), encoding="utf-8")
+    leaked = leaks(out, secret)
+    if leaked:
+        for name in leaked:
+            (out / name).unlink()
+        # Both reports can repeat the same unsafe detail. Replace them with a fixed failure.
+        result["stopped"] = "The throwaway key was found in the evidence. Affected files were removed."
+        failure = {"stopped": result["stopped"], "rows": []}
+        report.write_text(json.dumps(failure), encoding="utf-8")
+        notes.write_text(summary(failure), encoding="utf-8")
 
 
 def main(argv=None):
@@ -915,13 +928,7 @@ def main(argv=None):
     finally:
         rehearsal.quit()
         feed.stop()
-    leaked = leaks(out, rehearsal.key)
-    for name in leaked:
-        (out / name).unlink()
-    if leaked:
-        result["stopped"] = "the throwaway key was found in, and removed with: " + ", ".join(leaked)
-    (out / "result.json").write_text(json.dumps(result, indent=1, sort_keys=True), encoding="utf-8")
-    (out / "SUMMARY.md").write_text(summary(result), encoding="utf-8")
+    write_evidence(out, result, rehearsal.key)
     return 1 if result.get("stopped") or any(row["status"] == "fail" for row in result["rows"]) else 0
 
 
