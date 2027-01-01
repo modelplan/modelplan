@@ -8,7 +8,7 @@
       "origin": "consent.json",
       "provider": "codex",
       "reading": {
-        "reason": "no native reader for codex; set its backend to codexbar-compat",
+        "reason": "no native reader for codex",
         "source": "native:codex",
         "status": "unsupported_schema"
       }

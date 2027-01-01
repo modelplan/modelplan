@@ -431,7 +431,7 @@ func TestCommandLineAloneLeavesAKeychainKeyToTheApp(t *testing.T) {
 	}
 }
 
-func nativeEntry(t *testing.T, dir, provider string) codexbarEntry {
+func nativeEntry(t *testing.T, dir, provider string) nativeCacheEntry {
 	t.Helper()
 	if s := loadNative(dir); s != nil {
 		for _, e := range s.Providers {
@@ -440,7 +440,7 @@ func nativeEntry(t *testing.T, dir, provider string) codexbarEntry {
 			}
 		}
 	}
-	return codexbarEntry{}
+	return nativeCacheEntry{}
 }
 
 // A new key saved while the app's answer is in flight: the reading of the old one is not published.

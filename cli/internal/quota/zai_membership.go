@@ -24,7 +24,7 @@ func zaiMembership(cache string, snap *nativeSnap, state consent.State) map[stri
 	return result
 }
 
-func rememberZaiMembership(result map[string]*consent.CaptureStamp, e *codexbarEntry, state consent.State) {
+func rememberZaiMembership(result map[string]*consent.CaptureStamp, e *nativeCacheEntry, state consent.State) {
 	if e == nil || e.ObservedAt.IsZero() {
 		return
 	}

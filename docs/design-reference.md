@@ -111,6 +111,18 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 | Release rules | [`CONTRIBUTING.md`](../CONTRIBUTING.md) (release checks, releasing), `cli/internal/releaseguard/README.md`, `desktop/native/update/notes/README.md` | the binary guard's wiring into the release build tied by `cli/internal/releaseguard/binary_test.go`; release notes and steps: review only |
 
 - Whether a new rule belongs in this index is for review. The gate for a row covers only the named facts.
+- The macOS icon target in `icons.json` records the C2 geometry and the graphite palette chosen in #4132.
+  The colour reference is the 1024 px entry of `desktop/official-visuals/icons/AppIcon.icns` at `1565263aa`.
+  The active source is `desktop/official-visuals/icons/source/app-icon-c2.svg`. Its sibling `build-app-icon.mjs` generates
+  `desktop/official-visuals/icons/AppIcon.icns` for the Mac bundle.
+- #4573 gives the confirmation without a clock on the Quota page, in Glance and on the hover card when neither the
+  account restart nor the feed supplies a time.
+- The About, Settings and first-run tables (`about.json`, `settings.json` and `first-run.json`) cover the named states. Their words and actions follow
+  the rulings cited in each row. The first-run plugin offer records the choice in #3761. The end of the page still needs its own decision (#3391).
+- #4384 replaces the announcement and confirmation words of version 5 and D946 for the Deck and hover card.
+  In Glance it changes the ordinary announcement. In Alerts it changes the announcement wording.
+  The card's account arrival is now `card-arrived-reset`. The tight Glance line and the timed Glance confirmation keep their wording. The date-only label of #4288
+  applies when the announcement supplies a day without a clock time.
 - The state tables of the Deck's Where, Usage, Models and Alerts (`desktop/tests/shared/states/where.json`, `usage.json`, `models.json`,
   `alerts.json`) hold only the changed states and the comparison states of their pages, not every element. A row says what its table leaves
   out. Each is read by its state spec in `desktop/tests/cockpit/browser/`.
@@ -128,8 +140,8 @@ One place per fact (#3052), each public standard once. The gate says what holds 
   `scripts/approved-target.mjs` accepts the deletion, not a null.
 - A mark and the row's expected failure in its state spec go together. A mark without one, and an expected failure on a row without
   the key, fail the unit test `desktop/tests/cockpit/unit/state-table-marks.test.mjs`. So a pull request that repairs a difference
-  deletes the key and the expected failure, and neither goes alone. The test excludes `glance.json` and `widget.json` from
-  this comparison. Their native checks use the table rows directly.
+  deletes the key and the expected failure, and neither goes alone. The comparison covers Deck specs. Glance and widget have native checks.
+  About, Settings and first-run rows are checked in the same unit test for their sources, bilingual copy and shared plugin notes.
 - A table that goes ahead of the code marks the row. The Deck state specs expect the difference in their checks.
   Where a table test reads `[differs: engine]` or `[differs: native]` at the end of `code_differs`, it expects a difference
   on that side and fails once the code meets the row.

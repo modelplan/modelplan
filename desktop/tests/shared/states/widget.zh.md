@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（70 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（72 个状态）
 
 ## 1. tile-current-s-m
 
@@ -545,7 +545,19 @@
 - 出处：decision (Quota table, owner 2026-12-24); layout design v5; #4195
 - 引擎场景：login_lost
 
-## 46. card-permission-system
+## 46. card-saved-key-waits
+
+- 中文字样：保存的密钥需要授权；上次成功 12/28；可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。
+- 英文字样：Saved key needs permission; last ok 12/28; An older saved key may be here. Allow API key reading to show the quota.
+- 情形：An older saved key is unresolved and no reading remains valid
+- 要看到：Question mark, cause, last successful read on its own line, then the whole step on two lines. The tile has a dash and a question mark. The tucked strip marks the waiting cell.
+- 操作：Hover card P12
+- 不能出现：Quota figures
+- 放不下时：Keep both sentences of the step whole.
+- 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
+- 代码与设计不同处：no scene yet; the engine lacks the unresolved key state and the card lacks its step. [differs: engine, native]
+
+## 47. card-permission-system
 
 - 中文字样：? 没有读取权限；系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan
 - 英文字样：? No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
@@ -557,7 +569,7 @@
 - 出处：design v5; coordinator 2026-12-24 (D946)
 - 引擎场景：system_permission
 
-## 47. card-permission-keychain
+## 48. card-permission-keychain
 
 - 中文字样：需要钥匙串访问权限；在订阅管理中查看该工具的钥匙串访问权限
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
@@ -569,7 +581,7 @@
 - 出处：decision (Quota table, owner 2026-12-24)
 - 引擎场景：causes
 
-## 48. card-overage
+## 49. card-overage
 
 - 中文字样：已用完，按量付费 · 2 小时后恢复
 - 英文字样：Used up, now pay as you go · resets in 2h
@@ -582,7 +594,7 @@
 - 引擎场景：overage
 - 代码与设计不同处：#4257: the card says "超额按量" / "Overage". [differs: native]
 
-## 49. card-prepaid
+## 50. card-prepaid
 
 - 中文字样：¥12.50 钱包余额；按量付费；没有重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset
@@ -595,7 +607,7 @@
 - 引擎场景：wallet_only
 - 代码与设计不同处：#4195: the kept balance repeats the time prefix.
 
-## 50. card-monthly-only
+## 51. card-monthly-only
 
 - 中文字样：预计够用到重置；12天后重置 · 12/28 10:00
 - 英文字样：Should last until the reset; resets in 12d · Dec 28 10:00
@@ -608,57 +620,70 @@
 - 引擎场景：monthly_only
 - 代码与设计不同处：#4257: the headline names the window, "lasts to its reset"; #3779 (#3816): shorter reset wording. [differs: native]
 
-## 51. card-announced-reset
+## 52. card-announced-reset
 
-- 中文字样：官宣 五 20:42 重置（待确认）
-- 英文字样：announced reset Fri 20:42 (unconfirmed)
-- 情形：Official reset announced, unconfirmed
-- 要看到：v5 card does not mention it; recommended one extra row
-- 操作：none
-- 不能出现：none
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-24 (D946)
+- 中文字样：官方预告 今天 16:00–周五 16:00 重置
+- 英文字样：Announced reset today 16:00–Fri 16:00
+- 情形：Announced window before it begins
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires. Use the short form once the window begins.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Use the short form once the window begins or on overflow: 官方预告 周五 16:00 前重置 / Announced reset by Fri 16:00. Cut the subscription name before the time or links.
+- 出处：#4384 #issuecomment-8245962562
 - 引擎场景：announced
-- 代码与设计不同处：main adds a reset-event notice row to the card; v5 card has none.
+- 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
 
-## 52. card-confirmed-reset
+## 53. card-announced-due
 
-- 中文字样：{时间} 额外重置（已确认）
-- 英文字样：extra reset {time} (confirmed)
-- 情形：Announced extra reset confirmed
-- 要看到：As above
-- 操作：none
-- 不能出现："待确认"
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-24 (D946)
+- 中文字样：官方预告 周五 16:00 已到，等待确认
+- 英文字样：Reset was due Fri 16:00, unconfirmed
+- 情形：Window ended, still unconfirmed, up to 24 hours
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
+- 代码与设计不同处：no scene yet; no due line. [differs: native]
+
+## 54. card-confirmed-reset
+
+- 中文字样：周五 03:10 额外重置（已确认）
+- 英文字样：Extra reset Fri 03:10 (confirmed)
+- 情形：Confirmed, not yet on this account
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Diamond, countdown, separate status and new-period line
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
 - 引擎场景：confirmed_reset
-- 代码与设计不同处：main only.
+- 代码与设计不同处：The engine gives the old time text and the card lacks persistent links. [differs: engine, native]
 
-## 53. card-reset-on-account
+## 55. card-confirmed-reset-no-time
+
+- 中文字样：额外重置（已确认）
+- 英文字样：extra reset (confirmed)
+- 情形：Confirmed extra reset with neither an account restart time nor a feed confirmation time
+- 要看到：Keep the confirmation on the same line without a clock.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：Clock, publication time, time of reading or reconnecting, unconfirmed suffix
+- 放不下时：Keep the whole confirmation on one line.
+- 出处：#4573 #issuecomment-8275445782
+- 代码与设计不同处：no scene yet; the engine needs a confirmation time. The card can use the publication time. [differs: engine, native]
+
+## 56. card-arrived-reset
 
 - 中文字样：本账号 {time} 起已重置
 - 英文字样：Reset on this account since {time}
-- 情形：The account's own reading shows that an official limit reset has arrived, with or without public confirmation
-- 要看到：The reset row gives the time the reset reached this account
-- 操作：none
-- 不能出现：The wait for confirmation on this account
-- 放不下时：Card 240 pt; line 212 pt (197 with a badge); end cut with "…".
-- 出处：coordinator 2026-12-26 (#3553)
-- 引擎场景：reset-on-account
+- 情形：Reset reached this account, with or without public confirmation
+- 要看到：Local time. Today is 今天 / today. Up to 6 days ahead use the weekday, later 1月8日 16:00 / Jan 8, 16:00. Same day: 周五 16:00–20:00. After windows and reserve, one 10 pt line, links directly below. AIHot ↗, X ↗, 官方页 ↗ / Official ↗ in order. Omit missing links, including all three when none exist. Keep links after the news dot expires.
+- 操作：Open the source in the browser and keep the surface open
+- 不能出现：News dot for this reset, awaiting confirmation, the wait for confirmation on this account, diamond, countdown, separate status and new-period line, standalone status below the arrival
+- 放不下时：Keep the time and links whole. Cut the subscription name first.
+- 出处：#4384 #issuecomment-8245962562
+- 引擎场景：arrived-announced,arrived-confirmed,reset-on-account
+- 代码与设计不同处：The card still draws public status and a separate period line. Links can disappear with the news dot. [differs: native]
 
-## 54. card-arrived-reset
-
-- 中文字样：官方额度重置 已公告 / 官方额度重置 已确认；本账号 12月25日 12:00 起已重置；本机已读到新的每周周期
-- 英文字样：Official limit reset Announced / Official limit reset Confirmed; Reset on this account since Dec 25 12:00; This Mac now reads the new weekly period
-- 情形：The engine reports a direct reset on this account, with or without public confirmation. A later announcement has ended or there is none.
-- 要看到：Emphasize the title and put the public status at its right. Give the account arrival time below. The new-period line appears only with a readable current weekly window.
-- 操作：none
-- 不能出现：News dot for this reset, countdown, awaiting confirmation, standalone status below the arrival
-- 放不下时：Keep the title and status on one line. Wrap the arrival line with the English date and clock together.
-- 出处：D519 §2, #3494, #3752, #4195
-- 引擎场景：arrived-announced,arrived-confirmed
-
-## 55. card-long-names
+## 57. card-long-names
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -670,7 +695,7 @@
 - 出处：design v5
 - 引擎场景：run_out_long_name
 
-## 56. card-suppressed
+## 58. card-suppressed
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -683,7 +708,7 @@
 - 引擎场景：empty
 - 代码与设计不同处：#2645: main shows a reason card on the empty ring. [differs: native]
 
-## 57. strip-rest
+## 59. strip-rest
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -696,7 +721,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main: 4 pt, without the approved motion and keyboard rules (#2848).
 
-## 58. strip-hover
+## 60. strip-hover
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -709,7 +734,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main uses its general dock visibility policy.
 
-## 59. strip-keyboard-focus
+## 61. strip-keyboard-focus
 
 - 中文字样：挂件（已收起）
 - 英文字样：Widget (tucked away)
@@ -721,7 +746,7 @@
 - 出处：design v5
 - 引擎场景：normal
 
-## 60. strip-run-out
+## 62. strip-run-out
 
 - 中文字样：会提前用完
 - 英文字样：runs out early
@@ -734,7 +759,7 @@
 - 引擎场景：normal
 - 代码与设计不同处：main draws coloured warning / critical segments at 0.4 opacity and notice dots instead.
 
-## 61. strip-used-up
+## 63. strip-used-up
 
 - 中文字样：已用完
 - 英文字样：used up
@@ -747,7 +772,7 @@
 - 引擎场景：used_up
 - 代码与设计不同处：main: coloured segment.
 
-## 62. strip-failed
+## 64. strip-failed
 
 - 中文字样：读不到
 - 英文字样：unreadable
@@ -760,7 +785,7 @@
 - 引擎场景：unreadable
 - 代码与设计不同处：v5 and main tucked sentence mark every failed read, also network failures.
 
-## 63. strip-old
+## 65. strip-old
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -772,7 +797,7 @@
 - 出处：design v5
 - 引擎场景：old
 
-## 64. strip-unread
+## 66. strip-unread
 
 - 中文字样：2 条未读
 - 英文字样：2 unread
@@ -784,7 +809,7 @@
 - 出处：design v5
 - 引擎场景：unread_alerts
 
-## 65. strip-refill
+## 67. strip-refill
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -797,7 +822,7 @@
 - 引擎场景：refill
 - 代码与设计不同处：main: notice pulse.
 
-## 66. strip-label
+## 68. strip-label
 
 - 中文字样：挂件（已收起）：2 条未读；Codex 会提前用完；Claude 已用完
 - 英文字样：Widget (tucked away): 2 unread; Codex runs out early; Claude used up
@@ -809,7 +834,7 @@
 - 出处：design v5
 - 引擎场景：strip_marks
 
-## 67. a11y-cell
+## 69. a11y-cell
 
 - 中文字样：Codex，周额度剩 34%，4天14时后重置，运行中
 - 英文字样：Codex, weekly quota 34% left, resets in 4d 14h, running
@@ -821,7 +846,7 @@
 - 出处：design v5
 - 引擎场景：spoken
 
-## 68. a11y-cell-states
+## 70. a11y-cell-states
 
 - 中文字样：预计 1天2时后用完；周额度用完，1天2时后恢复；读不到 · 上次成功 09:20；读不到额度。重新登录 Gemini 后再读；按量付费
 - 英文字样：runs out in 1d 2h; weekly quota used up, back in 1d 2h; can't read · last ok 09:20; quota can't be read. Sign in to Gemini again; pay as you go
@@ -834,7 +859,7 @@
 - 引擎场景：strip_marks,network_kept,login_lost,spent_today
 - 代码与设计不同处：main uses "额度用完" and "旧读数 / Stale reading". [differs: native]
 
-## 69. a11y-key-and-add
+## 71. a11y-key-and-add
 
 - 中文字样：打开完整面板；收起完整面板；接入订阅
 - 英文字样：Open the Deck; Close the Deck; Add a subscription
@@ -847,7 +872,7 @@
 - 引擎场景：empty
 - 代码与设计不同处：engine label for the widget is "额度条 / Quota Bar"; native key label not matched to v5.
 
-## 70. card-spend-no-balance
+## 72. card-spend-no-balance
 
 - 中文字样：今天 ≈$3.40；7天 ≈$1.2k · 按量付费，没有额度
 - 英文字样：Today ≈$3.40; 7 days ≈$1.2k · pay as you go

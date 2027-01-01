@@ -109,16 +109,8 @@ func consentNativeOff() bool {
 	return false
 }
 
-// Access classes describe the selected route, not a disabled helper fallback
-// for a native reader. Unknown/unaudited helper classes fail closed.
 func consentAccess(t detect.Tool) string {
 	if t.Preferred == "native" && strings.HasPrefix(t.ReaderID, "native:") {
-		return "standard"
-	}
-	if t.CodexBar.AccessClass == "browser-session" {
-		return "browser-session"
-	}
-	if t.Preferred == "codexbar" && t.HelperStatus() == "" && t.CodexBar.AccessClass == "standard" {
 		return "standard"
 	}
 	return "not-read"
@@ -129,15 +121,13 @@ func consentAccess(t detect.Tool) string {
 func persistedConsentTool(id string, r consent.Record) detect.Tool {
 	backend := r.Backend
 	switch backend {
-	case "codexbar-compat":
-		backend = "codexbar"
-	case "native", "codexbar", "off":
+	case "native", "off":
 	default:
 		backend = "off"
 	}
 	reader := r.ReaderID
 	kind, key, ok := strings.Cut(reader, ":")
-	if !ok || (kind != "native" && kind != "codexbar") || !consent.ValidTool(key) {
+	if !ok || kind != "native" || !consent.ValidTool(key) {
 		// A legacy or revoked record can lack route metadata. Keep the required
 		// logical display id valid without persisting it or claiming a reader
 		// exists. This helper never supplies the detected map used for grants.
@@ -170,7 +160,7 @@ func consentTools(s consent.State, report detect.Report) []consentTool {
 			Allowed: r.Allowed && r.ConsentTextVersion == consent.TextVersion, Backend: t.Preferred, ReaderID: t.ReaderID,
 			Keychain: s.KeychainStatus(t.ProviderID, consentMode(s)), Hosts: hosts, HostDetails: consentHostDetails(hosts)}
 		if runtime.GOOS == "darwin" && row.Allowed && row.Keychain == "unset" && consentMode(s) == consent.Automatic &&
-			consent.KeychainSupported(t.ProviderID, t.Preferred, t.ReaderID) && r.KeyEnv == "" && !r.BrowserSession {
+			consent.KeychainSupported(t.ProviderID, t.Preferred, t.ReaderID) && r.KeyEnv == "" {
 			row.Notice, row.NextStep = consent.ClaudeKeychainUnsetNotice, consent.ClaudeKeychainNextStep
 		}
 		rows = append(rows, row)
@@ -339,9 +329,8 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 			pending := []string{}
 			for _, id := range request.Deny {
 				r := s.Tools[id]
-				// Cookie-cache deletion may need Keychain access. This API never
-				// starts that helper; keep the advanced Forget action pending.
-				if err := forgetConsentTool(st, id, false); err != nil || r.BrowserCookieCache {
+				// Keep legacy cookie cleanup pending until it is resolved.
+				if err := forgetConsentTool(st, id, false); err != nil || s.CookieCleanupOwed(id) {
 					pending = append(pending, id)
 					continue
 				}
@@ -433,7 +422,7 @@ func grantConsent(request consentRequest, stdout io.Writer, st *store.Store) int
 		}
 		for _, id := range request.Allow {
 			t := tools[id]
-			if t.Preferred == "off" || (t.Preferred == "native" && consentNativeOff()) || (t.Preferred == "codexbar" && os.Getenv("MODELPLAN_CODEXBAR") == "off") {
+			if t.Preferred == "off" || (t.Preferred == "native" && consentNativeOff()) {
 				return errors.New("readers_off")
 			}
 			if consentAccess(t) != "standard" {

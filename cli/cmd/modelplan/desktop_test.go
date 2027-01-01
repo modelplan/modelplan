@@ -239,8 +239,8 @@ func TestConnectCommands(t *testing.T) {
 	if code := run([]string{"connect", "cursor"}, strings.NewReader("yes\n"), io.Discard, io.Discard); code != 0 {
 		t.Fatal("cursor native connect failed")
 	}
-	if code := run([]string{"connect", "cursor", "--backend", "codexbar"}, strings.NewReader("yes\n"), io.Discard, io.Discard); code != exitUsage {
-		t.Fatal("unaudited cursor helper accepted")
+	if code := run([]string{"connect", "cursor", "--backend", "unsupported"}, strings.NewReader("yes\n"), io.Discard, io.Discard); code != exitUsage {
+		t.Fatal("unsupported backend accepted")
 	}
 	if code := run([]string{"disconnect", "zai"}, nil, io.Discard, io.Discard); code != 0 {
 		t.Fatal("disconnect")
@@ -251,11 +251,5 @@ func TestConnectCommands(t *testing.T) {
 	}
 	if got["zai"] != "off" || got["cursor"] != "native" {
 		t.Fatalf("after disconnect = %v", got)
-	}
-	// codexbar enable cannot quietly override an explicit entry: it says which one decides.
-	var errOut bytes.Buffer
-	run([]string{"codexbar", "enable", "zai"}, nil, io.Discard, &errOut)
-	if !strings.Contains(errOut.String(), "zai is set to off in connections.json") {
-		t.Fatalf("stderr = %q", errOut.String())
 	}
 }

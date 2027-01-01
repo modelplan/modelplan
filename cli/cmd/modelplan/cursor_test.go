@@ -27,7 +27,7 @@ func TestCursorNativeConnectionConsent(t *testing.T) {
 		}
 	}
 	var out bytes.Buffer
-	if code := run([]string{"connect", "cursor", "--backend", "codexbar", "--offline", "--json"}, nil, &out, &out); code != exitUsage || !strings.Contains(out.String(), "no audited") {
+	if code := run([]string{"connect", "cursor", "--backend", "unsupported", "--offline", "--json"}, nil, &out, &out); code != exitUsage || !strings.Contains(out.String(), "must be native") {
 		t.Fatal(code, out.String())
 	}
 	out.Reset()
