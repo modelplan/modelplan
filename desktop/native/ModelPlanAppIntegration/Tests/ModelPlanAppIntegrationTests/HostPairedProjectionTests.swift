@@ -1230,12 +1230,12 @@ actor EntrySyntheticClient: EngineClient {
         }
         // #3494: the app judges no reset itself, and "an absent answer means \"cannot tell\"": the card claims neither way.
         try await render(Self.rows(weekly: 75, sequence: 8, resetCardClock: wall, resetConfirmed: true))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
+        XCTAssertTrue(text(dock.card).contains("额外重置（已确认）"))
         XCTAssertFalse(text(dock.card).contains("本机读到的每周额度还没重置"), "no answer is not \"not arrived\"")
-        // D166: a confirmation shows its time; the balance stays the local reading.
+        // #4573: the fixture supplies no confirmation time. The account answer only changes the detail.
         try await render(Self.rows(weekly: 75, sequence: 9, resetCardClock: wall, resetConfirmed: true,
             resetFacts: .init(answer: "not_arrived")))
-        XCTAssertTrue(text(dock.card).contains { $0.hasSuffix(" 额外重置（已确认）") })
+        XCTAssertTrue(text(dock.card).contains("额外重置（已确认）"))
         XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.detail == "本机读到的每周额度还没重置" } == true)
         XCTAssertTrue(try dock.cardContent(for: id, at: wall)?.rows.contains { $0.label == "官方额度重置" } == true)
         XCTAssertFalse(text(dock.card).contains { $0.hasSuffix("17:00 前") })

@@ -119,7 +119,11 @@ func relayCode(base string) string {
 	return "unsupported_login"
 }
 func zaiConfiguredKeyCode(source ZaiConfigSource) (region, key, state, code string) {
-	b, err := zaiConfigFile(source.SettingsPath)
+	read := zaiConfigFile
+	if source.Tool == toolid.ZCodeSource {
+		read = zcodeProviderRead
+	}
+	b, err := read(source.SettingsPath)
 	if err != nil {
 		return "", "", "not_detected", errorCode(err)
 	}
