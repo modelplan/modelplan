@@ -34,22 +34,19 @@ import QuartzCore
     override func mouseUp(with event: NSEvent) { onPress?(.up) }
 }
 
-/// The launch's two windows over one display: a picture that lets every click through, and a small window above it
-/// that takes the clicks on the rockets. It holds no state of the launch; `ModelsLaunchController` opens and closes it.
+/// The picture always lets clicks through. The settled chart uses a separate nonactivating
+/// panel to receive a complete gesture, including a release outside the chart.
 @MainActor final class ModelsLaunchOverlay: NSObject {
     /// Above the cockpit and the quota widget.
     static let level = CockpitFieldPanel.level
 
     let picture: ModelsLaunchPanel
     let hit: ModelsLaunchPanel
-    private var otherHits: [ModelsLaunchPanel] = []
-    private let onPress: (ModelsLaunchPress) -> Void
     private let initialTarget: Bool
     var onFrame: (() -> Void)?
     private var link: CADisplayLink?
 
     init(display: NSRect, content: NSView, target: NSRect, onPress: @escaping (ModelsLaunchPress) -> Void) {
-        self.onPress = onPress
         initialTarget = !target.isEmpty
         picture = ModelsLaunchPanel(frame: display, content: content)
         hit = Self.makeHit(target, onPress)
@@ -69,17 +66,17 @@ import QuartzCore
         return hit
     }
 
-    /// Each rocket has its own small target. The space between them belongs to the app underneath.
-    func setTargets(_ targets: [NSRect]) {
-        let visible = targets.map { $0.intersection(picture.frame) }.filter { !$0.isEmpty }
-        while otherHits.count + 1 > max(1, visible.count) { otherHits.removeLast().close() }
-        if visible.isEmpty { hit.orderOut(nil) }
-        for (index, rect) in visible.enumerated() {
-            if index > otherHits.count { otherHits.append(Self.makeHit(rect, onPress)) }
-            let panel = index == 0 ? hit : otherHits[index - 1]
-            if panel.frame != rect { panel.setFrame(rect, display: true) }
-            if !panel.isVisible { panel.orderFrontRegardless() }
-        }
+    func receiveGestures(for flight: ModelsFlight) {
+        hit.setFrame(picture.frame, display: false)
+        hit.contentView = ModelsChartInput(frame: hit.contentViewRect(forFrameRect: hit.frame), flight: flight)
+        hit.acceptsMouseMovedEvents = true
+        hit.orderFrontRegardless()
+        flight.hover(hit.mouseLocationOutsideOfEventStream)
+    }
+
+    func stopGestures() {
+        hit.orderOut(nil)
+        hit.contentView = nil
     }
 
     func show() {
@@ -96,11 +93,37 @@ import QuartzCore
         link?.invalidate()
         link = nil
         onFrame = nil
-        otherHits.forEach { $0.close() }
-        otherHits.removeAll()
         hit.close()
         picture.close()
         // The content view belongs to the caller, who may show it again.
         picture.contentView = nil
+    }
+}
+
+@MainActor private final class ModelsChartInput: NSView {
+    private weak var flight: ModelsFlight?
+    private var start: NSPoint?
+
+    init(frame: NSRect, flight: ModelsFlight) {
+        self.flight = flight
+        super.init(frame: NSRect(origin: .zero, size: frame.size))
+        addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeAlways, .mouseMoved, .mouseEnteredAndExited],
+                                      owner: self, userInfo: nil))
+    }
+
+    @available(*, unavailable) required init?(coder: NSCoder) { nil }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseEntered(with event: NSEvent) { flight?.hover(event.locationInWindow) }
+    override func mouseMoved(with event: NSEvent) { flight?.hover(event.locationInWindow) }
+    override func mouseExited(with event: NSEvent) { flight?.hover(nil) }
+    override func mouseDown(with event: NSEvent) { start = event.locationInWindow }
+    override func mouseDragged(with event: NSEvent) {
+        start = nil
+        flight?.hover(event.locationInWindow)
+    }
+    override func mouseUp(with event: NSEvent) {
+        defer { start = nil }
+        guard let start, bounds.contains(event.locationInWindow) else { return }
+        flight?.click(from: start, to: event.locationInWindow)
     }
 }

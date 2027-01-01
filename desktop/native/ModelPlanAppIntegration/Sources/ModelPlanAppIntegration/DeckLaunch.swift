@@ -33,6 +33,8 @@ extension DeckLaunchDelegate {
     private var flight: ModelsFlight?
     private var flightDisplay: HardwareLaunchDisplayState?
     private var started = 0.0
+    private var progress: CGFloat = 0
+    private var returnFrom: CGFloat = 1
     private var capture: Task<Void, Never>?
     var display: HardwareLaunchDisplayState { flightDisplay ?? deck.metal.launchDisplay }
 
@@ -55,15 +57,23 @@ extension DeckLaunchDelegate {
         controller.onIgnite = { [weak self] in
             guard let self, let flight, flight.ready else { self?.endFlight(); return }
             started = clock.nowMs
-            show(.skip)
+            progress = 0
+            show(deck.presentation.reduceMotion ? .back : .skip)
             animate()
         }
         controller.onFrame = { [weak self] in self?.animate() }
-        controller.onSkip = { [weak self] in self?.settle() }
-        controller.onReturn = { [weak self] in
+        controller.onSkip = { [weak self] in
             guard let self else { return }
-            self.controller?.beginReturn()
-            started = clock.nowMs
+            if deck.presentation.reduceMotion { beginReturn() } else { settle() }
+        }
+        controller.onReturn = { [weak self] in self?.flight?.goBack() }
+        controller.onEscape = { [weak self] in
+            guard let self else { return }
+            switch self.controller?.state {
+            case .settled: flight?.goBack()
+            case .launched: beginReturn()
+            default: self.controller?.close(.escape)
+            }
         }
         controller.onClosed = { [weak self] _ in
             guard let self else { return }
@@ -82,6 +92,8 @@ extension DeckLaunchDelegate {
         if controller.state != .idle { controller.press(.click); return }
         guard let window = deck.window, let web = deck.lcd.subviews.first as? WKWebView else { return }
         let flight = ModelsFlight(frame: .zero)
+        flight.configure(english: deck.presentation.locale == .en, dark: deck.presentation.skin == .teBlack)
+        flight.onReturn = { [weak self] in self?.beginReturn() }
         guard controller.start(on: window, content: flight, target: .zero, with: .click) else { return }
         self.flight = flight
         capture = Task { @MainActor [weak self, weak web] in
@@ -98,20 +110,32 @@ extension DeckLaunchDelegate {
         guard returning || controller.state == .launched else { return }
         let reduced = deck.presentation.reduceMotion
         let duration = reduced ? 150.0 : returning ? 700.0 : 1400.0
-        let progress = min(1, max(0, (clock.nowMs - started) / duration))
-        if progress >= 1 {
+        let elapsed = CGFloat(min(1, max(0, (clock.nowMs - started) / duration)))
+        progress = returning ? returnFrom * (1 - elapsed) : elapsed
+        if elapsed >= 1 {
             if returning { controller.finishReturn() } else { settle() }
             return
         }
-        flight.present(CGFloat(returning ? 1 - progress : progress), reduced: reduced)
-        controller.overlay?.setTargets(flight.targets)
+        flight.present(progress, reduced: reduced)
+    }
+
+    private func beginReturn() {
+        guard let controller else { return }
+        controller.beginReturn()
+        controller.overlay?.stopGestures()
+        flight?.setSettled(false)
+        returnFrom = progress
+        started = clock.nowMs
+        show(.back)
     }
 
     private func settle() {
         guard let controller, let flight else { return }
         controller.settle()
-        flight.present(1, reduced: deck.presentation.reduceMotion)
-        controller.overlay?.setTargets(flight.targets)
+        progress = 1
+        flight.present(progress, reduced: deck.presentation.reduceMotion)
+        flight.setSettled(true)
+        controller.overlay?.receiveGestures(for: flight)
         show(.back)
     }
 

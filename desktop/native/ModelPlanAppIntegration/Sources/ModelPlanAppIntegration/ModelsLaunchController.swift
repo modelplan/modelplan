@@ -38,6 +38,7 @@ struct ModelsLaunchDisplay: Equatable {
     var onIgnite: (() -> Void)?
     var onSkip: (() -> Void)?
     var onReturn: (() -> Void)?
+    var onEscape: (() -> Void)?
     /// Once per launch, when the windows and observers are gone. A new launch may start from here.
     var onClosed: ((Ending) -> Void)?
     /// Each display refresh while the overlay is up, for the content to draw.
@@ -144,7 +145,7 @@ struct ModelsLaunchDisplay: Equatable {
     /// An Escape the Deck received. False when there is nothing to close or the Deck has not the keyboard.
     func escape() -> Bool {
         guard state != .idle, let deck, hasKeyboard(deck) else { return false }
-        close(.escape)
+        if let onEscape { onEscape() } else { close(.escape) }
         return true
     }
 

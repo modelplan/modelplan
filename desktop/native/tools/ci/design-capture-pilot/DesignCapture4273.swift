@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #4273: the knob on its way down and at its lowest, the launch button ready, held, pressed and without its picture, the
 // 3D view under Alerts and after a preview, and the Reduce Motion fade, in the whole official Deck.
-// The shell gets a clock that stands still, so each picture shows the named moment. The app has no host that can launch
-// yet, so the scene says yes in its place. Staged by the Design-captures registry into the integration target.
+// The shell gets a clock that stands still, so each picture shows the named moment. The flight scene runs through
+// the production Deck factory. Staged by the Design-captures registry into the integration target.
 import AppKit
 import ModelPlanShellInterface
 import ModelPlanTEShell
@@ -14,6 +14,14 @@ import XCTest
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture4273LaunchButton() async throws {
+        try await captureLaunch(flight: false)
+    }
+
+    func testHostedDesignCapture4126Flight() async throws {
+        try await captureLaunch(flight: true)
+    }
+
+    private func captureLaunch(flight: Bool) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -35,12 +43,15 @@ extension G1SettingsJourneys {
         XCTAssertEqual(process.terminationStatus, 0)
         let fixture = try WireDecoder.decode(WireCockpitData.self, from: bytes)
         var images: [[String: Any]] = []
+        if flight {
+            images.append(try await communityDial(capture, root: root, fixture: fixture))
+        }
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in ["en-US", "zh-CN"] {
                 for reduced in [false, true] {
                     images += try await launchPictures(capture, bundle: bundle, official: official, fixture: fixture,
-                                                       finish: finish, locale: locale, reduced: reduced)
+                                                       finish: finish, locale: locale, reduced: reduced, flight: flight)
                 }
             }
         }
@@ -49,13 +60,119 @@ extension G1SettingsJourneys {
             "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
             "headSHA": capture.headSHA,
             "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "4273-te-launch-button", "captures": images
+            "runAttempt": capture.attempt, "area": flight ? "4126-te-models-flight" : "4273-te-launch-button", "captures": images
         ])
+    }
+
+    private func communityDial(_ capture: HostedDesignCapture, root: URL, fixture: WireCockpitData) async throws -> [String: Any] {
+        let directory = root.appendingPathComponent("desktop/cockpit/.tmp/community")
+        let manifest = try Data(contentsOf: directory.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: directory, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "design-capture", generation: 1)
+        let bridge = CockpitBridgeState(context: context)
+        let receiver = DialReceipt(bridge)
+        let config = WKWebViewConfiguration()
+        config.websiteDataStore = .nonPersistent()
+        config.setURLSchemeHandler(BundleScheme(bundle), forURLScheme: "modelplan-cockpit")
+        config.userContentController.add(receiver, name: "cockpit")
+        let bounds = NSRect(x: 0, y: 0, width: 580, height: 528)
+        let window = NSWindow(contentRect: bounds, styleMask: [.borderless], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer {
+            config.userContentController.removeScriptMessageHandler(forName: "cockpit")
+            window.close()
+        }
+        let web = WKWebView(frame: bounds, configuration: config)
+        window.contentView = web
+        window.center()
+        window.orderFrontRegardless()
+        let address = "modelplan-cockpit://bundle/index.html?pageId=\(bridge.pageID.uuidString)&skin=te&form=deck"
+        web.load(URLRequest(url: try XCTUnwrap(URL(string: address))))
+        try await g1Wait("the community page") {
+            (try? await web.evaluateJavaScript("!!window.modelPlanCockpit")) as? Bool == true
+        }
+        func send(_ raw: String) async throws {
+            let result = try await web.callAsyncJavaScript("return window.modelPlanCockpit.receive(raw)",
+                                                          arguments: ["raw": raw], in: nil, contentWorld: .page)
+            XCTAssertEqual(result as? Bool, true)
+        }
+        try await send(bridge.load(.init(theme: .night, locale: .en, profile: .full, reduceMotion: true, skin: .teBlack),
+                                   shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall)))
+        try await g1Wait("the community bridge") { bridge.ready }
+        try await send(bridge.setVisibility(.init(visible: true, occluded: false, key: true)))
+        try await send(bridge.display(fixture, ticket: XCTUnwrap(bridge.queryTicket)))
+        try await g1Wait("the community dial") {
+            (try? await web.evaluateJavaScript("!!document.querySelector('.te-dial-index')")) as? Bool == true
+        }
+        return try await capture.capture(window, scenario: "deck-community-dial-en-US", locale: "en-US", scale: 2)
+    }
+
+    private func flightPictures(_ capture: HostedDesignCapture, mount: NativeDeckMount, window: NSWindow,
+                                web: WKWebView, clock: TEManualClock, locale: String, suffix: String,
+                                reduced: Bool) async throws -> [[String: Any]] {
+        let controller = try XCTUnwrap(mount.launch.controller)
+        let overlay = try XCTUnwrap(controller.overlay)
+        let flight = try XCTUnwrap(overlay.picture.contentView as? ModelsFlight)
+        defer { mount.launch.endFlight() }
+        try await g1Wait("the chart from the live page") { flight.ready }
+        let english = locale == "en-US"
+        var images: [[String: Any]] = []
+        func small(_ state: String, _ word: String) async throws {
+            let script = "document.querySelector('[data-role=te-dot] text')?.textContent === '\(word)'"
+            try await g1Wait("the \(state) display") { (try? await web.evaluateJavaScript(script)) as? Bool == true }
+            images.append(try await capture.capture(window, scenario: "deck-flight-\(state)-\(suffix)", locale: locale,
+                                                    scale: 2, activate: false))
+        }
+        func display(_ state: String) async throws {
+            flight.displayIfNeeded()
+            images.append(try await capture.capture(overlay.picture, scenario: "display-flight-\(state)-\(suffix)",
+                                                    locale: locale, scale: 1, activate: false, including: window))
+        }
+        func advanceFlight(_ ms: Double) {
+            clock.advance(ms)
+            controller.tick()
+            controller.onFrame?()
+        }
+        if reduced {
+            advanceFlight(3_000)
+            // The first sample starts the fade at ignition.
+            advanceFlight(75)
+            XCTAssertEqual(mount.launch.display, .back)
+            try await display("reduce-motion")
+            advanceFlight(75)
+        } else {
+            for second in [3, 2, 1] {
+                XCTAssertEqual(mount.launch.display, second == 3 ? .three : second == 2 ? .two : .one)
+                try await small("count-\(second)", english ? "Cancel" : "再按取消")
+                advanceFlight(1_000)
+            }
+            try await small("skip", english ? "Skip" : "跳过")
+            advanceFlight(420)
+            try await display("climb")
+            advanceFlight(560)
+            try await display("pull")
+            advanceFlight(420)
+            XCTAssertEqual(controller.state, .settled)
+            try await small("back", english ? "Return" : "返回")
+            flight.hover(nil)
+            try await display("settled")
+            flight.hover(NSPoint(x: flight.chartFrame.midX, y: flight.buttonFrame.midY))
+            XCTAssertTrue(flight.lit)
+            try await display("settled-lit")
+        }
+        let point = NSPoint(x: flight.buttonFrame.midX, y: flight.buttonFrame.midY)
+        flight.click(from: point, to: point)
+        XCTAssertEqual(controller.state, .returning)
+        advanceFlight(reduced ? 75 : 350)
+        try await display(reduced ? "return-reduced" : "return")
+        advanceFlight(700)
+        XCTAssertNil(controller.overlay)
+        return images
     }
 
     private func launchPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle, official: URL,
                                 fixture: WireCockpitData, finish: String, locale: String,
-                                reduced: Bool) async throws -> [[String: Any]] {
+                                reduced: Bool, flight: Bool) async throws -> [[String: Any]] {
         let dark = finish == "black", suffix = "\(finish)-\(locale)"
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -69,7 +186,11 @@ extension G1SettingsJourneys {
         let page = owner.makePage(context: context, verified: bundle)
         defer { page.discard(); withExtendedLifetime(owner) {} }
         let clock = TEManualClock(startMs: 10_000)
-        page.makeNativeDeck = { try? NativeDeckMount(appearance: $0, bundle: bundle, clock: clock) }
+        if flight {
+            owner.makeDeck = { try NativeDeckMount(appearance: $0, bundle: $1, clock: clock) }
+        } else {
+            page.makeNativeDeck = { try? NativeDeckMount(appearance: $0, bundle: bundle, clock: clock) }
+        }
         page.verificationIgnoreDesktopOcclusion = true
         page.verificationApplicationActive = { true }
         page.onShown = { [weak page] in
@@ -81,8 +202,10 @@ extension G1SettingsJourneys {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let web = try XCTUnwrap(page.verificationWebView)
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-        mount.launch.canLaunch = true
-        mount.launch.pictureReady = true
+        if !flight {
+            mount.launch.canLaunch = true
+            mount.launch.pictureReady = true
+        }
         let models = try XCTUnwrap(mount.input.parts["key-page-models"])
         let alerts = try XCTUnwrap(mount.input.parts["key-alert"])
         let knob = try XCTUnwrap(mount.input.parts["knob"])
@@ -143,7 +266,7 @@ extension G1SettingsJourneys {
         try await advance(2_000)
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
-        if !reduced {
+        if !reduced && !flight {
             XCTAssertEqual(mount.controls.recommendedTier, .m, "The resting knob must show a starred M in \(suffix)")
             images.append(try await picture("knob"))
         }
@@ -152,6 +275,13 @@ extension G1SettingsJourneys {
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
         let words = locale == "en-US" ? "Launch" : "按下 发射"
+        if flight {
+            try await advance(2_000)
+            try await display(words)
+            try await press(knob)
+            return try await flightPictures(capture, mount: mount, window: window, web: web, clock: clock,
+                                            locale: locale, suffix: suffix, reduced: reduced)
+        }
         // Without Reduce Motion: the knob partway down, then just after the faces changed, everything at its lowest. With
         // it: the button half faded in.
         if !reduced {
@@ -217,5 +347,14 @@ extension G1SettingsJourneys {
         XCTAssertEqual(mount.metal.launchDisplay, .preparing)
         images.append(try await picture("preparing"))
         return images
+    }
+}
+
+@MainActor private final class DialReceipt: NSObject, WKScriptMessageHandler {
+    let bridge: CockpitBridgeState
+    init(_ bridge: CockpitBridgeState) { self.bridge = bridge }
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let raw = message.body as? String else { return }
+        _ = try? bridge.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
     }
 }

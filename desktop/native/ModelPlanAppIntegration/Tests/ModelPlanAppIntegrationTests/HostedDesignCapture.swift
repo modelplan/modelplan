@@ -38,7 +38,8 @@ struct HostedDesignCapture {
         attempt = try XCTUnwrap(environment["GITHUB_RUN_ATTEMPT"].flatMap(Int.init))
     }
 
-    func capture(_ window: NSWindow, scenario: String, locale: String, scale requestedScale: CGFloat? = nil, activate: Bool = true) async throws -> [String: Any] {
+    func capture(_ window: NSWindow, scenario: String, locale: String, scale requestedScale: CGFloat? = nil,
+                 activate: Bool = true, including deck: NSWindow? = nil) async throws -> [String: Any] {
         if activate {
             window.makeKeyAndOrderFront(nil)
             NSApplication.shared.activate(ignoringOtherApps: true)
@@ -57,7 +58,22 @@ struct HostedDesignCapture {
         let scale = requestedScale ?? window.backingScaleFactor
         let image: CGImage
         do {
-            image = try await captureSingleWindow(window, scale: scale)
+            if let deck {
+                // Use only the two app windows on the flight's display, never the desktop behind them.
+                let available = try await SCShareableContent.current
+                let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
+                let display = try XCTUnwrap(available.displays.first { $0.displayID == number?.uint32Value })
+                let subjects = available.windows.filter { $0.windowID == deck.windowNumber || $0.windowID == window.windowNumber }
+                XCTAssertEqual(subjects.count, 2)
+                let filter = SCContentFilter(display: display, including: subjects)
+                let config = SCStreamConfiguration()
+                config.width = Int(frame.width * scale)
+                config.height = Int(frame.height * scale)
+                config.showsCursor = false
+                image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+            } else {
+                image = try await captureSingleWindow(window, scale: scale)
+            }
         } catch {
             let failure = error as NSError
             XCTFail("ScreenCaptureKit: \(failure.domain) (\(failure.code)): \(failure.localizedDescription)")
