@@ -657,6 +657,14 @@ class StaticListTests(unittest.TestCase):
         ids = partition.static_ids(self.tree(), PKG)
         self.assertEqual(sorted(ids), ["Mod.Fast/testA", "Mod.Fast/testEnvGated", "Mod.Fast/testFromExtension"])
 
+    def test_module_qualified_headless_class_keeps_its_tests_and_extensions(self):
+        root = self.tree()
+        source = root / "Tests/Fast.swift"
+        source.write_text(STATIC_SOURCE.replace("class Fast: XCTestCase", "class Fast: XCTest.XCTestCase"))
+        self.assertIn("Fast", partition.source_classes(root, PKG))
+        self.assertEqual(sorted(partition.static_ids(root, PKG)),
+                         ["Mod.Fast/testA", "Mod.Fast/testEnvGated", "Mod.Fast/testFromExtension"])
+
     def test_a_headless_class_without_tests_or_declared_twice_fails(self):
         with self.assertRaisesRegex(partition.PartitionError, "Gone"):
             partition.static_ids(self.tree(), {**PKG, "headless": ["Fast", "Gone"]})

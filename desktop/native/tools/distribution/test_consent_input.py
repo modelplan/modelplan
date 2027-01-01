@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: MIT
-"""The actual native workflow must fetch the release admitted by its consent contract."""
+"""Check the source build and the standalone consent capture."""
 import importlib.util
 import hashlib
 import json
@@ -15,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[4]
 class NativeConsentInputTests(unittest.TestCase):
     def test_workflow_archive_input_matches_producer_and_runtime_identity(self):
         workflow = (ROOT / ".github/workflows/macos-distribution.yml").read_text()
-        match = re.search(r"fetch-cli --pin ([^ ]+) --output", workflow)
-        self.assertIsNotNone(match, "The real packaging workflow must declare its archive input")
-        pin_path = (ROOT / match.group(1)).resolve()
+        self.assertIn('source_cli.py --app --subject . --sha "$GITHUB_SHA"', workflow)
+        self.assertNotIn('fetch-cli', workflow)
+        pin_path = ROOT / "desktop/native/consent-cli-pin.json"
         self.assertTrue(pin_path.is_relative_to(ROOT))
         pin = json.loads(pin_path.read_text())
         producer_path = ROOT / "desktop/native/tools/write-consent-bundle-identity.py"
@@ -58,19 +58,17 @@ class NativeConsentInputTests(unittest.TestCase):
             "Swift runtime": re.search(r'static let version = "([^"\n]+)"', swift).group(1),
             "Python producer": producer.VERSION,
             "Python metadata": producer.metadata("a" * 40, dict(producer.SOURCE), "b" * 64)["ModelPlanHelperVersion"],
-            "U10 candidate": packaging.HELPER_VERSION,
-            "U5 scenario": scenario["requiredNativeCLIVersion"],
         }.items():
             with self.subTest(consumer=consumer):
                 self.assertEqual(version, pin["version"])
         for consumer, hashes in {
             "Swift thin binaries": dict(re.findall(r'"(arm64|x86_64)": "([0-9a-f]{64})"', swift)),
             "Python thin binaries": producer.SOURCE,
-            "U10 thin binaries": packaging.identity.SOURCE,
         }.items():
             with self.subTest(consumer=consumer):
                 self.assertEqual(hashes, pin["sourceSHA256ByArchitecture"])
         subprocess.run([sys.executable, "-B", str(ROOT / "desktop/native/tools/generate-consent-cli-identity.py"), "--check"], check=True)
+        self.assertEqual(scenario["requiredNativeCLIVersion"], packaging.source_cli.COMPATIBILITY)
 
 
     def test_current_release_capture_and_provenance_match_native_input(self):

@@ -56,6 +56,155 @@ func TestActivityTransitionsAndRecordExpiry(t *testing.T) {
 	}
 }
 
+func TestClaudeSubagentWindow(t *testing.T) {
+	now := time.Date(2027, 1, 7, 12, 0, 0, 0, time.UTC)
+	if !recentClaudeSubagent(now.Add(-10*time.Minute+time.Second), now) ||
+		recentClaudeSubagent(now.Add(-10*time.Minute-time.Second), now) {
+		t.Fatal("expected a ten-minute running window")
+	}
+}
+
+func TestClaudeActivityAfterParentTurn(t *testing.T) {
+	now := time.Date(2027, 1, 7, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, message, meta, want string
+		age                       time.Duration
+	}{
+		{"missing", "", "", "finished", 0},
+		{"working", `{"stop_reason":"tool_use"}`, "", "tool", time.Minute},
+		{"generating", `{}`, "", "model", time.Minute},
+		{"still generating", `{}`, "", "model", 2*time.Minute - time.Second},
+		{"finished", `{"stop_reason":"end_turn"}`, "", "finished", time.Minute},
+		{"metadata finished", `{}`, `{"finished":true}`, "finished", time.Minute},
+		{"older", `{}`, "", "finished", 3 * time.Minute},
+		{"child write predates parent record", `{}`, "", "finished", time.Minute},
+		{"stale", `{}`, "", "finished", 11 * time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("CLAUDE_CONFIG_DIR", home)
+			project := filepath.Join(home, "projects", "p")
+			parent := filepath.Join(project, "s.jsonl")
+			child := filepath.Join(project, "s", "subagents", "agent-a.jsonl")
+			if err := os.MkdirAll(filepath.Dir(child), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(path, message string, at time.Time) {
+				t.Helper()
+				record := fmt.Sprintf(`{"timestamp":%q,"type":"assistant","message":%s}`+"\n", at.Format(time.RFC3339Nano), message)
+				if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chtimes(path, at, at); err != nil {
+					t.Fatal(err)
+				}
+			}
+			write(parent, `{"stop_reason":"end_turn"}`, now.Add(-2*time.Minute))
+			if tc.name == "child write predates parent record" {
+				write(parent, `{"stop_reason":"end_turn"}`, now)
+				earlier := now.Add(-2 * time.Minute)
+				if err := os.Chtimes(parent, earlier, earlier); err != nil {
+					t.Fatal(err)
+				}
+			}
+			observer := NewActivityObserver()
+			logs := []LiveLog{{Path: parent, Source: "claude-code"}}
+			check := func(want string) {
+				t.Helper()
+				got := observer.Observe(context.Background(), logs, nil, now)
+				if len(got) != 1 || got[0].Phase != want || got[0].SessionKey != fileKey(parent) {
+					t.Fatalf("want parent %s, got %+v", want, got)
+				}
+			}
+			check("finished")
+			if tc.message != "" {
+				write(child, tc.message, now.Add(-tc.age))
+			}
+			if tc.meta != "" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(child), "agent-a.meta.json"), []byte(tc.meta), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			check(tc.want)
+			if tc.want != "finished" {
+				if err := os.WriteFile(filepath.Join(filepath.Dir(child), "agent-a.meta.json"), []byte(`{"finished":true}`), 0600); err != nil {
+					t.Fatal(err)
+				}
+				check("finished")
+				if err := os.Remove(filepath.Join(filepath.Dir(child), "agent-a.meta.json")); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			if got := observer.ObserveAdmitted(context.Background(), func() bool {
+				calls++
+				return calls == 1
+			}, logs, nil, now, nil); len(got) != 0 {
+				t.Fatalf("revoked: %+v", got)
+			}
+			write(child, `{"stop_reason":"end_turn"}`, now)
+			check("finished")
+		})
+	}
+}
+
+func TestClaudeActivityOutlivesParentDiscovery(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	project := filepath.Join(home, "projects", "p")
+	parent := filepath.Join(project, "s.jsonl")
+	child := filepath.Join(project, "s", "subagents", "agent-a.jsonl")
+	if err := os.MkdirAll(filepath.Dir(child), 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-time.Hour)
+	write := func(path, message string, at time.Time) {
+		t.Helper()
+		record := fmt.Sprintf(`{"timestamp":%q,"type":"assistant","message":%s}`+"\n", at.Format(time.RFC3339Nano), message)
+		if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(parent, `{"stop_reason":"end_turn"}`, start)
+	write(child, `{}`, now)
+	binding := ActivityBinding{Source: "claude-code", Key: fileKey(parent), SubscriptionRef: "aaaaaaaaaaaaaaaa", Verified: true}
+	var index ActivityLogIndex
+	observer := NewActivityObserver()
+	check := func(age time.Duration, want bool) {
+		t.Helper()
+		at := now.Add(age)
+		logs := index.Logs(home, "", "", consent.Fence{}, at, at)
+		for _, v := range observer.Observe(context.Background(), logs, []ActivityBinding{binding}, at) {
+			if v.SessionKey != binding.Key {
+				continue
+			}
+			if !want || v.Phase != "model" || !v.RecordAt.Equal(start) || v.SubagentAt == nil || !v.SubagentAt.Equal(now) || v.SubscriptionRef != binding.SubscriptionRef {
+				t.Fatalf("at %s: parent %+v", age, v)
+			}
+			return
+		}
+		if want {
+			t.Fatalf("at %s: missing parent in %v", age, logs)
+		}
+	}
+	check(0, true)
+	check(6*time.Minute, true)
+	binding.NotBefore = start.Add(time.Second)
+	logs := index.Logs(home, "", "", consent.Fence{}, now.Add(6*time.Minute), now.Add(6*time.Minute))
+	for _, v := range observer.Observe(context.Background(), logs, []ActivityBinding{binding}, now.Add(6*time.Minute)) {
+		if v.SessionKey == binding.Key && v.SubscriptionRef != "" {
+			t.Fatal("the child's write must not revive a parent from before the grant")
+		}
+	}
+	check(10*time.Minute, false)
+	write(child, `{"stop_reason":"end_turn"}`, now.Add(11*time.Minute))
+	check(11*time.Minute, false)
+}
+
 func TestActivityBindingCannotReviveAnEarlierGrantEpoch(t *testing.T) {
 	state := consent.Empty()
 	state.StoreEpoch = "0123456789abcdef0123456789abcdef"

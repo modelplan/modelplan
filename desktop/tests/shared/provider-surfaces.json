@@ -1665,7 +1665,24 @@
                 "costState": "priced",
                 "model": "claude-sonnet-4.6",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "claude-sonnet-4.6",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -1818,7 +1835,24 @@
                 "costState": "priced",
                 "model": "claude-sonnet-4.6",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "claude-sonnet-4.6",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -1969,7 +2003,24 @@
                 "costState": "priced",
                 "model": "claude-sonnet-4.6",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "claude-sonnet-4.6",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -3527,7 +3578,24 @@
                 "costState": "priced",
                 "model": "gpt-6.3-astra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.3-astra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -3680,7 +3748,24 @@
                 "costState": "priced",
                 "model": "gpt-6.3-astra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.3-astra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -3831,7 +3916,24 @@
                 "costState": "priced",
                 "model": "gpt-6.3-astra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.3-astra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -5021,7 +5123,24 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -5174,7 +5293,24 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -5325,7 +5461,24 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -9617,7 +9770,24 @@
                 "costState": "priced",
                 "model": "gpt-6.2-sol",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.2-sol",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -9770,7 +9940,24 @@
                 "costState": "priced",
                 "model": "gpt-6.2-sol",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.2-sol",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -9921,7 +10108,24 @@
                 "costState": "priced",
                 "model": "gpt-6.2-sol",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.2-sol",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -11059,7 +11263,18 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -11197,7 +11412,18 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -11333,7 +11559,18 @@
                 "costState": "priced",
                 "model": "gpt-6.1-terra",
                 "modelApprox": false,
-                "effort": "high"
+                "effort": "high",
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "gpt-6.1-terra",
+                  "effort": "high"
+                }
               }
             ],
             "otherProjects": {
@@ -18523,7 +18760,23 @@
                 "costState": "priced",
                 "model": "glm-5.3-flash",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.3-flash"
+                }
               }
             ],
             "otherProjects": {
@@ -18676,7 +18929,23 @@
                 "costState": "priced",
                 "model": "glm-5.3-flash",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.3-flash"
+                }
               }
             ],
             "otherProjects": {
@@ -18827,7 +19096,23 @@
                 "costState": "priced",
                 "model": "glm-5.3-flash",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.3-flash"
+                }
               }
             ],
             "otherProjects": {
@@ -20499,7 +20784,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -20652,7 +20953,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -20803,7 +21120,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 100
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -22786,7 +23119,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               },
               {
                 "sessionRef": "1234567890abcdef",
@@ -22813,7 +23156,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 50
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -23000,7 +23359,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               },
               {
                 "sessionRef": "1234567890abcdef",
@@ -23027,7 +23396,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 50
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -23210,7 +23595,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               },
               {
                 "sessionRef": "1234567890abcdef",
@@ -23237,7 +23632,23 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "known",
+                    "percent": 50
+                  },
+                  {
+                    "base": "subscription",
+                    "state": "known",
+                    "percent": 100
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -24638,7 +25049,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -24776,7 +25197,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
@@ -24912,7 +25343,17 @@
                 "costState": "unpriced",
                 "model": "glm-5.4",
                 "modelApprox": false,
-                "effort": null
+                "effort": null,
+                "titleOrigin": "unknown",
+                "tokenShares": [
+                  {
+                    "base": "all",
+                    "state": "account-unknown"
+                  }
+                ],
+                "lastModel": {
+                  "model": "glm-5.4"
+                }
               }
             ],
             "otherProjects": {
