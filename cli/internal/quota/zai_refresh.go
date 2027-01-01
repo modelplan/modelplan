@@ -48,7 +48,7 @@ func noteZaiRead(ctx context.Context, c *http.Client, code string) {
 	}
 }
 
-func (o *zaiReadObservation) result(e codexbarEntry, source string, now time.Time) *ZaiRefreshDiagnostic {
+func (o *zaiReadObservation) result(e nativeCacheEntry, source string, now time.Time) *ZaiRefreshDiagnostic {
 	result := "ok"
 	if e.Status != "ok" {
 		result = e.ErrorCode

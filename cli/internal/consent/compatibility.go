@@ -18,7 +18,6 @@ const ClaudeKeychainUnsetNotice = "Claude Code Keychain permission is unset"
 const ClaudeKeychainNextStep = "Allow Keychain for Claude Code in Settings"
 
 // KeychainSupported names the native route which actually uses Keychain. The
-// standard helper always disables it, including when its provider is Claude.
 func KeychainSupported(tool, backend, reader string) bool {
 	return tool == "claude" && backend == "native" && (reader == "native:claude" || reader == "native:claude-code")
 }
@@ -37,7 +36,7 @@ func (s State) KeychainStatus(tool, mode string) string {
 
 func (s State) keychainStatus(tool string) string {
 	r, exists := s.Tools[tool]
-	if !exists || !KeychainSupported(tool, r.Backend, r.ReaderID) || r.BrowserSession || r.KeyEnv != "" {
+	if !exists || !KeychainSupported(tool, r.Backend, r.ReaderID) || r.KeyEnv != "" {
 		return "unset"
 	}
 	r.restoreKeychain()

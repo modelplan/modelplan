@@ -419,7 +419,6 @@ func TestIdentityOffReadOnlyCommandsKeepCodexHolds(t *testing.T) {
 		{"connections", "--json"},
 		{"connections", "refresh", "--offline"},
 		{"doctor", "readers", "--json"},
-		{"codexbar", "status", "--json"},
 		{"project-labels", "status"},
 		{"statusline", "--preview", "--offline"},
 		{"usage", "gemini", "status"},

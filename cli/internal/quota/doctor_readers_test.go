@@ -164,7 +164,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 				state.LoginGeneration = access.LoginGeneration
 				state.GoodGeneration = access.LoginGeneration
 				state.Availability = status
-				state.Good = &codexbarEntry{Provider: hidden, Plan: hidden, Error: hidden, Status: status, ObservedAt: at, Windows: account.Windows}
+				state.Good = &nativeCacheEntry{Provider: hidden, Plan: hidden, Error: hidden, Status: status, ObservedAt: at, Windows: account.Windows}
 				if !saveCopilotState(cache, state) {
 					t.Fatal("save synthetic runtime cache")
 				}

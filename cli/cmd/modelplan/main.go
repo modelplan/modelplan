@@ -75,11 +75,9 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
   modelplan consent cleanup --json     retry interrupted scoped erasure
   modelplan consent reset confirmed --json
                                        confirmed recovery with a new epoch; grants must be given again
-  modelplan connect <provider> [--backend native|codexbar] [--region …] [--key-env NAME]
+  modelplan connect <provider> [--backend native] [--region …] [--key-env NAME]
   modelplan connect --detected [--privacy automatic|passive] [--json]
                                        preview or confirm the pre-checked detected-tool list once
-  modelplan connect <tool> --browser-session
-                                       separate advanced consent; browser Safe Storage and cookie cache explained
   modelplan disconnect <tool|--all>    revoke consent and delete that tool's cached readings
   modelplan connections [status|refresh]
                                        which reader serves each other plan (connections.json):
@@ -89,11 +87,7 @@ const usage = `modelplan — ModelPlan thin client (read-only, anonymous)
                                        minimax: MINIMAX_CODING_API_KEY, --region international|china;
                                        deepseek: DEEPSEEK_API_KEY (API balance);
                                        kiro asks kiro-cli); the key is never
-                                       stored. Providers without one stay on CodexBar
-  modelplan codexbar [status|enable <provider…>|disable [provider…]|fetch|refresh]
-                                       other plans through CodexBar's CLI (copilot, cursor, zai, kiro,
-                                       opencodego): off until enabled; CodexBar keeps the sign-ins,
-                                       this client fetches its pinned release and reads its JSON
+                                       stored
   modelplan advise [--source codex]    what to do about them now: step up before a reset, step down,
                                        switch back after it, peak hours, cards, public resets
                                        (--hook claude-code|codex: prompt hook; hints shown to the
@@ -152,7 +146,6 @@ Env: MODELPLAN_BASE, MODELPLAN_CACHE, MODELPLAN_LANG, NO_COLOR,
      MODELPLAN_READERS=passive|off (restrict shared reader permissions),
      MODELPLAN_EFFORT_SUGGESTION=on (opt in to local weekly effort suggestions; default off),
      MODELPLAN_TASK_BRIEF=off (no task-start brief), MODELPLAN_HISTORY=off (no quota history, speed measurement or tokens per day), MODELPLAN_CODEX_ACCOUNT=off (no Codex account reading),
-     MODELPLAN_CODEXBAR=off or a path (no CodexBar, or the CodexBar CLI to run),
      MODELPLAN_PROFILE_ROOT=<absolute dir> (keep all ModelPlan config and cache under dir: a fresh profile)
 `
 
@@ -286,13 +279,12 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	addContext := fs.String("add-context", "", "advise --hook: context for the model to hand over with the hints")
 	refreshAccount := fs.Bool("refresh-account", false, "quota: ask now for Codex's account windows and reset credits, and the saved-login readings")
 	remove := fs.Bool("remove", false, "declare: take the plan out of local.json")
-	backend := fs.String("backend", "native", "connect: native (this client's own reader) or codexbar")
+	backend := fs.String("backend", "native", "connect: native (this client's own reader)")
 	region := fs.String("region", "", "connect: the provider's region (zai: global or bigmodel-cn)")
 	profile := fs.String("profile", "", "connect zai: explicit local source (claude-code); no credential read during connect")
 	keyEnv := fs.String("key-env", "", "connect: the environment variable that holds the API key")
 	detected := fs.Bool("detected", false, "connect: choose detected tools with one consent confirmation")
 	privacy := fs.String("privacy", "", "connect --detected: automatic or passive")
-	browserSession := fs.Bool("browser-session", false, "connect: separately consent to one advanced browser-session provider")
 	all := fs.Bool("all", false, "disconnect: revoke all tools and delete readings")
 	qwenExport := fs.String("export", "", "qwen-usage: optional Qwen JSON export file or directory")
 	effortSuggestion := fs.String("effort-suggestion", "", "history: dismiss for one week, off, or on (local only)")
@@ -326,8 +318,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			action = "sync --background"
 		case cmd == "sync":
 			action = "sync"
-		case cmd == "codexbar" && fs.Arg(0) == "fetch":
-			action = "codexbar fetch"
 		}
 		if action != "" {
 			fmt.Fprintf(stderr, "%s cannot be used with --offline.\n", action)
@@ -485,14 +475,14 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return consentCmd(fs.Args(), stdin, stdout, st, c)
 	}
 	if cmd == "connect" && *detected {
-		if fs.NArg() != 0 || *browserSession {
+		if fs.NArg() != 0 {
 			fmt.Fprintln(stderr, "usage: modelplan connect --detected [--json] [--privacy automatic|passive]")
 			return exitUsage
 		}
 		return connectDetected(stdin, stdout, stderr, st, c, *privacy)
 	}
 	if cmd == "connect" {
-		return connectProvider(fs.Args(), stdin, stdout, stderr, st, c, *backend, *region, *keyEnv, *privacy, *profile, *browserSession)
+		return connectProvider(fs.Args(), stdin, stdout, stderr, st, c, *backend, *region, *keyEnv, *privacy, *profile)
 	}
 	if cmd == "disconnect" {
 		return disconnectTools(fs.Args(), *all, stdout, stderr, st, c)
@@ -712,9 +702,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 
 	case "connect", "disconnect", "connections":
 		return connectCmd(cmd, fs.Args(), stdout, stderr, st, c, *quiet, *scheduled, *backend, *region, *keyEnv)
-
-	case "codexbar":
-		return codexbarCmd(fs.Args(), stdout, stderr, st, c, *quiet)
 
 	case "declare":
 		return declareCmd(fs.Args(), stdout, stderr, st, c, *remove, *region)
@@ -1160,9 +1147,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 	}
 	if !c.offline {
 		refreshNativeLater(st)
-		if harness == "claude-code" {
-			refreshCodexBarLater(st, now)
-		} else {
+		if harness != "claude-code" {
 			refreshAccountLater(st) // the prompt uses the cached reading; the next one gets a fresher one
 		}
 	}
@@ -1228,7 +1213,7 @@ func adviseHookAt(stdin io.Reader, stdout io.Writer, style render.Style, st *sto
 				}
 				if m, plans := advise.Undeclared(a, report, d); m != nil && state.Once("declare|"+m.ID, now) {
 					self, _ := os.Executable()
-					shown = append(shown, declareNotice(m, plans, a.Harness.Endpoint, codexbarCommand(self), style.T == render.EN))
+					shown = append(shown, declareNotice(m, plans, a.Harness.Endpoint, executableCommand(self), style.T == render.EN))
 				}
 			}
 		}
@@ -1460,28 +1445,11 @@ func spendHook(stdout io.Writer, style render.Style, st *store.Store, harness, s
 	return 0
 }
 
-// refreshAccountLater asks Codex for the account reading (and CodexBar for the enabled
-// providers) in the background when the cached one is due, so hooks and the plugin never wait.
+// refreshAccountLater asks Codex for the account reading in the background when due.
 func refreshAccountLater(st *store.Store) {
 	now := time.Now()
 	if consent.Allowed("codex", consent.Runtime) && quota.AccountDue(st.Dir, now) {
 		_ = startDetached("quota", "--refresh-account", "--quiet", "--scheduled")
-	}
-	refreshCodexBarLater(st, now)
-}
-
-// refreshCodexBarLater runs CodexBar in the background for the enabled providers when the cached
-// reading is due (both hooks, quota and advise), so nothing waits for it.
-func refreshCodexBarLater(st *store.Store, now time.Time) {
-	p := quotaPaths(st)
-	if len(quota.CodexBarActive(p)) == 0 {
-		return
-	}
-	switch {
-	case quota.CodexBarFetchDue(st.Dir, now):
-		_ = startDetached("codexbar", "fetch", "--quiet") // refreshes once fetched
-	case quota.CodexBarDue(p, now):
-		_ = startDetached("codexbar", "refresh", "--quiet")
 	}
 }
 
@@ -1567,7 +1535,7 @@ func filterSource(es []advise.Event, source string) []advise.Event {
 
 // desktopCmd prints the personal snapshot (docs/personal-snapshot.md) for the desktop app: one
 // call gives it the sessions, quota, advice and measured speed. Like the hooks it refreshes the
-// Codex account reading, native readers, CodexBar and the publication in the background when due, records the quota
+// Codex account reading, native readers and the publication in the background when due, records the quota
 // history and Codex speed, and arms switch-back; it marks nothing as told, which the app does
 // for its own notifications.
 func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHistory bool) int {
@@ -1944,8 +1912,7 @@ func nonNil(es []advise.Event) []advise.Event {
 	return es
 }
 
-// quotaPaths: the shared cache, $CODEX_HOME (default ~/.codex), ~/.config/modelplan/local.json and
-// ~/.config/modelplan/codexbar.json.
+// quotaPaths: the shared cache, $CODEX_HOME (default ~/.codex) and ~/.config/modelplan/local.json.
 func quotaPaths(st *store.Store) quota.Paths {
 	return quota.ProductionPaths(st.Dir, version)
 }

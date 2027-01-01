@@ -18,7 +18,7 @@ func storeEntryRef(t *testing.T, cache string) string {
 		t.Fatal(err)
 	}
 	var doc struct {
-		Providers []codexbarEntry `json:"providers"`
+		Providers []nativeCacheEntry `json:"providers"`
 	}
 	if err := json.Unmarshal(b, &doc); err != nil {
 		t.Fatal(err)
