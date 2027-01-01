@@ -1,0 +1,20 @@
+// SPDX-License-Identifier: MIT
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import test from 'node:test';
+
+const pilot = new URL('../../desktop/native/tools/ci/design-capture-pilot/', import.meta.url);
+const scene = readFileSync(new URL('DesignCapture4642.swift', pilot), 'utf8');
+const deck = readFileSync(new URL('DesignCapture2487.swift', pilot), 'utf8');
+
+test('the monthly Deck passes supplied readings through the unread route, including the banked reset', () => {
+  assert.match(scene, /area: "unread-" \+ state, suffix: suffix,\s+locale: locale, dark: dark, given: rows/);
+  assert.match(deck, /quotaFixture\(area, clock: clock, given: given\)/);
+  // The area alone cannot tell a fresh or retained snapshot from an empty subscription.
+  assert.match(deck, /if !kept && !hasReading \{\s+\/\/ A previously known subscription/);
+  assert.match(deck, /let hasReading = given\?\.projection\.rows\.contains/);
+  assert.match(deck, /\$0\.valueState == \.current \|\| \$0\.valueState == \.retained/);
+  assert.match(deck, /"subscriptionRef": ref, "resetCards": cards/);
+  assert.match(deck, /"subscriptions": cardDetails/);
+  assert.match(scene, /page\.waitDOM\("!!document\.querySelector\('\.te-home-reserve'\)"\)/);
+});

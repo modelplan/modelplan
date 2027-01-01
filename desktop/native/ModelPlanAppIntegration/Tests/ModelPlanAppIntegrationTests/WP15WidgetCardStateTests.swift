@@ -64,7 +64,13 @@ enum WP15Rows {
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
         var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
         var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
-        let windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+        var windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+        // The shared wire sample carries every optional field, including a different credit amount.
+        for index in windows.indices {
+            for key in ["usedCredits", "mcpRemaining", "expiresAt"] {
+                windows[index].removeValue(forKey: key)
+            }
+        }
         let kept = old || failure != nil
         let formatter = ISO8601DateFormatter()
         let observed = formatter.string(from: now.addingTimeInterval(kept ? -3600 : -60))

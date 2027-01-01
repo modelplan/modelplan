@@ -27,12 +27,28 @@ extension G1SettingsJourneys {
                 // The shared Deck harness accepts a supplied snapshot through its unread route.
                 images += try await self.edgeDeck(capture, area: "unread-" + state, suffix: suffix,
                                                   locale: locale, dark: dark, given: rows) { page in
+                    let source = try XCTUnwrap(rows.projection.rows.first?.accounts.first)
+                    let delivered = try XCTUnwrap(page.rows.projection.rows.first?.accounts.first)
+                    XCTAssertEqual(delivered.valueState, source.valueState, state)
+                    XCTAssertEqual(delivered.windows.map(\.id), source.windows.map(\.id), state)
+                    XCTAssertEqual(delivered.windows.map(\.usedCredits), source.windows.map(\.usedCredits), state)
                     try await page.waitDOM("!!document.querySelector('.te-quota-home-row')")
                     let shown = "document.querySelector('.te-monthly-credits')"
                     try await page.waitDOM(amount.isEmpty ? "!\(shown)" : "\(shown)?.textContent.includes('\(amount)') === true")
+                    if state == "mixed" {
+                        try await page.waitDOM("document.querySelector('.te-quota-home-row small')?.textContent.includes('Pro 200') === true")
+                        try await page.waitDOM("document.querySelectorAll('.te-quota-home-row .te-home-quota-cell sup').length === 2")
+                    }
                     let all = try await page.image("deck-quota-overview-" + state)
                     try await page.press("key-sub-1")
                     try await page.waitDOM("!!document.querySelector('.te-home-window-row')")
+                    if state == "mixed" {
+                        try await page.waitDOM("!!document.querySelector('.te-home-reserve')")
+                    }
+                    let notes = "document.querySelector('[data-role=quota-home-window-scroll]')?.textContent"
+                    let expected = amount.isEmpty ? "12.5" : amount
+                    let present = amount.isEmpty ? "false" : "true"
+                    try await page.waitDOM("\(notes).includes('\(expected)') === \(present)")
                     return [all, try await page.image("deck-quota-single-" + state)]
                 }
             }
