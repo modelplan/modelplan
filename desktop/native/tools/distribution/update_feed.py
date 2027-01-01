@@ -161,6 +161,11 @@ def add_item(previous, *, feed, version, display_version, channel, archive_url, 
     ET.SubElement(item, f'{{{NS}}}minimumSystemVersion').text = MINIMUM_SYSTEM
     if channel == 'beta':
         ET.SubElement(item, f'{{{NS}}}channel').text = 'beta'
+    # Sparkle selects descriptions by system language. Keep both short lines for the app's language.
+    for language, notes in (('En', notes_en), ('Zh', notes_zh)):
+        summary = notes.strip().splitlines()[0].strip()
+        if len(summary) <= 120:
+            ET.SubElement(item, 'modelplanSummary' + language).text = summary
     # Plain text in an element: ElementTree escapes it, so notes can never inject markup.
     for lang, text in (('en', notes_en), ('zh-Hans', notes_zh), ('zh-Hant', notes_zh)):
         description = ET.SubElement(item, 'description', {XML_LANG: lang})

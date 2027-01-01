@@ -92,7 +92,7 @@ private actor IdleEngineClient: EngineClient {
         app.acknowledgeTEUpdate(id)
         XCTAssertFalse(app.appUpdateAvailable)
         XCTAssertNil(app.teUpdateReminder)
-        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true), "A read offer stays listed while it is offered")
+        XCTAssertEqual(app.teUpdateAlert, .init(id: id, read: true, version: "1.2.0"), "A read offer stays listed while it is offered")
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "1.2.0")
         var reminderChanges = 0
         app.onTEReminderChange = { reminderChanges += 1 }
@@ -109,9 +109,24 @@ private actor IdleEngineClient: EngineClient {
         app.acknowledgeTEUpdate(next)
         XCTAssertNil(app.teUpdateReminder)
         updater.onStateChange?(.failed, nil)
-        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true), "A failed check keeps the read row")
+        XCTAssertEqual(app.teUpdateAlert, .init(id: next, read: true, version: "1.2.0"), "A failed check keeps the read row")
         updater.onStateChange?(.current, nil)
         XCTAssertNil(app.teUpdateAlert, "Installed or withdrawn: the row leaves the list")
+        updater.onStateChange?(.checking, nil)
+        updater.onStateChange?(.failed, nil)
+        XCTAssertEqual(app.settingsHost.application.editor.context.updateState, .failed)
+        updater.onStateChange?(.available, offer)
+        try app.settingsHost.application.editor.request(.checkForUpdates)
+        XCTAssertNil(app.teUpdateReminder)
+        XCTAssertEqual(updater.checks, 2)
+        app.viewGlanceUpdate(UUID())
+        XCTAssertEqual(updater.checks, 2)
+        app.viewGlanceUpdate(try XCTUnwrap(app.teUpdateAlert?.id))
+        XCTAssertEqual(updater.checks, 3, "A read offer still opens from Glance")
+        updater.onStateChange?(.skipped, offer)
+        XCTAssertNil(app.teUpdateAlert)
+        XCTAssertNil(app.settingsHost.application.editor.context.availableUpdateVersion)
+        XCTAssertEqual(app.settingsHost.application.editor.context.skippedUpdateVersion, "1.2.0")
 
         // Restart: the same build is found again and stays read.
         let relaunched = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),

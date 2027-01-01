@@ -79,7 +79,7 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(tick(7_200, .unreachable), interval)
         XCTAssertEqual(reminder.offer?.buildVersion, "42")
         XCTAssertEqual(tick(10_800, .noUpdate), interval)
-        XCTAssertNil(reminder.alert)
+        XCTAssertNil(reminder.alert(language: .english))
         XCTAssertNil(reminder.unreadID)
         reminder.automaticChecks = false
         XCTAssertNil(tick(14_400, newer))
@@ -106,7 +106,13 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.0, .available)
         XCTAssertEqual(AppUpdateOutcome.found(offer).settingsState?.1, offer)
         XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState?.0, .current)
-        XCTAssertNil(AppUpdateOutcome.unreachable.settingsState, "A failed check restores the state before the check")
+        XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState?.0, .failed)
+        XCTAssertEqual(AppUpdateOutcome.skipped(offer).settingsState?.0, .skipped)
+        XCTAssertEqual(AppUpdateOutcome.skipped(offer).settingsState?.1, offer)
+        let skipped = AppUpdateOutcome.skipped(offer).settingsState
+        XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState(previous: skipped)?.1, offer)
+        XCTAssertEqual(AppUpdateOutcome.noUpdate.settingsState(previous: skipped)?.0, .skipped)
+        XCTAssertEqual(AppUpdateOutcome.unreachable.settingsState(previous: (.current, nil))?.0, .failed)
         XCTAssertNil(AppUpdateOutcome.dismissed.settingsState)
     }
 
@@ -168,6 +174,20 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(delays.isEmpty)
         XCTAssertLessThanOrEqual(delays.reduce(0, +), 180)
         XCTAssertNil(AppUpdateOwedCheck.delay(afterAttempt: -1))
+    }
+
+    func testOfferUsesTheAppLanguageAndSkipClearsTheReminder() {
+        var reminder = AppUpdateReminder()
+        reminder.automaticChecks = true
+        let offer = AppUpdateOffer(buildVersion: "9", displayVersion: "1.0.0-beta.9",
+                                   summaries: ["en": "One change", "zh": "一项改动"])
+        reminder.observe(.available, offer: offer)
+        XCTAssertEqual(reminder.alert(language: .english)?.version, "1.0 Beta 9")
+        XCTAssertEqual(reminder.alert(language: .chinese)?.version, "1.0 测试版 9")
+        XCTAssertEqual(reminder.alert(language: .chinese)?.summary, "一项改动")
+        reminder.observe(.skipped, offer: offer)
+        XCTAssertNil(reminder.unreadID)
+        XCTAssertNil(reminder.alert(language: .english))
     }
 
     func testUpdateLampFollowsTheUpdater() {

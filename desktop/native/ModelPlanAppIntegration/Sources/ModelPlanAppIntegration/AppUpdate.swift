@@ -94,20 +94,32 @@ public struct AppUpdateOffer: Equatable, Sendable {
     public let buildVersion: String
     public let displayVersion: String
 
-    public init(buildVersion: String, displayVersion: String) {
+    let summaries: [String: String]
+
+    public init(buildVersion: String, displayVersion: String, summaries: [String: String] = [:]) {
         self.buildVersion = buildVersion
         self.displayVersion = displayVersion
+        self.summaries = summaries.compactMapValues { text in
+            let line = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            return !line.isEmpty && line.count <= 120 && line.rangeOfCharacter(from: .newlines) == nil ? line : nil
+        }
     }
 }
 
 /// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
 public enum AppUpdateOutcome: Equatable, Sendable {
-    case found(AppUpdateOffer), noUpdate, unreachable, dismissed
+    case found(AppUpdateOffer), skipped(AppUpdateOffer), noUpdate, unreachable, dismissed
     public var settingsState: (SettingsUpdateState, AppUpdateOffer?)? {
+        settingsState(previous: nil)
+    }
+
+    func settingsState(previous: (SettingsUpdateState, AppUpdateOffer?)?) -> (SettingsUpdateState, AppUpdateOffer?)? {
         switch self {
         case .found(let offer): return (.available, offer)
-        case .noUpdate: return (.current, nil)
-        case .unreachable: return nil
+        // Background checks filter skipped builds. An empty result alone cannot establish that the app is current.
+        case .noUpdate: return previous?.0 == .skipped ? previous : (.current, nil)
+        case .skipped(let offer): return (.skipped, offer)
+        case .unreachable: return (.failed, nil)
         // Closing Sparkle's window, cancelling or postponing is not a failed check: leave the row as it was.
         case .dismissed: return nil
         }
@@ -135,11 +147,13 @@ struct AppUpdateReminder {
     /// The offer belonged to another feed.
     mutating func forget() { offerID = nil; offer = nil; restored = false }
 
-    var alert: TEUpdateAlert? {
+    func alert(language: SettingsLanguage) -> TEUpdateAlert? {
         guard automaticChecks, let offer, let offerID else { return nil }
-        return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild)
+        return .init(id: offerID, read: offer.buildVersion == acknowledgedBuild,
+                     version: SettingsAbout.releaseVersion(offer.displayVersion, language: language),
+                     summary: offer.summaries[language == .english ? "en" : "zh"])
     }
-    var unreadID: UUID? { alert.flatMap { $0.read ? nil : $0.id } }
+    var unreadID: UUID? { automaticChecks && offer?.buildVersion != acknowledgedBuild ? offerID : nil }
 
     mutating func observe(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
         switch state {
@@ -150,7 +164,7 @@ struct AppUpdateReminder {
             restored = false
         case .checking, .failed: break
         case .notChecked where restored: break // the updater starting up is not an answer
-        case .current, .notChecked, .unavailable:
+        case .current, .notChecked, .unavailable, .skipped:
             forget()
         }
     }
@@ -194,6 +208,7 @@ struct AppUpdateOfferMemory {
         let channel: UpdateChannel
         let build: String
         let version: String
+        let summaries: [String: String]?
     }
     let url: URL
     let installed: String
@@ -205,11 +220,12 @@ struct AppUpdateOfferMemory {
               let value = try? JSONDecoder().decode(Stored.self, from: data),
               value.installed == installed, value.channel == channel, !value.build.isEmpty, value.build.utf8.count <= 32,
               SettingsAbout(appVersion: value.version).version == value.version, value.version != "unknown" else { return nil }
-        return AppUpdateOffer(buildVersion: value.build, displayVersion: value.version)
+        return AppUpdateOffer(buildVersion: value.build, displayVersion: value.version, summaries: value.summaries ?? [:])
     }
     func save(_ offer: AppUpdateOffer?, channel: UpdateChannel) {
         guard let offer else { try? FileManager.default.removeItem(at: url); return }
-        let value = Stored(installed: installed, channel: channel, build: offer.buildVersion, version: offer.displayVersion)
+        let value = Stored(installed: installed, channel: channel, build: offer.buildVersion,
+                           version: offer.displayVersion, summaries: offer.summaries)
         guard let data = try? JSONEncoder().encode(value) else { return }
         try? data.write(to: url, options: .atomic)
     }
@@ -423,7 +439,8 @@ public enum AppUpdateServiceFactory {
 
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
         // A07: an answer from the previous channel's feed is not this channel's.
-        guard channels.acceptsResult, let (state, offer) = outcome.settingsState else { return }
+        guard channels.acceptsResult,
+              let (state, offer) = outcome.settingsState(previous: stateBeforeCheck ?? lastState) else { return }
         stateBeforeCheck = nil
         report(state, offer: offer)
     }
@@ -455,7 +472,11 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     nonisolated func feedParameters(for updater: SPUUpdater, sendingSystemProfile sendingProfile: Bool) -> [[String: String]] { [] }
 
     nonisolated func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        let offer = AppUpdateOffer(buildVersion: item.versionString, displayVersion: item.displayVersionString)
+        var summaries: [String: String] = [:]
+        summaries["en"] = item.propertiesDictionary["modelplanSummaryEn"] as? String
+        summaries["zh"] = item.propertiesDictionary["modelplanSummaryZh"] as? String
+        let offer = AppUpdateOffer(buildVersion: item.versionString, displayVersion: item.displayVersionString,
+                                   summaries: summaries)
         MainActor.assumeIsolated { owner?.observe(.found(offer)) }
     }
 
@@ -489,7 +510,8 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     nonisolated func updater(_ updater: SPUUpdater, userDidMake choice: SPUUserUpdateChoice, forUpdate updateItem: SUAppcastItem,
                              state: SPUUserUpdateState) {
         guard choice == .skip else { return }
-        MainActor.assumeIsolated { owner?.observe(.noUpdate) }
+        let skipped = AppUpdateOffer(buildVersion: updateItem.versionString, displayVersion: updateItem.displayVersionString)
+        MainActor.assumeIsolated { owner?.observe(.skipped(skipped)) }
     }
 
     // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.

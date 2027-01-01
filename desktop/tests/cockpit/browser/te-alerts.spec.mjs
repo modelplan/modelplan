@@ -469,7 +469,10 @@ test('P2-28: a reminder predicts a run-out only from a trusted forecast', async 
 });
 
 const offer = '00000000-0000-4000-8000-000000000123';
-for (const [locale, title, label] of [['en', 'All read', 'A ModelPlan update is available'], ['zh-CN', '全部已读', 'ModelPlan 有新版本']]) {
+for (const [locale, title, label, button, version] of [
+  ['en', 'All read', 'ModelPlan update available', 'View update', '1.0 Beta 9'],
+  ['zh-CN', '全部已读', 'ModelPlan 有新版本', '查看更新', '1.0 测试版 9'],
+]) {
   test(`D831 (${locale}): an acknowledged update stays listed as read until it is no longer offered`, async ({ page }) => {
     const data = reminderFixture();
     data.projection.unread = { records: [] };
@@ -479,20 +482,36 @@ for (const [locale, title, label] of [['en', 'All read', 'A ModelPlan update is 
     const key = reminderKey(page), list = page.locator('[data-role=te-reminder-list]');
     const update = list.locator('li', { hasText: label });
 
-    expect(await look({ teUpdateReminder: offer })).toBe(true);
+    const details = { teUpdateReminder: offer, teUpdateVersion: version, teUpdateSummary: '<one & two>' };
+    expect(await look(details)).toBe(true);
     await expect(key).toHaveAttribute('data-unread', '1');
     await key.press('Enter');
     await expect(update).toHaveAttribute('data-unread', 'true');
-    await update.locator('span').click({ position: { x: 10, y: 5 } });
+    await expect(update.locator('small')).toHaveText(version + ' · <one & two>');
+    await expect(update.getByRole('group')).toHaveAccessibleName(
+      [label, version, '<one & two>', locale === 'en' ? 'Unread' : '未读'].join(locale === 'en' ? ', ' : '，'));
+    await expect(update.locator('small > *')).toHaveCount(0);
+    const view = update.getByRole('button', { name: button, exact: true });
+    await expect(update.getByRole('button')).toHaveCount(1);
+    const dot = await update.locator('i').evaluate(i => getComputedStyle(i, '::before').backgroundColor);
+    expect(dot).toBe('rgb(223, 96, 76)');
+    await key.press('Tab');
+    await expect(view).toBeFocused();
+    await view.press('Enter');
+    await expect(list).toBeVisible();
+    expect(await updateAcks(page)).toEqual([offer]);
     expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teCheckUpdates').length)).toBe(1);
     await key.press('Enter');
     expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teAcknowledgeUpdate').map(m => m.key))).toEqual([offer]);
 
-    expect(await look({ teUpdateReminder: offer, teUpdateRead: true })).toBe(true);
+    expect(await look({ teUpdateReminder: offer, teUpdateRead: true, teUpdateVersion: version })).toBe(true);
     await expect(key).toHaveAttribute('data-unread', '0');
     await key.press('Enter');
     await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
     await expect(update).toHaveAttribute('data-unread', 'false');
+    await expect(update.locator('small')).toHaveText(version);
+    await expect(update.getByRole('group')).toHaveAccessibleName([label, version].join(locale === 'en' ? ', ' : '，'));
+    await expect(view).toBeVisible();
     await update.locator('span').click();
     expect(await page.evaluate(() => window.sent.filter(m => m.action === 'teCheckUpdates').length)).toBe(2);
     await key.press('Enter');

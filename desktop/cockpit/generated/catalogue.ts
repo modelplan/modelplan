@@ -50,14 +50,30 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "about.updateSkipped": [
+      "Skipped ",
+      {
+        "name": "version",
+        "type": "text"
+      }
+    ],
     "alerts.updateAvailable": [
-      "A ModelPlan update is available"
+      "ModelPlan update available"
+    ],
+    "alerts.updateUnread": [
+      "Unread"
+    ],
+    "alerts.viewUpdate": [
+      "View update"
     ],
     "common.unknown": [
       "unknown"
     ],
     "consent.waiting": [
       "Waiting for consent"
+    ],
+    "general.updateNote": [
+      "The Alerts lamp and a dot by the menu bar icon tell you about a new version"
     ],
     "glance.announcedReset": [
       " announced reset "
@@ -86,6 +102,14 @@ const patterns = {
         "type": "text"
       },
       " lasts to its reset"
+    ],
+    "glance.updateAvailable": [
+      "ModelPlan｜update available ",
+      {
+        "name": "version",
+        "type": "text"
+      },
+      " ›"
     ],
     "glance.waitingForConsent": [
       "waiting for consent · open Full panel to see what is read"
@@ -181,14 +205,30 @@ const patterns = {
     "about.updateCommand": [
       "modelplan update"
     ],
+    "about.updateSkipped": [
+      "已跳过 ",
+      {
+        "name": "version",
+        "type": "text"
+      }
+    ],
     "alerts.updateAvailable": [
       "ModelPlan 有新版本"
+    ],
+    "alerts.updateUnread": [
+      "未读"
+    ],
+    "alerts.viewUpdate": [
+      "查看更新"
     ],
     "common.unknown": [
       "未知"
     ],
     "consent.waiting": [
       "等你同意"
+    ],
+    "general.updateNote": [
+      "有新版本时，「提醒」灯亮，菜单栏图标旁多一个点"
     ],
     "glance.announcedReset": [
       " 官方公告 "
@@ -218,6 +258,14 @@ const patterns = {
         "type": "text"
       },
       " 个够用到下次重置"
+    ],
+    "glance.updateAvailable": [
+      "ModelPlan｜有新版本 ",
+      {
+        "name": "version",
+        "type": "text"
+      },
+      " ›"
     ],
     "glance.waitingForConsent": [
       "等你同意 · 在完整面板里看要读什么"
@@ -298,8 +346,20 @@ export function aboutUpdateCommand(locale: string): string {
   return format(patterns, locale, "about.updateCommand", {});
 }
 
+export function aboutUpdateSkipped(locale: string, params: { version: string }): string {
+  return format(patterns, locale, "about.updateSkipped", params);
+}
+
 export function alertsUpdateAvailable(locale: string): string {
   return format(patterns, locale, "alerts.updateAvailable", {});
+}
+
+export function alertsUpdateUnread(locale: string): string {
+  return format(patterns, locale, "alerts.updateUnread", {});
+}
+
+export function alertsViewUpdate(locale: string): string {
+  return format(patterns, locale, "alerts.viewUpdate", {});
 }
 
 export function commonUnknown(locale: string): string {
@@ -308,6 +368,10 @@ export function commonUnknown(locale: string): string {
 
 export function consentWaiting(locale: string): string {
   return format(patterns, locale, "consent.waiting", {});
+}
+
+export function generalUpdateNote(locale: string): string {
+  return format(patterns, locale, "general.updateNote", {});
 }
 
 export function glanceAnnouncedReset(locale: string): string {
@@ -328,6 +392,10 @@ export function glanceFailedReadingDate(locale: string, params: { date: string }
 
 export function glanceOneLasts(locale: string, params: { all: string; some: string }): string {
   return format(patterns, locale, "glance.oneLasts", params);
+}
+
+export function glanceUpdateAvailable(locale: string, params: { version: string }): string {
+  return format(patterns, locale, "glance.updateAvailable", params);
 }
 
 export function glanceWaitingForConsent(locale: string): string {

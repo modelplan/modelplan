@@ -446,7 +446,15 @@ struct StatusNoticePresentation {
     private let installedVersion: String
     /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
-    var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
+    var teUpdateAlert: TEUpdateAlert? {
+        updateReminder.alert(language: settings.editor.snapshot?.preferences.language ?? .fallback)
+    }
+
+    func checkForUpdates() {
+        guard let updateService else { return }
+        if let id = teUpdateReminder { acknowledgeTEUpdate(id) }
+        updateService.checkNow()
+    }
     var onTEReminderChange: (() -> Void)?
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
@@ -1515,7 +1523,7 @@ struct StatusNoticePresentation {
                 guard let self, confirmed, !self.terminating else { return }
                 self.clearAppCache()
             }
-        case .checkForUpdates: updateService?.checkNow()
+        case .checkForUpdates: checkForUpdates()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
             exportDiagnostics(preferences.language, settings.editor.context.about, settingsHost.window)
@@ -1545,10 +1553,13 @@ struct StatusNoticePresentation {
         }
         let offeredVersion = updateReminder.offer?.displayVersion
         let checked = updateService?.lastUpdateCheckDate
+        let skipped = state == .skipped ? offer?.displayVersion : nil
         let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
+            || context.skippedUpdateVersion != skipped
             || context.lastUpdateCheckDate != checked
         if settingsChanged {
             context.updateState = state; context.availableUpdateVersion = offeredVersion
+            context.skippedUpdateVersion = skipped
             context.lastUpdateCheckDate = checked
             settings.update(context: context)
         }
@@ -2069,7 +2080,7 @@ struct StatusNoticePresentation {
         let version = SettingsAbout(appVersion: offeredVersion).version
         let title = SettingsText("New Version \(version) Available…", "新版本 \(version) 可安装…").value(language)
         return .init(title: title, accessibilityID: "status.installUpdate", action: { [weak self] in
-            self?.updateService?.checkNow()
+            self?.checkForUpdates()
         })
     }
 

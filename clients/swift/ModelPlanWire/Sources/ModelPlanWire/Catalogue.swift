@@ -13,14 +13,19 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.updateCommand": ["modelplan update"],
-            "alerts.updateAvailable": ["A ModelPlan update is available"],
+            "about.updateSkipped": ["Skipped ", "{version}"],
+            "alerts.updateAvailable": ["ModelPlan update available"],
+            "alerts.updateUnread": ["Unread"],
+            "alerts.viewUpdate": ["View update"],
             "common.unknown": ["unknown"],
             "consent.waiting": ["Waiting for consent"],
+            "general.updateNote": ["The Alerts lamp and a dot by the menu bar icon tell you about a new version"],
             "glance.announcedReset": [" announced reset "],
             "glance.conditionalResetSeparator": [", announced reset by "],
             "glance.extraReset": [" extra reset "],
             "glance.failedReadingDate": ["Can't read · last ", "{date}"],
             "glance.oneLasts": ["{some}", " of the other ", "{all}", " lasts to its reset"],
+            "glance.updateAvailable": ["ModelPlan｜update available ", "{version}", " ›"],
             "glance.waitingForConsent": ["waiting for consent · open Full panel to see what is read"],
             "reading.cantRead": ["can't read"],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
@@ -37,14 +42,19 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.olderTerminalCLI": ["终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.updateCommand": ["modelplan update"],
+            "about.updateSkipped": ["已跳过 ", "{version}"],
             "alerts.updateAvailable": ["ModelPlan 有新版本"],
+            "alerts.updateUnread": ["未读"],
+            "alerts.viewUpdate": ["查看更新"],
             "common.unknown": ["未知"],
             "consent.waiting": ["等你同意"],
+            "general.updateNote": ["有新版本时，「提醒」灯亮，菜单栏图标旁多一个点"],
             "glance.announcedReset": [" 官方公告 "],
             "glance.conditionalResetSeparator": ["，官方预告 "],
             "glance.extraReset": [" 额外重置"],
             "glance.failedReadingDate": ["读不到 · 上次 ", "{date}"],
             "glance.oneLasts": ["其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"],
+            "glance.updateAvailable": ["ModelPlan｜有新版本 ", "{version}", " ›"],
             "glance.waitingForConsent": ["等你同意 · 在完整面板里看要读什么"],
             "reading.cantRead": ["读不到"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
@@ -87,12 +97,24 @@ public enum WireCatalogue {
         sentence("alerts.updateAvailable", locale: locale)!
     }
 
+    public static func alertsUpdateUnread(locale: String) -> String {
+        sentence("alerts.updateUnread", locale: locale)!
+    }
+
+    public static func alertsViewUpdate(locale: String) -> String {
+        sentence("alerts.viewUpdate", locale: locale)!
+    }
+
     public static func commonUnknown(locale: String) -> String {
         sentence("common.unknown", locale: locale)!
     }
 
     public static func consentWaiting(locale: String) -> String {
         sentence("consent.waiting", locale: locale)!
+    }
+
+    public static func generalUpdateNote(locale: String) -> String {
+        sentence("general.updateNote", locale: locale)!
     }
 
     public static func glanceAnnouncedReset(locale: String) -> String {

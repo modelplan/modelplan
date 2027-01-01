@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanWire
 
 /// What a login item macOS cannot find tells its owner to do, in both Settings windows.
 public enum SettingsLoginGuidance {
@@ -254,6 +255,10 @@ public extension SettingsPageContext {
                 case .available:
                     let version = context.about.safeVersion(context.availableUpdateVersion ?? "")
                     words = ("Available: " + version, "可用版本：" + version)
+                case .skipped:
+                    let version = SettingsAbout.releaseVersion(context.skippedUpdateVersion ?? "", language: language)
+                    let skipped = WireCatalogue.sentence("about.updateSkipped", locale: language.rawValue, params: ["version": version]) ?? version
+                    words = (skipped, skipped)
                 case .failed: words = ("Could not check for updates", "无法检查更新")
                 }
                 if !context.capabilities.updateServiceAvailable {

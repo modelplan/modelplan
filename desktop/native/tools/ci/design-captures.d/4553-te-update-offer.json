@@ -1,0 +1,16 @@
+{
+  "id": "4553-te-update-offer",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4553",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": ["manifest.json"],
+  "verifier": null
+}

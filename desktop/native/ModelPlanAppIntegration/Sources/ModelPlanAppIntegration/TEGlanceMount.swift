@@ -5,6 +5,12 @@ import ModelPlanEngineClient
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    func viewGlanceUpdate(_ id: UUID) {
+        guard teUpdateAlert?.id == id, updateService != nil else { return }
+        teGlance?.surfaceFollows()
+        checkForUpdates()
+    }
+
     /// Management links go straight to Settings even when another tool awaits consent.
     func openGlanceSubscriptions() {
         Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
@@ -49,11 +55,7 @@ extension EngineDockMenuApplication {
                 self?.openGlanceSubscriptions()
             },
             reviewConsent: reviewConsent,
-            viewUpdate: { [weak self] id in
-                guard let self, self.teUpdateReminder == id, let updater = self.updateService else { return }
-                self.teGlance?.surfaceFollows()
-                updater.checkNow()
-            },
+            viewUpdate: { [weak self] id in self?.viewGlanceUpdate(id) },
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
                 return deckPlace(frame)

@@ -718,6 +718,10 @@ import ModelPlanWire
         XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: false, serviceAvailable: true), .failed)
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
         XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed)
+        for state in [SettingsUpdateState.checking, .failed] {
+            XCTAssertEqual(Row.make(state: state, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
+        }
+        XCTAssertEqual(Row.make(state: .skipped, version: nil, skipped: "1.0.5", automatic: true, serviceAvailable: true), .skipped("1.0.5"))
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
     }
 

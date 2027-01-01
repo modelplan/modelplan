@@ -55,6 +55,14 @@ class UpdateFeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'nonempty'):
             add(None, '1', length=0)
 
+    def test_update_summaries_are_separate_short_plain_text_lines(self):
+        root = ET.fromstring(add(None, '1', notes_en='A & B\nDetails', notes_zh='修复。\n详情'))
+        self.assertEqual(root.findtext('.//modelplanSummaryEn'), 'A & B')
+        self.assertEqual(root.findtext('.//modelplanSummaryZh'), '修复。')
+        long = ET.fromstring(add(None, '1', notes_en='x' * 121))
+        self.assertIsNone(long.find('.//modelplanSummaryEn'))
+        self.assertEqual(long.findtext('.//modelplanSummaryZh'), '修复。')
+
     def test_notes_are_escaped_text_and_no_remote_notes_link(self):
         data = add(None, '1', notes_en='<script>alert(1)</script>')
         self.assertNotIn(b'<script>', data)

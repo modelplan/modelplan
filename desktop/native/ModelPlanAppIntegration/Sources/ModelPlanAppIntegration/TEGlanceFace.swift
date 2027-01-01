@@ -131,8 +131,10 @@ import ModelPlanWire
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
             let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
             let action: TEGlanceAction?
-            if alert.memberID.isEmpty {
-                action = alerts?.update.map { .viewUpdate($0) }
+            if let id = alerts?.listedUpdate, alert.id == id.uuidString {
+                action = .viewUpdate(id)
+            } else if alert.memberID.isEmpty {
+                action = nil
             } else {
                 action = .route(.glanceOpenMember(alert.memberID))
             }
@@ -823,6 +825,11 @@ import ModelPlanWire
         rule(Self.lower + 32, ink)
         for (index, row) in alerts.rows.enumerated() {
             let baseline = Self.alertTop + CGFloat(index) * 20 + 13.75
+            if row.id == alerts.listedUpdate?.uuidString {
+                ink.text(row.message, x: Self.left, baseline: baseline, width: Self.right - Self.left, size: 11,
+                         color: alerts.update == nil ? TEQuotaInk.muted : TEQuotaInk.light)
+                continue
+            }
             let time = ink.width(row.time, size: 11), message = Self.left + 78
             ink.text(row.name, x: Self.left, baseline: baseline, width: 70, size: 11, color: TEQuotaInk.muted)
             ink.text(row.message, x: message, baseline: baseline, width: Self.right - message - (time > 0 ? time + 8 : 0), size: 11,

@@ -39,7 +39,8 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false, update: UUID? = nil, viewUpdate: @escaping @MainActor (UUID) -> Void = { _ in },
+    private func content(chinese: Bool = false, update: UUID? = nil, read: Bool = false,
+                         viewUpdate: @escaping @MainActor (UUID) -> Void = { _ in },
                          onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
             display: { [unowned self] in (surface, countsUsed) },
@@ -47,7 +48,8 @@ import XCTest
             alerts: { [unowned self] _, _, chinese, used in
                 onAlerts(used)
                 if let update {
-                    return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: false), inputs: [],
+                    let version = chinese ? "1.0 测试版 9" : "1.0 Beta 9"
+                    return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: read, version: version), inputs: [],
                                           runOuts: [:], names: [:], now: Date(), chinese: chinese)
                 }
                 return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
@@ -117,6 +119,22 @@ import XCTest
             try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
             XCTAssertEqual(opened, [id])
             withExtendedLifetime(glance) {}
+        }
+    }
+
+    func testReadUpdateStillOpensInBothLanguages() async throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, read: true, viewUpdate: { opened.append($0) })
+            let (_, panel) = try await open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.spoken, chinese ? "ModelPlan｜有新版本 1.0 测试版 9 ›" : "ModelPlan｜update available 1.0 Beta 9 ›")
+            XCTAssertEqual(view.face?.alerts?.count, 0)
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
         }
     }
 

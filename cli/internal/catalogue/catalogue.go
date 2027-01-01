@@ -25,14 +25,19 @@ var patterns = []struct {
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.updateCommand": {"modelplan update"},
-		"alerts.updateAvailable": {"A ModelPlan update is available"},
+		"about.updateSkipped": {"Skipped ", "{version}"},
+		"alerts.updateAvailable": {"ModelPlan update available"},
+		"alerts.updateUnread": {"Unread"},
+		"alerts.viewUpdate": {"View update"},
 		"common.unknown": {"unknown"},
 		"consent.waiting": {"Waiting for consent"},
+		"general.updateNote": {"The Alerts lamp and a dot by the menu bar icon tell you about a new version"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
 		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
 		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
+		"glance.updateAvailable": {"ModelPlan｜update available ", "{version}", " ›"},
 		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
 		"reading.cantRead": {"can't read"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
@@ -49,14 +54,19 @@ var patterns = []struct {
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
 		"about.olderTerminalCLI": {"终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
 		"about.updateCommand": {"modelplan update"},
+		"about.updateSkipped": {"已跳过 ", "{version}"},
 		"alerts.updateAvailable": {"ModelPlan 有新版本"},
+		"alerts.updateUnread": {"未读"},
+		"alerts.viewUpdate": {"查看更新"},
 		"common.unknown": {"未知"},
 		"consent.waiting": {"等你同意"},
+		"general.updateNote": {"有新版本时，「提醒」灯亮，菜单栏图标旁多一个点"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
 		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
 		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
+		"glance.updateAvailable": {"ModelPlan｜有新版本 ", "{version}", " ›"},
 		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
 		"reading.cantRead": {"读不到"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
@@ -124,9 +134,24 @@ func AboutUpdateCommand() Message {
 	return Message{Key: "about.updateCommand", Params: map[string]any{}}
 }
 
+// AboutUpdateSkipped is the message "about.updateSkipped".
+func AboutUpdateSkipped(pVersion string) Message {
+	return Message{Key: "about.updateSkipped", Params: map[string]any{"version": pVersion}}
+}
+
 // AlertsUpdateAvailable is the message "alerts.updateAvailable".
 func AlertsUpdateAvailable() Message {
 	return Message{Key: "alerts.updateAvailable", Params: map[string]any{}}
+}
+
+// AlertsUpdateUnread is the message "alerts.updateUnread".
+func AlertsUpdateUnread() Message {
+	return Message{Key: "alerts.updateUnread", Params: map[string]any{}}
+}
+
+// AlertsViewUpdate is the message "alerts.viewUpdate".
+func AlertsViewUpdate() Message {
+	return Message{Key: "alerts.viewUpdate", Params: map[string]any{}}
 }
 
 // CommonUnknown is the message "common.unknown".
@@ -137,6 +162,11 @@ func CommonUnknown() Message {
 // ConsentWaiting is the message "consent.waiting".
 func ConsentWaiting() Message {
 	return Message{Key: "consent.waiting", Params: map[string]any{}}
+}
+
+// GeneralUpdateNote is the message "general.updateNote".
+func GeneralUpdateNote() Message {
+	return Message{Key: "general.updateNote", Params: map[string]any{}}
 }
 
 // GlanceAnnouncedReset is the message "glance.announcedReset".
@@ -162,6 +192,11 @@ func GlanceFailedReadingDate(pDate string) Message {
 // GlanceOneLasts is the message "glance.oneLasts".
 func GlanceOneLasts(pAll string, pSome string) Message {
 	return Message{Key: "glance.oneLasts", Params: map[string]any{"all": pAll, "some": pSome}}
+}
+
+// GlanceUpdateAvailable is the message "glance.updateAvailable".
+func GlanceUpdateAvailable(pVersion string) Message {
+	return Message{Key: "glance.updateAvailable", Params: map[string]any{"version": pVersion}}
 }
 
 // GlanceWaitingForConsent is the message "glance.waitingForConsent".

@@ -40,6 +40,56 @@ private struct CaptureVariant {
 private let captureOffer = AppUpdateOffer(buildVersion: "980", displayVersion: "9.8.7")
 
 extension G1SettingsJourneys {
+    func testHostedDesignCapture4553() async throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        let environment = ProcessInfo.processInfo.environment
+        let application = NSApplication.shared
+        application.setActivationPolicy(.regular)
+        let savedAppearance = application.appearance
+        defer { application.appearance = savedAppearance }
+        var images: [[String: Any]] = []
+        for finish in ["silver", "black"] {
+            for locale in ["en-US", "zh-CN"] {
+                let variant = CaptureVariant(finish: finish, locale: locale)
+                application.appearance = NSAppearance(named: variant.appearanceName)
+                let updater = CaptureUpdater()
+                let app = try await alertApplication(updater, locale: locale)
+                let offer = AppUpdateOffer(buildVersion: "981", displayVersion: "1.0.0-beta.9")
+                updater.onStateChange?(.available, offer)
+                for state in ["unread", "focus", "read"] {
+                    if state == "read" { app.acknowledgeTEUpdate(try XCTUnwrap(app.teUpdateReminder)) }
+                    let alert = try XCTUnwrap(app.teUpdateAlert)
+                    XCTAssertEqual(alert.read, state == "read")
+                    let png = try TEGlanceFaceTests.updatePicture(alert, chinese: variant.chinese, dark: variant.dark,
+                                                                 focused: state == "focus")
+                    let name = "glance-update-\(state)-\(variant.suffix)"
+                    let file = name + ".png"
+                    try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
+                    images.append(["scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
+                                   "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
+                                   "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]])
+                }
+                updater.onStateChange?(.skipped, offer)
+                XCTAssertNil(app.teUpdateAlert)
+                let window = try await teSettings(app, pane: "about", variant)
+                defer { window.orderOut(nil) }
+                let text = try visibleText(window)
+                XCTAssertTrue(text.contains(variant.words("Skipped 1.0 Beta 9", "已跳过 1.0 测试版 9")))
+                XCTAssertFalse(text.contains(variant.words("Up to date", "已是最新")))
+                let check = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? NSButton }
+                    .first { $0.action == NSSelectorFromString("checkForUpdates") })
+                XCTAssertEqual(check.title, variant.words("Check for Updates", "检查更新"))
+                XCTAssertTrue(check.isEnabled)
+                images.append(try await captureSettled(capture, window, scenario: "about-update-skipped-\(variant.suffix)", locale: locale))
+            }
+        }
+        try capture.writeManifest([
+            "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
+            "headSHA": capture.headSHA, "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
+            "runAttempt": capture.attempt, "captures": images
+        ])
+    }
+
     func testHostedDesignCapture2417() async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let harnessSHA = try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"])
@@ -212,7 +262,7 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: variant.dark ? .night : .day, locale: variant.chinese ? .zhCN : .en, profile: .full,
-                                 reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver)
+                                 reduceMotion: true, skin: variant.dark ? .teBlack : .teSilver, teCanUpdate: true)
         owner.hasSubscriptions = { true }
         owner.teUpdateAlert = { [weak app] in app?.teUpdateAlert }
 
@@ -291,6 +341,10 @@ extension G1SettingsJourneys {
         let root = "document.querySelector('[data-role=te-deck]')"
         let label = WireCatalogue.alertsUpdateAvailable(locale: variant.locale)
         let allRead = variant.words("All read", "全部已读")
+        let button = WireCatalogue.alertsViewUpdate(locale: variant.locale)
+        let offer = "\(list)?.querySelector('li[data-update-offer]')"
+        let details = "\(offer)?.querySelector('small')?.textContent === '9.8.7' && "
+            + "\(offer)?.querySelectorAll('button').length === 1 && \(offer)?.querySelector('button')?.textContent === '\(button)'"
         func frame(_ state: String) async throws -> [String: Any] {
             var image = try await captureSettled(capture, window, scenario: "te-deck-\(state)-\(variant.suffix)",
                                                  locale: variant.locale)
@@ -305,6 +359,7 @@ extension G1SettingsJourneys {
         images.append(try captureMenuBar(capture, app, scenario: "menubar-unread-\(variant.suffix)", variant))
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.querySelector('li[data-update-offer][data-unread=true]')?.textContent.includes('\(label)')")
+        try await waitForAlertDOM(web, details + " && getComputedStyle(\(offer).querySelector('i'), '::before').backgroundColor === 'rgb(223, 96, 76)'")
         images.append(try await frame("alerts-unread"))
 
         try await toggle()
@@ -315,6 +370,7 @@ extension G1SettingsJourneys {
         XCTAssertEqual(app.settingsHost.application.editor.context.availableUpdateVersion, "9.8.7")
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-update-offer][data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
+        try await waitForAlertDOM(web, details)
         images.append(try await frame("alerts-read"))
         try await toggle()
         try await waitForAlertDOM(web, "!\(list)")
