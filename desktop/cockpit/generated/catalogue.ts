@@ -4,6 +4,15 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "glance.announcedReset": [
+      " announced reset "
+    ],
+    "glance.conditionalResetSeparator": [
+      ", announced reset by "
+    ],
+    "glance.extraReset": [
+      " extra reset "
+    ],
     "reset.confirmed": [
       "extra reset (confirmed)"
     ],
@@ -29,11 +38,23 @@ const patterns = {
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
+    "subscriptions.savedSignInPermission": [
+      "The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
   },
   "zh-CN": {
+    "glance.announcedReset": [
+      " 官方公告 "
+    ],
+    "glance.conditionalResetSeparator": [
+      "，官方预告 "
+    ],
+    "glance.extraReset": [
+      " 额外重置"
+    ],
     "reset.confirmed": [
       "额外重置（已确认）"
     ],
@@ -57,6 +78,9 @@ const patterns = {
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
     ],
+    "subscriptions.savedSignInPermission": [
+      "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"
+    ],
     "summary.readersOff": [
       "读取已关闭"
     ]
@@ -67,6 +91,18 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function glanceAnnouncedReset(locale: string): string {
+  return format(patterns, locale, "glance.announcedReset", {});
+}
+
+export function glanceConditionalResetSeparator(locale: string): string {
+  return format(patterns, locale, "glance.conditionalResetSeparator", {});
+}
+
+export function glanceExtraReset(locale: string): string {
+  return format(patterns, locale, "glance.extraReset", {});
 }
 
 export function resetConfirmed(locale: string): string {
@@ -87,6 +123,10 @@ export function resetSpareIssued(locale: string, params: { time: string }): stri
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {
   return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
+}
+
+export function subscriptionsSavedSignInPermission(locale: string): string {
+  return format(patterns, locale, "subscriptions.savedSignInPermission", {});
 }
 
 export function summaryReadersOff(locale: string): string {

@@ -12,6 +12,7 @@ import (
 
 // announcement is one official reset ahead that is not yet confirmed. A date has no time of day.
 type announcement struct {
+	id       string
 	at       time.Time
 	dateOnly bool
 	through  time.Time
@@ -36,7 +37,7 @@ func (b *builder) scheduled(m member, deadlines bool) []announcement {
 			continue
 		}
 		b.wake(e.ExpiresAt)
-		next := announcement{at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
+		next := announcement{id: e.ID, at: e.Schedule.Moment(b.in.Zone), dateOnly: e.Schedule.Precision == "date"}
 		if next.dateOnly {
 			next.at = b.announcedDay(*e.Schedule, next.at)
 			if next.at.IsZero() {
@@ -104,9 +105,9 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 
 // A lane marks the middle of a range. The conclusion uses its deadline,
 // including when the midpoint is already past.
-func (b *builder) tightDeadline(m *member) time.Time {
+func (b *builder) tightDeadline(m *member) announcement {
 	if !m.current() {
-		return time.Time{}
+		return announcement{}
 	}
 	w := m.window
 	if m.blocker != nil {
@@ -116,20 +117,20 @@ func (b *builder) tightDeadline(m *member) time.Time {
 	}
 	if w == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 5*3600 ||
 		(m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight")) {
-		return time.Time{}
+		return announcement{}
 	}
-	var earliest time.Time
+	var earliest announcement
 	for _, a := range b.scheduled(*m, true) {
 		if a.through.IsZero() {
 			continue
 		}
 		b.wake(a.through.Add(-deadline.Lead))
 		if deadline.Upcoming(b.in.Now, a.through, w.ResetsAt, a.arrival.State) &&
-			(earliest.IsZero() || a.through.Before(earliest)) {
-			earliest = a.through
+			(earliest.through.IsZero() || a.through.Before(earliest.through)) {
+			earliest = a
 		}
 	}
-	b.wake(earliest)
+	b.wake(earliest.through)
 	return earliest
 }
 

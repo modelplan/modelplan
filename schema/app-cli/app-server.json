@@ -9010,6 +9010,9 @@
         "name": {
           "$ref": "#/$defs/Text"
         },
+        "resetEventId": {
+          "type": "string"
+        },
         "rest": {
           "$ref": "#/$defs/Text"
         },
