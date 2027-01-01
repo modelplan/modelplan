@@ -7,7 +7,7 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { test } from 'node:test';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
-import { acceptanceSeedHash, deckClickFixtureHashes, edgeCountsShown, edgePageLamps } from '../native-values.mjs';
+import { acceptanceSeedHash, edgeCountsShown, edgePageLamps } from '../native-values.mjs';
 
 const native = path => readFileSync(new URL('../../../native/' + path, import.meta.url), 'utf8');
 
@@ -112,10 +112,17 @@ test('#3831: the subscription permission cases use the manager’s exact bilingu
   }
 });
 
-test('a changed Deck click fixture reaches the browser spec through its hash', () => {
-  for (const [name, hash] of Object.entries(deckClickFixtureHashes)) {
-    const text = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/' + name);
-    assert.equal(createHash('sha256').update(text).digest('hex'), hash, name + ' changed: update its hash in native-values.mjs');
+test('a change to a Deck click fixture alone runs the browser spec, which reads the native test’s file (#4286)', () => {
+  const workflow = readFileSync(new URL('../../../../.github/workflows/u11-cockpit.yml', import.meta.url), 'utf8');
+  const watched = new RegExp(/^ +QUEUE_PATHS: (\^\(.+\))$/m.exec(workflow)[1]);
+  const spec = readFileSync(new URL('../browser/deck-click-list.spec.mjs', import.meta.url), 'utf8');
+  const mount = native('ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NativeDeckMountTests.swift');
+  const folder = 'ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/';
+  assert.ok(spec.includes(`new URL('../../../native/${folder}', import.meta.url)`));
+  for (const [name, type] of [['deck-click-list', 'json'], ['deck-lcd-probe', 'js']]) {
+    assert.ok(spec.includes(`new URL('${name}.${type}', fixtures)`), name);
+    assert.ok(mount.includes(`Bundle.module.url(forResource: "${name}", withExtension: "${type}")`), name);
+    assert.match(`desktop/native/${folder}${name}.${type}`, watched);
   }
 });
 
