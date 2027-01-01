@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import type { Appearance, ShellState } from '../bridge.js';
+import type { Appearance } from '../bridge.js';
 import type { DetectedTool } from '../first-run-detection.js';
 import type { CockpitRange } from '../range.js';
 import { teCopy } from '../strings/te/common.js';
@@ -26,7 +26,7 @@ export interface QuotaContext {
   readonly showUsed: boolean;
   readonly readingIndicator?: boolean;
   readonly engineBusy: boolean;
-  readonly readersOffText?: ShellState['readersOffText'];
+  readonly readersOff?: boolean;
   readonly detected: readonly DetectedTool[];
   readonly managedSubscriptions: boolean;
   readonly preview: string | null;
@@ -77,9 +77,9 @@ export function quotaClock(c: QuotaContext, pages: DisplayFacts, now: number) {
 
 export function quotaContext(c: QuotaContext, pages: DisplayFacts, now: number, hasDelivery: boolean): QuotaDisplayContext {
   const { appearance, rows, models, modelID, range, tapeHome, tapeOffset, tapeReadingAt, tapeDrag, tapeZoom,
-    scope, page, screenPage, showUsed, readingIndicator, engineBusy, readersOffText, detected, managedSubscriptions,
+    scope, page, screenPage, showUsed, readingIndicator, engineBusy, readersOff, detected, managedSubscriptions,
     preview, holdingDial, gap, note, local, shortTime, since, text } = c;
   return { appearance, rows, models, modelID, range, tapeHome, tapeOffset, tapeReadingAt, tapeDrag, tapeZoom,
-    scope, page, screenPage, showUsed, readingIndicator, engineBusy, readersOffText, detected, managedSubscriptions,
+    scope, page, screenPage, showUsed, readingIndicator, engineBusy, readersOff, detected, managedSubscriptions,
     preview, holdingDial, gap, note, local, shortTime, since, text, pages, hasDelivery, ...quotaClock(c, pages, now) };
 }

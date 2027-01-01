@@ -24,7 +24,7 @@ const tool = (entry, accounts) => ({ ...entry.row, name: { en: 'Vendor', zh: '�
 const deck = (...rows) => deckModel({ projection: { rows },
   subscriptions: rows.flatMap(row => row.accounts.map(({ subscriptionRef }) => ({ subscriptionRef }))) }, now);
 
-function page(model, scope = 'all', locale = 'en', range = 'today') {
+function page(model, scope = 'all', locale = 'en', range = 'today', offset = 0) {
   const { rows, selected } = model.quota(false, scope);
   const input = {
     appearance: { locale }, rows, models: [], modelID: '', scope, page: 0, screenPage: 0, range,
@@ -33,7 +33,7 @@ function page(model, scope = 'all', locale = 'en', range = 'today') {
     local: text => text[locale === 'en' ? 'en' : 'zh'], text: key => teCopy[locale][key],
     shortTime: at => new Date(at).toISOString().slice(11, 16), since: minutes => teCountdown(locale, minutes),
   };
-  const projected = model.quotaPage(input, { now: model.now, selected, visible: rows,
+  const projected = model.quotaPage(input, { now: model.now, selected, visible: rows.slice(offset, offset + 4),
     firstRun: false, focusedTool: false, detectionList: false }, () => ({ span: 86_400_000 }));
   // Only the comparison overlay takes the live skin. Every quota view here draws from the projection alone.
   const drawn = renderQuota(null, projected);
@@ -65,6 +65,23 @@ test('Two subscriptions of one vendor keep their own cell, plan and clock even w
   const after = page(model.at(Date.parse(old.display[2].from)));
   assert.deepEqual(after.projected.rows.map(row => row.cells[0]), [undefined, undefined]);
   assert.deepEqual(after.projected.rows.map(row => row.cells[1].remaining), [70, 70]);
+});
+
+test('#3956 a repeated key on a later page uses the whole membership for rows and lanes', () => {
+  const fresh = example('the cells hold the short and the long window');
+  const members = Array.from({ length: 6 }, (_, index) => account(fresh, String(index), 'Pro 200'));
+  const model = deck(tool(fresh, members));
+  for (const locale of ['en', 'zh-CN']) {
+    const { projected, drawn } = page(model, 'all', locale, '7d', 4);
+    const name = locale === 'en' ? 'Vendor' : '厂商';
+    assert.deepEqual(projected.rows.map(row => row.name), [name + ' 1', name + ' 2']);
+    const [lane] = projected.conclusion.strip.tracks;
+    assert.equal(lane.label, name + ' Pro 200 1');
+    assert.ok(drawn.top.includes(name + ' 1'));
+    assert.ok(drawn.lower.includes(lane.label));
+    assert.equal(lane.tag, '200 1');
+    assert.ok(drawn.lower.includes('> 200 1</span>'));
+  }
 });
 
 test('A kept timeout has a cause and grey figures, a subscription without information has neither a number nor a forecast', () => {
@@ -122,7 +139,7 @@ test('The number of quota derivations in the skin is zero', () => {
     const source = readFileSync(new URL('src/skins/te/' + file, cockpit), 'utf8');
     const tree = ts.createSourceFile(file, source, ts.ScriptTarget.Latest, true);
     function visit(node) {
-      if (ts.isIdentifier(node) && !ts.isExportSpecifier(node.parent) && /^(QuotaRow|QuotaWindow|WireAccount|WireRow|WireWindow|Date|Intl|projectedRemaining|planWide|quotaCells|columnCells|gapCoverage|gapStart|tapeConclusion|keptAfterFailure|expiredRows|sameLocalDay|homeUsage|quotaPace|readingCurrent|monthlyQuota|overviewSlots|detailWindows|quotaEvents|tapeFacts|lastReadFailed|readingOffset|countdownOffset)$/.test(node.text)) {
+      if (ts.isIdentifier(node) && !ts.isExportSpecifier(node.parent) && /^(QuotaRow|QuotaWindow|WireAccount|WireRow|WireWindow|Date|Intl|projectedRemaining|planWide|quotaCells|columnCells|gapCoverage|gapStart|tapeConclusion|keptAfterFailure|expiredRows|sameLocalDay|homeUsage|quotaPace|readingCurrent|monthlyQuota|sharedKeySuffix|resetAlertName|summaryReadersOff|summarySentence|overviewSlots|detailWindows|quotaEvents|tapeFacts|lastReadFailed|readingOffset|countdownOffset)$/.test(node.text)) {
         violations.push(file + ' ' + node.text);
       }
       if (ts.isPropertyAccessExpression(node) && /^(account|wire|display|consent|failed|valueState|quotaDisplay|observed|runOut|tapeOffset|shortTime|since|text|local)$/.test(node.name.text) &&

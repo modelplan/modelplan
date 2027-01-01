@@ -2,6 +2,7 @@
 import { teEdgeWords, teEventMonthDay, teGlanceConclusion, teTapeWeekdayWidth, teTapeWords, teTapeLegend, teShortWindow } from '../strings/te/quota.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
 import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, type TapeInputs, type TapeLabel } from './events.js';
+import { sharedKeySuffix } from './quota-events.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
 import { providerCatalogue } from '../../generated/providers.js';
@@ -49,7 +50,7 @@ export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow;
 /** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
 export interface Moment { at: number; facts: MomentFact[] }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
-export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment }
+export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment; members?: readonly QuotaRow[] }
 
 // D24 laneSub0 and blockWin: the recovery markers follow the weekly window, unless
 // another plan-wide window is already exhausted or is forecast to run out first.
@@ -264,7 +265,9 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       ? rows.filter(other => other !== row && other.row.id === row.row.id && other.account)
       : [];
     const plan = twins.length && row.account?.plan.name ? local(row.account.plan.name) : '';
-    const label = plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ? plain + ' ' + teShortWindow(locale, seconds) : plain;
+    const suffix = selected ? '' : sharedKeySuffix(view.members ?? rows, row, local);
+    const label = (plan ? plain + ' ' + plan : seconds && laneNames.filter(other => other === plain).length > 1 ?
+      plain + ' ' + teShortWindow(locale, seconds) : plain) + suffix;
     const windows = laneWindows.filter(window => !window.stale);
     const usable = !row.failed && !row.consent && windows.some(window => window.remaining !== null);
     const rules = inputs.peaks.filter(peak => peak.rowId === row.row.id);
@@ -362,7 +365,7 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       const fact = blocked ? blockedFact(row, windows, view.moment.at, now, earlyReset) : undefined;
       if (fact) view.moment.facts.push(fact);
     }
-    const tag = plan ? planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) : '';
+    const tag = plan ? planTag(plan, twins.flatMap(other => other.account?.plan.name ? [local(other.account.plan.name)] : [])) + suffix : '';
     return { label, plain, tag, spoken, missingRules, failure, items,
       monthly: unread || retained ? undefined : monthBands, marks: unread || retained && !failedRead ? [] : marks };
   });

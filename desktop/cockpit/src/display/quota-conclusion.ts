@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { summaryReadersOff } from '../../generated/catalogue.js';
 import { teCommonWords, teRangeNames } from '../strings/te/common.js';
 import { teEdgeWords, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReturnWindow, teTapeLegend, teTapeWords, teWindowWord, teQuotaNoun, teSelectedQuotaHeading } from '../strings/te/quota.js';
 import { isTapeEstimate, keptAfterFailure, quotaEvents, tapeConclusion } from './events.js';
@@ -59,7 +60,10 @@ function gapDetails(c: QuotaDisplayContext, now: number, visible: QuotaRow[], se
 
 export function readersOffMessage(c: QuotaContext, pages: DisplayFacts) {
   if (c.rows.length) return undefined;
-  return pages.summary?.state === 'readers_off' ? pages.summary.text : c.readersOffText;
+  const { locale } = c.appearance;
+  const summary = pages.summary;
+  if (summary?.state === 'readers_off') return summary.sentence(locale) ?? c.local(summary.text);
+  return c.readersOff ? summaryReadersOff(locale) : undefined;
 }
 
 /** #4237: the fact of a chosen moment that is no event: used up, else expected to have run out, else peak hours; a limit
@@ -113,7 +117,7 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   const message = (role: string, title: string, note = '', button: string = subscriptions) =>
     ({ kind: 'message', role, title, note, button } as const);
   const readersOff = readersOffMessage(c, c.pages);
-  if (readersOff) return message('', c.local(readersOff));
+  if (readersOff) return message('', readersOff);
   if (!c.rows.length) {
     const hidden = c.pages.hidden(c.detected);
     if (hidden === 'all') return message('te-all-hidden', edge.allHidden, edge.allHiddenNote);
@@ -168,7 +172,7 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
   // The strip writes down what its bands hold at the chosen moment (#4237).
   const moment: Moment | undefined = c.tapeOffset ? { at: now + c.tapeOffset, facts: [] } : undefined;
   const strip = c.hasDelivery ? projectTape(c.pages.tape, visible, selected, now, c.range, locale, c.local, undefined,
-    { ...view, strip: true, plate: stamp, moment }) : undefined;
+    { ...view, members: c.rows, strip: true, plate: stamp, moment }) : undefined;
   // One fact ends the line: the event exactly there, else what holds there.
   const state = moment && !event ? momentLine(c, moment.facts, selected, now) : undefined;
   const preview = teCommonWords[locale].previewBadge.trimEnd();

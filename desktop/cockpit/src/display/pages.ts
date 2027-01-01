@@ -5,6 +5,7 @@ import type { DetectedTool } from '../first-run-detection.js';
 import { COCKPIT_RANGES, type CockpitRange } from '../range.js';
 import { hasConnected, hiddenState } from '../members.js';
 import { cautionItems } from '../caution.js';
+import { resetAlertName } from './quota-events.js';
 import { tapeInputs } from './events.js';
 import { projectModelChart, projectModels, type ModelOptions } from './model-facts.js';
 import { projectModelsPage, type ChartOptions } from './models-page.js';
@@ -17,7 +18,7 @@ import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectQuotaPage, type QuotaPage, type QuotaPageInputs } from './quota-page.js';
 import { projectHomeUsage } from './home-usage.js';
-import { summaryText } from './messages.js';
+import { summarySentence, summaryText } from './messages.js';
 
 export interface DisplayContext {
   readonly now: number;
@@ -40,7 +41,8 @@ function displayFacts(data?: WireCockpitData) {
   return {
     deliveredAt,
     tape: tapeInputs(data ?? {}),
-    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
+    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data),
+      sentence: (locale: string) => summarySentence(data, locale) },
     connected: () => !!data && hasConnected(data),
     /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
      *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */
@@ -89,7 +91,8 @@ function displayFacts(data?: WireCockpitData) {
     alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;
       return data ? cautionItems(data, now, red, yellow, true, (member, window) =>
-        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
+        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null,
+        (member, language) => resetAlertName({ rows }, member, language))
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
     },
   } as const;

@@ -6,7 +6,7 @@ import { tePageNames, teRangeNames } from '../strings/te/common.js';
 import { teEdgeWords, teExpiryText, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teShortReserveText, teTapeWords, teWindowPeriod, teSpelledDuration, teGlanceWords } from '../strings/te/quota.js';
 import { keptAfterFailure, projectedRemaining } from './events.js';
 import { observation } from './observation.js';
-import { expiredStatus } from './quota-events.js';
+import { expiredStatus, sharedKeySuffix } from './quota-events.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
 import { detailWindows, gapStart, overviewSlots } from './quota-preview.js';
 import { readEmpty, tapeEventTime } from './tape.js';
@@ -189,7 +189,7 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
     planWide(window) && index === 1 && monthlyQuota(window.wire) ? long === 'both' && teLongColumn[c.appearance.locale].prefix :
       !planWide(window) || window.wire.role !== (index === 0 ? 'session' : 'weekly'));
   return (selected ? [selected] : visible).map((row, index) => {
-    const name = c.local(row.row.name);
+    const name = c.local(row.row.name) + sharedKeySuffix(c.rows, row, c.local);
     const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
     const reserve = row.reserve;
     const spare = reserve?.count ? teReserveText(c.appearance.locale, reserve.count) : '';
