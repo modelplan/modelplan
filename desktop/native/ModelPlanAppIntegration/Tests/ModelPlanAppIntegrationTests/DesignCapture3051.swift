@@ -80,9 +80,7 @@ struct WidgetTableRow: Decodable {
 
     // Each size, finish and language starts a fresh app. Parse the immutable catalog once per test process.
     private static let catalog = Result<[String: Any], Error> {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        let data = try SurfaceScenes.data()
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
@@ -330,6 +328,9 @@ struct WidgetTableRow: Decodable {
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
+            // The monthly amount and unfinished removal have no shared scenes yet.
+            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
+            "tile-key-removal-unfinished", "card-key-removal-unfinished",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
@@ -805,13 +806,14 @@ struct WidgetTableRow: Decodable {
     /// The app on the right edge with the scene's rows, through its normal entry, once the widget shows them.
     private func withApp(_ scene: WidgetScene, appearance: SettingsTheme, size: SettingsSize, language: SettingsLanguage,
                          showPercentages: Bool = true,
+                         autoHide: Bool = false,
                          _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
-            p.te.appearance = appearance; p.showPercentages = showPercentages
+            p.te.appearance = appearance; p.showPercentages = showPercentages; p.autoHide = autoHide
             if scene.name == "counted-used-up" { p.percentageMode = .used }
             for _ in 0..<16 { p.onboarding.next() }
         }
@@ -1323,6 +1325,49 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    /// #4291: OpenCode Go was read before and its older saved key waits for permission: the widget, the card of its tile
+    /// and the tucked strip. The strip is five points wide, so its picture is eight times as large.
+    func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let english = locale == "en-US"
+        let language: SettingsLanguage = english ? .english : .chinese
+        let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        let scene = WidgetScene(name: "saved-key-waits", rows: .engine("saved_key_waits"))
+        let row = try XCTUnwrap(teWidgetScene("saved_key_waits").rows.first { $0.needsUser == true })
+        let words = try XCTUnwrap(row.card)
+        let cause = english ? words.cause.en : words.cause.zh, step = english ? words.nextStep.en : words.nextStep.zh
+        try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            let tile = try XCTUnwrap(host.dockView.teTilesForChecks.first { $0.strip == .unreadable })
+            XCTAssertTrue(tile.spoken.contains(cause), tile.spoken)
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("widget-tile-\(suffix)"))
+            let content = try XCTUnwrap(host.cardContent(for: row.memberId))
+            XCTAssertFalse(content.rows.contains { $0.kind == .quota || $0.kind == .extraQuota })
+            try presentSyntheticHostCard(host, id: row.memberId)
+            let fields = host.card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+            let painted = fields.map(\.stringValue).joined(separator: "\n")
+            XCTAssertTrue(fields.contains { $0.stringValue == "?" }, painted)
+            XCTAssertTrue(fields.contains { $0.stringValue.hasPrefix(cause) }, painted)
+            let read = try XCTUnwrap(content.teLastOK, painted)
+            XCTAssertTrue(fields.contains { $0.stringValue.hasSuffix(read) }, painted)
+            // What the lines say after wrapping: the whole cause and the whole step.
+            XCTAssertTrue(host.card.teLinesForChecks("te.conclusion").map { $0.text }.joined().hasPrefix(cause), painted)
+            XCTAssertEqual(host.card.teLinesForChecks("te.basis").map { $0.text }.joined(), step, painted)
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("widget-card-\(suffix)"))
+        }
+        try await withApp(scene, appearance: finish, size: .medium, language: language, autoHide: true) { app in
+            let host = app.composition.dock
+            for _ in 0..<500 where host.edgePresentation?.state != .sliver {
+                host.refreshPresence()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(host.edgePresentation?.state, .sliver)
+            let strip = try host.prepareSliver(size: XCTUnwrap(host.edgePresentation?.placement).sliverFrame.size)
+            XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.unreadable])
+            try write(try draw(strip, scale: 8), to: folder.appendingPathComponent("widget-strip-\(suffix)"))
+        }
+    }
+
     /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
     private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
                                 check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
@@ -1578,8 +1623,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The widget at 2x, as DesignCaptureWidget draws it.
-    private func draw(_ view: NSView) throws -> CGImage {
-        let scale: CGFloat = 2
+    private func draw(_ view: NSView, scale: CGFloat = 2) throws -> CGImage {
         let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)

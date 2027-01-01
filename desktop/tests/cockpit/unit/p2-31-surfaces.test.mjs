@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: MIT
 // P2-31 / P2-34: the native Glance and widget get finished rows from Go (cli/internal/surfaces). The Deck's quota page
 // is held to the same scenes: same subscription, same number, same window, same mark.
+import { loadScenes } from "../../../../scripts/surfaces/load.mjs";
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {linkCompiledStudy} from '../compiled-study-link.mjs';
 
 linkCompiledStudy();
 const {displayedWindow,longColumn,monthlyOnly,monthlyQuota,planWide,quotaCells,quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {teLongColumn,teShortWindow}=await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
-const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url),'utf8'));
+const golden=loadScenes();
 const now=Date.parse(golden.now);
 
 test('P2-31: the Deck quota page reads the same subscriptions, numbers and marks as the native forms',()=>{

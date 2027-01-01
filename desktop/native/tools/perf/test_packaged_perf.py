@@ -206,6 +206,43 @@ class LogTests(unittest.TestCase):
         self.assertIsNone(perf.fresh_at(self.LINES[:2]))
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
 
+    def test_startup_probe_retains_only_numeric_offsets_and_sink_durations(self):
+        lines = [self.LINES[0], self.LINES[-1]]
+        for i, stage in enumerate(("metal.deck.bgra8Unorm.library-start", "metal.deck.bgra8Unorm.library-end",
+                                   "metal.compact.rgba8Unorm.tile.rgba16Float.pipeline-end", "hidden-prewarm-end",
+                                   "compact-plate-wait-end", "codex-decoded", "codex-handoff", "codex-store-entry",
+                                   "codex-store-applied", "sink.2.1", "codex-widget-drawn", "private-account")):
+            lines.append(f"timing launch stage={stage} uptimeMs={5100 + i} sinceStartMs=100 durationMs=14")
+        trace = perf.startup_trace(lines, [])
+        self.assertEqual(trace["metal.deck.bgra8Unorm.library-end"], 101)
+        self.assertEqual(trace["metal.compact.rgba8Unorm.tile.rgba16Float.pipeline-end"], 102)
+        self.assertEqual(trace["sink.2.1.durationMs"], 14)
+        self.assertEqual(trace["codex-widget-drawn"], 110)
+        self.assertNotIn("private-account", trace)
+
+    def test_startup_comparisons_stay_out_of_samples_and_verdict(self):
+        modes = []
+
+        def launch(rig, home, mode):
+            modes.append(mode)
+            value = 1200 if mode == "official" else 5000
+            return value, {"first-fresh.codex": value}
+
+        with patch.object(perf, "startup_launch", launch), patch.dict(os.environ, GITHUB_SHA="workflow"), \
+                redirect_stdout(io.StringIO()):
+            result = perf.new_result("subject")
+            perf.merge(result, perf.measure_engine_start(None, None))
+            result["startupComparisons"] = perf.compare_startup(None, None)
+        self.assertEqual(result["workflowSHA"], "workflow")
+        self.assertEqual(result["subjectSHA"], "subject")
+        self.assertEqual(result["samples"]["firstCodexReadingMs"], [1200] * 10)
+        self.assertEqual(len(result["samples"]["startupTraceMs"]), 10)
+        self.assertEqual(result["firstCodexReadingMs"], 1200)
+        self.assertEqual(modes[:10], ["official"] * 10)
+        for mode in ("no-hidden-deck", "no-compact-metal"):
+            self.assertEqual(result["startupComparisons"][mode], [{"first-fresh.codex": 5000}] * 3)
+        self.assertFalse(perf.failed_keys(result))
+
     def test_a_press_without_a_reading_says_what_followed(self):
         self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged; Retry: no action logged")
         self.assertEqual(perf.after_press(1, self.LINES[:2]),
@@ -252,6 +289,7 @@ class RequestTests(unittest.TestCase):
         with patch.multiple(perf, Session=Session, measure_manual_refresh=boom,
                             measure_idle=lambda *_: {"idleCpuPercent": 1.0, "idleRssMiB": 2.0, "samples": {"n": 1}},
                             measure_requests=lambda *_: {f"requestsPerHour.{t}": 6 for t in fixtures.MEASURED_TOOLS},
+                            compare_startup=lambda *_: {},
                             measure_engine_start=lambda *_: {"firstCodexReadingMs": 9}), \
                 redirect_stdout(io.StringIO()):
             perf.measure(rig, result, 0, 1, 1)

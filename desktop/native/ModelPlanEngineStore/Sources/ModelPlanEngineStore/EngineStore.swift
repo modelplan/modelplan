@@ -38,6 +38,8 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
     private var readerLog = ReaderStateLog()
     /// WP-17 cold-start stages; tests inject their own clock and sink.
     var launchTiming: LaunchTimingLog = .shared
+    private var startupDelivery = 0
+    private var startupComplete = false
     private var refreshObservers: [UUID:(WireRequestID,[WireRefreshScheduled])->Void] = [:]
 
     public func observeRefreshReplies(_ observer:@escaping (WireRequestID,[WireRefreshScheduled])->Void) -> UUID {
@@ -60,7 +62,11 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
     public func consume(_ event: EngineClientEvent) async {
         // No suspension or RPC: the UI/cache barrier is acknowledged only
         // after Core reset, synchronous sink clearing, and empty-state fanout.
+        let tracing = LaunchTimingLog.startupProbe != nil && !startupComplete
+        let fresh = tracing && event.hasFreshCodexRow
+        if fresh { launchTiming.mark("codex-store-entry") }
         let effect = core.apply(event)
+        if fresh { launchTiming.mark("codex-store-applied") }
         deliveryTrace.observe(event)
         switch event {
         case .rowsChanged, .clearPrivateViews:
@@ -75,9 +81,19 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
         if case .clearPrivateViews(let invalidation) = effect {
             for sink in liveSinks() { sink.clearPrivateViews(invalidation) }
         }
-        for sink in liveSinks() {
+        if tracing { startupDelivery += 1 }
+        for (index, sink) in liveSinks().enumerated() {
+            let start = tracing ? ProcessInfo.processInfo.systemUptime : 0
             (sink as? any EngineStoreEventSink)?.acceptedEvent(event)
             sink.apply(snapshot)
+            if tracing {
+                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
+                launchTiming.mark("sink.\(startupDelivery).\(index + 1)", detail: "durationMs=\(Int(elapsed.rounded()))")
+            }
+        }
+        if fresh {
+            startupComplete = true
+            launchTiming.mark("codex-sinks-complete")
         }
     }
 

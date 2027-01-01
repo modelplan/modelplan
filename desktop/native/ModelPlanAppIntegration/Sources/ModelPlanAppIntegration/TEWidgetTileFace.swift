@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanDock
+import ModelPlanEngineClient
+import ModelPlanSettings
 import ModelPlanTEShell
 import ModelPlanWire
 
@@ -102,6 +104,10 @@ import ModelPlanWire
             switch part {
             case .number:
                 numberWidth = number(row, at: at, x: x, y: y, color: color, ink)
+                if LaunchTimingLog.startupProbe != nil, row.rowId == SettingsConnectionTool.codex.rawValue,
+                   row.tile == .normal, numberWidth > 0 {
+                    LaunchTimingLog.shared.mark("codex-widget-drawn")
+                }
             case .badge:
                 guard let sign = TEWidgetTileLayout.sign(row) else { break }
                 let place = at.number(row), gap = numberWidth > 0 ? at.badgeGap : 0

@@ -180,6 +180,7 @@ import WebKit
         let deck = resources.surface
         surface = deck
         presentation = appearance
+        TEShellRenderer.startupTrace?("metal.deck.bgra8Unorm.device.\(device == nil ? 0 : 1)")
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
                                            layout: deck, clock: clock, brandMarks: resources.marks)
@@ -203,6 +204,9 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        metal.drawKeyPrint = { [weak controls] box, ctx in controls?.drawUsagePrint(box, ctx) }
+        metal.onKeyPrintMoved = { [weak controls] moving in controls?.setMovingPrint(moving) }
+        controls.onPrintChanged = { [weak metal] in metal?.invalidateKeyPrint() }
         metal.increaseContrast = appearance.teContrast
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
@@ -353,7 +357,14 @@ private final class RangePreviewMark: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
     /// The print of the page's frames. Nil before the first one and after a clear.
-    var printed: [HardwareLegend]? { didSet { if printed != oldValue { needsDisplay = true } } }
+    var printed: [HardwareLegend]? {
+        didSet {
+            guard printed != oldValue else { return }
+            needsDisplay = true
+            if printed?.first(where: { $0.partId == TEKeyTravel.pilot }) !=
+                oldValue?.first(where: { $0.partId == TEKeyTravel.pilot }) { invalidateUsagePrint() }
+        }
+    }
     /// Without a print from the page, only the keys whose word depends on no account and no reading carry one.
     var legends: [HardwareLegend] {
         get { printed ?? (presentation?.locale == .zhCN ? HardwareFixedLegends.zhCN : HardwareFixedLegends.en) }
@@ -366,7 +377,56 @@ private final class RangePreviewMark: NSView {
     /// The stop where the thumb of the drawn plate rests until a frame moves it.
     static let restingRange = 1
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
-    var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
+    var presentation: CockpitAppearance? {
+        didSet {
+            if presentation != oldValue { needsDisplay = true }
+            if presentation?.theme != oldValue?.theme || presentation?.locale != oldValue?.locale { invalidateUsagePrint() }
+        }
+    }
+    var onPrintChanged: (() -> Void)?
+    private var usagePrint: CGImage?
+    private var movingPrint = false
+
+    private func invalidateUsagePrint() {
+        usagePrint = nil
+        onPrintChanged?()
+    }
+
+    func setMovingPrint(_ moving: Bool) {
+        guard moving != movingPrint, let r = surface?.parts.first(where: { $0.id == TEKeyTravel.pilot })?.rect else { return }
+        movingPrint = moving
+        setNeedsDisplay(CGRect(x: r.x, y: r.y, width: r.w, height: r.h))
+        displayIfNeeded()
+    }
+
+    /// Both the resting layer and the Metal upload blit the same Core Text pixels.
+    /// A change of backing scale needs a fresh raster, never a stretched legend.
+    func drawUsagePrint(_ box: CGRect, _ ctx: CGContext) {
+        guard let presentation, let legend = legends.first(where: { $0.partId == TEKeyTravel.pilot }) else { return }
+        let device = ctx.convertToDeviceSpace(box)
+        let width = Int(device.width.rounded()), height = Int(device.height.rounded())
+        guard width > 0, height > 0 else { return }
+        if usagePrint?.width != width || usagePrint?.height != height {
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+                                         bytesPerRow: width * 4, space: space,
+                                         bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return }
+            bitmap.clear(CGRect(x: 0, y: 0, width: width, height: height))
+            bitmap.translateBy(x: 0, y: CGFloat(height))
+            bitmap.scaleBy(x: CGFloat(width) / box.width, y: -CGFloat(height) / box.height)
+            preparePrint(bitmap)
+            key(bitmap, legend, CGRect(origin: .zero, size: box.size),
+                english: presentation.locale == .en, dark: presentation.theme == .night)
+            usagePrint = bitmap.makeImage()
+        }
+        guard let usagePrint else { return }
+        ctx.saveGState()
+        defer { ctx.restoreGState() }
+        ctx.interpolationQuality = .none
+        ctx.translateBy(x: box.minX, y: box.maxY)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.draw(usagePrint, in: CGRect(origin: .zero, size: box.size))
+    }
     private lazy var rangePreview: NSView = {
         let mark = RangePreviewMark()
         mark.wantsLayer = true
@@ -518,15 +578,13 @@ private final class RangePreviewMark: NSView {
         let english = presentation.locale == .en
         ctx.saveGState()
         defer { ctx.restoreGState() }
-        ctx.setShouldSmoothFonts(false)
-        ctx.setAllowsFontSmoothing(false)
-        ctx.setShouldSubpixelPositionFonts(true)
-        ctx.setShouldSubpixelQuantizeFonts(false)
-        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
+        preparePrint(ctx)
         for part in surface.parts {
             let r = part.rect
             let box = CGRect(x: r.x, y: r.y, width: r.w, height: r.h)
-            if part.id == "wordmark" {
+            if part.id == TEKeyTravel.pilot {
+                if !movingPrint { drawUsagePrint(box, ctx) }
+            } else if part.id == "wordmark" {
                 DeckLine("ModelPlan", P.brandSize, P.medium, dark ? B.brand : S.brand, P.brandTracking)
                     .draw(ctx, box.minX, P.brandBaseline)
             } else if part.kind == .slider {
@@ -564,6 +622,14 @@ private final class RangePreviewMark: NSView {
                 }
             }
         }
+    }
+
+    private func preparePrint(_ ctx: CGContext) {
+        ctx.setShouldSmoothFonts(false)
+        ctx.setAllowsFontSmoothing(false)
+        ctx.setShouldSubpixelPositionFonts(true)
+        ctx.setShouldSubpixelQuantizeFonts(false)
+        ctx.textMatrix = CGAffineTransform(scaleX: 1, y: -1)
     }
 
     private func subscription(_ ctx: CGContext, _ legend: HardwareLegend, _ box: CGRect, _ ink: [Double]) {
@@ -637,7 +703,15 @@ private final class RangePreviewMark: NSView {
             drawIcon(ctx, icon, x, box.midY + offset - size / 2, size, deckColor(ink))
             x += size + gap
         }
-        line.draw(ctx, x, box.midY + P.keyBaseline)
+        let baseline = page ? pageKeyBaseline(in: box, context: ctx) : box.midY + P.keyBaseline
+        line.draw(ctx, x, baseline)
+    }
+
+    // The cap bitmap starts at zero while the view draws in Deck coordinates.
+    // Round from the key centre so both paths resolve half-pixel ties down the page.
+    func pageKeyBaseline(in box: CGRect, context: CGContext) -> CGFloat {
+        let scale = context.convertToDeviceSpace(box).height / box.height
+        return box.midY + (P.keyBaseline * scale).rounded() / scale
     }
 
     private func drawIcon(_ ctx: CGContext, _ icon: String, _ x: CGFloat, _ y: CGFloat, _ size: CGFloat, _ ink: CGColor) {

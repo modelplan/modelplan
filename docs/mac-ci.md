@@ -996,7 +996,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    It builds the pinned merge, runs the headless leg, the GUI selection (below), the
    `desktop/native` checks and the tests of the touched packages. Compile, contract checks and tests block.
    The job has 90 minutes.
-3. **`mac / pictures`** (hosted `macos-15`, 35 minutes) takes its own lane for a `Design-captures:` declaration.
+3. **`mac / pictures`** (hosted `macos-15`, 52 minutes) takes its own lane for a `Design-captures:` declaration.
    It builds the integration target with the harnesses, renders the [design captures](design-captures.md) and uploads
    them as soon as they are ready. The tests may still be running.
 4. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
@@ -1024,7 +1024,8 @@ A red one fails the job, and so blocks the merge. A hosted `macos-15` has a wind
 - **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
-  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
+  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed engine scene in
+  `schema/app-cli/surfaces/scenes/` that shows a row, picks the classes that read
   the table and those that name the row. Other resources, web sources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
 - **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of

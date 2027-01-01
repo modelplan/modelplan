@@ -21,7 +21,7 @@ import AppKit
     let cells: [CGRect]
   }
 
-  private static let renderer = try? TEShellRenderer()
+  private static let renderer = try? TEShellRenderer(trace: TEShellRenderer.startupTrace)
   private static var templates: [Bool: TEShellScene] = [:]
   private var previous: Request?
   private var raster: NSImage?
@@ -43,6 +43,7 @@ import AppKit
   /// of that one composite. Keep the centre on its original subpixel phase at each backing scale.
   public static func drawLamp(at center: CGPoint, color: TEShellAnimator.LampColor?, dark: Bool,
                               greyKey: Bool = false, opacity: Double = 1) {
+    guard !TEShellRenderer.skipCompactMetal else { return }
     guard let context = NSGraphicsContext.current?.cgContext else { return }
     let scale = abs(context.ctm.a)
     guard scale > 0 else { return }
@@ -86,9 +87,12 @@ import AppKit
   public func image(_ surface: Surface, size: CGSize, radius: CGFloat, dark: Bool, scale: CGFloat,
                     keys: [CGRect], glass: CGRect? = nil, cells: [CGRect] = []) -> NSImage? {
     guard size.width > 0, size.height > 0, scale > 0 else { return nil }
+    guard !TEShellRenderer.skipCompactMetal else { return nil }
     let request = Request(surface: surface, size: size, radius: radius, dark: dark, scale: scale,
                           keys: keys, glass: glass, cells: cells)
     if previous != request {
+      TEShellRenderer.startupTrace?("compact-plate-start")
+      defer { TEShellRenderer.startupTrace?("compact-plate-end") }
       previous = request
       if let renderer = Self.renderer, let image = try? Self.render(request, using: renderer).cgImage() {
         raster = NSImage(cgImage: image, size: request.size)

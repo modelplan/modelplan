@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// Display-only formatting for reported credits; underlying values are unchanged.
 enum M5CreditsDisplayFormat {
@@ -62,6 +63,11 @@ enum M5CreditsDisplayFormat {
         // Match the engine's wallet symbol even when the locale would qualify the dollar sign.
         formatter.currencyCode = code
         if code == "USD" { formatter.currencySymbol = "$" }
+        if code == "CNY" {
+            let tag = formatter.locale.identifier.replacingOccurrences(of: "_", with: "-")
+            formatter.currencySymbol = WireCatalogue.sentence("wallet.cny", locale: tag, params: ["amount": ""])
+        }
+        formatter.usesGroupingSeparator = false
         formatter.minimumFractionDigits = 2
         formatter.maximumFractionDigits = 2
         formatter.roundingMode = .halfUp

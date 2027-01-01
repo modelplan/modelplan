@@ -2,6 +2,20 @@
 import Foundation
 import ModelPlanWire
 
+extension EngineClientEvent {
+    public var hasFreshCodexRow: Bool {
+        let snapshot: WireRowsSnapshot
+        switch self {
+        case .rowsChanged(let reply, _), .response(_, .rows(let reply, _)):
+            snapshot = reply.envelope.data
+        default: return false
+        }
+        return snapshot.projection.rows.contains {
+            $0.kind == .tool && !$0.invalid && $0.id == "codex" && $0.state == .fresh
+        }
+    }
+}
+
 extension ProcessEngineClient {
     /// Connection changes, private-view clears and feature failures, by fixed name only, in the app log.
     func logDiagnostics(_ event: EngineClientEvent) {
@@ -78,6 +92,9 @@ extension ProcessEngineClient {
             if let key = item.requestKey, pending[key] == nil, !item.receiptMetadata { continue }
             delivering = item
             let consumer = self.consumer
+            if LaunchTimingLog.startupProbe != nil && item.event.hasFreshCodexRow {
+                LaunchTimingLog.shared.mark("codex-handoff")
+            }
             deliveryTask = Task { [weak self] in
                 await consumer.consume(item.event)
                 await self?.deliveryAcknowledged(item.id)
@@ -370,7 +387,11 @@ extension ProcessEngineClient {
                 case "rows/changed":
                     let result = try decodeEnvelope(envelope, as: WireRowsSnapshot.self)
                     guard acceptSequence(result.value.data.sequence) else { return }
-                    emit(.rowsChanged(EngineReply(envelope: result.value, delivery: current), invalidRowCount: result.invalidRowCount), bytes: bytes.count, revision: revision, data: true)
+                    let event = EngineClientEvent.rowsChanged(EngineReply(envelope: result.value, delivery: current), invalidRowCount: result.invalidRowCount)
+                    if LaunchTimingLog.startupProbe != nil && event.hasFreshCodexRow {
+                        LaunchTimingLog.shared.mark("codex-decoded")
+                    }
+                    emit(event, bytes: bytes.count, revision: revision, data: true)
                 case "consent/changed":
                     let result = try decodeEnvelope(envelope, as: WireConsentFacts.self).value
                     facts = result; validateIntentsAgainstFacts(result.data)
@@ -446,6 +467,9 @@ extension ProcessEngineClient {
                 rowCount = decoded.invalidRowCount
                 LaunchTimingLog.shared.mark("engine-first-rows")
                 result = .rows(EngineReply(envelope: decoded.value, delivery: context), invalidRowCount: rowCount)
+                if LaunchTimingLog.startupProbe != nil && EngineClientEvent.response(requestID: entry.id, result).hasFreshCodexRow {
+                    LaunchTimingLog.shared.mark("codex-decoded")
+                }
             case "consent/get":
                 let decoded = try decodeEnvelope(envelope, as: WireConsentFacts.self).value
                 facts = decoded; validateIntentsAgainstFacts(decoded.data); attemptCredentials()

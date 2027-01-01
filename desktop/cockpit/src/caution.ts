@@ -81,7 +81,7 @@ export interface CautionItem {
  readonly at?:number;
  /** Opaque engine occurrence for the TE Alerts list. */
  readonly unreadID?:string;
- readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null};
+ readonly quota?:{window:Both;remaining:number;resetMinutes:number|null;runOutMinutes:number|null;keptForecast?:true};
  readonly peak?:{endsAt:number|null;tentative:boolean};
 }
 /** #2704: a banked reset that expires later than 48 hours. It belongs to the alert list alone: a place that shows only
@@ -141,7 +141,6 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    const short=real&&unreadableCauseKey(real,row.id);
    const failed=real?{at:Date.parse(account.lastFailure!.at),failure:{name:subscription(row),code:real,tool:row.id,reason:account.lastFailure?.text,lastSuccessfulAt:at},...(short?{readFailure:{cause:short,lastSuccessfulAt:at}}:{})}:{};
    grey.push({id:JSON.stringify(['stale',key]),stable:JSON.stringify(['stale',key]),level:'grey',topic:'read',kind:'stale',member:key,who:subscription(row),at,settings:true,detail:openSettingsAction(),text:age?both('host.alStaleAge',lang=>({s:nameOf(row,lang),age})):both('host.alStale',lang=>({s:nameOf(row,lang)})),...failed});
-   continue;
   }
   if(account.valueState==='none'){
    // b8-owner-61: a member with no value always says why; the row's reason stands in when the account has no failure.
@@ -151,17 +150,25 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
   }
   const extra=available(key,unstable),detail=extra?{detail:resetsAvailable(extra.partial?null:extra.n)}:{};
   for(const w of account.windows){
-   if(!currentWindow(account,w,now)||w.remainingPercent===null)continue;
+   if(w.remainingPercent===null)continue;
+   const record=unread.get(JSON.stringify([row.id,key,w.id]));
+   const retained=account.valueState==='retained';
+   // A failed or pending refresh can carry an existing reminder only for its engine lifetime.
+   if(retained){
+    if(!record||Date.parse(record.expiresAt)<=now)continue;
+   }else if(!currentWindow(account,w,now))continue;
    if(w.remainingPercent<=0&&windowIsFull(data,row.id,account,w,now))continue;// D507: full at 100%, no used-up alert
    const resetAt=w.resetsAt?Date.parse(w.resetsAt):NaN,resetMinutes=Number.isFinite(resetAt)&&resetAt>now?(resetAt-now)/60000:null;
-   const runOut=trustedRunOut?.(key,w.id)??null,out=trustedRunOut?(runOut===null?null:(runOut-now)/60000):runOutMinutes(data,row.id,account,w,now,true);
-   const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes};
+   const runOut=retained?null:trustedRunOut?.(key,w.id)??null;
+   const out=retained?null:trustedRunOut?(runOut===null?null:(runOut-now)/60000):runOutMinutes(data,row.id,account,w,now,true);
+   // Above the warning threshold only the earlier forecast could have raised this warning.
+   const keptForecast=retained&&record?.severity==='warning'&&!unreadBacked(record.severity,w.remainingPercent,false);
+   const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes,...(keptForecast?{keptForecast:true as const}:{})};
    const at=Date.parse(account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
-   const record=unread.get(JSON.stringify([row.id,key,w.id]));
    const unreadID=record?{unreadID:record.id}:{};
    // P2-28: Go's record only counts while the reading shown still backs its severity; a run-out the display no longer trusts drops it.
-   const severity=record&&unreadBacked(record.severity,w.remainingPercent,out!==null)?record.severity:quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
+   const severity=record&&(retained||unreadBacked(record.severity,w.remainingPercent,out!==null))?record.severity:quotaColour(w.remainingPercent,{forecast:out!==null,red:redBelow,yellow:yellowBelow});
    if(severity==='normal'||severity==='none')continue;
    if(severity==='warning'){
     lamp.push({remaining:w.remainingPercent,resetAt:Number.isFinite(resetAt)?resetAt:Infinity,item:{id:JSON.stringify([key,w.id,w.resetsAt,'amber']),stable:JSON.stringify([key,w.id,'amber']),level:'amber',topic:'quota',...unreadID,who:subscription(row),at,quota,member:key,...(Number.isFinite(resetAt)?{cycle:resetAt}:{}),text:s.text,short:s.short,...detail}});

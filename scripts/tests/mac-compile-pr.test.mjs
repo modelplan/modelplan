@@ -14,7 +14,7 @@ import { headState } from "../mac-compile/head.mjs";
 import { buildsFor, checkoutGit, startMovedBases } from "../mac-pr-moved-base.mjs";
 import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, macBuildJob, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
-import { readCaptures } from "../design-captures-plan.mjs";
+import { readCaptures, SCENE_DIR } from "../design-captures-plan.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
 const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
@@ -90,7 +90,9 @@ test("#3032: no Mac only when every changed file is provably unaffected", () => 
   // Dependencies, build settings, generators, fixtures and anything unknown count.
   for (const file of [
     "desktop/native/Package.swift", "desktop/native/Package.resolved", "desktop/package-lock.json",
-    "clients/swift/ModelPlanWire/Package.swift", "schema/app-cli/app-server.json", "testdata/contract-v1/a.json", "cli/go.mod",
+    "clients/swift/ModelPlanWire/Package.swift", "schema/app-cli/app-server.json",
+    "schema/app-cli/surfaces/scenes.json", "schema/app-cli/surfaces/scenes/normal.json", "scripts/surfaces/load.mjs",
+    "testdata/contract-v1/a.json", "cli/go.mod",
     "cli/internal/snapshot/a.go", "cli/internal/quota/routes.registry.json", "codex/cli-pin.json", "scripts/gen-ui-tokens.mjs",
     "scripts/mac-compile/run.sh", ".github/workflows/mac-compile-pr-job.yml", ".github/workflows/trusted-mac.yml", "a-new-directory/file",
     "desktop/native/tools/ci/native-test-partition.json",
@@ -316,6 +318,18 @@ test("#3032: only a declaration starts pictures; missing declarations still get 
   assert.equal(captures(["desktop/cockpit/src/cockpit.css"], "Design-captures: settings-general"), true);
 });
 
+test("#4554: a surface first registered on the head needs a declaration", () => {
+  const path = "desktop/native/ModelPlanTEShell/Sources/";
+  const paths = [path + "Panel.swift", SCENE_DIR + "/panel.json"];
+  const main = { ...registry, surfaces: registry.surfaces.filter(s => s.path !== path) };
+  const head = { ...main, surfaces: [...main.surfaces, { path, scenarios: ["panel"] }] };
+  const check = body => decide({ pr: pull({ body }), paths, registry: main, readHead: () => head, event: "pull_request" });
+  assert.equal(check("").missing, true);
+  assert.equal(check("").captures, false);
+  assert.equal(check("Visual-change: none").missing, false);
+  assert.equal(check("Design-captures: panel").missing, false);
+});
+
 test("#3032: only the label priority:P0 leaves the lanes", () => {
   assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P0" }] })), true);
   assert.equal(takesNoLane(pull({ labels: [{ name: "priority:P1" }, { name: "pictures" }] })), false);
@@ -401,7 +415,7 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.equal(jobs.pictures["continue-on-error"], true);
   assert.equal(jobs.pictures.if, "${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}");
   assert.equal(jobs.build["timeout-minutes"], 90);
-  assert.equal(jobs.pictures["timeout-minutes"], 35);
+  assert.equal(jobs.pictures["timeout-minutes"], 52);
   assert.ok(!jobs.build.steps.some(s => ["captures", "capture", "keep"].includes(s.id)));
   assert.ok(!steps.some(s => s.env?.PHASE));
   const at = steps.findIndex((s) => s.id === "captures");

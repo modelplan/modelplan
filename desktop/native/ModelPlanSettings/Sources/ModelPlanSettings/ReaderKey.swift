@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D90 (2026-11-09): an optional manual key for the key-only providers, offered in the Subscriptions
 /// area after auto-detect. A signed app keeps the key in its own Keychain item (P2-54), any
@@ -118,19 +119,23 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let keptBySignedApp: Bool
     /// #2986: the provider refused the key saved now. It stays saved until the user replaces or removes it.
     public let refused: Bool
+    /// #4291: the saved entry holds no key that can be sent, so no provider refused it. `refused` is set too: the user
+    /// replaces or removes it the same way.
+    public let unusable: Bool
     /// #4292: a replacement waits beside the earlier key, and the engine's record does not tell which of them counts.
     public let saveUnconfirmed: Bool
     public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
-                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, saveUnconfirmed: Bool = false) {
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, unusable: Bool = false,
+                saveUnconfirmed: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
         self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused
-        self.saveUnconfirmed = saveUnconfirmed
+        self.unusable = unusable; self.saveUnconfirmed = saveUnconfirmed
     }
     public func keptBySignedBuild() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused, unusable: unusable)
     }
     public func unconfirmedSave() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, saveUnconfirmed: true)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, unusable: unusable, saveUnconfirmed: true)
     }
     public static let unconfirmedLine = SettingsText("Couldn't confirm that your new key was saved, so neither it nor the earlier key is in use. Remove both, then paste your key again.",
                                                      "无法确认新密钥是否已保存，因此新旧密钥都暂不使用。请移除这两个密钥，再重新粘贴。")
@@ -142,6 +147,10 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
+    /// #4291: the same place for an entry that was never sent to a provider.
+    public static let unusableLine = SettingsText(catalogue: { WireCatalogue.sentence("settings.unusableKey", locale: $0)! })
+    /// Why the saved key has to be replaced or removed.
+    public static func problemLine(unusable: Bool) -> SettingsText { unusable ? unusableLine : refusedLine }
     /// The standing line about where the key is, when the user has something to know or decide.
     public var keychainLine: SettingsText? { saveUnconfirmed ? Self.unconfirmedLine : foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
     /// There is a key to test, remove or use, so the entry stays reachable.
@@ -206,6 +215,8 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the engine last said that the saved entry holds no usable key (`ReaderKeyStatus.unusable`).
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
     /// through the existing grant path. Returns false when the grant could not be requested.
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool
@@ -215,6 +226,7 @@ public extension ReaderKeyBackend {
     var savesInKeychain: Bool { false }
     func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool { false }
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 

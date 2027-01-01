@@ -333,7 +333,29 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stdout, "modelplan", version)
 		return 0
 	}
-	if cmd != "doctor" && cmd != "history" {
+	// Offline commands can still record observations. Classify the actual
+	// operation before opening the cache or erasing identity evidence.
+	readOnlyCommand := false
+	switch cmd {
+	case "agent-quota", "detect", "doctor", "qwen-usage", "version", "windows":
+		readOnlyCommand = true
+	case "desktop":
+		readOnlyCommand = *readOnly
+	case "consent":
+		readOnlyCommand = fs.NArg() == 0
+	case "connect":
+		readOnlyCommand = c.json
+	case "connections", "project-labels":
+		readOnlyCommand = fs.NArg() == 0 || fs.Arg(0) == "status" ||
+			cmd == "connections" && fs.Arg(0) == "refresh" && c.offline
+	case "usage":
+		readOnlyCommand = fs.Arg(1) != "enable" && fs.Arg(1) != "disable"
+	case "statusline":
+		readOnlyCommand = *preview
+	case "publication", "quota", "models", "lineup", "plan", "effort":
+		readOnlyCommand = c.offline
+	}
+	if !readOnlyCommand && cmd != "history" {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	if cmd == "lineup" || cmd == "plan" {
@@ -441,13 +463,32 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 	}
 	open := store.Open
-	if cmd == "agent-quota" || cmd == "windows" || cmd == "detect" || cmd == "consent" || cmd == "connect" || cmd == "disconnect" || (cmd == "desktop" && *readOnly) || (cmd == "publication" && c.offline) {
+	if readOnlyCommand || cmd == "consent" || cmd == "connect" || cmd == "disconnect" {
 		open = store.Locate // creates nothing
 	}
 	st, err := open()
 	if err != nil {
 		fmt.Fprintln(stderr, "cache:", err)
 		return exitErr
+	}
+	if !readOnlyCommand && quota.IdentityOff() {
+		erase := func() error {
+			if err := quota.EraseCodexHolds(st.Dir); !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
+				return err
+			}
+			return nil
+		}
+		if cmd == "consent" || cmd == "connect" || cmd == "disconnect" {
+			// A withdrawal is saved first; a busy ledger must not stop it. The next command erases what is left.
+			defer func() {
+				if err := erase(); err != nil {
+					fmt.Fprintln(stderr, err)
+				}
+			}()
+		} else if err := erase(); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitErr
+		}
 	}
 	if cmd == "detect" {
 		return detectCmd(fs.Args(), stdout, stderr, st, c)
@@ -913,7 +954,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		acct = &a
 	}
 	d, s, err := publication.Load(st)
-	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
+	if harness != "codex" && !preview && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
@@ -1543,6 +1584,17 @@ func desktopCmd(stdout io.Writer, st *store.Store, c common, readOnly, withHisto
 		perf, ok := speed.LoadPerf(st.Dir)
 		long, longOK := speed.LoadLong(st.Dir)
 		ledger, perf, long = speed.LegacyAdmitted(ledger, perf, long, admission)
+		if quota.IdentityOff() {
+			// Rankings and live sessions also carry references from earlier runs.
+			// Suppress them in this snapshot without changing the saved ledger.
+			for i := range perf.Sessions {
+				perf.Sessions[i].SubscriptionRef = ""
+				perf.Sessions[i].Held = nil
+			}
+			for i := range perf.Live {
+				perf.Live[i].SubscriptionRef = ""
+			}
+		}
 		pace, paceOK := history.LoadPace(st.Dir)
 		home, _ := os.UserHomeDir()
 		localUsageFor := func(tool string) localusage.Report {
@@ -1684,6 +1736,11 @@ func observeCodexHomeSpeed(st *store.Store, home string, now time.Time) appserve
 }
 
 func observeCodexHome(st *store.Store, home string, now time.Time, x observeIndex) appserver.ObserveOutcome {
+	if quota.IdentityOff() {
+		if err := quota.EraseCodexHolds(st.Dir); err != nil {
+			return observeOutcome(err)
+		}
+	}
 	if !consent.Allowed("codex", consent.Local) {
 		return appserver.ObserveSkippedConsent
 	}
@@ -1711,8 +1768,8 @@ func observeCodexHome(st *store.Store, home string, now time.Time, x observeInde
 				return errNoConfinedLogs
 			}
 			beforeObserveOpen("codex")
-			ref, since := quota.CodexSessionBinding(st.Dir, now)
-			in := speed.Ingest{Labels: labels, Subscription: ref, SubscriptionSince: since}
+			in := quota.CodexSessionIngest(st.Dir, now)
+			in.Labels = labels
 			return speed.ObserveCodex(st.Dir, confined, func(p string) bool { return quota.Background(quota.ThreadOrigin(p), "") }, in, now)
 		}))
 	})
