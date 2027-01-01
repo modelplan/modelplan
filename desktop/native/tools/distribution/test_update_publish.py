@@ -10,6 +10,7 @@ import io
 import json
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import tempfile
@@ -927,9 +928,19 @@ class Publication(unittest.TestCase):
     def test_the_scheduled_check_is_read_only(self):
         text = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-publication-check.yml').read_text()
         self.assertIn('permissions:\n  contents: read\n  actions: read\n', text)
-        self.assertEqual(text.count('permissions:'), 1)
-        self.assertNotRegex(text, r'(?m)^[^#]*(\bwrite\b|secrets\.|environment:)')
-        self.assertIn('update_publish.py publication', text)
+        scheduled, rehearsal = text.split('\n  update-rehearsal:\n')
+        self.assertEqual(scheduled.count('permissions:'), 1)
+        self.assertNotRegex(scheduled, r'(?m)^[^#]*(\bwrite\b|secrets\.|environment:)')
+        self.assertIn('update_publish.py publication', scheduled)
+        # #4346: the job started by hand has one more right, because GitHub shows a draft release only with it. One step gets the
+        # token by name, and what it runs only reads.
+        self.assertIn("github.event_name == 'workflow_dispatch'", rehearsal.split('\n')[0])
+        self.assertIn('    permissions:\n      contents: write', rehearsal)
+        self.assertEqual(len(re.findall(r'(?m)^[^#\n]*\bwrite\b', rehearsal)), 1)
+        self.assertNotRegex(rehearsal, r'(?m)^[^#\n]*(secrets\.|environment:)')
+        self.assertIn('persist-credentials: false', rehearsal)
+        self.assertEqual(rehearsal.count('github.token'), 1)
+        self.assertNotRegex(rehearsal, r'gh release (?!download )|gh run (?!download )|gh api [^\n]*(-X|--method|-f |-F )')
 
 
 class FetchPublic(unittest.TestCase):

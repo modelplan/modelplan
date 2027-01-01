@@ -16,7 +16,11 @@ Assistant ChatRecords' `usageMetadata`: prompt, candidates/output, cached-conten
 - [Pulse@78eddaaf](https://github.com/qunqin24/Pulse/blob/78eddaaf9f19bc17c5a5446aee8d98724961b8f9/Sources/Pulse/Usage/Readers/QwenSessionReader.swift): local assistant records with additional accounting/partition checks. Its disjoint or priced rollups are not assumed by this native-bucket reader.
 - [tokscale@669fdaee](https://github.com/junhoyeo/tokscale/blob/669fdaeec54502a30468adbfa97789bb7ee2b762/crates/tokscale-core/src/sessions/qwen.rs): project ChatRecord JSONL parser; its timestamp fallbacks and other aggregation choices are not authority to fill missing native fields here.
 
-A record without a `uuid` is identified by session, time, model and counts, the identity ccusage uses for every Qwen record. An exact copy counts once. A record that also lacks its time or model, or reports no usage, is not counted.
+Native history identifies a record without a `uuid` by session, time, model and the original counts. An exact copy counts once. A record that also lacks its time or model, or reports no usage, is not counted.
+
+The separate accounting windows for project JSONL follow [ccusage@63eef166](https://github.com/ccusage/ccusage/blob/63eef166ff5f89757a9bd64f882a4384bc359c4f/rust/adapters/qwen/src/parser.rs#L120-L181). A valid timestamp places the response on a local day. Cache reads take up at most the prompt count. When candidates are absent and the prompt is known, the total minus the prompt gives output. With candidates present, only the remainder can establish separate thinking. Without candidates or a total, explicit thoughts count separately. The unexplained balance stays in `unclassifiedTokens`, including a total alone.
+
+The accounting reader keeps the first copy by session, timestamp text, model and normalized counts. A partial record can match a complete copy without assigning its unexplained tokens to output. Native history keeps the original fields and uses the UUID when available. The accounting fixtures in `tokenacct/tokenacct_test.go` exercise the upstream cases for thinking, partial records and missing timestamps.
 
 ## Candidate paths
 

@@ -619,8 +619,12 @@ func emitDisplayMessages(b *bytes.Buffer, keys []string) {
 	catalog := rows.SummaryCatalog()
 	fmt.Fprintln(b, "public extension WireDisplayMessage {\n    var resolvedText: RowsText? {\n        switch key {")
 	for _, key := range keys {
-		text := catalog[rows.SummaryMessageKey(key)]
+		text, ok := catalog[rows.SummaryMessageKey(key)]
 		fmt.Fprintf(b, "        case .%s:\n", ident(enumCase(key)))
+		if !ok {
+			fmt.Fprintln(b, "            return nil // a sentence of WireCatalogue")
+			continue
+		}
 		for _, arg := range []string{"tools", "action"} {
 			if strings.Contains(text.EN, "{"+arg+"}") {
 				fmt.Fprintf(b, "            guard let %s = args.%s else { return nil }\n", arg, arg)

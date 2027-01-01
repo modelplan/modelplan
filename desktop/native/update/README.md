@@ -159,10 +159,14 @@ archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); i
 (#4337). Use the finished run's summary and artifact for review. Check the receipt for Developer ID signing,
 notarization, stapling, version, build and channel.
 
-1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346).
+1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346,
+   [how](../verification/update-rehearsal/README.md)).
    Only after a pass, publish the draft as a GitHub prerelease, never as the latest release, and record
    `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable `MACOS_UPDATE_REHEARSAL`.
    Use the digest of the tested file. Clear the record on failure.
+   The run's draft carries neither the prerelease mark nor the one against "latest", and `install.sh` takes the CLI from
+   the latest release, so publish a beta with both:
+   `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
 2. Dispatch `macos-update-publish.yml` on `main` with the finished release run ID, display version and mode.
    Check the run and version before approving the `macos-update` deployment. Restrict this environment to
    `main` with a required owner review. Its secrets `R2_UPDATES_ACCOUNT_ID`,

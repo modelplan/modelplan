@@ -16,7 +16,7 @@ import { historyConsentPending, historyWaiting, localCountUnit, localCountWindow
 import { teUsageWords } from '../strings/te/usage.js';
 import { projectWhere } from './where.js';
 import { projectHomeUsage } from './home-usage.js';
-import { summaryText } from './messages.js';
+import { summarySentence, summaryText } from './messages.js';
 
 export interface DisplayContext {
   readonly now: number;
@@ -39,7 +39,8 @@ export function displayPages(data?: WireCockpitData) {
   return {
     deliveredAt,
     tape: tapeInputs(data ?? {}),
-    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data) },
+    summary: data?.projection?.rowsSummary && { state: data.projection.rowsSummary.state, text: summaryText(data),
+      sentence: (locale: string) => summarySentence(data, locale) },
     connected: () => !!data && hasConnected(data),
     /** P2-44: a history-only tool can have consent without a quota reader. Whether local history alone can fill Usage
      *  and Where: any range holds an unassigned record or a count. Each page decides what it shows for its own range. */
@@ -85,10 +86,11 @@ export function displayPages(data?: WireCockpitData) {
       const settingsNotice = providerNotice === teUsageWords[locale].historyConsent ? providerNotice : undefined;
       return projectModelsPage(v.modelKey, { ...chart, waiting, notice, providerNotice, toolUse, offerHistory, settingsNotice }, options);
     },
-    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean) {
+    alerts(rows: readonly QuotaRow[], now: number, red: number, yellow: number | undefined, managed: boolean,
+      resetName?: (member: string, language: 'en' | 'zh-CN') => string | undefined) {
       const visible = managed ? new Set(rows.map(row => row.id)) : null;
       return data ? cautionItems(data, now, red, yellow, true, (member, window) =>
-        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null)
+        rows.find(row => row.id === member)?.windows.find(entry => entry.wire.id === window)?.runOut ?? null, resetName)
         .filter(item => item.topic !== 'advice' && (!visible || visible.has(item.member))) : [];
     },
   } as const;
