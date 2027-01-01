@@ -116,7 +116,7 @@ const surface = rows => ({
 test('#4486: the consent banner uses the location or consent evidence for each tool', () => {
  const base = table.cases[0].row;
  const pending = {...base,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
- const delivery = {projection:{rows:[pending]},subscriptions:[]};
+ const delivery = withQuotaDisplay({projection:{rows:[pending]},subscriptions:[]});
  const rows = quotaRows(delivery,now);
  const tool = {id:pending.id,name:pending.name.en,detected:true};
  for (const locale of ['en','zh-CN']) {
