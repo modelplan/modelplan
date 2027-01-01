@@ -1153,6 +1153,12 @@ public enum EngineDeadlineFacts {
                 guard activity.bindingVerified, activity.subscriptionRef == ref,
                       let recorded=date(activity.recordAt), let expiry=date(activity.expiresAt),
                       recorded <= now, now < expiry else { return nil }
+                if let childTime = activity.subagentAt {
+                    guard row.id == SettingsConnectionTool.claude.rawValue, activity.phase == .model || activity.phase == .tool,
+                          let child = date(childTime), recorded < child, child <= now,
+                          abs(expiry.timeIntervalSince(child) - 600) < 0.001 else { return nil }
+                    return expiry
+                }
                 let grace:TimeInterval
                 switch activity.phase {
                 case .model: grace=90

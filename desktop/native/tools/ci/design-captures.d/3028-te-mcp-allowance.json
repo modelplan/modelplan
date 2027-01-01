@@ -5,7 +5,18 @@
     "desktop/native/ModelPlanCockpitShell/Sources/",
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture3028",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "mcp-all-fresh-3",
+    "mcp-all-fresh-1000",
+    "mcp-all-kept-3",
+    "mcp-all-kept-1000",
+    "mcp-single-3",
+    "mcp-single-0",
+    "mcp-single-1000",
+    "mcp-single-percentage",
+    "mcp-single-window-kept"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
