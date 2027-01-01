@@ -38,7 +38,7 @@ import ModelPlanSettings
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             makeConsole: { [weak self] _ in let surface = PlacementConsole(); self?.console = surface; return surface }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        tearDownOnMain { app.composition.dock.close() }
+        tearDownOnMain { await app.prepareForTermination() }
         let (first, second) = (left, right)
         app.displayList = { [(name: "Built-in Display", frame: first), (name: "Studio Display", frame: second)] }
         app.windowCommandTargetProvider = { nil }
