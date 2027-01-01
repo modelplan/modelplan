@@ -90,10 +90,11 @@ export function focusedConsent(c: QuotaContext, covered: boolean) {
 
 export function firstRunRows(c: QuotaContext, tools: ReturnType<typeof pendingTools>) {
   const locale = c.appearance.locale, words = teConsentWords[locale];
+  // The tour hides the pending plan, but still shows where each tool reads its quota.
   const tour = c.appearance.teTour;
   return {
     rows: tools.map(tool => ({ id: tool.id, name: tool.name, status: words.signInFound + (tour ? '' : ' · ' + words.planUnread),
-      locations: tour ? [] : consentLocations(c, tool.id) })),
+      locations: consentLocations(c, tool.id) })),
     hint: tour && tools.length < PAGE_SIZE ? teTourWords[locale].addHint : '',
   };
 }
