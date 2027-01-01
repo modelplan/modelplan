@@ -113,7 +113,7 @@ enum WP15Rows {
                 if !weeklyResetKnown { weekly["validUntil"] = account["freshUntil"] }
                 account["windows"] = [session, weekly]
                 account["today"] = ["observedOutputTokens": 6_800_000, "runningSessions": 2, "bindingBasis": "source-wide-current-binding"]
-                let cardAge: TimeInterval = member == .tightExpiredReserve ? -3600 : 30 * 3600
+                let cardAge: TimeInterval = member == .tightExpiredReserve ? -60 : 30 * 3600
                 let card = stamp(base.addingTimeInterval(cardAge))
                 account["resetCards"] = ["state": "complete", "count": 1, "earliestExpiresAt": card,
                                          "items": [["id": String(repeating: "a", count: 64), "expiresAt": card]], "truncated": false,
@@ -916,16 +916,22 @@ actor WP15Engine: EngineClient {
 
     /// #3206: with one quota per model and no plan window, the card says the engine's headline, not that nothing was read.
     func testTECardSaysTheHeadlineAbovePerModelQuotaRows() async throws {
-        func window(_ id: String, _ remaining: Double) -> DockQuotaWindowInput {
-            var window = DockQuotaWindowInput(id: id, period: .week, label: id, remainingPercent: remaining,
+        let proID = "weekly:604800:other:other:1"
+        func window(_ id: String, _ remaining: Double, state: DockDataState) -> DockQuotaWindowInput {
+            // The pool identity is independent of the model's display name.
+            let poolID = id == "Pro" ? proID : "weekly:604800:other:other:2"
+            var window = DockQuotaWindowInput(id: poolID, period: .week, label: id, remainingPercent: remaining,
                 resetsAt: base.addingTimeInterval(58 * 3600), durationSeconds: 604_800)
             window.isGeneral = false
+            if state == .stale {
+                window.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: base.addingTimeInterval(58 * 3600))
+            }
             return window
         }
         func card(_ headline: DockHeadline?, remaining: Double = 20, state: DockDataState = .fresh,
                   preview: Date? = nil) async throws -> DockCardContent {
-            var input = DockInstrumentInput(id: "models", name: "Models",
-                                            windows: [window("Flash", 80), window("Pro", remaining)])
+            let windows = headline == nil ? [] : [window("Flash", 80, state: state), window("Pro", remaining, state: state)]
+            var input = DockInstrumentInput(id: "models", name: "Models", windows: windows)
             input.dataState = state
             input.headline = headline
             let key: String
@@ -934,16 +940,17 @@ actor WP15Engine: EngineClient {
             else if state == .stale { key = "modelsOld" }
             else { key = remaining == 0 ? "modelsSpent" : "models" }
             var row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro")
-            row.surfaceCard = try teHoverCard(key)
-            if preview != nil { row.previewCard = row.surfaceCard }
+            row.surfaceCard = try teHoverCard(preview == nil ? key : "modelsSpent")
+            if preview != nil { row.previewCard = try teHoverCard(key) }
             return try await suppliedCard(row, language: .english, preview: preview)
         }
         func said(_ text: String, kept: Bool = false, usedUp: Bool = false) -> DockHeadline {
-            DockHeadline(windowID: "Pro", text: text, kept: kept, usedUp: usedUp)
+            DockHeadline(windowID: proID, text: text, kept: kept, usedUp: usedUp)
         }
         let current = try await card(said("Pro lasts to its reset"))
         XCTAssertEqual(current.rows.first?.value, "Pro lasts to its reset")
         let subject = try XCTUnwrap(teHoverCard("models").mainWindowId)
+        XCTAssertEqual(subject, proID)
         XCTAssertEqual(current.teMainRowID, "quota:" + subject)
         XCTAssertEqual(current.teLegend?.quota, "quota left 20%")
         let spent = try await card(said("Pro used up", usedUp: true), remaining: 0)
@@ -962,6 +969,7 @@ actor WP15Engine: EngineClient {
         let kept = try await card(said("Pro was 20%", kept: true), state: .stale)
         XCTAssertEqual(kept.rows.first?.value, "Pro was 20%")
         XCTAssertEqual(kept.rows.first { $0.id == "te.basis" }?.value, "read 30 min ago")
+        XCTAssertEqual(kept.rows.first { $0.id == "quota:" + proID }?.value, "20%")
         XCTAssertNil(kept.teMainRowID, "The kept model stays in its named row")
         let none = try await card(nil)
         XCTAssertEqual(none.rows.first?.value, "No quota reading")
@@ -1017,8 +1025,8 @@ actor WP15Engine: EngineClient {
     func testTECardSaysAnOldReadingAtZeroAsOldNotAsCertain() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let en = language == .english
-            let reset = base.addingTimeInterval(2 * 86_400)
-            var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 0,
+            let reset = base.addingTimeInterval(100 * 3600)
+            var week = DockQuotaWindowInput(id: WP15Rows.weekly, period: .week, label: "Week", remainingPercent: 0,
                                             resetsAt: reset, durationSeconds: 604_800)
             week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset)
             var input = DockInstrumentInput(id: "kept", name: "Kept", windows: [week])
@@ -1028,6 +1036,8 @@ actor WP15Engine: EngineClient {
             row.surfaceCard = try teHoverCard("old-at-zero")
             let content = try await suppliedCard(row, language: language)
             XCTAssertEqual(content.rows.first?.value, en ? "Weekly was 0%" : "周额度上次剩 0%")
+            XCTAssertEqual(content.rows.first { $0.id == "quota:" + WP15Rows.weekly }?.value, "0%")
+            XCTAssertTrue(content.teDimmed)
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value, en ? "read 30 min ago" : "30 分钟前读到")
             XCTAssertEqual(content.plan, "Pro")
         }
@@ -1220,7 +1230,7 @@ actor WP15Engine: EngineClient {
         let clock = String(format: "%02d:%02d", try XCTUnwrap(time.hour), try XCTUnwrap(time.minute))
         for language in [SettingsLanguage.english, .chinese] {
             func peakLine(_ state: DockCardReadingState) async throws -> DockCardRow? {
-                var week = DockQuotaWindowInput(id: "week", period: .week, label: "Week",
+                var week = DockQuotaWindowInput(id: WP15Rows.weekly, period: .week, label: "Week",
                                                 remainingPercent: state == .errorLastGood ? 34 : nil,
                                                 resetsAt: reset, durationSeconds: 604_800)
                 if state == .errorLastGood { week.validity = .retained(observedAt: base.addingTimeInterval(-1800), until: reset) }
@@ -1318,14 +1328,17 @@ actor WP15Engine: EngineClient {
 
     /// macrevb-1051-2: under an alert, a positive but expired reserve is labelled expired and is not the lit action.
     func testExpiredReserveIsNotBrightenedUnderAnAlert() async throws {
-        let (app, _) = try await launch([.tight, .tightExpiredReserve])
-        let available = try XCTUnwrap(try card(app, .tight).rows.first { $0.id == "reserve" })
-        XCTAssertFalse(available.detail.contains("expired"))
-        let content = try card(app, .tightExpiredReserve)
-        XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the bottom alert line is gone")
-        let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
-        XCTAssertTrue(reserve.detail.contains("expired"), reserve.detail)
-        XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")
+        for language in SettingsLanguage.allCases {
+            let (app, _) = try await launch([.tight, .tightExpiredReserve], language: language)
+            let available = try XCTUnwrap(try card(app, .tight).rows.first { $0.id == "reserve" })
+            XCTAssertEqual(available.detail, language == .english ? "expires in 1d 6h" : "1天6时后到期")
+            let content = try card(app, .tightExpiredReserve)
+            XCTAssertFalse(content.rows.contains { $0.kind == .alert }, "D514: the bottom alert line is gone")
+            let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
+            XCTAssertEqual(reserve.value, language == .english ? "1" : "1 次")
+            XCTAssertEqual(reserve.detail, language == .english ? "expired" : "已到期")
+            XCTAssertFalse(reserve.emphasised, "an expired reset is not the action to take")
+        }
     }
 
     func testPeakKeysFollowGeneratedProviderAliases() {

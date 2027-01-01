@@ -37137,8 +37137,22 @@
     },
     "expiredReserve": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
+      },
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "1",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "expired",
+          "zh": "已到期"
+        }
       },
       "heldNote": {
         "en": "",
@@ -37262,8 +37276,8 @@
             "needle": 0.3452
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         },
         {
@@ -37325,14 +37339,28 @@
             "needle": 0.4
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         }
       ],
+      "reserve": {
+        "name": {
+          "en": "Spare resets",
+          "zh": "可重置"
+        },
+        "value": {
+          "en": "1×",
+          "zh": "1 次"
+        },
+        "expiry": {
+          "en": "",
+          "zh": ""
+        }
+      },
       "lastOk": {
-        "en": "last ok 10:29",
-        "zh": "上次成功 10:29"
+        "en": "last ok 10:28",
+        "zh": "上次成功 10:28"
       },
       "cause": {
         "en": "",
@@ -39073,8 +39101,8 @@
         "zh": "额度剩 20%"
       },
       "legendTime": {
-        "en": "time left 43%",
-        "zh": "本周期时间剩 43%"
+        "en": "time left 35%",
+        "zh": "本周期时间剩 35%"
       },
       "stateLabel": {
         "en": "",
@@ -39100,8 +39128,8 @@
         "zh": "Pro够用到下次重置"
       },
       "basis": {
-        "en": "resets in 3d · Fri 10:30",
-        "zh": "3天后恢复 · 五 10:30"
+        "en": "resets in 2d 10h · Thu 20:30",
+        "zh": "2天10时后恢复 · 四 20:30"
       },
       "menuLine": {
         "en": "Antigravity · Remaining 20% · Reading available",
@@ -39128,8 +39156,8 @@
               "zh": "20%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.2,
@@ -39147,8 +39175,8 @@
             "zh": "%"
           },
           "detail": {
-            "en": "in 3d",
-            "zh": "3天后"
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
           },
           "period": {
             "en": "every 7d",
@@ -39166,7 +39194,7 @@
           "emphasis": "none",
           "bar": {
             "lit": 3,
-            "needle": 0.4286
+            "needle": 0.3452
           },
           "tooltip": {
             "en": "last ok 10:29",
@@ -39184,8 +39212,8 @@
               "zh": "80%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.8,
@@ -39203,8 +39231,8 @@
             "zh": "%"
           },
           "detail": {
-            "en": "in 3d",
-            "zh": "3天后"
+            "en": "in 2d 10h",
+            "zh": "2天10时后"
           },
           "period": {
             "en": "every 7d",
@@ -39222,7 +39250,7 @@
           "emphasis": "none",
           "bar": {
             "lit": 10,
-            "needle": 0.4286
+            "needle": 0.3452
           },
           "tooltip": {
             "en": "last ok 10:29",
@@ -39897,8 +39925,8 @@
               "zh": "20%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.2,
@@ -39956,8 +39984,8 @@
               "zh": "80%"
             },
             "detail": {
-              "en": "in 3d",
-              "zh": "3天后"
+              "en": "in 2d 10h",
+              "zh": "2天10时后"
             }
           },
           "remainingFraction": 0.8,
@@ -59498,8 +59526,8 @@
     },
     "tight": {
       "headerAge": {
-        "en": "Updated 1 min ago",
-        "zh": "1 分钟前更新"
+        "en": "Updated 2 min ago",
+        "zh": "2 分钟前更新"
       },
       "hoverReserve": {
         "name": {
@@ -59637,8 +59665,8 @@
             "needle": 0.3452
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         },
         {
@@ -59700,8 +59728,8 @@
             "needle": 0.4
           },
           "tooltip": {
-            "en": "last ok 10:29",
-            "zh": "上次成功 10:29"
+            "en": "last ok 10:28",
+            "zh": "上次成功 10:28"
           }
         }
       ],
@@ -59720,8 +59748,8 @@
         }
       },
       "lastOk": {
-        "en": "last ok 10:29",
-        "zh": "上次成功 10:29"
+        "en": "last ok 10:28",
+        "zh": "上次成功 10:28"
       },
       "cause": {
         "en": "",
@@ -60377,6 +60405,184 @@
       "balance": {
         "en": "$12.50",
         "zh": "$12.50"
+      },
+      "resetEvent": {
+        "en": "",
+        "zh": ""
+      }
+    },
+    "weeklyAfterSession": {
+      "headerAge": {
+        "en": "",
+        "zh": ""
+      },
+      "hoverReserve": {
+        "name": {
+          "en": "Reserve",
+          "zh": "储备"
+        },
+        "value": {
+          "en": "Credits 13",
+          "zh": "点数 13"
+        },
+        "expiry": {
+          "en": "Last known reading",
+          "zh": "上次读数"
+        }
+      },
+      "heldNote": {
+        "en": "Last known reading",
+        "zh": "上次读数"
+      },
+      "readingState": "stale",
+      "reason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "guidance": {
+        "en": "",
+        "zh": ""
+      },
+      "actionLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "keptReason": {
+        "en": "Showing the last reading",
+        "zh": "显示的是上次读到的数"
+      },
+      "legendQuota": {
+        "en": "quota left 75%",
+        "zh": "额度剩 75%"
+      },
+      "legendTime": {
+        "en": "",
+        "zh": ""
+      },
+      "stateLabel": {
+        "en": "",
+        "zh": ""
+      },
+      "dimmed": true,
+      "dimmedHeadline": false,
+      "wrapBasis": false,
+      "heldMenuLine": {
+        "en": "Codex · Last reading · Remaining 75%",
+        "zh": "Codex · 上次读数 · 剩余 75%"
+      },
+      "usedMenuLine": {
+        "en": "Codex · Used 25% · Showing the last reading",
+        "zh": "Codex · 已用 25% · 显示的是上次读到的数"
+      },
+      "heldUsedMenuLine": {
+        "en": "Codex · Last reading · Used 25%",
+        "zh": "Codex · 上次读数 · 已用 25%"
+      },
+      "conclusion": {
+        "en": "Weekly was 75%",
+        "zh": "周额度上次剩 75%"
+      },
+      "basis": {
+        "en": "last 08:30",
+        "zh": "上次 08:30"
+      },
+      "menuLine": {
+        "en": "Codex · Remaining 75% · Showing the last reading",
+        "zh": "Codex · 剩余 75% · 显示的是上次读到的数"
+      },
+      "mainWindowId": "weekly:604800:main:main",
+      "name": {
+        "en": "Codex",
+        "zh": "Codex"
+      },
+      "plan": {
+        "en": "Pro",
+        "zh": "Pro"
+      },
+      "windows": [
+        {
+          "hover": {
+            "age": {
+              "en": "last 08:30",
+              "zh": "上次 08:30"
+            },
+            "name": {
+              "en": "Week",
+              "zh": "周额"
+            },
+            "value": {
+              "en": "75%",
+              "zh": "75%"
+            },
+            "detail": {
+              "en": "in 1d",
+              "zh": "1天后"
+            }
+          },
+          "remainingFraction": 0.75,
+          "windowId": "weekly:604800:main:main",
+          "name": {
+            "en": "Week",
+            "zh": "周"
+          },
+          "value": {
+            "en": "75",
+            "zh": "75"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "period": {
+            "en": "every 7d",
+            "zh": "每 7 天"
+          },
+          "pace": {
+            "en": "",
+            "zh": ""
+          },
+          "paceBasis": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "bar": {
+            "lit": 9
+          },
+          "tooltip": {
+            "en": "last ok 08:30",
+            "zh": "上次成功 08:30"
+          }
+        }
+      ],
+      "lastOk": {
+        "en": "last ok 08:30",
+        "zh": "上次成功 08:30"
+      },
+      "cause": {
+        "en": "",
+        "zh": ""
+      },
+      "nextStep": {
+        "en": "",
+        "zh": ""
+      },
+      "today": {
+        "en": "",
+        "zh": ""
+      },
+      "sevenDays": {
+        "en": "",
+        "zh": ""
+      },
+      "balance": {
+        "en": "",
+        "zh": ""
       },
       "resetEvent": {
         "en": "",

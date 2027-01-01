@@ -37,7 +37,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	session, weekly := five(9, 2*hour), week(42, 58*hour)
 	early := runsOut(session, 40*time.Minute)
-	pair("tight", early, weekly)
+	add("tight", sub{age: 2 * time.Minute, windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(30 * hour)})
 	pair("overage", full(five(0, hour)), week(100, 58*hour))
 	previewHour := project(sub{tool: "codex", windows: []rows.WindowInput{early, weekly}})
 	cards["previewHour"] = provedAt(previewHour, now, func(q *Input) { q.Params.At = in(hour) }).Widget.Rows[0].Card
@@ -69,7 +69,18 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	add("keptOld", sub{age: 3 * hour, windows: []rows.WindowInput{week(63, 125*hour)}})
 	add("expired", sub{age: 6 * hour, windows: []rows.WindowInput{five(30, -hour)}})
 	add("noReset", sub{age: 2 * hour, windows: []rows.WindowInput{noReset(five(30, hour))}})
-	add("expiredReserve", sub{windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(-hour)})
+	// The producer drops an already expired item at collection. Replay a complete list
+	// that was received before expiry and is still on the wire when the card is drawn.
+	expired := project(sub{tool: "codex", age: 2 * time.Minute, windows: []rows.WindowInput{early, weekly}, reserve: 1, lapses: in(hour)})
+	expired.Rows[0].Name = rows.Name{EN: "Tight", ZH: "Tight"}
+	expiredAccount := &expired.Rows[0].Accounts[0]
+	expiredAccount.Plan.Name = &rows.Name{EN: "Pro", ZH: "Pro"}
+	expiredAccount.ResetCards.EarliestExpiresAt = in(-time.Minute)
+	expiredAccount.ResetCards.Items[0].ExpiresAt = in(-time.Minute)
+	cards["expiredReserve"] = provedAt(expired, now).Widget.Rows[0].Card
+	// ReserveTruthNoWindowTests: the session has ended but the weekly value and credits remain.
+	add("weeklyAfterSession", sub{age: 2 * hour, windows: []rows.WindowInput{five(42.5, -hour), week(75, day)},
+		credits: credits(12.5, "credits", "")})
 	add("reset-on-account", sub{windows: []rows.WindowInput{week(80, 100*hour)}})
 	add("tableWeekly", sub{windows: []rows.WindowInput{judged(week(34, 102*hour))}})
 	long := project(sub{tool: "claude", windows: []rows.WindowInput{runsOut(week(30, 96*hour), 12*hour), five(62, 3*hour)}})
@@ -146,8 +157,10 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	cards["spent_none"] = provedAt(paid, now).Widget.Rows[0].Card
 	cards["kept-balance"] = provedAt(wallet, now, func(q *Input) { q.Zone = time.FixedZone("wallet capture", 7*60) }).Widget.Rows[0].Card
-	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{model("Flash", 80), judged(model("Pro", 20))}})
-	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{model("Flash", 80), model("Pro", 20)}})
+	flash, pro := model("Flash", 80), model("Pro", 20)
+	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	add("models", sub{tool: "antigravity", windows: []rows.WindowInput{flash, judged(pro)}})
+	add("modelsOld", sub{tool: "antigravity", age: 30 * time.Minute, windows: []rows.WindowInput{flash, pro}})
 	empty := &builder{in: Input{Now: now, Zone: time.UTC, Params: params()}}
 	cards["modelsNone"] = empty.card(member{name: same("Models")})
 	// The menu-withdrawal fixture gives its card a distinctive sentence
@@ -187,8 +200,7 @@ func hoverCards() map[string]*wire.SurfaceCard {
 			cards["previewUnknown"] = b.card(b.previewed(m, now))
 		}
 	}
-	flash, pro := model("Flash", 80), model("Pro", 0)
-	flash.ResetsAt, pro.ResetsAt = in(58*hour), in(58*hour)
+	pro.RemainingPercent = ptr(0.0)
 	p := project(sub{tool: "antigravity", windows: []rows.WindowInput{flash, pro}})
 	cards["modelsSpent"] = provedAt(p, now).Widget.Rows[0].Card
 	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {

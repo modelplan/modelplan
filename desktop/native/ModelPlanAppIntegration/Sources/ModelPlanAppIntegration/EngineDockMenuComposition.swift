@@ -366,6 +366,9 @@ public struct EngineMenuRefreshResult {
                 self.menuDidChange?()
                 return
             }
+            // A new sequence withdraws the previous answer even when the next
+            // surfaces/query returns identical bytes. Rebind it to the new proofs.
+            if self.replacedInputs?.rowsSequence != inputs.rowsSequence { self.teWidgetKey = nil }
             self.replacedInputs = nil
             self.adapter.scrubInvalidatedMenus()
             let previous = self.pairedProjection.acceptedDelivery

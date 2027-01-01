@@ -1061,6 +1061,15 @@ struct WidgetTableRow: Decodable {
     /// peak that ends when the finished card says, then the same rows once more, and wait for the card's row.
     private func deliverPeak(to app: EngineDockMenuApplication) async throws {
         let row = try peakCardRow()
+        // Establish the first answer before the cockpit and the next sequence
+        // arrive. The synthetic engine returns the same card for both queries.
+        let host = app.composition.dock
+        for _ in 0..<500 {
+            if try host.cardContent(for: row.memberId, at: wall) != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let first = try XCTUnwrap(host.cardContent(for: row.memberId, at: wall))
+        XCTAssertFalse(first.rows.contains { $0.id == "te.peak" })
         let stamp = ISO8601DateFormatter()
         var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(value["details"] as? [String: Any])
@@ -1074,9 +1083,13 @@ struct WidgetTableRow: Decodable {
         try await Self.deliver(cockpit, rows: rows, to: app)
         for _ in 0..<500 {
             let card = try app.composition.dock.cardContent(for: row.memberId, at: wall)
-            if card?.rows.contains(where: { $0.id == "te.peak" }) == true { break }
+            if let card, card.rows.contains(where: { $0.id == "te.peak" }) {
+                XCTAssertEqual(card.rows.filter { $0.id != "te.peak" }, first.rows)
+                return
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
+        XCTFail("The next rows delivery did not rebind the card with its confirmed peak")
     }
 
     private static func deliver(_ cockpit: WireCockpitData, rows: WireRowsSnapshot, to app: EngineDockMenuApplication) async throws {
