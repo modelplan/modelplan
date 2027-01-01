@@ -66,10 +66,6 @@ export function treeProblems(sha, version, notes = {}) {
     const show = (at, path) => git("show", at + ":" + path);
     missing.push(...commitRoutes({ show, main, sha }).routes.problems);
   } catch { missing.push("required routes"); }
-  try {
-    execFileSync("python3", ["desktop/native/tools/distribution/check_cli_pin_consistency.py",
-      "--release-candidate", "--commit", sha], { stdio: "ignore" });
-  } catch { missing.push("CLI pin"); }
   for (const language of ["en", "zh"]) {
     const file = "desktop/native/update/notes/" + version + "." + language + ".md";
     try {
@@ -146,7 +142,7 @@ async function snapshot(gh, env) {
   const base = await published(gh, history);
   const oldest = changes(base, env.GITHUB_SHA).at(-1);
   if (!shaPattern.test(sha) || !history.includes(sha)) {
-    return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "CLI pin", "notes en", "notes zh", "release candidate"] };
+    return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "notes en", "notes zh", "release candidate"] };
   }
   const missing = treeProblems(sha, env.VERSION);
   const evidence = missing.length ? { missing } : await trainEvidence(gh, sha, env);

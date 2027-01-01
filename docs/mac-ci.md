@@ -565,7 +565,8 @@ Set `DAILY_CANDIDATE=enabled` to enable the candidate, alarm and watchdog on pro
 workflow checks the first-parent green commit. It waits for another day while a main train is active.
 It dispatches only after an app change since the last candidate or published Mac release.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
-required route cases, the release CLI policy, the updater key and both notes before checking the full train.
+required route cases, the updater key and both notes before checking the full train.
+The daily planner skips the pinned engine comparison. #4483 must land first to build the engine from the app commit.
 If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
 a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
 The next daily run checks the result. A running train holds dispatch. A failed measurement stays in

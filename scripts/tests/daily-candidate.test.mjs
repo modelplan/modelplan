@@ -208,9 +208,11 @@ test("the scheduled writers reject PR triggers, missing switches and changes to 
   }
 });
 
-test("commit refusals list all missing evidence together", () => {
+test("the daily planner skips the pinned engine comparison and lists all other missing inputs", () => {
+  const source = readFileSync("scripts/train/daily-candidate.mjs", "utf8");
+  assert.doesNotMatch(source, /check_cli_pin_consistency|--release-candidate/);
   const missing = treeProblems(sha, "1.0.0-beta.7");
-  assert.deepEqual(missing, ["version 1.0.0-beta.8", "required routes", "CLI pin", "notes en", "notes zh", "Sparkle public key"]);
+  assert.deepEqual(missing, ["version 1.0.0-beta.8", "required routes", "notes en", "notes zh", "Sparkle public key"]);
 });
 
 test("a red job is reported while the run is still in progress", async () => {
