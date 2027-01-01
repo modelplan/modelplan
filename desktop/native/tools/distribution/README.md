@@ -170,8 +170,8 @@ empty array under `set -u` aborts.
 Secret values are read from step environments only, never passed to child processes'
 environments, and redacted from tool output; `security` output is never shown. The
 workflow itself publishes nothing from these jobs: the signed app goes only to a draft in the private
-repository (#4337), never into an artifact (the `feed` job also leaves a draft release here; uploading to the
-update host stays manual). `scripts/workflow-policy.mjs` (`signedFileProblems`) lists the only three artifacts this
+repository (#4337), never into an artifact (the `feed` job also leaves a draft release here).
+`scripts/workflow-policy.mjs` (`signedFileProblems`) lists the only three artifacts this
 workflow may upload, none with a signed file, and pins each step that sends or fetches a signed file.
 
 ### Updater path (D531, build 11 onward)
@@ -185,7 +185,7 @@ and `desktop/native/update/sparkle-public-key.txt`, and sign Sparkle's
 `Autoupdate`, `Updater.app` and framework before the app. The receipt records
 `updateCandidate: true` and the feed.
 
-The `feed` job is the only job bound to the `macos-update` environment (owner
+The `feed` job is bound to the `macos-update` environment (owner
 approval, `main` only) and reads only the Sparkle key and, in one step, the private repository's token
 (`OWNER_TEST_RELEASE_TOKEN`), with which it takes the signed candidate by its digest (#4337). It never sees a Developer ID or notary key,
 and the `sign` job never sees the update keys (`scripts/workflow-policy.mjs`).
@@ -194,8 +194,8 @@ feed only, renamed `ModelPlan-<version>-<build>-arm64.zip`), fetches Sparkle
 2.9.6's `sign_update` by pinned URL and SHA-256, signs the archive with
 `SPARKLE_ED25519_PRIVATE_KEY` (stdin only, checked against the app's own public
 key) into a one-release appcast (`update_feed.py`), and leaves a draft GitHub release
-with the archive, `appcast.xml`, `SHA256SUMS` and the receipt. Uploading to
-`updates.modelplan.ai` is manual for now, with digest checks
+with the archive, channel feeds, `SHA256SUMS` and the receipt. After public prerelease
+and rehearsal, `macos-update-publish.yml` uploads to `updates.modelplan.ai` with digest checks
 (`desktop/native/update/README.md`).
 
 ### Credential helper re-pin
