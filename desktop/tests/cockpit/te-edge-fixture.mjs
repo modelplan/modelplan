@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
+import { loadScenes } from "../../../scripts/surfaces/load.mjs";
 import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
@@ -357,6 +357,46 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.resetEvents = resetEvents;
     data.details.subscriptions = [];
     withoutLedger(data);
+  } else if (['alerts-retained-unread', 'deck-retained-unread', 'alerts-retained-forecast-advice'].includes(scenario)) {
+    const forecast = scenario === 'alerts-retained-forecast-advice';
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    delete weekly.expiresAt;
+    delete weekly.mcpRemaining;
+    Object.assign(weekly, { remainingPercent: forecast ? 65 : 15, current: false, observedAt: at(-15),
+      validUntil: at(-5), displayUntil: at(120) });
+    Object.assign(account, { windows: [weekly], valueState: 'retained', observedAt: weekly.observedAt,
+      freshUntil: weekly.validUntil, lastFailure: failed(row.id, 'timeout', at(-1)) });
+    Object.assign(row, { state: 'stale', expiresAt: null, stateAfterExpiry: null });
+    const [, red] = data.projection.rows;
+    data.projection.rows = [row];
+    data.projection.forecasts = [];
+    data.details.forecasts = [];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+    data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id, subscriptionRef: ref,
+      windowId: weekly.id, severity: forecast ? 'warning' : 'critical', expiresAt: at(forecast ? 30 : 120) });
+    if (forecast) {
+      // The run-out raised the warning before the timeout. A second subscription has a live red quota.
+      const live = red.accounts[0];
+      const window = live.windows.find(w => w.role === 'weekly');
+      delete window.expiresAt;
+      delete live.lastFailure;
+      live.windows = [window];
+      window.remainingPercent = 15;
+      data.projection.rows.push(red);
+      data.projection.unread.records.push({ id: 'b'.repeat(32), source: red.id, subscriptionRef: live.subscriptionRef,
+        windowId: window.id, severity: 'critical', expiresAt: window.validUntil });
+      const model = data.details.publication.models[0];
+      model.efforts.push({ effort: 'high', label: 'High', ability: 45, cost: 3, time: null, star: false });
+      data.details.sessions = [{ sessionRef: '0000000000000064', subscriptionRef: live.subscriptionRef,
+        source: red.id, model: model.id, effort: 'high', projectLabel: null, lastObservedAt: at(-1),
+        state: 'running', rate: null, observedTotalTokens: 8000 }];
+    }
+    data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
+      accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
   } else if (scenario === 'alerts-half-read') {
     const account = row.accounts[0];
     const weekly = account.windows.find(window => window.role === 'weekly');
@@ -953,7 +993,7 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
   const display = withQuotaDisplay(data);
   if (captureDate) {
     // Reuse the engine's candidate and move its local midnight to the capture clock.
-    const scenes = JSON.parse(readFileSync(new URL('../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+    const scenes = loadScenes();
     const source = scenes.scenes.find(item => item.name === 'glance_date_reset_today');
     const candidates = source.projection.rows[0].accounts[0].quotaDisplay[0].events;
     const midnight = new Date(now);

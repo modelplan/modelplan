@@ -10,7 +10,7 @@
 // of the repository (blobless is enough; objects are fetched on demand).
 import { readFileSync, appendFileSync, writeFileSync, renameSync } from "node:fs";
 import { activeCompileRuns, effectiveCompileStatuses } from "../mac-compile/result.mjs";
-import { blob, designSource, generatedRevert, ownIssues, targetOnly } from "../approved-target.mjs";
+import { blob, designSource, generatedRevert, ownIssues, passRenewal, targetOnly } from "../approved-target.mjs";
 import { client } from "./github.mjs";
 import { batchEvidence, canSkipPr } from "./pr-evidence-cache.mjs";
 import { RateLimitError, RATE_WAKE_NOTICE, QUEUE_WAKE_NOTICE, PR_HANDOFF_NOTICE, SWEEP_MIN_REMAINING, SWEEP_TICK_MS, EVENT_RESERVE, SERVE_LIMITS, SERVE_MIN_REMAINING, SERVE_START_MS, serveBudget, orderPrBatch, recoveryOrder, sweepTargets, validRecovery, wakeHop, wakeNote, withinEventWindow } from "./budget.mjs";
@@ -552,8 +552,8 @@ async function currentDesign(pr, files, comments, parent) {
     const { problems, digest } = designSource(issues, main, repo, pr.body, (rev, path) => blob(rev, path, cwd), parent);
     if (digest) console.log(digest);
     if (mode === "on") return { digest, problem: problems[0] };
-    if (digest && designVerdict(feed(comments, []), pr.head.sha, digest) === "stale") {
-      problems.push(`Renew the design pass with ${digest}.`);
+    if (designVerdict(feed(comments, []), pr.head.sha, digest) === "stale") {
+      problems.push(`Renew the design pass ${passRenewal(digest)}.`);
     }
     for (const problem of problems) log({ pr: pr.number, wouldRefuse: problem });
   } catch (error) {

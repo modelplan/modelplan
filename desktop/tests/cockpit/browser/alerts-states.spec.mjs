@@ -127,13 +127,13 @@ const STATES = {
     check('the ALERT lamp stays lit', async d => {
       await keptReading(d);
       await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '1', { timeout: 1000 });
-    }, both('#4632')),
+    }),
     check('the unread row keeps its critical colour', async d => {
       await keptReading(d);
       await d.page.locator(KEY).press('Enter');
       await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
       await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
-    }, both('#4632')),
+    }),
     check('closing acknowledges the shown reminder', async d => {
       await keptReading(d);
       const key = d.page.locator(KEY);
@@ -142,7 +142,7 @@ const STATES = {
       await key.press('Enter');
       const ids = await d.page.evaluate(() => window.sent.filter(m => m.action === 'unreadAck').map(m => m.ids));
       expect(ids).toEqual([[weeklyID]]);
-    }, both('#4632')),
+    }),
   ],
   'alerts-kept-reading-forecast': [
     check('the fresh reading has a forecast reminder at 70%', async d => {
@@ -160,7 +160,7 @@ const STATES = {
       await d.page.locator(KEY).press('Enter');
       await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
       await d.rowSays(weeklyRow(d), words('alerts-kept-reading-forecast', d.locale)[0]);
-    }, both('#4632')),
+    }),
     check('the kept forecast has no run-out warning', async d => {
       await keptReading(d, true);
       await d.page.locator(KEY).press('Enter');

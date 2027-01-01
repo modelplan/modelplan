@@ -1,0 +1,172 @@
+{
+  "name": "readers_off",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [],
+    "rowsSummary": {
+      "state": "readers_off",
+      "reason": {
+        "code": "readers_off",
+        "text": {
+          "en": "Reading is off",
+          "zh": "读取已关闭"
+        }
+      },
+      "text": {
+        "en": "Reading is off",
+        "zh": "读取已关闭"
+      },
+      "nextStep": {
+        "action": "open_settings_consent",
+        "text": {
+          "en": "Review reader consent in Settings",
+          "zh": "在设置中检查读取授权"
+        }
+      }
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "empty",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Nothing is being read",
+        "zh": "没有读取任何数据"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "add",
+          "memberId": "",
+          "rowId": "",
+          "markDimmed": false,
+          "name": {
+            "en": "Turn on in Settings",
+            "zh": "去设置里打开"
+          },
+          "plan": {
+            "en": "Tool readers are off",
+            "zh": "工具读取已关闭"
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "+",
+            "zh": "+"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Turn on in Settings. Tool readers are off",
+            "zh": "去设置里打开。工具读取已关闭"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "widget": {
+      "state": "empty",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "",
+        "zh": ""
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "add",
+          "memberId": "",
+          "rowId": "",
+          "markDimmed": false,
+          "name": {
+            "en": "",
+            "zh": ""
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "Add",
+            "zh": "接入"
+          },
+          "labelLong": {
+            "en": "Add",
+            "zh": "接入"
+          },
+          "value": {
+            "en": "+",
+            "zh": "+"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "tile": "add",
+          "peak": false,
+          "spoken": {
+            "en": "Add a subscription",
+            "zh": "接入订阅"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}
