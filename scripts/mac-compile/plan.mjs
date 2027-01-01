@@ -181,6 +181,7 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     const classes = new Set();
     const sources = new Map();
     const changedTests = new Map();
+    const evidence = [];
     const swift = files.filter((f) => f.endsWith(".swift") && ownerPackage(f, packages) === dir);
     const selected = limited ? swift.filter((f) => touchedFiles.get(dir).includes(f)) : swift;
     for (const f of selected) {
@@ -195,7 +196,12 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
       // A production method called test is not an XCTest declaration. A test
       // file can also contribute methods through an extension of another class.
       const named = declared.length ? declared : testClasses(source);
-      if (named.length && !named.some(required)) continue;
+      if (named.length && !named.some(required)) {
+        if (limited && named.every((name) => frozenClasses.includes(name))) {
+          evidence.push({ file: f, excluded: "trusted frozen classes " + named.join(", ") });
+        }
+        continue;
+      }
       const testPath = /\/[^/]*Tests\//.test(f);
       if (!named.length && !testPath) continue;
       const extensions = !named.length && /\bextension\s+\w+/.test(active) ? testCases(active) : [];
@@ -232,7 +238,6 @@ export function plan(changed, files, read, rocket = {}, affected = isInput,
     let mode = "filter";
     if (!filter || (limited && classes.size > APP_INTEGRATION_MAX_CLASSES)) mode = "build-tests";
     else if (!limited && filter.length > FILTER_MAX) mode = "skip";
-    const evidence = [];
     for (const [file, { candidates, trustedFlags, extensions }] of changedTests) {
       const selected = [...new Set(candidates.filter((c) => classes.has(c)))];
       if (selected.length) {

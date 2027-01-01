@@ -579,6 +579,30 @@ test("#3970: neither base nor head partition skips remove a class from the CLI f
   assert.deepEqual(row.slice(2, 4), ["filter", "RocketOnlyTests|SkinNeutralTests"]);
 });
 
+test("CR-4090c: the remaining frozen class needs no outcome beside a runnable sibling", () => {
+  const file = `${TRUSTED_AI}/Tests/ModelPlanAppIntegrationTests/DockWorkingHostInjectionTests.swift`;
+  const sibling = file.replace("DockWorkingHostInjectionTests", "OtherTests");
+  const inputs = {
+    [`${TRUSTED_AI}/Package.swift`]: "",
+    [file]: "final class DockWorkingHostInjectionTests: XCTestCase { func testWorking() {} }",
+    [sibling]: "final class OtherTests: XCTestCase { func testOther() {} }",
+  };
+  const frozen = { nativeGuiClasses: ["app-integration:DockWorkingHostInjectionTests"] };
+  const rows = (changed) => plan(changed, Object.keys(inputs), (path) => inputs[path], frozen);
+  for (const pool of [(result) => result, forHosted]) {
+    const [alone] = pool(rows([file]));
+    assert.equal(alone.mode, "build-tests");
+    assert.match(alone.skip, /DockWorkingHostInjectionTests/);
+    assert.deepEqual(alone.evidence, [{ file, excluded: "trusted frozen classes DockWorkingHostInjectionTests" }]);
+    const [mixed] = pool(rows([file, sibling]));
+    assert.equal(mixed.filter, "OtherTests");
+    assert.deepEqual(mixed.evidence, [
+      { file, excluded: "trusted frozen classes DockWorkingHostInjectionTests" },
+      { file: sibling, classes: ["OtherTests"] },
+    ]);
+  }
+});
+
 test("D709: a class listed only in the PR head's rocket-frozen.json still runs in the required leg", () => {
   const row = planFromRepo({}, { nativeGuiClasses: ["app-integration:SkinNeutralTests"] });
   assert.equal(row[2], "filter");
