@@ -79,7 +79,11 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-subs-zai-removed-"));
   assert.ok(source.includes("settings-subs-sign-in-"));
   const additionalStates = ["widget-active", "appearance-scroll-hint", "diag-exported", "widget-collapse-on"];
-  for (const state of additionalStates) assert.ok(source.includes(`settings-${state}-`));
+  // The Chinese Appearance page fits its clip, so its picture is named for having no scroll hint.
+  assert.ok(source.includes('settings-appearance-\\(english ? "scroll-hint" : "no-scroll-hint")-'));
+  for (const state of additionalStates.filter((name) => name !== "appearance-scroll-hint")) {
+    assert.ok(source.includes(`settings-${state}-`));
+  }
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -97,7 +101,10 @@ test("the Settings window scenario runs the pull request's capture from its harn
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
-    ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
+    ["en-US", "zh-CN"].map((locale) => {
+      const shown = name === "appearance-scroll-hint" && locale === "zh-CN" ? "appearance-no-scroll-hint" : name;
+      return `settings-${shown}-${finish}-${locale}.png`;
+    })));
   pictures.push("settings-subs-nine-silver-en-US.png");
   assert.ok(source.includes("TEWindowFrame.Finish.allCases"));
   assert.ok(source.includes("finish == .black ? .darkAqua : .aqua"));

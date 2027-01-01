@@ -1044,10 +1044,13 @@ private actor SettingsSceneEngine: EngineClient {
             let clip = try XCTUnwrap(frame.bodyView.enclosingScrollView?.contentView)
             XCTAssertEqual(NSScroller.preferredScrollerStyle, .overlay)
             XCTAssertEqual(clip.bounds.minY, 0)
-            XCTAssertGreaterThan(frame.bodyView.bounds.height, clip.bounds.height)
+            // The product hides the hint when the body fits its clip, with the same half point of slack.
+            let overflows = frame.bodyView.bounds.height > clip.bounds.height + 0.5
+            // The English page is the one that proves the visible hint; the Chinese page fits its clip.
+            if english { XCTAssertTrue(overflows) }
             let hint = try XCTUnwrap(self.control("settings.continuation", in: frame))
-            XCTAssertFalse(hint.isHiddenOrHasHiddenAncestor)
-        }, file: "settings-appearance-scroll-hint-\(suffix)", into: folder))
+            XCTAssertEqual(!hint.isHiddenOrHasHiddenAncestor, overflows)
+        }, file: "settings-appearance-\(english ? "scroll-hint" : "no-scroll-hint")-\(suffix)", into: folder))
 
         images.append(try await picture(app, pane: "diagnostics", key: "section-diag", scenes: scenes, prepare: { view in
             var context = editor.context
@@ -1076,6 +1079,12 @@ private actor SettingsSceneEngine: EngineClient {
             // Activation and key focus arrive late: ask again while they are missing, as ModelsLaunchWindowTests does.
             var asked = ContinuousClock.now
             try await self.wait("the Quota Bar page is active and key") {
+                // This process runs no AppKit event loop, so activation arrives only when its events are taken.
+                for _ in 0..<32 {
+                    guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
+                                                      dequeue: true) else { break }
+                    NSApp.sendEvent(event)
+                }
                 if NSApp.isActive && window.isKeyWindow { return true }
                 if ContinuousClock.now - asked >= .milliseconds(500) {
                     asked = .now
