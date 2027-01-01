@@ -49,7 +49,7 @@ import AppKit
   /// the field is added, so the field would stay one label taller than it and its words would sit above the row.
   public override func layout() {
     super.layout()
-    systemField.frame = systemField.frame(forAlignmentRect: bounds)
+    systemField.frame = bounds
   }
   public override func setFrameSize(_ newSize: NSSize) {
     super.setFrameSize(newSize)
@@ -63,9 +63,10 @@ import AppKit
   }
 
   public override var intrinsicContentSize: NSSize {
-    // The label's intrinsic size leaves out the inset it draws its words with.
+    // The field stays inside the row. Include its drawing inset in the width request.
     let size = systemField.intrinsicContentSize
-    return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
+    let width = max(size.width, systemField.cell?.cellSize.width ?? 0)
+    return NSSize(width: text.isEmpty ? 0 : ceil(width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
   }
 }
 
