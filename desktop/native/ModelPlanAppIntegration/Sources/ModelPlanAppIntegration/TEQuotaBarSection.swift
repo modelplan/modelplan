@@ -165,16 +165,20 @@ import ModelPlanWire
     }
 }
 
-@MainActor private final class CollapsePreview: NSView {
+@MainActor final class CollapsePreview: NSView {
     var left = false { didSet { needsDisplay = true } }
     override var intrinsicContentSize: NSSize { NSSize(width: 100, height: 28) }
     override func draw(_ dirtyRect: NSRect) {
         for x: CGFloat in [1, 65] {
-            NSColor.separatorColor.setStroke()
-            NSBezierPath(roundedRect: NSRect(x: x, y: 2, width: 34, height: 24), xRadius: 3, yRadius: 3).stroke()
-            let width: CGFloat = x == 1 ? 5 : 1
-            NSColor.secondaryLabelColor.setFill()
-            NSRect(x: left ? x + 1 : x + 33 - width, y: 5, width: width, height: 18).fill()
+            QuotaBarIllustration.screen(NSRect(x: x, y: 2, width: 34, height: 24))
+            let width: CGFloat = x == 1 ? 9 : 1
+            let bar = NSRect(x: left ? x + 1 : x + 33 - width, y: 5, width: width, height: 18)
+            if x == 1 {
+                QuotaBarIllustration.bar(bar)
+            } else {
+                NSColor.secondaryLabelColor.setFill()
+                bar.fill()
+            }
         }
         NSImage(systemSymbolName: "arrow.right", accessibilityDescription: nil)?.draw(in: NSRect(x: 43, y: 7, width: 14, height: 14))
     }

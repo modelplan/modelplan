@@ -99,10 +99,13 @@ import AppKit
     }
     private var pluginKey: PluginKey?
     private var language: SettingsLanguage { editor.snapshot?.preferences.language ?? .fallback }
+    public let listPane = SettingsHostedPane(width: 432)
+    public var permissionsHeading: NSView? { consent.permissionsHeading }
     /// The new window's look; a change of finish or language gives the views the new one.
     public var look: (any SettingsHostedLook)? {
         didSet {
             guard look !== oldValue else { return }
+            consent.listPane = look == nil ? nil : listPane
             consent.look = look
             plugins?.look = look
             for field in aliases.values { dress(field) }
@@ -115,6 +118,7 @@ import AppKit
         controller = entry.controller
         super.init(width: 432)
         self.look = look
+        consent.listPane = look == nil ? nil : listPane
         consent.look = look
         add(consent)
         // Another presentation may have drawn the rows with alias fields of its own; draw them again with these.
@@ -167,7 +171,10 @@ import AppKit
             self.submit { [editor = self.editor] in try await editor.commit(SettingsB21Edit.visible(id, visible)) }
         }
         consent.rowActions.aliasField = { [weak self] id in self?.aliasField(id) }
-        consent.rowActions.keyViewsChanged = { [weak self] in self?.updateKeyViews() }
+        consent.rowActions.keyViewsChanged = { [weak self] in
+            self?.listPane.updateKeyViews()
+            self?.updateKeyViews()
+        }
         let known = Set(subscriptions.map(\.id))
         for id in Array(aliases.keys) where !known.contains(id) { aliases.removeValue(forKey: id)?.retire() }
         for sub in subscriptions {

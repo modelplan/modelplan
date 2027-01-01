@@ -1363,6 +1363,8 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   assert.ok(source.includes("settings-subs-sign-in-"));
+  const additionalStates = ["widget-active", "appearance-scroll-hint", "diag-exported", "widget-collapse-on"];
+  for (const state of additionalStates) assert.ok(source.includes(`settings-${state}-`));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -1373,6 +1375,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // #4058 removes the standalone Models page. Its old entry opens Appearance.
   const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "privacy", "diag", "diag-unconfirmed", "about", "about-older-cli",
     "about-older-cli-folder",
+    ...additionalStates,
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",

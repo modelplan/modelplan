@@ -8,7 +8,7 @@ extension SubscriptionRowsView {
     static let hostedMark: CGFloat = 20
     static let hostedGap: CGFloat = 3
     static let hostedPadding: CGFloat = 7
-    /// The name's left edge: the mark, the disclosure triangle and a gap after each. Everything under a name starts here.
+    /// The name's left edge: the chevron, the mark and a gap after each. Everything under a name starts here.
     static let hostedTextInset: CGFloat = 2 * (hostedMark + hostedGap)
 
     func styleAsLink(_ button: NSButton) {
@@ -23,12 +23,17 @@ extension SubscriptionRowsView {
 
     private func disclosure(_ row: SubscriptionRow) -> NSButton {
         let open = configuration.expandedDetails.contains(row.id)
-        let toggle = button(open ? .init("▾", "▾") : .init("▸", "▸"), id: "subscriptions.details." + row.id, enabled: true) {
+        let toggle = button(.init("", ""), id: "subscriptions.details." + row.id, enabled: true) {
             [handlers = configuration.handlers] in handlers.toggleDetails(row.id)
         }
         toggle.setAccessibilityLabel(text(open ? .init("Hide details", "收起详情") : .init("Details", "详情")) + " " + text(row.name))
-        styleAsLink(toggle)
-        // Keep the hit area independent of the width of the triangle in the system font.
+        toggle.dress = nil
+        toggle.isBordered = false
+        toggle.image = NSImage(systemSymbolName: open ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(.init(pointSize: 13, weight: .semibold))
+        toggle.imagePosition = .imageOnly
+        toggle.contentTintColor = .secondaryLabelColor
+        // Keep the hit area independent of the symbol's width.
         toggle.translatesAutoresizingMaskIntoConstraints = false
         toggle.widthAnchor.constraint(equalToConstant: Self.hostedMark).isActive = true
         return toggle
@@ -200,7 +205,7 @@ extension SubscriptionRowsView {
         title.setContentHuggingPriority(.init(1), for: .horizontal)
         title.setContentCompressionResistancePriority(.init(200), for: .horizontal)
         // Give the title all the space left by the fixed columns, including the last gap.
-        let top = NSStackView(views: [mark, disclosure(row), title] + controls)
+        let top = NSStackView(views: [disclosure(row), mark, title] + controls)
         top.orientation = .horizontal; top.alignment = .centerY; top.distribution = .fill; top.spacing = Self.hostedGap
         top.heightAnchor.constraint(greaterThanOrEqualToConstant: 30).isActive = true
         let line = SubscriptionDropRow(frame: .zero)

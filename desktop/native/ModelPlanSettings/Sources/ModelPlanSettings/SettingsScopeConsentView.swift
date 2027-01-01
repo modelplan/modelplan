@@ -49,6 +49,8 @@ import ModelPlanWire
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
     private var rowsView: SubscriptionRowsView?
+    weak var listPane: SettingsHostedPane?
+    weak var permissionsHeading: NSTextField?
     private var notInstalledExpanded = false
     /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
     private var expandedDetails: Set<String> = []
@@ -222,12 +224,22 @@ import ModelPlanWire
             (button as? ScopeConsentButton)?.retire(); (button as? ConnectionButton)?.retire()
         }
         buttons = []
-        rowsView?.retire(); rowsView = nil
+        retireRows()
         keySection?.dismiss()
         wrappingLabels.removeAll();
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
     }
     public func suspend() { retirePresentation();controller.clearAcceptedPrivateState() }
+
+    private func retireRows() {
+        guard let rowsView else { return }
+        rowsView.retire()
+        if let stack = listPane?.stack, stack.arrangedSubviews.contains(rowsView) {
+            stack.removeArrangedSubview(rowsView)
+        }
+        rowsView.removeFromSuperview()
+        self.rowsView = nil
+    }
     public override func layout() {
         super.layout()
         guard !wrappingWidthUpdateScheduled, !wrappingLabels.isEmpty else { return }
@@ -371,9 +383,12 @@ import ModelPlanWire
         }
         addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if stacked { copy.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
-        guard look == nil else { return }
         let line = SettingsGrid.divider()
         addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if look != nil {
+            setCustomSpacing(0, after: row)
+            setCustomSpacing(0, after: line)
+        }
     }
     private func button(_ text: SettingsText, id: String, enabled: Bool = true,
                         action: @escaping @MainActor () async -> Void) -> ScopeConsentButton {
@@ -679,18 +694,23 @@ import ModelPlanWire
             (button as? ScopeConsentButton)?.retire(); (button as? ConnectionButton)?.retire()
         }
         buttons = []
-        rowsView?.retire(); rowsView = nil
+        retireRows()
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
         wrappingLabels = []
         if let keySection, controller.rowsRevision != keyStatusRowsRevision {
             keyStatusRowsRevision = controller.rowsRevision; keySection.refreshStatus()
         }
         let rowsMode = compactTools && rowsContext != nil
-        if rowsMode, let context = rowsContext { renderSubscriptionRows(context); gap() }
+        if rowsMode, let context = rowsContext {
+            renderSubscriptionRows(context)
+            if listPane == nil { gap() }
+        }
         // D371: in Settings the reading permission, the two tool plugins and the read paths are rows (name and note on the
         // left, the button on the right, a thin line between), under one heading. The first-run page keeps its own layout.
-        if rowsMode { label(.init("Read access and tool plugins", "读取和工具插件"), heading: true) }
-        else {
+        if rowsMode {
+            label(.init("Read access and tool plugins", "读取和工具插件"), heading: true)
+            permissionsHeading = arrangedSubviews.last as? NSTextField
+        } else {
             label(.init("Reading permissions", "读取权限"), heading: true)
             label(Self.activityDisclosure, secondary: true)
         }
@@ -1058,8 +1078,13 @@ import ModelPlanWire
                     (controller.facts == nil && controller.heldRetryTools.contains(tool))
             }))
         rowsView = view
-        addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if let listPane {
+            listPane.add(view)
+            listPane.scheduleKeyViews()
+        } else {
+            addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
         if let keyboardRowID, Date().timeIntervalSince(keyboardMoveAt) < 3 { view.restoreKeyboardFocus(keyboardRowID) }
     }
     private func canPerformFix(_ row: SubscriptionRow) -> Bool {

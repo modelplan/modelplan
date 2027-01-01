@@ -37,6 +37,8 @@ public struct TESettingsGroup {
   public var title: String
   public var rows: [TESettingsRow]
   let content: NSView?
+  /// A hosted block can supply its own heading. The card starts below it.
+  let heading: (() -> NSView?)?
   /// The focusable views of a content block that has its own: they join the key loop after the page's rows.
   let keyViews: (() -> [NSView])?
   let compact: Bool
@@ -50,14 +52,17 @@ public struct TESettingsGroup {
     self.compact = compact
     self.accessory = accessory
     content = nil
+    heading = nil
     keyViews = nil
   }
 
   /// A full-width block such as the About identity or a diagnostics display.
-  public init(id: String, title: String = "", content: NSView, accessory: NSControl? = nil, keyViews: (() -> [NSView])? = nil) {
+  public init(id: String, title: String = "", content: NSView, accessory: NSControl? = nil,
+              heading: (() -> NSView?)? = nil, keyViews: (() -> [NSView])? = nil) {
     self.id = id
     self.title = title
     self.content = content
+    self.heading = heading
     self.keyViews = keyViews
     compact = false
     self.accessory = accessory
@@ -73,7 +78,7 @@ public struct TESettingsGroup {
   private var groups: [TESettingsGroup] = []
   private var labels: [NSTextField] = []
   private var controlViews: [NSView] = []
-  private var separators: [NSRect] = []
+  private(set) var separators: [NSRect] = []
   private var cards: [NSRect] = []
   private var groupFrames: [String: NSRect] = [:]
   private var laidOutWidth: CGFloat = 0
@@ -225,13 +230,16 @@ public struct TESettingsGroup {
         }
         y += line + P.groupPadBottom
       }
-      let cardTop = y
+      var cardTop = y
       if let block = group.content {
         // A hosted block's height depends on the column's width, so it takes the width before it is asked.
         block.setFrameSize(NSSize(width: width, height: block.frame.height))
         block.layoutSubtreeIfNeeded()
         let height = block.intrinsicContentSize.height
         block.frame = NSRect(x: left, y: y, width: width, height: height)
+        if let heading = group.heading?(), heading.isDescendant(of: block) {
+          cardTop = heading.convert(heading.bounds, to: self).maxY + P.groupPadBottom
+        }
         y += height
       }
       for (index, row) in group.rows.enumerated() {
@@ -279,7 +287,8 @@ public struct TESettingsGroup {
     let noteHeight = height(of: note, width: labelWidth)
     let textHeight = nameHeight + (noteHeight > 0 ? P.noteTop + noteHeight : 0)
     let textRoom = row.title.isEmpty && below ? textHeight : max(P.rowMinHeight, P.rowPadY * 2 + textHeight)
-    let rowHeight = below ? textRoom + controlsHeight + 4 : max(textRoom, controlsHeight + 2 * P.rowPadY)
+    let controlPadding = row.id == "historyImportRun" ? P.rowPadY : 0
+    let rowHeight = below ? textRoom + controlsHeight + controlPadding + P.rowPadY : max(textRoom, controlsHeight + 2 * P.rowPadY)
     let textTop = top + ((below ? textRoom : rowHeight) - textHeight) / 2
     if !row.title.isEmpty {
       _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
@@ -290,7 +299,9 @@ public struct TESettingsGroup {
     }
     var x = left + width - controlsWidth
     for (control, size) in zip(row.controls, sizes) {
-      let controlTop = below ? top + textRoom : top + (rowHeight - size.height) / 2
+      let controlTop = below
+        ? top + textRoom + controlPadding + (controlsHeight - size.height) / 2
+        : top + (rowHeight - size.height) / 2
       place(control, in: NSRect(x: x, y: controlTop, width: size.width, height: size.height))
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }

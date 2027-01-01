@@ -52,6 +52,31 @@ final class TEWindowFrameTests: XCTestCase {
     }
   }
 
+  @MainActor
+  func testImportControlsHaveEqualSpaceOnBothSidesOfTheRunRow() throws {
+    for state in ["idle", "running", "failed"] {
+      let page = TESettingsPage(finish: .silver)
+      let key = TEWindowFrame.makeKey("Remove", style: .grey, finish: .silver)
+      let progress = NSProgressIndicator()
+      progress.style = .bar
+      progress.controlSize = .small
+      let controls: [NSView] = state == "running" ? [progress, key] : [key]
+      page.setGroups([.init(id: "historyImport", title: "Import", rows: [
+        .init(id: "historyImport", title: "Days"),
+        .init(id: "historyImportRun", title: "", controls: controls),
+        .init(id: "historyImportStatus", title: "", note: state)
+      ])])
+      page.frame.size = NSSize(width: 464, height: 300)
+      page.layoutSubtreeIfNeeded()
+      let before = try XCTUnwrap(page.separators.first)
+      let after = try XCTUnwrap(page.separators.last)
+      let box = key.alignmentRect(forFrame: key.frame)
+      XCTAssertEqual(box.minY - before.minY, 4, state)
+      XCTAssertEqual(after.minY - box.maxY, 4, state)
+      if state == "running" { XCTAssertEqual(progress.frame.midY, box.midY, accuracy: 1) }
+    }
+  }
+
   /// No column of either table cuts its words off.
   @MainActor
   func testPicturesExposeOneSelectionAndUseArrowsAndSpaceInBothLanguages() throws {
@@ -70,6 +95,16 @@ final class TEWindowFrameTests: XCTestCase {
       if kind != .finish {
         XCTAssertTrue(buttons.allSatisfy { $0.image?.size == NSSize(width: 50, height: 36) })
         XCTAssertEqual(buttons[1].frame.minX - buttons[0].frame.maxX, 6)
+        for button in buttons {
+          let data = try XCTUnwrap(button.image?.tiffRepresentation)
+          let bitmap = try XCTUnwrap(NSBitmapImageRep(data: data))
+          let x = kind == .size || button.tag == 2 ? 25 : (button.tag == 0 ? 11 : 39)
+          let column = (12...23).compactMap { bitmap.colorAt(x: x * bitmap.pixelsWide / 50, y: $0 * bitmap.pixelsHigh / 36) }
+          XCTAssertGreaterThan(Set(column).count, 2, "the header, cells and their dividers are visible")
+          if kind == .position {
+            XCTAssertGreaterThan(try XCTUnwrap(bitmap.colorAt(x: bitmap.pixelsWide / 2, y: bitmap.pixelsHigh / 4)).alphaComponent, 0)
+          }
+        }
       }
       func press(_ index: Int, _ code: UInt16) throws {
         buttons[index].keyDown(with: try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
@@ -175,6 +210,16 @@ final class TEWindowFrameTests: XCTestCase {
     frame.layout()
     XCTAssertEqual(frame.selectedSection, "section-about")
     XCTAssertEqual(table.selectedRow, 7)
+    frame.selectSection("section-privacy")
+    frame.layoutSubtreeIfNeeded()
+    let privacy = try XCTUnwrap(table.rowView(atRow: 5, makeIfNecessary: true) as? SettingsSidebarRow)
+    let other = try XCTUnwrap(table.rowView(atRow: 4, makeIfNecessary: true) as? SettingsSidebarRow)
+    XCTAssertTrue(privacy.isSelected)
+    XCTAssertEqual(privacy.selectionRect, other.selectionRect)
+    XCTAssertEqual(privacy.frame.height - other.frame.height, 9)
+    let cell = try XCTUnwrap(table.view(atColumn: 0, row: 5, makeIfNecessary: true) as? NSTableCellView)
+    XCTAssertEqual(cell.textField?.frame.midY, privacy.selectionRect.midY)
+    XCTAssertEqual(cell.imageView?.frame.midY, privacy.selectionRect.midY)
 
     let primary = TEWindowFrame.makeKey("Done", style: .primary, finish: .silver)
     frame.bodyView.addSubview(primary)

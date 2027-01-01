@@ -14,9 +14,9 @@ import ModelPlanTEShell
     private var consentObserver: UUID?
     private var language: SettingsLanguage?
     /// The consent view and plugin rows (reading permissions, keys, aliases), the rest of "My subscriptions".
-    private let content: SettingsHostedPane?
+    private let content: SettingsSubscriptionsPane?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, content: SettingsHostedPane? = nil,
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, content: SettingsSubscriptionsPane? = nil,
          manage: @escaping (String?) -> Void) {
         self.content = content
         self.editor = editor
@@ -26,6 +26,7 @@ import ModelPlanTEShell
         page = TESettingsPage(finish: finish)
         super.init()
         content?.onHeightChange = { [weak page] in page?.invalidateRowSizes() }
+        content?.listPane.onHeightChange = content?.onHeightChange
         editorObserver = editor.observeChanges { [weak self] in self?.refresh() }
         consentObserver = consent?.observe { [weak self] in self?.refresh() }
         refresh()
@@ -54,8 +55,12 @@ import ModelPlanTEShell
         manageKey.action = #selector(openManager)
         let title = t("我的订阅", "MY SUBSCRIPTIONS")
         if let pane = content {
-            page.setGroups([.init(id: "subscriptions", title: title, content: pane, accessory: manageKey,
-                                  keyViews: { [weak pane] in pane?.keyViews ?? [] })])
+            page.setGroups([
+                .init(id: "subscriptions", title: title, content: pane.listPane, accessory: manageKey,
+                      keyViews: { [weak pane] in pane?.listPane.keyViews ?? [] }),
+                .init(id: "permissions", content: pane, heading: { [weak pane] in pane?.permissionsHeading },
+                      keyViews: { [weak pane] in pane?.keyViews ?? [] })
+            ])
         } else {
             page.setGroups([.init(id: "subscriptions", title: title, rows: [], accessory: manageKey)])
         }

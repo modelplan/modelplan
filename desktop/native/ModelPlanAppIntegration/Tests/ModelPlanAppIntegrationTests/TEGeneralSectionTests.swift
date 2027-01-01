@@ -515,6 +515,20 @@ import ModelPlanWire
         XCTAssertEqual(editor.snapshot?.preferences.dockAlongFraction, 0.3)
     }
 
+    func testCollapsePreviewShowsAHeaderAndCellsOnTheDockedEdge() throws {
+        let preview = CollapsePreview(frame: NSRect(x: 0, y: 0, width: 100, height: 28))
+        for left in [true, false] {
+            preview.left = left
+            let image = try XCTUnwrap(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
+            preview.cacheDisplay(in: preview.bounds, to: image)
+            let x = (left ? 6 : 30) * image.pixelsWide / 100
+            let colors = (7...20).compactMap { image.colorAt(x: x, y: $0 * image.pixelsHigh / 28) }
+            XCTAssertGreaterThan(Set(colors).count, 2)
+            let screen = try XCTUnwrap(image.colorAt(x: image.pixelsWide * 18 / 100, y: image.pixelsHigh / 2))
+            XCTAssertGreaterThan(screen.alphaComponent, 0)
+        }
+    }
+
     func testQuotaBarFullscreenIsInvertedAndRevealKeepsAnOldValueUntilChanged() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.autoHide(true)) // the reveal row is only enabled with auto-collapse on

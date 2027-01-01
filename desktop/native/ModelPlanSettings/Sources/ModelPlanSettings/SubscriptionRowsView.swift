@@ -97,6 +97,9 @@ import ModelPlanWire
         self.configuration = configuration
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 8
+        if configuration.look != nil {
+            edgeInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
+        }
         setAccessibilityIdentifier("subscriptions.rows")
         build()
     }
@@ -163,8 +166,21 @@ import ModelPlanWire
         if let help, !enabled { value.toolTip = text(help); value.setAccessibilityHelp(text(help)) }
         return value
     }
-    /// The window's groups have no lines between their rows.
-    private func divider() { if configuration.look == nil { fullWidth(SettingsGrid.divider()) } }
+    private func divider() {
+        let line = SettingsGrid.divider()
+        if configuration.look != nil, let previous = arrangedSubviews.last {
+            setCustomSpacing(0, after: previous)
+            let inset = NSStackView(views: [line])
+            inset.orientation = .vertical
+            inset.alignment = .leading
+            inset.edgeInsets = .init(top: 0, left: Self.hostedTextInset, bottom: 0, right: 0)
+            line.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -Self.hostedTextInset).isActive = true
+            fullWidth(inset)
+            setCustomSpacing(0, after: inset)
+        } else {
+            fullWidth(line)
+        }
+    }
 
     private func build() {
         let model = configuration.model
@@ -186,9 +202,6 @@ import ModelPlanWire
         }
         for (index, row) in model.added.enumerated() {
             addedRow(row)
-            if configuration.look != nil, index < model.added.count - 1, let line = rowViews[row.id] {
-                setCustomSpacing(2 * Self.hostedPadding, after: line)
-            }
             if index < model.added.count - 1 { divider() }
         }
         if model.added.contains(where: { !$0.isPending }) {

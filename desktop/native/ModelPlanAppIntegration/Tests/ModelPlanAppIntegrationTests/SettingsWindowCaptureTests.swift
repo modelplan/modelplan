@@ -273,7 +273,10 @@ private actor SettingsSceneEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
+            // The accent host is an app bundle. Keep the synthetic engine on the test bundle so prepare()
+            // does not install the packaged app's login, notification, shortcut or update services.
+            settingsStore: store, createsNativePanels: false, bundleURL: Bundle(for: Self.self).bundleURL,
+            dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
         app.settingsHost.aboutReader = { [] }
@@ -567,6 +570,12 @@ private actor SettingsSceneEngine: EngineClient {
         try await Task.sleep(for: .milliseconds(100))
         frame.layoutSubtreeIfNeeded(); frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
+        let sidebar = try XCTUnwrap(frame.navigationTable?.superview, file)
+        let detail = try XCTUnwrap(frame.bodyView.enclosingScrollView?.superview, file)
+        XCTAssertEqual(sidebar.frame.minX, 0, file)
+        XCTAssertEqual(sidebar.frame.width, 163, file)
+        XCTAssertEqual(detail.frame.minX, 164, file)
+        XCTAssertEqual(detail.frame.width, 476, file)
         let chrome = try XCTUnwrap(frame.superview, file)
         let bounds = chrome.bounds
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -1017,12 +1026,84 @@ private actor SettingsSceneEngine: EngineClient {
             : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。", in: row))
     }
 
+    private func captureAdditionalStates(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
+                                         suffix: String, folder: URL) async throws -> [[String: Any]] {
+        let app = try await launch(scenes, finish: finish, english: english)
+        defer { app.settingsHost.suspend() }
+        let editor = app.settingsHost.application.editor
+        var images = [[String: Any]]()
+        images.append(try await picture(app, pane: "appearance", key: "section-appearance", scenes: scenes, prepare: { view in
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            frame.scrollBodyToTop()
+            frame.layoutSubtreeIfNeeded()
+            let clip = try XCTUnwrap(frame.bodyView.enclosingScrollView?.contentView)
+            XCTAssertEqual(NSScroller.preferredScrollerStyle, .overlay)
+            XCTAssertEqual(clip.bounds.minY, 0)
+            XCTAssertGreaterThan(frame.bodyView.bounds.height, clip.bounds.height)
+            let hint = try XCTUnwrap(self.control("settings.continuation", in: frame))
+            XCTAssertFalse(hint.isHiddenOrHasHiddenAncestor)
+        }, file: "settings-appearance-scroll-hint-\(suffix)", into: folder))
+
+        images.append(try await picture(app, pane: "diagnostics", key: "section-diag", scenes: scenes, prepare: { view in
+            var context = editor.context
+            context.capabilities.diagnosticsExportAvailable = true
+            context.unavailableControls.removeValue(forKey: .exportDiagnostics)
+            context.diagnosticsExportFile = URL(fileURLWithPath: "/synthetic/Exports/ModelPlan-diagnostics.zip")
+            editor.update(context: context)
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            page.revealGroup("feedback")
+            XCTAssertTrue(self.says("ModelPlan-diagnostics.zip", in: page))
+            let finder = try XCTUnwrap(page.controls.compactMap { $0 as? NSButton }.first {
+                $0.action == NSSelectorFromString("showExport")
+            })
+            XCTAssertTrue(finder.isEnabled)
+            let clip = try XCTUnwrap(page.enclosingScrollView?.contentView)
+            XCTAssertTrue(clip.bounds.contains(finder.convert(finder.bounds, to: clip)))
+        }, file: "settings-diag-exported-\(suffix)", into: folder))
+
+        images.append(try await picture(app, pane: "dock", key: "section-widget", scenes: scenes, prepare: { view in
+            let window = try XCTUnwrap(view.window)
+            XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccentColorName") as? String, "AccentColor")
+            XCTAssertNotNil(NSColor(named: "AccentColor", bundle: .main))
+            window.makeKeyAndOrderFront(nil)
+            NSApp.activate(ignoringOtherApps: true)
+            try await self.wait("the Quota Bar page is active and key") { NSApp.isActive && window.isKeyWindow }
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            let table = try XCTUnwrap(frame.navigationTable)
+            let selection = try XCTUnwrap(table.rowView(atRow: table.selectedRow, makeIfNecessary: true))
+            selection.needsDisplay = true
+            view.needsDisplay = true
+        }, file: "settings-widget-active-\(suffix)", into: folder))
+
+        try await editor.commit(SettingsB21Edit.autoHide(true))
+        images.append(try await picture(app, pane: "dock", key: "section-widget", scenes: scenes, prepare: { view in
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            let reveal = try XCTUnwrap(page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+            XCTAssertTrue(reveal.isEnabled)
+            XCTAssertTrue(self.says(english ? "After a pause: the bar opens" : "停一下：指针停稳片刻才展开", in: page))
+            page.revealGroup("collapse")
+        }, file: "settings-widget-collapse-on-\(suffix)", into: folder))
+        return images
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
         }
         let folder = URL(fileURLWithPath: destination, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        func setArguments(_ domain: [String: Any]) {
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+        }
+        var captureArguments = arguments
+        captureArguments["AppleShowScrollBars"] = "WhenScrolling"
+        setArguments(captureArguments)
+        defer { setArguments(arguments) }
         let application = NSApplication.shared
         let appearance = application.appearance
         defer { application.appearance = appearance }
@@ -1218,6 +1299,13 @@ private actor SettingsSceneEngine: EngineClient {
                     file: "settings-subs-zai-removed-\(suffix)", into: folder))
                 glm.settingsHost.suspend()
                 images.append(try await savedSignInPicture(finish: finish, english: english, suffix: suffix, into: folder))
+            }
+        }
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                images += try await captureAdditionalStates(scenes, finish: finish, english: english, suffix: suffix, folder: folder)
             }
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])

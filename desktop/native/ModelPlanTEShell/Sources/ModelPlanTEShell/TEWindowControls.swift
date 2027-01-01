@@ -199,16 +199,45 @@ typealias WindowDesign = TEDesignParams.WindowFrame
   }
 
   nonisolated private static func drawBar(_ kind: Kind, _ index: Int, in rect: NSRect) {
-    let scale: CGFloat = kind == .size ? [0.8, 1, 1.25][index] : 1
+    let scale: CGFloat = kind == .size ? [0.8, 1, 1.25][index] : 0.8
+    let width = 10 * scale
     let height = 20 * scale
-    let x: CGFloat = kind == .size ? rect.midX - 3 * scale : [6, 38, 22][index]
+    var x = rect.midX - width / 2
     if kind == .position {
-      NSColor.separatorColor.setStroke()
-      NSBezierPath(roundedRect: rect.insetBy(dx: 5, dy: 5), xRadius: 3, yRadius: 3).stroke()
+      let screen = rect.insetBy(dx: 6, dy: 6)
+      QuotaBarIllustration.screen(screen)
+      x = [screen.minX + 1, screen.maxX - width - 1, x][index]
     }
+    QuotaBarIllustration.bar(NSRect(x: x, y: rect.midY - height / 2, width: width, height: height))
+  }
+}
+
+/// The same miniature appears in the size, position and collapse controls.
+public enum QuotaBarIllustration {
+  public static func screen(_ rect: NSRect) {
+    let outline = NSBezierPath(roundedRect: rect, xRadius: 3, yRadius: 3)
+    NSColor.labelColor.withAlphaComponent(0.08).setFill()
+    outline.fill()
+    NSColor.separatorColor.setStroke()
+    outline.stroke()
+  }
+
+  public static func bar(_ rect: NSRect) {
+    let outline = NSBezierPath(roundedRect: rect, xRadius: 2, yRadius: 2)
+    NSGraphicsContext.saveGraphicsState()
+    outline.addClip()
     NSColor.secondaryLabelColor.setFill()
-    NSBezierPath(roundedRect: NSRect(x: x, y: 30 - height, width: 6 * scale, height: height),
-                 xRadius: 2, yRadius: 2).fill()
+    rect.fill()
+    let header = rect.height * 0.25
+    let top = NSGraphicsContext.current?.isFlipped == true ? rect.minY : rect.maxY - header
+    NSColor.labelColor.setFill()
+    NSRect(x: rect.minX, y: top, width: rect.width, height: header).fill()
+    NSColor.windowBackgroundColor.setFill()
+    for index in 1...3 {
+      let y = rect.minY + rect.height * CGFloat(index) / 4
+      NSRect(x: rect.minX, y: y - 0.5, width: rect.width, height: 1).fill()
+    }
+    NSGraphicsContext.restoreGraphicsState()
   }
 }
 

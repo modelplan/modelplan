@@ -165,7 +165,7 @@ import ModelPlanShellInterface
   }
 
   private var navigationWidth: CGFloat {
-    if settings { return 164 }
+    if settings { return SettingsSplitView.navigationWidth }
     return navigation.compactMap { $0.rect.x + $0.rect.w }.max().map { $0 + 16 } ?? 0
   }
 
@@ -225,10 +225,9 @@ import ModelPlanShellInterface
     let navWidth = navigationWidth
     let room = statusRoom
     let height = max(0, bounds.height - room)
-    if let sidebar {
+    if sidebar != nil {
       split.frame = bounds
-      sidebar.frame = NSRect(x: 0, y: 0, width: navWidth - split.dividerThickness, height: bounds.height)
-      detail.frame = NSRect(x: navWidth, y: 0, width: bounds.width - navWidth, height: bounds.height)
+      split.adjustSubviews()
       bodyScroll.frame = NSRect(x: 0, y: room, width: detail.bounds.width, height: height)
       continuation.frame = NSRect(x: 0, y: room, width: detail.bounds.width, height: 16)
     } else {
@@ -310,6 +309,8 @@ import ModelPlanShellInterface
     material = .sidebar
     blendingMode = .withinWindow
     table.style = .sourceList
+    // The source list's automatic selection fills the entire row, including the group gap.
+    table.selectionHighlightStyle = .none
     table.headerView = nil
     table.backgroundColor = .clear
     table.intercellSpacing = .zero
@@ -344,11 +345,11 @@ import ModelPlanShellInterface
   func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let name = titles[parts[row].id] ?? parts[row].id
     let cell = NSTableCellView()
-    let icon = NSImageView(frame: NSRect(x: 19, y: row == 5 ? 16 : 7, width: 16, height: 16))
+    let icon = NSImageView(frame: NSRect(x: 19, y: 7, width: 16, height: 16))
     icon.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil)
     icon.setAccessibilityElement(false)
     let label = systemLabel(name, size: 13)
-    label.frame = NSRect(x: 42, y: row == 5 ? 15 : 6, width: 114, height: 18)
+    label.frame = NSRect(x: 42, y: 6, width: 114, height: 18)
     cell.addSubview(icon)
     cell.addSubview(label)
     cell.textField = label
@@ -362,24 +363,46 @@ import ModelPlanShellInterface
   }
 }
 
-@MainActor private final class SettingsSidebarRow: NSTableRowView {
-  override func drawSelection(in dirtyRect: NSRect) {
-    let active = isEmphasized
+@MainActor final class SettingsSidebarRow: NSTableRowView {
+  // The extra nine points after Privacy are a gap, outside its 30-point cell.
+  var selectionRect: NSRect { NSRect(x: 8, y: 1, width: 148, height: 28) }
+
+  override func drawBackground(in dirtyRect: NSRect) {
+    guard isSelected else { return }
+    let active = window?.isKeyWindow == true && NSApp.isActive
     let color = active ? NSColor.controlAccentColor : .unemphasizedSelectedContentBackgroundColor
     color.setFill()
-    NSBezierPath(roundedRect: NSRect(x: 8, y: 1, width: 148, height: 28), xRadius: 7, yRadius: 7).fill()
+    NSBezierPath(roundedRect: selectionRect, xRadius: 7, yRadius: 7).fill()
   }
 
   override func draw(_ dirtyRect: NSRect) {
     super.draw(dirtyRect)
     guard let cell = subviews.first as? NSTableCellView else { return }
-    let color: NSColor = isSelected ? (isEmphasized ? .selectedMenuItemTextColor : .unemphasizedSelectedTextColor) : .labelColor
+    let active = window?.isKeyWindow == true && NSApp.isActive
+    let color: NSColor = isSelected ? (active ? .selectedMenuItemTextColor : .unemphasizedSelectedTextColor) : .labelColor
     cell.textField?.textColor = color
     cell.imageView?.contentTintColor = color
   }
 }
 
 @MainActor private final class SettingsSplitView: NSSplitView {
+  static let navigationWidth: CGFloat = 164
+  // AppKit can readjust the split after the first hosted stack measures itself.
+  // Keep both panes in place on every adjustment, including that first pass.
+  override func adjustSubviews() {
+    guard arrangedSubviews.count == 2 else { return }
+    let width = Self.navigationWidth
+    let sidebar = NSRect(x: 0, y: 0, width: width - dividerThickness, height: bounds.height)
+    let detail = NSRect(x: width, y: 0, width: max(0, bounds.width - width), height: bounds.height)
+    if arrangedSubviews[0].frame != sidebar { arrangedSubviews[0].frame = sidebar }
+    if arrangedSubviews[1].frame != detail { arrangedSubviews[1].frame = detail }
+  }
+
+  override func layout() {
+    super.layout()
+    adjustSubviews()
+  }
+
   override func hitTest(_ point: NSPoint) -> NSView? {
     let hit = super.hitTest(point)
     return hit === self ? nil : hit

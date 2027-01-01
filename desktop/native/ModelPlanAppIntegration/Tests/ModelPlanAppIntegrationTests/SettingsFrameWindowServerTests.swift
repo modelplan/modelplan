@@ -426,12 +426,25 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
         tearDownOnMain { preview.hide() }
+        func checkSplit() throws {
+            let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+            frame.layoutSubtreeIfNeeded()
+            let sidebar = try XCTUnwrap(frame.navigationTable?.superview)
+            let detail = try XCTUnwrap(frame.bodyView.enclosingScrollView?.superview)
+            XCTAssertEqual(sidebar.frame.minX, 0)
+            XCTAssertEqual(sidebar.frame.width, 163)
+            XCTAssertEqual(detail.frame.minX, 164)
+            XCTAssertEqual(detail.frame.width, 476)
+        }
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
+        try checkSplit()
         preview.show(paneID: "general")
         XCTAssertNil(entry.view.window)
+        try checkSplit()
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
+        try checkSplit()
     }
 
     /// #3151: every pane a menu, Glance, Deck, notice or first-run link names opens that section of the new window.
@@ -584,8 +597,35 @@ extension SettingsFrameWindowServerTests {
         let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView, "the right side scrolls as one")
         XCTAssertFalse(scroll.hasHorizontalScroller)
         XCTAssertEqual(frame.window?.frame.height, 580)
+        let panes = page.subviews.compactMap { $0 as? SettingsHostedPane }
+        XCTAssertEqual(panes.count, 2)
+        let list = try XCTUnwrap(find("subscriptions.rows", in: page) as? NSStackView)
+        let listPane = try XCTUnwrap(panes.first)
+        XCTAssertTrue(list.isDescendant(of: listPane))
+        XCTAssertEqual(list.edgeInsets.top, 8)
+        let caption = try XCTUnwrap(find("subscriptions.added.note", in: list))
+        XCTAssertGreaterThanOrEqual(caption.convert(caption.bounds, to: page).minY - listPane.frame.minY, 7)
+        let permissionPane = try XCTUnwrap(panes.last as? SettingsSubscriptionsPane)
+        let heading = try XCTUnwrap(permissionPane.permissionsHeading)
+        XCTAssertGreaterThan(heading.convert(heading.bounds, to: page).minY, listPane.frame.maxY)
+        XCTAssertNil(find("scope.row.permissions", in: listPane))
+        XCTAssertNotNil(find("scope.row.permissions", in: permissionPane))
         for id in ids {
             let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
+            let index = try XCTUnwrap(list.arrangedSubviews.firstIndex(of: row))
+            if id != ids.last {
+                let divider = try XCTUnwrap(list.arrangedSubviews.dropFirst(index + 1).first as? NSStackView)
+                let line = try XCTUnwrap(divider.arrangedSubviews.first as? NSBox)
+                XCTAssertEqual(line.boxType, .separator)
+                XCTAssertGreaterThan(line.bounds.width, 0)
+                XCTAssertGreaterThan(line.convert(line.bounds, to: list).minX, 0)
+            }
+            let top = try XCTUnwrap((row as? NSStackView)?.arrangedSubviews.first as? NSStackView)
+            let disclosure = try XCTUnwrap(find("subscriptions.details." + id, in: row) as? NSButton)
+            XCTAssertTrue(top.arrangedSubviews.first === disclosure)
+            XCTAssertEqual(disclosure.imagePosition, .imageOnly)
+            XCTAssertEqual(disclosure.contentTintColor, .secondaryLabelColor)
+            XCTAssertNotNil(disclosure.image)
             XCTAssertTrue(row.enclosingScrollView === scroll, "\(id): no scroll box of its own")
             let across = row.convert(row.bounds, to: frame.bodyView)
             XCTAssertGreaterThanOrEqual(across.minX, 0, id)
@@ -601,6 +641,9 @@ extension SettingsFrameWindowServerTests {
         }
         // A row with wide keys keeps its text readable: the keys go under it, so no word is broken in two.
         let permissions = try XCTUnwrap(find("scope.row.permissions", in: frame.bodyView))
+        let access = try XCTUnwrap(heading.superview as? NSStackView)
+        let permissionIndex = try XCTUnwrap(access.arrangedSubviews.firstIndex(of: permissions))
+        XCTAssertEqual((access.arrangedSubviews.dropFirst(permissionIndex + 1).first as? NSBox)?.boxType, .separator)
         func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
         XCTAssertFalse(fields(permissions).isEmpty)
         for field in fields(permissions) { XCTAssertGreaterThanOrEqual(field.bounds.width, 200, field.stringValue) }
@@ -628,6 +671,8 @@ extension SettingsFrameWindowServerTests {
             return (self.find("subscriptions.row." + ids[8], in: frame.bodyView)?.bounds.height ?? 0) > collapsedHeight
         }
         let expanded = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        let opened = try XCTUnwrap(find("subscriptions.details." + ids[8], in: expanded) as? NSButton)
+        XCTAssertNotEqual(opened.image?.tiffRepresentation, details.image?.tiffRepresentation)
         expanded.scrollToVisible(expanded.bounds)
         XCTAssertTrue(inSight(expanded, frame))
     }

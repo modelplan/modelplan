@@ -245,13 +245,14 @@ import ModelPlanTEWindowLayout
     private func dressed(_ pane: SettingsSubscriptionsPane) -> SettingsSubscriptionsPane {
         pane.appearance = nil
         pane.onKeyViewsChanged = { [weak self] in self?.section?.page.relinkKeyViews() }
+        pane.listPane.onKeyViewsChanged = pane.onKeyViewsChanged
         pane.onStatus = { [weak self] message in self?.status.report(message) }
         if hostedLook?.finish != frame.finish { hostedLook = TEHostedLook(finish: frame.finish) }
         pane.look = hostedLook
         return pane
     }
 
-    private func subscriptionsContent() -> SettingsHostedPane? {
+    private func subscriptionsContent() -> SettingsSubscriptionsPane? {
         guard let consentEntry else { return nil }
         let pane = subscriptionsPane ?? SettingsSubscriptionsPane(editor: editor, entry: consentEntry)
         subscriptionsPane = pane
