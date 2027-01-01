@@ -569,15 +569,20 @@ data and uploads screenshots and a manifest (45-minute cap). See
 The daily candidate requires version 1.0.0-beta.8 with committed English and Chinese notes.
 Set `DAILY_CANDIDATE=enabled` to enable the candidate, alarm and watchdog on protected main. At 10:17 UTC the daily
 workflow checks the first-parent green commit. It waits for another day while a main train is active.
-It dispatches only after an app change since the last candidate or published Mac release.
+It prepares a package after an app change since the last package or published Mac release.
+It also follows up on a private draft that still needs full proof.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
-required route cases, the updater key and both notes before checking the full train.
+required route cases, the updater key and both notes before checking the train.
 The daily planner skips the pinned engine comparison. The release build compiles the engine from the app commit
 and verifies the bundled helper against that commit before signing.
-If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
-a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
-The next daily run checks the result. A running train holds dispatch. A failed measurement stays in
-the readiness record and prevents delivery. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
+When performance is the only evidence owed, a deferred or failed measurement allows private delivery
+after the walkthrough passes. The record lists the outstanding proof. Full readiness and publication
+require a passing measurement at the candidate commit.
+After private delivery, if the ordinary train skipped performance, the planner requests a full train
+with `owner_gui=true` at green when it is the main head. The usual three-hour admission rule applies.
+Even after a process-only merge, a later daily run can use the full train and walkthrough at the new
+commit to deliver a complete candidate. Once a complete candidate covers the app changes, the planner
+stays idle. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
 
 The candidate dispatch names the SHA, version and train and walkthrough run attempts.
 The release job checks the evidence again before signing. Existing environment approvals apply.

@@ -14,7 +14,7 @@ import { admissionRefused, retryTrainAcquisition } from "../merge-gates/hosted-r
 import { classifyOutcome, dailyRates } from "../train/outcomes.mjs";
 import { plan as redPlan, runRed } from "../train/red.mjs";
 import { sharedMacJobs, sharedMacMembers } from "../train/shared-mac.mjs";
-import { planCandidate, proofFor, record, requestProof, trainEvidence } from "../train/daily-candidate.mjs";
+import { candidate, planCandidate, proofFor, record, requestProof, trainEvidence } from "../train/daily-candidate.mjs";
 import { WINDOW_MS } from "../train/cadence.mjs";
 import { reservationPlan, reserveCandidate } from "../train/requeue.mjs";
 import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLegs, owedText, POLICY, publish, runnerOk, statusFor, trainVerdict, verify } from "../train/train.mjs";
@@ -1366,6 +1366,76 @@ test("daily prepares the private draft before requesting performance and still r
   assert.equal(release.jobs.sign.environment, "macos-release");
   assert.deepEqual(release.jobs.sign.needs, ["candidate", "build"]);
   assert.equal(gh.writes.length, 1);
+});
+
+test("#4378: a process-only merge after private delivery reaches full readiness and then stays idle", async () => {
+  const git = line(B, A, G);
+  const trains = [], jobs = {}, deliveries = [], runs = new Map();
+  const version = "1.0.0-beta.8";
+  const marker = { name: POLICY.legs.find(l => l.key === "perf").ordinaryPlanStep, conclusion: "success" };
+  const ordinary = sha => {
+    const run = trainRun(sha, { event: "workflow_dispatch", created_at: new Date(NOW - 2 * WINDOW_MS).toISOString() });
+    trains.unshift(run);
+    jobs[run.id] = jobsOf(run, "hosted", { proven: true, plan: { steps: [marker] } })
+      .filter(job => !job.name.startsWith("train-perf"));
+    return run;
+  };
+  ordinary(A);
+  const gh = github({ trains, jobs });
+  const get = gh.get;
+  gh.get = path => {
+    if (path.startsWith("/git/ref/heads/")) return { object: { sha: trains[0].head_sha } };
+    if (path.startsWith("/actions/workflows/test-build-walkthrough.yml/")) return { workflow_runs: [] };
+    return runs.get(path) ?? get(path);
+  };
+  gh.runJobs = async run => jobs[run.id];
+  const deliver = async ({ sha }, privateDraft) => {
+    const walk = trainRun(sha, { path: ".github/workflows/test-build-walkthrough.yml",
+      event: "workflow_dispatch", display_title: "Test build walkthrough " + sha });
+    runs.set("/actions/runs/" + walk.id, walk);
+    jobs[walk.id] = ["walkthrough (synthetic)", "notch-geometry"].map(name => ({ ...walk, ...HOSTED, name, run_id: walk.id }));
+    const proof = await proofFor(gh, sha, String(walk.id), git, privateDraft);
+    assert.ok(proof);
+    const run = trainRun(sha, { path: ".github/workflows/macos-release.yml", event: "workflow_dispatch",
+      display_title: "Daily candidate " + sha + " " + version + " " + proof });
+    runs.set("/actions/runs/" + run.id, run);
+    jobs[run.id] = [{ ...run, ...HOSTED, run_id: run.id, name: "sign", steps: [
+      { name: "Deliver the signed release candidate to a private draft (owner only)", status: "completed", conclusion: "success" },
+    ] }];
+    deliveries.unshift({ run, sha, version, proof });
+  };
+  const day = async () => {
+    const sha = trains[0].head_sha;
+    const options = { git, checkTree: () => [] };
+    const ready = await candidate(gh, deliveries, options);
+    const packaged = await candidate(gh, deliveries, { ...options, privateDraft: true });
+    const state = { ...await trainEvidence(gh, sha, {}, git), sha, ready, packaged, base: G, deliveries };
+    const plan = await planCandidate(gh, state, { git, changed: base => base === G ? [A] : [] });
+    return { plan, ready, packaged };
+  };
+  const first = await day();
+  assert.deepEqual(first.plan, { sha: A, walk: "" });
+  await deliver(first.plan, true);
+  const next = ordinary(B);
+  const recovery = await day();
+  assert.equal(recovery.packaged.sha, A);
+  assert.equal(recovery.ready, null);
+  assert.deepEqual(recovery.plan, { request: B, ordinary: next.id + "-1" });
+  assert.equal((await requestProof(gh, recovery.plan.request, recovery.plan.ordinary, git)).dispatch, true);
+  assert.deepEqual(gh.writes, [["/actions/workflows/train.yml/dispatches",
+    { ref: "main", inputs: { expected_sha: B, owner_gui: "true" } }]]);
+  const full = trainRun(B, { event: "workflow_dispatch", status: "in_progress", conclusion: null });
+  trains.unshift(full);
+  jobs[full.id] = jobsOf(full, "hosted", { proven: true });
+  assert.deepEqual((await day()).plan, {});
+  Object.assign(full, { status: "completed", conclusion: "success" });
+  const proven = await day();
+  assert.deepEqual(proven.plan, { sha: B, walk: "" });
+  await deliver(proven.plan, false);
+  assert.equal((await day()).ready.sha, B);
+  assert.deepEqual((await day()).plan, {});
+  ordinary(C);
+  assert.deepEqual((await day()).plan, {});
 });
 
 test("#3757: only the ordinary plan excuses the absent report and the release still needs the measurement", async () => {

@@ -203,10 +203,13 @@ export async function planCandidate(gh, state, { git = gitTools(), changed = cha
     missing.push("green train at or after the last package");
     return {};
   }
-  // A new train supersedes the accepted attempt. Request it only after a
-  // private draft exists, never while it is being prepared or signed.
   const needsPackage = changed(previous, sha).length > 0;
-  if (!needsPackage && !(ordinary && packaged?.sha === sha)) return {};
+  // A private draft can cover all app changes while still owing performance.
+  // Carry that work forward to green even after a process-only merge.
+  if (!needsPackage) {
+    if (!packaged || (ready && !changed(ready.sha, sha).length)) return {};
+    if (!ordinary && !fullProof(state.train?.train.train)) return {};
+  }
   if (deliveries.some(d => d.sha === sha && d.run.status !== "completed")) {
     missing.push("private delivery already in progress");
     return {};
@@ -215,7 +218,9 @@ export async function planCandidate(gh, state, { git = gitTools(), changed = cha
     missing.push("main train queued or running");
     return {};
   }
-  if (!needsPackage) return { request: sha, ordinary };
+  // A new train supersedes the accepted attempt. Request it only after a
+  // private draft exists, never while it is being prepared or signed.
+  if (!needsPackage && ordinary) return { request: sha, ordinary };
   const checks = await reusableChecks(gh, sha, git);
   return { sha, walk: checks.walk ?? "" };
 }
