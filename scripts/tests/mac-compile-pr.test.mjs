@@ -405,7 +405,10 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.ok(!jobs.build.steps.some(s => ["captures", "capture", "keep"].includes(s.id)));
   assert.ok(!steps.some(s => s.env?.PHASE));
   const at = steps.findIndex((s) => s.id === "captures");
-  const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" || s.uses?.startsWith("actions/upload-artifact@"));
+  const uploads = steps.slice(at).filter((s) => s.uses?.startsWith("actions/upload-artifact@"));
+  assert.equal(uploads.length, 2, "two design uploads");
+  const capturing = steps.slice(at).filter((s) => s.id === "captures" || s.id === "capture" ||
+    (uploads.includes(s) && s.with.name.startsWith("design-captures-")));
   assert.equal(capturing.length, 4, "declaration, capture and both uploads");
   for (const step of capturing) assert.equal(step["continue-on-error"], true, step.name ?? step.id ?? step.uses);
   assert.ok(steps.slice(0, steps.findIndex((s) => s.id === "capture")).every((s) => s.id === "captures" || s["continue-on-error"] === undefined), "compile, checks and tests block");
@@ -621,7 +624,9 @@ test("#4098 B3: replacing the head during headless tests stops GUI and package t
       steps: ran.map(s => ({ name: s.name, conclusion: s.id === id ? "failure" : "success" })) };
     assert.equal(macBuildJob([job]), null);
   }
-  assert.deepEqual(afterBuild(steps, good), steps.slice(steps.findIndex(s => s.id === "tests_head")));
+  // The evidence of a failed GUI class is kept only after such a failure.
+  assert.deepEqual(afterBuild(steps, good), steps.slice(steps.findIndex(s => s.id === "tests_head"))
+    .filter(s => !s.if?.includes("steps.gui.outcome == 'failure'")));
 });
 
 test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
@@ -864,6 +869,12 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.match(step.run, /bash desktop\/native\/tools\/ci\/pr-gui-classes\.sh$/m);
   assert.equal(step["continue-on-error"], undefined, "a red GUI class blocks");
   assert.ok(!steps.some(s => s.id === "capture"));
+  assert.match(step.run, /GUI_COMMIT="\$HEAD"/);
+  const evidence = steps[steps.indexOf(step) + 1];
+  assert.equal(evidence.uses, "actions/upload-artifact@v4");
+  assert.match(evidence.if, /steps.gui.outcome == 'failure'/);
+  for (const file of ["pr-gui/all.log", "app-integration-runner.log", "app-integration-crash-*.log", "app-integration-sample*.log"])
+    assert.ok(evidence.with.path.includes(file), file);
   assert.equal(called.jobs.build.outputs.gui, "${{ steps.gui.outputs.line }}");
   // The app compiles the pins in, and the tests start this CLI: both are made before the build, and none may fail quietly.
   const at = (name) => steps.findIndex((s) => s.name === name);
