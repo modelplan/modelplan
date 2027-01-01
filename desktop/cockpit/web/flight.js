@@ -91,10 +91,11 @@ window.launch = {
     button.textContent = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'].back;
     await document.fonts.ready;
     if (phase === 'gone') return;
-    if (options.catalogue) inspector = inspection(options, post, frame);
-    flight = createLaunchFlight({ ...options, canvas, size: { w: innerWidth, h: innerHeight },
+    const scene = { ...options, size: { w: innerWidth, h: innerHeight },
       scale: Math.min(2, options.scale ?? devicePixelRatio),
-      assetBase: new URL('./flight-assets/', document.baseURI).href });
+      assetBase: new URL('./flight-assets/', document.baseURI).href };
+    if (options.catalogue) inspector = inspection(scene, post, frame);
+    flight = createLaunchFlight({ ...scene, canvas });
     flight.onSettled(settled);
     flight.onReturned(() => post('returned'));
     await flight.ready;

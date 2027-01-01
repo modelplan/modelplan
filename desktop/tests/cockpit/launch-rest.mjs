@@ -21,10 +21,10 @@ try {
     page.setDefaultTimeout(90000);
     const errors = [];
     page.on('pageerror', e => errors.push(e.message));
-    let delivered = 0;
+    let delivered = 0, inspecting = false;
     await page.route('http://127.0.0.1:41783/**', async route => {
       const path = new URL(route.request().url()).pathname;
-      if (path.startsWith('/assets/art/rockets/')) {
+      if (path.startsWith('/flight-assets/art/rockets/') && inspecting) {
         // Longer than the old idle deadline. Detached texture loads must
         // finish before the first visible draw, with no extra pointer input.
         await new Promise(resolve => setTimeout(resolve, 2500));
@@ -107,11 +107,22 @@ try {
       return boxes;
     }
     if (output) await page.screenshot({ path: join(output, theme + '-' + language + '-rest.png') });
+    inspecting = true;
+    // The initial flight has already loaded these URLs. Give the second
+    // renderer a cold cache so this test still exercises slow hull delivery.
+    await page.evaluate(() => {
+      const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype, 'src');
+      Object.defineProperty(HTMLImageElement.prototype, 'src', {
+        ...src, set(value) {
+          src.set.call(this, value.includes('/art/rockets/') ? value + '?cold' : value);
+        },
+      });
+    });
     await page.evaluate(() => document.querySelector('#models').click());
     await page.waitForTimeout(1900);
     assert.equal(await page.locator('#inspection').evaluate(node => node.classList.contains('visible')), false);
     await ready();
-    assert.ok(delivered > 0);
+    assert.ok(delivered > 0, JSON.stringify({ errors, events: await page.evaluate(() => events) }));
     await page.waitForTimeout(300);
     await picture('menu', 9);
     await click('section button[aria-pressed=true]');

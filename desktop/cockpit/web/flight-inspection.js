@@ -1,12 +1,98 @@
 // SPDX-License-Identifier: MIT
-import { createLaunchField, fuelGrades, makerLogoHtml } from './runtime/field-scene/launch-field.js';
+import { createRestScene } from './deck-flight.js';
 import { teLaunchWords } from './src/strings/te/launch.js';
 import { FIELD_LIMIT, windowModel } from './src/field-model.js';
 
-// The website renderer owns its camera and hit testing. Keep the original rest
-// frame until the first interaction, then dissolve to the ready field.
+// A new fleet needs a new course. Keep the last complete frame on screen
+// until the replacement's hulls, marks and shaders are ready.
+function createRestField({ container, schedule, insets, onSelect, onFrame }) {
+  const plates = document.createElement('div');
+  plates.className = 'lf-plates';
+  container.append(plates);
+  const camera = { yaw: 0, pitch: 0, focus: null };
+  let current, next, ready, boxes, drag;
+  function release(entry) {
+    entry?.scene.dispose();
+    entry?.canvas.remove();
+  }
+  function draw() {
+    if (next) {
+      release(current);
+      current = next;
+      next = null;
+      current.canvas.style.visibility = '';
+    }
+    boxes = current.scene.draw({ ...camera, insets: insets() });
+    plates.replaceChildren();
+    for (const { id, name, x, y, w, h } of boxes.plates) {
+      const plate = document.createElement('div');
+      plate.className = 'plate';
+      plate.dataset.id = id;
+      const text = document.createElement('b');
+      text.textContent = name;
+      plate.append(text);
+      Object.assign(plate.style, { left: x+'px', top: y+'px', width: w+'px', height: h+'px', opacity: '1' });
+      plate.onpointerup = () => onSelect(camera.focus === id ? null : id);
+      plates.append(plate);
+    }
+    if (window.__mpLabelProbe) {
+      window.__mpLabelProbe.boxes = () => ({ ...boxes, chips: [...plates.children].map(plate => ({
+        id: plate.dataset.id, opacity: Number(getComputedStyle(plate).opacity), collapsed: !plate.offsetWidth,
+      })) });
+      window.__mpLabelProbe.view = () => ({ yaw: boxes.yaw * Math.PI / 180, zoom: boxes.zoom });
+    }
+    onFrame();
+    schedule(draw);
+  }
+  function attach(canvas) {
+    canvas.onpointerdown = event => {
+      if (event.button !== 0) return;
+      drag = { x: event.clientX, y: event.clientY, yaw: camera.yaw, pitch: camera.pitch };
+    };
+    canvas.onpointermove = event => {
+      if (!drag) return;
+      const dx = event.clientX - drag.x, dy = event.clientY - drag.y;
+      if (Math.hypot(dx, dy) <= 4) return;
+      drag.moved = true;
+      camera.yaw = Math.max(-45, Math.min(45, drag.yaw - dx * .25));
+      camera.pitch = Math.max(-6, Math.min(28, drag.pitch + dy * .15));
+      schedule(draw);
+    };
+    canvas.onpointerup = event => {
+      if (drag && !drag.moved) {
+        const hit = boxes?.hulls.find(b => event.clientX >= b.x && event.clientX <= b.x + b.w &&
+          event.clientY >= b.y && event.clientY <= b.y + b.h);
+        onSelect(hit?.id === camera.focus ? null : hit?.id ?? null);
+      }
+      drag = null;
+    };
+    canvas.onpointercancel = () => { drag = null; };
+  }
+  return {
+    get ready() { return ready; },
+    update({ shown, focus, ...options }) {
+      camera.focus = focus;
+      const key = JSON.stringify(shown);
+      if ((next ?? current)?.key === key) return ready;
+      release(next);
+      const canvas = document.createElement('canvas');
+      canvas.style.visibility = 'hidden';
+      container.append(canvas);
+      attach(canvas);
+      next = { canvas, key, scene: createRestScene({ ...options, canvas }) };
+      ready = next.scene.ready;
+      schedule(draw);
+      return ready;
+    },
+    setSelection(id) { camera.focus = id; },
+    dispose() { release(next); release(current); plates.remove(); },
+  };
+}
+
+// Keep the original rest frame until the first interaction.
 // Landing always starts from the module's original pose.
-export function inspection({ catalogue, models, language, reducedMotion }, post, frame) {
+export function inspection({ catalogue, models, ...scene }, post, frame, makeField = createRestField) {
+  const { language, reducedMotion } = scene;
   const stage = document.querySelector('#inspection');
   const toggle = document.querySelector('#models');
   const backButton = document.querySelector('#return');
@@ -16,7 +102,6 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
   const reset = menu.querySelector('button');
   const status = menu.querySelector('output');
   const zh = language === 'zh';
-  const assets = new URL('./assets/', document.baseURI).href;
   const fleet = catalogue.map(item => {
     const row = windowModel(item);
     const initial = models.find(m => m.id === item.id);
@@ -27,12 +112,11 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
   });
   const defaults = models.filter(m => m.ability != null && m.cost != null && m.time != null).map(m => m.id);
   let shown = [...defaults], focus = null, view, queued, pending, until = 0, disposed = false;
-  let loading = 0, settling = false, revealed = false;
+  let loading = false, settling = false, revealed = false;
   const signal = new AbortController();
   const listen = (type, fn) => window.addEventListener(type, fn, { capture: true, signal: signal.signal });
 
-  // The field requests a frame even with reduced motion. Keep one continuation
-  // while still and wake only for input or a texture finishing its load.
+  // Keep one continuation while the scene loads and draw only on input.
   function schedule(callback) {
     queued = callback;
     if (!pending && !disposed && !loading && (settling || performance.now() < until)) {
@@ -62,42 +146,24 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
   function settle() {
     settling = true;
     document.body.dataset.busy = 'true';
-    wake();
+    if (queued) schedule(queued);
   }
 
-  // Three loads both hull maps into detached images. Their load events never
-  // reach window. Observe only the images created synchronously by update(),
-  // then restore the document method before yielding to any other task.
   function changeFleet(next) {
-    const images = [];
-    const create = document.createElementNS;
-    const own = Object.hasOwn(document, 'createElementNS');
-    document.createElementNS = function(namespace, tag, ...args) {
-      const node = create.call(this, namespace, tag, ...args);
-      if (tag === 'img') images.push(node);
-      return node;
-    };
-    try { view.update(next); }
-    finally {
-      if (own) document.createElementNS = create;
-      else delete document.createElementNS;
-    }
-    for (const image of images) {
-      if (!image.src.includes('/art/rockets/')) continue;
-      loading++;
-      image.addEventListener('load', () => {
-        if (--loading === 0 && !disposed) settle();
-      }, { once: true, signal: signal.signal });
-      image.addEventListener('error', () => post('failed'), { once: true, signal: signal.signal });
-    }
+    loading = true;
+    const ready = view.update(next);
+    ready.then(() => {
+      if (disposed || view.ready !== ready) return;
+      loading = false;
+      if (queued) schedule(queued);
+    }, () => { if (!disposed && view.ready === ready) post('failed'); });
     settle();
   }
   function rendered() {
     positionReturn();
     if (!settling || loading) return;
     const plates = [...stage.querySelectorAll('.lf-plates .plate')];
-    // Even in reduced motion the component staggers plate births. Keep
-    // drawing through the last one, including on slow or cold hardware.
+    // Wait for every name plate before revealing the replacement course.
     const hot = stage.querySelector('.plate.hot');
     if (plates.length !== shown.length || plates.some(plate =>
       !plate.offsetWidth || !Number(plate.style.opacity) ||
@@ -125,21 +191,19 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
 
   function update() {
     if (!view) {
-      view = createLaunchField({
-        container: stage, language, assetBase: assets, reducedMotion: true,
-        gaugeLeft: () => menu.hidden ? 28 : 358,
-        insets: () => ({ left: menu.hidden ? 170 : 500, right: 80, top: 90, bottom: 96 }),
-        logo: maker => makerLogoHtml(maker, assets),
+      view = makeField({
+        container: stage, schedule,
+        insets: () => ({ left: menu.hidden ? 0 : menu.offsetWidth + 42, right: 0, top: 0, bottom: 0 }),
         onSelect: select,
-        onFail: () => post('failed'),
         onFrame: rendered,
       });
     }
     const selected = fleet.filter(row => row && shown.includes(row.id));
-    const grades = fuelGrades(selected.map(row => ({
-      id: row.id, ability: row.sel[1], cost: row.sel[2], costBasisId: 'fleet',
-    })));
-    changeFleet({ models: selected.map(row => ({ ...row, fuel: grades.get(row.id) ?? 'mid' })), shown, focus, language });
+    const selectedModels = selected.map(row => ({
+      id: row.id, name: row.name, maker: catalogue.find(item => item.id === row.id).developerId,
+      effort: row.sel[0], ability: row.sel[1], cost: row.sel[2], time: row.sel[3],
+    }));
+    changeFleet({ ...scene, models: selectedModels, shown, focus });
   }
 
   function renderMenu() {
@@ -213,7 +277,7 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
     inspect(id) { focus = id; update(); },
     drag(press, event) {
       update();
-      const surface = stage.querySelector('canvas');
+      const surface = stage.querySelector('canvas:last-of-type');
       // Transfer the active pointer using its original down point so the
       // first drag turns the camera even when the field was not mounted.
       surface.dispatchEvent(new PointerEvent('pointerdown', {

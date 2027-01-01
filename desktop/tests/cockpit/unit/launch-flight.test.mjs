@@ -109,7 +109,7 @@ test('Reduce Motion bypasses the count and exposes the localized way back', asyn
   assert.deepEqual(events, ['loaded', '0', 'settled', 'back']);
 });
 
-test('inspection stays folded and idle until requested, scopes search and restores the original fleet', () => {
+test('inspection stays folded and idle until requested, scopes search and restores the original fleet', async () => {
   const source = readFileSync(new URL('../../../cockpit/web/flight-inspection.js', import.meta.url), 'utf8');
   const events = [], frames = [], updates = [];
   let now = 0, draws = 0, field;
@@ -134,6 +134,7 @@ test('inspection stays folded and idle until requested, scopes search and restor
     style: { opacity: index === 0 && !ready ? '0' : '1' },
   }));
   const maps = [];
+  menu.offsetWidth = 300;
   function createElementNS() {
     const image = new EventTarget();
     maps.push(image);
@@ -153,26 +154,31 @@ test('inspection stays folded and idle until requested, scopes search and restor
     FIELD_LIMIT: 10, teLaunchWords: { en: { untickFirst: 'Untick one first' } },
     performance: { now: () => now }, fuelGrades: () => new Map(),
     windowModel: item => ({ ...item, sel: ['Low', 1, 1, 1], e: [] }),
-    createLaunchField(options) {
+    mockField(options) {
       field = options;
       now += 3000;
-      function draw() { draws++; inspector.schedule(draw); field.onFrame(); }
-      inspector.schedule(draw);
+      function draw() { draws++; field.onFrame(); field.schedule(draw); }
+      field.schedule(draw);
       return {
         update(data) {
-          if (!updates.length) for (const suffix of ['512', 'mat']) {
+          if (!updates.length) this.ready = Promise.all(['512', 'mat'].map(suffix => new Promise(resolve => {
             const image = document.createElementNS('http://www.w3.org/1999/xhtml', 'img');
-            image.src = options.assetBase + 'art/rockets/falcon9-' + suffix + '.webp';
-          }
+            image.src = data.assetBase + 'art/rockets/falcon9-' + suffix + '.webp';
+            image.addEventListener('load', resolve);
+          })));
           updates.push(data);
+          return this.ready;
         },
         setSelection() {}, dispose() {},
       };
     },
   };
   const create = vm.runInNewContext(source.replace(/^import .*$/gm, '').replace('export function', 'function') + '\ninspection', context);
-  const inspector = create({ catalogue: catalogue.map(item => ({ ...item, efforts: [] })), models, language: 'en' },
-    value => events.push(value), callback => frames.push(callback));
+  const deckPicture = { bright: 'deck', rest: 'rest' };
+  const deckRect = { x: 100, y: 100, w: 580, h: 528 };
+  const inspector = create({ catalogue: catalogue.map(item => ({ ...item, efforts: [] })), models, language: 'en',
+    theme: 'black', scale: 2, deckPicture, deckRect, assetBase: 'https://example.invalid/flight-assets/' },
+    value => events.push(value), callback => frames.push(callback), context.mockField);
   inspector.show();
   assert.ok(menu.hidden && !toggle.hidden && !inspector.active());
   let focuses = 0;
@@ -185,6 +191,7 @@ test('inspection stays folded and idle until requested, scopes search and restor
   maps[0].dispatchEvent(new Event('load'));
   assert.equal(frames.length, 0, 'the material map is still pending');
   maps[1].dispatchEvent(new Event('load'));
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(frames.length, 1, 'detached texture completion wakes a cold field');
   now += 2000;
   frames.shift()(now);
@@ -193,7 +200,6 @@ test('inspection stays folded and idle until requested, scopes search and restor
   frames.shift()(now);
   assert.equal(visible, true);
   assert.equal(document.body.dataset.busy, 'false');
-  frames.shift()(now);
   assert.equal(frames.length, 0, 'the settled field sleeps');
   assert.equal(focuses, 0);
   search.onpointerdown();
@@ -215,8 +221,15 @@ test('inspection stays folded and idle until requested, scopes search and restor
   assert.ok(!list.children[10].disabled);
   list.children[0].onclick();
   assert.equal(updates.at(-1).shown.length, 8);
-  assert.equal(field.insets().left, 500);
-  assert.equal(field.gaugeLeft(), 358);
+  for (const scene of [updates[0], updates.at(-1)]) {
+    assert.equal(scene.deckPicture, deckPicture);
+    assert.equal(scene.deckRect, deckRect);
+    assert.equal(scene.theme, 'black');
+    assert.equal(scene.scale, 2);
+    assert.equal(scene.language, 'en');
+    assert.equal(scene.assetBase, 'https://example.invalid/flight-assets/');
+  }
+  assert.equal(field.insets().left, menu.offsetWidth + 42);
   field.onFrame();
   assert.equal(back.style.translate, '18px', 'nine-rocket label needs ten pixels of clearance');
   label.right = 1390;
@@ -225,18 +238,18 @@ test('inspection stays folded and idle until requested, scopes search and restor
   label.right = 1170;
   field.onFrame();
   assert.equal(back.style.translate, '', 'return to the original anchor once clear');
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(frames.length, 1, 'schedule after cold setup');
   now += 2000;
   frames.shift()(now);
-  assert.equal(draws, 4);
+  assert.equal(draws, 3);
   assert.equal(frames.length, 0);
   toggle.onclick();
-  assert.equal(field.insets().left, 170);
-  assert.equal(field.gaugeLeft(), 28);
+  assert.equal(field.insets().left, 0);
+  await new Promise(resolve => setImmediate(resolve));
   assert.equal(frames.length, 1, 'folding wakes the settled interactive field');
   toggle.onclick();
-  assert.equal(field.insets().left, 500);
-  assert.equal(field.gaugeLeft(), 358);
+  assert.equal(field.insets().left, menu.offsetWidth + 42);
   assert.equal(updates.at(-1).shown.length, 8);
   search.value = 'model 11';
   search.oninput();
