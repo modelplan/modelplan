@@ -1,8 +1,10 @@
 # SPDX-License-Identifier: MIT
 name: Daily tested candidate
+run-name: "Daily tested candidate ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}"
 on:
   schedule:
     - cron: '17 10 * * *'
+  workflow_dispatch:
 permissions: {}
 concurrency:
   group: daily-candidate
@@ -13,7 +15,7 @@ env:
   RELEASE_STOP: ${{ vars.RELEASE_STOP }}
 jobs:
   plan:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
+    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -25,6 +27,7 @@ jobs:
       request: ${{ steps.plan.outputs.request }}
       ordinary: ${{ steps.plan.outputs.ordinary }}
       sha: ${{ steps.plan.outputs.sha }}
+      pending: ${{ steps.plan.outputs.pending }}
       walk: ${{ steps.plan.outputs.walk }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
@@ -149,6 +152,9 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
           WALK: ${{ needs.dispatch.outputs.walk }}
           DELIVERY: ${{ needs.delivery.outputs.run }}
+          TARGET: ${{ needs.plan.outputs.sha }}
+          PENDING: ${{ needs.plan.outputs.pending }}
+          FAILED_STAGE: ${{ needs.plan.result == 'failure' && 'plan' || needs.request.result == 'failure' && 'request' || needs.dispatch.result == 'failure' && 'dispatch' || needs.verify.result == 'failure' && 'verify' || needs.delivery.result == 'failure' && 'delivery' || '' }}
         run: node scripts/train/daily-candidate.mjs record
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
@@ -156,3 +162,6 @@ jobs:
           path: readiness.json
           if-no-files-found: error
           retention-days: 14
+      - name: Fail when the private package is missing
+        if: ${{ steps.record.outputs.failed == 'true' }}
+        run: exit 1

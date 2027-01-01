@@ -1287,7 +1287,7 @@ test("#4336: a release train needs the proven hosted GUI leg and a passing measu
   }
 });
 
-test("daily schedule requests performance once and reaches signing approval on the next green run", async () => {
+test("daily prepares the private draft before requesting performance and still requires full publication proof", async () => {
   const daily = parseWorkflowYaml(read(".github/workflows/daily-candidate.yml")).doc;
   const release = parseWorkflowYaml(read(".github/workflows/macos-release.yml")).doc;
   const train = parseWorkflowYaml(read(".github/workflows/train.yml")).doc;
@@ -1303,18 +1303,25 @@ test("daily schedule requests performance once and reaches signing approval on t
   const get = gh.get;
   gh.get = async path => path === "/actions/runs/77" ? walk :
     path.startsWith("/actions/workflows/test-build-walkthrough.yml/runs?") ? { workflow_runs: [] } : get(path);
-  const day = async () => {
+  const day = async (packaged = null) => {
     const evidence = await trainEvidence(gh, A, {}, git);
-    const state = { ...evidence, sha: A, ready: null, base: G, deliveries: [] };
-    const plan = await planCandidate(gh, state, { git, changed: () => [A] });
+    const state = { ...evidence, sha: A, ready: null, packaged, base: G, deliveries: [] };
+    const plan = await planCandidate(gh, state, { git, changed: base => base === A ? [] : [A] });
     return { plan, state };
   };
   const first = await day();
-  assert.deepEqual(first.plan, { request: A, ordinary: ordinary.id + "-1" });
+  assert.deepEqual(first.plan, { sha: A, walk: "" });
+  jobs[walk.id] = ["walkthrough (synthetic)", "notch-geometry"].map(name => ({ ...walk, name, run_id: walk.id, runner_name: "hosted" }));
+  assert.equal(await proofFor(gh, A, "77", git), null);
+  assert.equal(await proofFor(gh, A, "77", git, true), ordinary.id + "-1.77-1");
+  assert.equal(await proofFor(gh, A, "", git, true), null);
+  assert.equal((await verify({ gh, git, sha: A })).ok, false);
+  const afterDelivery = await day({ sha: A });
+  assert.deepEqual(afterDelivery.plan, { request: A, ordinary: ordinary.id + "-1" });
   assert.equal(daily.jobs.request.if, "${{ needs.plan.outputs.request != '' }}");
   assert.equal(daily.jobs.dispatch.if, "${{ needs.plan.outputs.sha != '' }}");
   assert.ok(daily.jobs.record.needs.includes("request"));
-  const request = () => requestProof(gh, first.plan.request, first.plan.ordinary, git);
+  const request = () => requestProof(gh, afterDelivery.plan.request, afterDelivery.plan.ordinary, git);
   assert.equal((await request()).dispatch, true);
   assert.deepEqual(gh.writes, [["/actions/workflows/train.yml/dispatches",
     { ref: "main", inputs: { expected_sha: A, owner_gui: "true" } }]]);
@@ -1329,7 +1336,16 @@ test("daily schedule requests performance once and reaches signing approval on t
   const perf = jobs[full.id].find(job => job.name.startsWith("train-perf /"));
   perf.conclusion = "failure";
   const red = await day();
-  assert.deepEqual(red.plan, {});
+  assert.deepEqual(red.plan, { sha: A, walk: "" });
+  assert.equal(await proofFor(gh, A, "77", git), null);
+  assert.equal(await proofFor(gh, A, "77", git, true), full.id + "-1.77-1");
+  assert.equal((await verify({ gh, git, sha: A })).ok, false);
+  const other = jobs[full.id].find(job => job.name === U11);
+  const original = { ...other };
+  Object.assign(other, FAILED_TEST);
+  assert.equal(await proofFor(gh, A, "77", git, true), null);
+  assert.deepEqual((await day()).plan, {});
+  Object.assign(other, original);
   const report = record(red.state, NOW);
   assert.equal(report.name, "readiness-none");
   assert.equal(report.data.candidate, null);
@@ -1338,7 +1354,6 @@ test("daily schedule requests performance once and reaches signing approval on t
   full.conclusion = perf.conclusion = "success";
   const next = await day();
   assert.deepEqual(next.plan, { sha: A, walk: "" });
-  jobs[walk.id] = ["walkthrough (synthetic)", "notch-geometry"].map(name => ({ ...walk, name, run_id: walk.id, runner_name: "hosted" }));
   const proof = await proofFor(gh, next.plan.sha, "77", git);
   assert.equal(proof, full.id + "-1.77-1");
   const delivery = spawnSync("bash", ["-c", 'gh() { echo "$@" >&2; echo 79; }\n' + daily.jobs.delivery.steps[0].run], {
