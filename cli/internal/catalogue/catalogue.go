@@ -25,6 +25,7 @@ var patterns = []struct {
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.olderTerminalCLI": {"Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"},
 		"about.updateCommand": {"modelplan update"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
@@ -34,6 +35,7 @@ var patterns = []struct {
 		"about.olderFolderCLI": {"{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
 		"about.olderTerminalCLI": {"终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"},
 		"about.updateCommand": {"modelplan update"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -92,6 +94,11 @@ func AboutOlderTerminalCLI(pBundled string, pInstalled string) Message {
 // AboutUpdateCommand is the message "about.updateCommand".
 func AboutUpdateCommand() Message {
 	return Message{Key: "about.updateCommand", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

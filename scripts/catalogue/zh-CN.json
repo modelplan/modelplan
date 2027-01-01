@@ -1,4 +1,5 @@
 {
+  "rows.accountQuotaConclusionPreview": "账户额度结论预览",
   "summary.readersOff": "读取已关闭",
   "about.commandLine": "命令行",
   "about.cliTitle": "modelplan CLI",

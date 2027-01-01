@@ -37,7 +37,7 @@ jobs:
           ids=$(gh api "$repo/actions/workflows/mac-compile-pr.yml/runs?head_sha=$SHA&per_page=100" --jq ".workflow_runs[]
               | select(.status != \"completed\" and .created_at < \"$AT\" and (.display_title | startswith(\"mac pr #$PR @\"))) | .id")
           for id in $ids; do
-            started=$(gh api "$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select(.name == "mac / build" and (.status == "in_progress" or .status == "completed"))] | length')
+            started=$(gh api "$repo/actions/runs/$id/jobs" --jq '[.jobs[] | select((.name == "mac / build" or .name == "mac / pictures") and (.status == "in_progress" or (.status == "completed" and .conclusion != "skipped")))] | length')
             [ "$started" = 0 ] || continue
             due=$(read_due)
             [ "$due" = true ] || exit 0

@@ -13,6 +13,7 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.olderTerminalCLI": ["Terminal ", "{installed}", " is older than the app's ", "{bundled}", " ·"],
             "about.updateCommand": ["modelplan update"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
@@ -22,6 +23,7 @@ public enum WireCatalogue {
             "about.olderFolderCLI": ["{folder}", " ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.olderTerminalCLI": ["终端里的 ", "{installed}", " 比应用自带的 ", "{bundled}", " 旧 ·"],
             "about.updateCommand": ["modelplan update"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -51,6 +53,10 @@ public enum WireCatalogue {
 
     public static func aboutUpdateCommand(locale: String) -> String {
         sentence("about.updateCommand", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
