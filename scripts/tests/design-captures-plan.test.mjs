@@ -328,7 +328,7 @@ test("the 2404 Settings pages run from the head's harness and require their pict
 test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
   const scenes = [
     ["4409-te-deck-no-tool", ["deck-no-tool"]],
-    // One Deck state refreshes the fixture for the second picture.
+    // The state where-no-project draws both of its pictures.
     ["4409-te-where-no-project", ["where-no-project", "where-no-project-rest"], ["where-no-project"]],
     ["4409-te-setup-menu-tip", []],
   ];
@@ -338,7 +338,7 @@ test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
     const [scene] = result.scenarios;
     const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
     assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
-    if (states.length) assertListed(scene, states);
+    if (stems.length) assertListed(scene, states);
     const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
       ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
     assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
