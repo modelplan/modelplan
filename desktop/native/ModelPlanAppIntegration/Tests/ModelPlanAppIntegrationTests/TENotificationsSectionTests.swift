@@ -6,7 +6,7 @@ import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 /// #3151: the notifications page over the scenes Go wrote for it (`noticeScenes` in
-/// schema/app-cli/surfaces/scenes.json): permission allowed, not asked and denied, the switch on and off.
+/// schema/app-cli/surfaces/scenes/): permission allowed, not asked and denied, the switch on and off.
 @MainActor final class TENotificationsSectionTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Scene: Decodable { let name, permission: String; let on: Bool; let policy: WireDesktopNoticeSettings }
@@ -14,9 +14,7 @@ import ModelPlanWire
     }
 
     private static func scenes() throws -> [Fixture.Scene] {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        let data = try SurfaceScenes.data()
         return try JSONDecoder().decode(Fixture.self, from: data).noticeScenes
     }
 

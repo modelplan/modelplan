@@ -1,0 +1,1198 @@
+{
+  "name": "months",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "cursor",
+        "kind": "tool",
+        "order": 2,
+        "name": {
+          "en": "Cursor",
+          "zh": "Cursor"
+        },
+        "vendorKey": "cursor",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "pro",
+              "name": {
+                "en": "Pro",
+                "zh": "Pro"
+              }
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "monthly:2592000:main:main",
+                "role": "monthly",
+                "durationSeconds": 2592000,
+                "label": {
+                  "en": "Monthly",
+                  "zh": "每月"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 18,
+                "resetsAt": "2026-12-28T00:30:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-28T00:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "runs_out",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "008202374199999082.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "runs_out",
+                    "conclusion": {
+                      "state": "runs_out",
+                      "windowId": "monthly:2592000:main:main",
+                      "returnsAt": "2026-12-28T00:30:00Z",
+                      "runsOutAt": "2026-12-18T20:30:00Z",
+                      "span": {
+                        "count": 9,
+                        "unit": "days"
+                      }
+                    },
+                    "runsOutAt": "2026-12-18T20:30:00Z"
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": true,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000082.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ]
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000082.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "cannot_tell",
+                      "reason": "too_few_readings"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-28T00:30:00Z",
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      },
+      {
+        "id": "grok",
+        "kind": "tool",
+        "order": 5,
+        "name": {
+          "en": "Grok Build",
+          "zh": "Grok Build"
+        },
+        "vendorKey": null,
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000002",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown",
+              "name": {
+                "en": "Unknown plan",
+                "zh": "未知套餐"
+              }
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "monthly:2592000:main:main",
+                "role": "monthly",
+                "durationSeconds": 2592000,
+                "label": {
+                  "en": "Monthly",
+                  "zh": "每月"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 0,
+                "resetsAt": "2026-12-27T02:30:00Z",
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "displayUntil": "2026-12-27T02:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "used_up",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "used_up",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "monthly:2592000:main:main",
+                      "returnsAt": "2026-12-27T02:30:00Z"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 1,
+                  "heading": {
+                    "en": "Nothing available right now",
+                    "zh": "现在没有能用的订阅"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "monthly:2592000:main:main",
+                      "returnsAt": "2026-12-27T02:30:00Z"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "monthly:2592000:main:main",
+                "tightestWindowId": "monthly:2592000:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "monthly:2592000:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "monthly:2592000:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "monthly:2592000:main:main",
+                      "returnsAt": "2026-12-27T02:30:00Z"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-27T02:30:00Z",
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "ready",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "30d",
+        "zh": "30天"
+      },
+      "rangeDays": 30,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "Month",
+          "zh": "月"
+        }
+      },
+      "sentence": {
+        "en": "At this pace, Cursor monthly runs out ~Sat 04:30",
+        "zh": "按当前速度，Cursor 月额度约 周六 04:30 用完"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "subject": {
+        "memberId": "0000000000000001",
+        "name": {
+          "en": "Cursor",
+          "zh": "Cursor"
+        },
+        "rest": {
+          "en": " monthly runs out ~Sat 04:30",
+          "zh": " 月额度约 周六 04:30 用完"
+        },
+        "mark": "warning",
+        "spoken": {
+          "en": "Cursor, Return opens the Deck on it",
+          "zh": "Cursor，按回车打开完整面板并选中"
+        }
+      },
+      "rows": [
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "cursor",
+          "vendorKey": "cursor",
+          "markDimmed": false,
+          "name": {
+            "en": "Cursor",
+            "zh": "Cursor"
+          },
+          "plan": {
+            "en": "Pro",
+            "zh": "Pro"
+          },
+          "label": {
+            "en": "mo",
+            "zh": "月"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "18",
+            "zh": "18"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 12d 22h",
+            "zh": "12天22时后"
+          },
+          "mark": "warning",
+          "emphasis": "value",
+          "bar": {
+            "lit": 3,
+            "needle": 0.4306
+          },
+          "long": {
+            "value": {
+              "en": "18",
+              "zh": "18"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 12d 22h",
+              "zh": "12天22时后"
+            },
+            "detailShort": {
+              "en": "13d",
+              "zh": "13天"
+            },
+            "mark": "warning",
+            "emphasis": "value",
+            "bar": {
+              "lit": 3,
+              "needle": 0.4306
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Cursor, monthly quota 18% left, at this pace runs out in 3d 18h, Return opens the Deck on it",
+            "zh": "Cursor，月额度剩 18%，按当前速度约 3天18时后用完，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true,
+                "until": "2026-12-18T20:30:00Z",
+                "time": {
+                  "en": "Sat 04:30",
+                  "zh": "六 04:30"
+                },
+                "timeShort": {
+                  "en": "Dec 19",
+                  "zh": "12月19日"
+                }
+              },
+              {
+                "usable": false,
+                "until": "2026-12-28T00:30:00Z",
+                "time": {
+                  "en": "Dec 28 08:30",
+                  "zh": "12月28日 08:30"
+                },
+                "timeShort": {
+                  "en": "Dec 28",
+                  "zh": "12月28日"
+                }
+              },
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-28T00:30:00Z"
+            ]
+          },
+          "tooltip": {
+            "en": "Cursor · last ok 10:29",
+            "zh": "Cursor · 上次成功 10:29"
+          }
+        },
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "grok",
+          "markDimmed": false,
+          "name": {
+            "en": "Grok Build",
+            "zh": "Grok Build"
+          },
+          "plan": {
+            "en": "Unknown plan",
+            "zh": "未知套餐"
+          },
+          "label": {
+            "en": "mo",
+            "zh": "月"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Used",
+            "zh": "用完"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "back in 12d",
+            "zh": "12天后恢复"
+          },
+          "mark": "none",
+          "emphasis": "detail",
+          "bar": {
+            "lit": 0,
+            "needle": 0.4
+          },
+          "long": {
+            "value": {
+              "en": "Used",
+              "zh": "用完"
+            },
+            "unit": {
+              "en": "",
+              "zh": ""
+            },
+            "detail": {
+              "en": "back in 12d",
+              "zh": "12天后恢复"
+            },
+            "detailShort": {
+              "en": "12d",
+              "zh": "12天"
+            },
+            "mark": "none",
+            "emphasis": "detail",
+            "bar": {
+              "lit": 0,
+              "needle": 0.4
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Grok Build, monthly quota used up, back in 12d, Return opens the Deck on it",
+            "zh": "Grok Build，月额度用完，12天后恢复，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false,
+                "until": "2026-12-27T02:30:00Z",
+                "time": {
+                  "en": "Dec 27 10:30",
+                  "zh": "12月27日 10:30"
+                },
+                "timeShort": {
+                  "en": "Dec 27",
+                  "zh": "12月27日"
+                }
+              },
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-27T02:30:00Z"
+            ]
+          },
+          "tooltip": {
+            "en": "Grok Build back Dec 27 10:30 · last ok 10:29",
+            "zh": "Grok Build 12月27日 10:30 恢复 · 上次成功 10:29"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Dec 21",
+            "zh": "12/21"
+          }
+        },
+        {
+          "at": "2026-12-28T04:00:00Z",
+          "label": {
+            "en": "Dec 28",
+            "zh": "12/28"
+          }
+        },
+        {
+          "at": "2027-01-04T04:00:00Z",
+          "label": {
+            "en": "Jan 4",
+            "zh": "1/4"
+          }
+        },
+        {
+          "at": "2027-01-11T04:00:00Z",
+          "label": {
+            "en": "Jan 11",
+            "zh": "1/11"
+          }
+        }
+      ],
+      "lanes": [
+        {
+          "memberId": "0000000000000001",
+          "rowId": "cursor",
+          "vendorKey": "cursor",
+          "name": {
+            "en": "Cursor",
+            "zh": "Cursor"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": true,
+                "until": "2026-12-18T20:30:00Z",
+                "time": {
+                  "en": "Sat 04:30",
+                  "zh": "六 04:30"
+                },
+                "timeShort": {
+                  "en": "Dec 19",
+                  "zh": "12月19日"
+                }
+              },
+              {
+                "usable": false,
+                "until": "2026-12-28T00:30:00Z",
+                "time": {
+                  "en": "Dec 28 08:30",
+                  "zh": "12月28日 08:30"
+                },
+                "timeShort": {
+                  "en": "Dec 28",
+                  "zh": "12月28日"
+                }
+              },
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-28T00:30:00Z"
+            ]
+          }
+        },
+        {
+          "memberId": "0000000000000002",
+          "rowId": "grok",
+          "name": {
+            "en": "Grok Build",
+            "zh": "Grok Build"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false,
+                "until": "2026-12-27T02:30:00Z",
+                "time": {
+                  "en": "Dec 27 10:30",
+                  "zh": "12月27日 10:30"
+                },
+                "timeShort": {
+                  "en": "Dec 27",
+                  "zh": "12月27日"
+                }
+              },
+              {
+                "usable": true
+              }
+            ],
+            "resets": [
+              "2026-12-27T02:30:00Z"
+            ]
+          }
+        }
+      ]
+    },
+    "widget": {
+      "state": "ready",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Cursor runs out early; Grok Build used up",
+        "zh": "Cursor 会提前用完；Grok Build 已用完"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "card": {
+            "name": {
+              "en": "Cursor",
+              "zh": "Cursor"
+            },
+            "plan": {
+              "en": "Pro",
+              "zh": "Pro"
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Month",
+                  "zh": "月"
+                },
+                "value": {
+                  "en": "18",
+                  "zh": "18"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 12d 22h",
+                  "zh": "12天22时后"
+                },
+                "period": {
+                  "en": "every 30d",
+                  "zh": "每 30 天"
+                },
+                "pace": {
+                  "en": "runs out ~Sat 04:30",
+                  "zh": "约 周六 04:30 用完"
+                },
+                "paceBasis": {
+                  "en": "(at current pace)",
+                  "zh": "（按当前速度）"
+                },
+                "mark": "warning",
+                "emphasis": "value",
+                "bar": {
+                  "lit": 3,
+                  "needle": 0.4306
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Cursor",
+              "zh": "Cursor"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "monthly",
+              "zh": "月"
+            },
+            "value": {
+              "en": "18%",
+              "zh": "18%"
+            },
+            "state": {
+              "en": "left",
+              "zh": "剩"
+            },
+            "timing": {
+              "en": "runs out in 3d 18h",
+              "zh": "预计 3天18时后用完"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "cursor",
+          "vendorKey": "cursor",
+          "markDimmed": false,
+          "name": {
+            "en": "Cursor",
+            "zh": "Cursor"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "mo",
+            "zh": "月"
+          },
+          "labelLong": {
+            "en": "mo 13d",
+            "zh": "月 13天"
+          },
+          "value": {
+            "en": "18",
+            "zh": "18"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "inverted",
+          "emphasis": "value",
+          "bar": {
+            "lit": 3,
+            "needle": 0.4306
+          },
+          "tile": "normal",
+          "reset": {
+            "en": "in 13d",
+            "zh": "13天后"
+          },
+          "spokenPlain": {
+            "en": "Cursor, monthly quota, runs out in 3d 18h",
+            "zh": "Cursor，月额度，预计 3天18时后用完"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Cursor, monthly quota 18% left, runs out in 3d 18h",
+            "zh": "Cursor，月额度剩 18%，预计 3天18时后用完"
+          }
+        },
+        {
+          "card": {
+            "name": {
+              "en": "Grok Build",
+              "zh": "Grok Build"
+            },
+            "plan": {
+              "en": "Unknown plan",
+              "zh": "未知套餐"
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Month",
+                  "zh": "月"
+                },
+                "value": {
+                  "en": "Used",
+                  "zh": "用完"
+                },
+                "unit": {
+                  "en": "",
+                  "zh": ""
+                },
+                "detail": {
+                  "en": "back in 12d",
+                  "zh": "12天后恢复"
+                },
+                "period": {
+                  "en": "every 30d",
+                  "zh": "每 30 天"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "detail",
+                "bar": {
+                  "lit": 0,
+                  "needle": 0.4
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Grok Build",
+              "zh": "Grok Build"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "monthly",
+              "zh": "月"
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "used up",
+              "zh": "用完"
+            },
+            "timing": {
+              "en": "back in 12d",
+              "zh": "12天后恢复"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "grok",
+          "markDimmed": false,
+          "name": {
+            "en": "Grok Build",
+            "zh": "Grok Build"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "back",
+            "zh": "恢复"
+          },
+          "labelLong": {
+            "en": "mo back",
+            "zh": "月 恢复"
+          },
+          "value": {
+            "en": "12",
+            "zh": "12"
+          },
+          "unit": {
+            "en": "d",
+            "zh": "天"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 0,
+            "needle": 0.4
+          },
+          "tile": "used_up",
+          "spokenPlain": {
+            "en": "Grok Build, monthly quota used up",
+            "zh": "Grok Build，月额度用完"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Grok Build, monthly quota used up, back in 12d",
+            "zh": "Grok Build，月额度用完，12天后恢复"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T02:31:00Z"
+  }
+}

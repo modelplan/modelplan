@@ -32,7 +32,12 @@ for item in captures:
     # The new manual results, refresh counts and records without an account (#3293) are at 2x.
     # Keep the original edge cases at 1x.
     doubled = manual_results + ("diagnostics-deck-refresh-all-", "diagnostics-single-refresh-")
-    scale = 2 if name.startswith(doubled) or "-unconfirmed-" in name or "-2x-" in name else 1
+    scale = 2 if output.name == "te-deck-key-press" or name.startswith(doubled) or "-unconfirmed-" in name or "-2x-" in name else 1
+    if output.name == "te-deck-key-press":
+        state, page = name.removeprefix("usage-").rsplit("-", 4)[:2]
+        depth = {"rest": 0, "half-down": 0.5, "held": 1, "half-up": 0.3247183, "released": 0}[state]
+        if item.get("usageLamp") != {"quota": "off", "usage": "orange"}[page] or abs(item.get("keyDepth", -1) - depth) > 1e-6:
+            raise SystemExit(f"{name}: wrong Usage lamp or presented depth")
     if (item["headSHA"], item["runAttempt"], item["locale"], item["displayScale"]) != (head, attempt, locale, scale):
         raise SystemExit(f"{name}: capture metadata does not match the scenario")
     if name.startswith(("where-", "usage-", "alerts-", "deck-")):
@@ -59,6 +64,13 @@ if output.name == "2487-te-alerts":
             after = output / f"menu-acknowledged-{finish}-{locale}.png"
             if before.read_bytes() == after.read_bytes():
                 raise SystemExit(f"{finish}-{locale}: the menu bar did not change after acknowledgement")
+
+if output.name == "te-deck-key-press":
+    for name in expected:
+        if name.startswith("usage-rest-"):
+            held = name.replace("usage-rest-", "usage-held-")
+            if (output / name).read_bytes() == (output / held).read_bytes():
+                raise SystemExit(f"{held}: the key did not change")
 
 if output.name == "2083-te-deck-light":
     for finish in ("silver", "black"):
