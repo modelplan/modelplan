@@ -96,6 +96,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var onDeckLightChange: (() -> Void)?
     /// The Diagnostics page came on screen.
     var onDiagnosticsShown: (() -> Void)?
+    var aboutReader = TEAboutSection.liveReader
     private var framePreview: SettingsFramePreview?
     /// #3274: both editions open the new window from every entry. An app that supplies its own surface keeps it. The
     /// former window stays in the tree until a later change removes it; its journeys turn this off.
@@ -281,6 +282,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
             }
             // A missing layout cannot bring back the former window.
             guard let framePreview else { return }
+            framePreview.aboutReader = aboutReader
             if case .userInitiated = origin { activate() }
             guard current == request, canPresent() else { return }
             framePreview.show(paneID: paneID)

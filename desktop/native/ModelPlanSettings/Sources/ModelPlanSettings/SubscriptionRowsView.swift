@@ -454,7 +454,7 @@ import ModelPlanWire
     func statusLine(_ line: SettingsText, for row: SubscriptionRow) -> SettingsText {
         guard row.withCapabilityFix.fix?.target == .checkUpdate, !configuration.fixAvailable(row),
               configuration.management[row.id]?.actions.contains("update") != true else { return line }
-        let suffix = SettingsText(catalogue: WireCatalogue.recoveryManualUpdateSuffix)
+        let suffix = SettingsText(catalogue: { WireCatalogue.sentence("recovery.manualUpdateSuffix", locale: $0)! })
         return .init(line.english + suffix.english, line.chinese + suffix.chinese)
     }
 

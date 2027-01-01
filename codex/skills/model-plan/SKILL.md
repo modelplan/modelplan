@@ -13,6 +13,8 @@ Answer with live ModelPlan data (modelplan.ai), never with remembered rankings o
 
 ## 1. Get the data
 
+Run `python3 '<this skill directory>/scripts/check-path.py'` once per answer and include its one-sentence warning verbatim if it prints one, even when using a bundled CLI.
+
 With the `modelplan` CLI (`command -v modelplan`, else `~/.local/bin/modelplan` or the bundled plugin copy at `~/.cache/modelplan-cli/<version>/modelplan`):
 
 ```sh

@@ -16,7 +16,7 @@ import (
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
 
-var todayText = catalogueText(catalogue.CalendarToday())
+var todayText = catalogueText(catalogue.Message{Key: "calendar.today"})
 
 func catalogueText(message catalogue.Message) rows.Text {
 	en, _ := message.Text("en")
@@ -43,11 +43,13 @@ func plus(parts ...rows.Text) rows.Text {
 
 var unknownTime = text("时间未知", "time unknown")
 
+var cantRead = spokenText(catalogue.Message{Key: "reading.cantRead"}, catalogue.Message{Key: "reading.cantRead"})
+
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
 var unknownReturn = text("恢复时间未知", "unknown")
 
 // With a window name, the cell only needs the last two Chinese characters.
-var briefUnknownReturn = catalogueText(catalogue.CommonUnknown())
+var briefUnknownReturn = catalogueText(catalogue.Message{Key: "common.unknown"})
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {
@@ -346,7 +348,7 @@ func (b *builder) readAt(m member) (short, long rows.Text) {
 	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		if m.State == rows.QuotaStateFailed {
-			return text("读不到", "failed"), text("读不到", "can't read")
+			return text("读不到", "failed"), cantRead
 		}
 		return text("读取时间未知", "read time unknown"), text("读取时间未知", "read time unknown")
 	}

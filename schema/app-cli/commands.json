@@ -70,6 +70,13 @@
       "callsite": "desktop/native/Sources/ModelPlanCore/CLITransport.swift"
     },
     {
+      "schema": "version",
+      "arguments": [
+        "version"
+      ],
+      "callsite": "desktop/native/Sources/ModelPlanCore/CLITransport.swift"
+    },
+    {
       "schema": "help",
       "arguments": [
         "--help"
