@@ -92,7 +92,9 @@ test("the widget state scenario names a test of its harness, and every picture t
     assert.deepEqual(plan(`Design-captures: ${s.id}`, registry).scenarios, [s]);
   }
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
-  const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
+  const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)]
+    // The scenario te-saved-key-waits draws this one, and lists its pictures (#4291).
+    .filter((m) => m[1] !== "saved-key-waits");
   const cardScenes = harness.match(/private func cardScenes\(\)[\s\S]*?^    }/m)[0];
   const cards = [...cardScenes.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs|engine)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);

@@ -191,7 +191,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	for _, source := range c.sources {
 		out, known := sourceOutcome(source)
 		// #3081: a refused link explains the missing key, so the key route's own report does not replace it.
-		if known && admissionCode(out.Code) && source.Status != "consent_required" && (f.Veto != CodeFileLinked || out.Code != CodeKeyMissing) {
+		// #4291: the route's own "off" does not replace the decision it waits for either.
+		if known && admissionCode(out.Code) && f.Veto != CodeSavedKeyWaits && source.Status != "consent_required" && (f.Veto != CodeFileLinked || out.Code != CodeKeyMissing) {
 			f.Veto = out.Code
 		}
 		if known && out.Code == CodeNoReader {

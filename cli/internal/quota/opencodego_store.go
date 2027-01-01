@@ -230,6 +230,7 @@ func (openCodeGoAdapter) SelectedRoute(p Paths) string {
 // openCodeGoSource names the one source this read may send, or "" when none may be sent.
 //   - An entered key is the only key used (D90) and goes only under the key scope: allowing just the store
 //     scope never sends it, nor falls back to another key (macrevb-1388-2).
+//   - A key file that cannot be classified before the user decides on the key scope blocks every source (#4291).
 //   - Then the configured key variable keyEnv (the selection's, macrevb-1388-3) under the key scope.
 //   - Then, with the store scope allowed, the key OpenCode saved.
 //
@@ -253,6 +254,9 @@ func openCodeGoSource(p Paths, keyEnv string) string {
 	}
 	// Route diagnostics also call this before consent. The refresh checks the
 	// actual file for errors and loads the key at the credential stage.
+	if p.manualKeyNeedsDecision(admission, toolid.OpenCodeGo) {
+		return "" // a saved key may be there: neither the environment's nor the store's key replaces it
+	}
 	saved := ManualKeyPresence(p.Cache, toolid.OpenCodeGo)
 	if p.openCodeGoManualPresence(admission, saved) != "" {
 		if keyAllowed {
@@ -291,6 +295,7 @@ func pastedKeyScopeAllowed(provider string, state consent.State, mode string) bo
 
 // openCodeGoKeyEnv: the key variable of the configured OpenCode Go selection (OPENCODE_API_KEY by default).
 func openCodeGoKeyEnv(p Paths) string {
+	p.diagnosticsOnly = true // only the name of the variable is asked for, never a saved key
 	if ss, err := Selections(p); err == nil {
 		for _, x := range ss {
 			if x.Provider == "opencodego" && x.Backend == BackendNative && x.KeyEnv != "" {
