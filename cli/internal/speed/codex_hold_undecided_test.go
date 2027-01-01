@@ -18,6 +18,21 @@ func TestCodexHoldWaitsForAVerification(t *testing.T) {
 	if s.Held != hold || !s.Unbound || s.SubscriptionRef != "" {
 		t.Fatalf("an undecided hold changed: %+v", s)
 	}
+	// Another renewal in the same period carries a later reading.
+	l.codexHold = &CodexHold{Ref: "a", Period: "p", VerifiedAt: at.Add(5 * time.Minute)}
+	l.bindSession(&s, at.Add(7*time.Minute), false, false)
+	if s.Held != hold {
+		t.Fatalf("a later reading of the same period ended the hold: %+v", s)
+	}
+	for _, other := range []CodexHold{{Ref: "b", Period: "p", VerifiedAt: at}, {Ref: "a", Period: "q", VerifiedAt: at}} {
+		conflict := s
+		l.codexHold = &other
+		l.bindSession(&conflict, at.Add(7*time.Minute), false, false)
+		if conflict.Held != nil {
+			t.Fatalf("another account or period kept the hold: %+v", conflict)
+		}
+	}
+	l.codexHold = nil
 	l.Sessions = []PerfSession{s}
 	l.settleCodexSessions(CodexVerification{Ref: "a", Period: "p", Since: at, Observed: at.Add(2 * time.Minute)})
 	s = l.Sessions[0]

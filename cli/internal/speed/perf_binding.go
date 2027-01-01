@@ -148,7 +148,8 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 		case s.Held == nil:
 		case at.Before(l.subscriptionSince):
 			s.Held = nil
-		case l.codexHold != nil && *s.Held != *l.codexHold:
+		case l.codexHold != nil && (s.Held.Ref != l.codexHold.Ref || s.Held.Period != l.codexHold.Period):
+			// A later reading of the same period is no conflict.
 			s.Held = nil
 		}
 		return
