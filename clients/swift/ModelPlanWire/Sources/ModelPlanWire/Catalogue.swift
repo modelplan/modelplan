@@ -8,10 +8,12 @@ public enum WireCatalogue {
     private static let patterns: [String: [String: [String]]] = [
         "en": [
             "consent.waiting": ["Waiting for consent"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
             "consent.waiting": ["等你同意"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -33,6 +35,10 @@ public enum WireCatalogue {
 
     public static func consentWaiting(locale: String) -> String {
         sentence("consent.waiting", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

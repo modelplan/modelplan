@@ -7,6 +7,9 @@ const patterns = {
     "consent.waiting": [
       "Waiting for consent"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -14,6 +17,9 @@ const patterns = {
   "zh-CN": {
     "consent.waiting": [
       "等你同意"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -29,6 +35,10 @@ export function sentence(locale: string, key: string, params: Record<string, str
 
 export function consentWaiting(locale: string): string {
   return format(patterns, locale, "consent.waiting", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {
