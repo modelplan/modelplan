@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanWire
 
 /// #3151: a subscription in the new window's column. First line: the maker's mark, the name or alias (pressed to edit),
 /// the plan, the reading columns, the switch and the grip. A problem keeps its
@@ -41,7 +42,7 @@ extension SubscriptionRowsView {
             "remove": .init("Remove…", "移除…"), "dismiss": .init("Hide", "隐藏"), "restore": .init("Restore", "恢复"),
             "paths": .init("Reading paths", "读取路径"), "revoke": .init("Stop reading…", "停止读取…"),
             "history": .init("Allow local history…", "授权本机用量记录…"),
-            "key-consent": .init("Allow API key…", "授权 API 密钥…"),
+            "key-consent": .init(catalogue: { WireCatalogue.sentence("settings.allowKey", locale: $0)! }),
             "store-consent": .init("Use saved key…", "使用已保存的密钥…"),
             "store-decline": .init("Decline", "拒绝"), "confirm": .init("Confirm", "确认"), "cancel": .init("Cancel", "取消"),
             "permissions": .init("Full Disk Access", "完全磁盘访问权限"), "update": .init("Check for Updates", "检查更新"),
@@ -55,7 +56,7 @@ extension SubscriptionRowsView {
         }
     }
 
-    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, primary: String?) -> NSView {
+    private func managementDetails(_ row: SubscriptionRow, look: any SettingsHostedLook, shown: [String]) -> NSView {
         let stack = NSStackView()
         stack.orientation = .vertical
         stack.alignment = .leading
@@ -75,7 +76,7 @@ extension SubscriptionRowsView {
             note(text(.init("Antigravity local usage history", "Antigravity 本机用量记录")))
         }
         if item.pending { note(text(.init("Confirm this change to reading permissions?", "确认这次读取权限变更？"))) }
-        for action in item.actions where action != primary {
+        for action in item.actions where !shown.contains(action) {
             if let control = managementButton(action, row: row) { stack.addArrangedSubview(control) }
         }
         return stack
@@ -85,10 +86,12 @@ extension SubscriptionRowsView {
     private func hostedBelow(_ row: SubscriptionRow, look: any SettingsHostedLook, fix: ConnectionButton?) -> [NSView] {
         var views: [NSView] = []
         let capability = row.position == nil ? nil : row.capability
-        let (entry, removalNote) = configuration.keyEntry(row)
-        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
+        let (keyEntry, removalNote) = configuration.keyEntry(row)
         let item = configuration.management[row.id]
         let open = configuration.expandedDetails.contains(row.id)
+        // #4291: a closed row does not show the key field of its saved key, so the field cannot stand in for the button.
+        let entry = item?.needsInspection != true && (open || row.section != .added || row.isPending) ? keyEntry : nil
+        let offered = keyFieldStandsIn(for: row, entry: entry) ? nil : fix
         // The app is closed, not a failed read. Keep management actions in the details.
         let firstReading = row.isPending && row.showsStatus && row.fix?.isInformational == true
         let primary = firstReading ? nil : item?.actions.first { ["permissions", "update", "retry", "restore"].contains($0) }
@@ -136,10 +139,13 @@ extension SubscriptionRowsView {
             views.append(SubscriptionStatusLine(reason: status, links: links))
         }
         if open {
+            // What stands on the closed row is not offered a second time.
+            var shown = [reason == nil ? nil : primary].compactMap { $0 }
+            if reason != nil, offered != nil, row.withCapabilityFix.fix?.target == .allowKey { shown.append("key-consent") }
             if let capability, capability.hasProblem {
                 views.append(detailsBlock(row, capability: capability, prefix: "subscriptions."))
             }
-            if item != nil { views.append(managementDetails(row, look: look, primary: reason == nil ? nil : primary)) }
+            if item != nil { views.append(managementDetails(row, look: look, shown: shown)) }
             if row.isNeverRead && item?.needsInspection != true {
                 let off = button(.init("Switch off", "关掉"), id: "subscriptions.switchOff." + row.id,
                                  enabled: configuration.canMutate && configuration.mayRead(row.tool)) {
@@ -154,9 +160,7 @@ extension SubscriptionRowsView {
                 views.append(key)
             }
         }
-        if let entry, item?.needsInspection != true, open || row.section != .added || row.isPending {
-            views.append(entry)
-        }
+        if let entry { views.append(entry) }
         if let removalNote { views.append(removalNote) }
         let answer = item?.notice.map { SettingsText($0, $0) } ?? configuration.notices[row.id]
         if let notice = answer, item?.needsInspection != true {

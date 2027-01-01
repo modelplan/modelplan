@@ -289,14 +289,28 @@ func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
 		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny}, nil)
 }
 
+// withSavedKeys adds what an older key file without an index says (#4291): a tool with a saved key, or with one
+// that may be there, is detected like one with a key in the environment, so its row and its choice are not hidden.
+// waiting holds the providers whose reading waits for the user's decision, each with the scope that decides.
+func withSavedKeys(report detect.Report, p quota.Paths, admission consent.Admission) (detect.Report, map[string]string) {
+	waiting := quota.SavedKeysWaiting(p, admission)
+	report.Tools = append([]detect.Tool{}, report.Tools...)
+	for i := range report.Tools {
+		tool := &report.Tools[i]
+		tool.Detected = tool.Detected || waiting[rows.CanonicalTool(tool.ProviderID)] != "" || quota.OlderManualKeyHeld(p.Cache, tool.ProviderID)
+	}
+	return report, waiting
+}
+
 func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.Ticket, changed bool) View {
 	idlework.View()
 	p := withTicket(b.paths(admission), ticket)
-	detection := b.config.Detect()
+	installed := b.config.Detect()
+	detection, waiting := withSavedKeys(installed, p, admission)
 	detected := map[string]bool{}
 	later := map[string]bool{}
 	if b.config.LaterInstalled != nil {
-		later = b.config.LaterInstalled(detection)
+		later = b.config.LaterInstalled(installed)
 	}
 	in := admission.RowsInput(b.now())
 	in.ReadOnly = b.config.ReadOnly
@@ -310,6 +324,9 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 		detected[id] = tool.Detected
 		for _, scope := range tool.UndetectedScopes() {
 			detected[scope] = false
+		}
+		if scope := waiting[id]; scope != "" {
+			detected[scope] = true
 		}
 		_, _, native := quota.NativeReader(id)
 		exists := native || id == "codex"
@@ -364,7 +381,7 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 			for _, selected := range selections {
 				// A disabled connection can coexist with an outstanding legacy
 				// erasure. Let the row report that obligation ahead of the route veto.
-				if admission.CleanupPending(selected.Provider) {
+				if admission.CleanupPending(selected.Provider) || waiting[selected.Provider] != "" {
 					continue
 				}
 				// Codex has a dedicated runtime reader outside the generic native
@@ -399,6 +416,11 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 				}
 				in.Admissions = append(in.Admissions, rows.Admission{ToolID: selected.Provider, Veto: veto})
 			}
+		}
+	}
+	for provider := range waiting { // #4291: the user can end this state, so the row says how
+		if !changed && !admission.CleanupPending(provider) {
+			in.Admissions = append(in.Admissions, rows.Admission{ToolID: provider, Veto: "saved-key-waits"})
 		}
 	}
 	if !changed && admission.Mode() != consent.Off {
@@ -636,7 +658,9 @@ func (b *SharedBackend) grant(ctx context.Context, p wire.ConsentGrantParams, cl
 		keychain[scope] = string(choice)
 	}
 	tools := map[string]detect.Tool{}
-	for _, tool := range b.config.Detect().Tools {
+	admission := consent.Capture()
+	detection, _ := withSavedKeys(b.config.Detect(), b.paths(admission), admission)
+	for _, tool := range detection.Tools {
 		if tool.Detected {
 			tools[tool.ProviderID] = tool
 		}

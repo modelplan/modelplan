@@ -89,7 +89,7 @@ func zaiDiagnosticRefresh(p Paths, source string, cached *ZaiRefreshDiagnostic, 
 	result := diagnosticCause(state)
 	r := &ZaiRefreshDiagnostic{Source: source, Result: result}
 	switch result {
-	case "not_read", "refresh_deferred", "no_key", "consent_required", "denied", "privacy_blocked",
+	case "not_read", "refresh_deferred", "no_key", "consent_required", savedKeyWaitsCode, "denied", "privacy_blocked",
 		"no_provider_file", "not_admitted", "policy_pending", "catalogue_off", "update_required", "config_unavailable":
 		dispatched := false
 		r.Dispatched = &dispatched
