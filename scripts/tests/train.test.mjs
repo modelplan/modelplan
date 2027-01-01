@@ -245,7 +245,7 @@ test("#1952: shared Mac jobs report the first failed check and run all later che
   }
 });
 
-test("#4449: a failed release input check stops every train leg", () => {
+test("#4449: a failed release input check stops every train leg", t => {
   const { doc, error } = parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/train.yml", import.meta.url), "utf8"));
   assert.ok(doc, error);
   const gate = doc.jobs["release-inputs"];
@@ -259,9 +259,35 @@ test("#4449: a failed release input check stops every train leg", () => {
   assert.equal(check.if, undefined);
   assert.equal(check["continue-on-error"], undefined);
   assert.match(check.run, /source_cli.py --app --subject . --sha "\$GITHUB_SHA"/);
-  const result = spawnSync("bash", ["-c", 'python3() { echo "$1"; return 17; }\n' + check.run], {
-    env: { GITHUB_SHA: A, RUNNER_TEMP: "/tmp" }, encoding: "utf8",
-  });
+  const dir = fs.mkdtempSync(join(tmpdir(), "train-inputs-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const native = join(dir, "desktop/native");
+  fs.mkdirSync(join(native, "update"), { recursive: true });
+  fs.mkdirSync(join(native, "tools"));
+  fs.copyFileSync(new URL("../../desktop/native/tools/package-neutral.sh", import.meta.url),
+    join(native, "tools/package-neutral.sh"));
+  const key = join(native, "update/sparkle-public-key.txt");
+  const git = (...args) => {
+    const result = spawnSync("git", args, { cwd: dir, encoding: "utf8" });
+    assert.equal(result.status, 0, result.stderr);
+    return result.stdout.trim();
+  };
+  git("init", "-q");
+  const run = value => {
+    fs.writeFileSync(key, value);
+    git("add", "desktop");
+    git("-c", "user.name=Train fixture", "-c", "user.email=train@example.invalid",
+      "commit", "-qm", "Set the committed key");
+    return spawnSync("bash", ["-c", 'python3() { echo "$1"; return 17; }\n' + check.run], {
+      cwd: dir, env: { PATH: process.env.PATH, GITHUB_SHA: git("rev-parse", "HEAD"), RUNNER_TEMP: dir },
+      encoding: "utf8",
+    });
+  };
+  const malformed = run("not a Sparkle key\n");
+  assert.equal(malformed.status, 1, malformed.stderr);
+  assert.match(malformed.stderr, /Sparkle public key must be a 32-byte base64 EdDSA key/);
+  assert.equal(malformed.stdout, "", "the malformed key must stop the job before the engine build");
+  const result = run("A".repeat(43) + "=\n");
   assert.equal(result.status, 17, result.stderr);
   assert.equal(result.stdout.trim(), "desktop/native/tools/distribution/source_cli.py");
   for (const [name, job] of Object.entries(doc.jobs)) {
@@ -279,7 +305,7 @@ test("#4449: a failed release input check stops every train leg", () => {
       const expression = job.if.slice(3, -2).replace(/needs\.([a-z0-9-]+)/g, 'needs["$1"]');
       const enabled = new Function("needs", "github", "vars", "inputs", "cancelled", "always", "return " + expression);
       const needs = Object.fromEntries(job.needs.map(id => [id, { result: "success" }]));
-      needs["release-inputs"].result = "failure";
+      needs["release-inputs"].result = malformed.status === 0 ? "success" : "failure";
       // Exercise the fallback guards with a real reason to request a fallback.
       if (name === "fallback-inventory" || name === "select-fallback") {
         needs[SHARED_MAC_DOCK].result = "failure";
@@ -358,6 +384,11 @@ test("#1952: shared Mac checks preserve the original workloads, evidence and exp
     const stepConfig = train.jobs[job].steps.find((s) => s.name === step);
     const action = yaml(stepConfig.uses.slice(2) + "/action.yml").runs.steps;
     assert.equal(action[0].uses, "./.github/actions/train-mac/reset-checkout", key);
+    if (key === "desktop:app-smoke") {
+      for (const source of action.filter(s => s.run?.includes("$SOURCE_SHA"))) {
+        assert.equal(source.env.SOURCE_SHA, "${{ github.sha }}", source.name);
+      }
+    }
     assert.equal(stepConfig["timeout-minutes"], original["timeout-minutes"] ?? 15, key);
     assert.deepEqual(scripts(withoutReporting(action, step), true), scripts(original.steps.filter((s) => s.name !== "Require full train proof for an owner test build")), key);
     assert.deepEqual(artifacts(action), artifacts(original.steps), key);
