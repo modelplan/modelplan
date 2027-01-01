@@ -6,6 +6,23 @@ import XCTest
 final class TELayoutTests: XCTestCase {
   private func coordinates(_ rect: TELayout.Rect) -> [Double] { [rect.x, rect.y, rect.w, rect.h] }
 
+  /// #4273: the knob, its scale lamps and its socket in the drawing share one centre.
+  func testTheKnobAndItsLampsStandAroundTheApprovedCentre() throws {
+    let desktop = URL(fileURLWithPath: #filePath)
+      .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+      .deletingLastPathComponent().deletingLastPathComponent()
+    let layout = try TELayout.decode(Data(contentsOf: desktop.appendingPathComponent("shared/te/layout/deck.layout.json")))
+    for surface in layout.surfaces {
+      let knob = try XCTUnwrap(surface.parts.first { $0.kind == .knob }).rect
+      XCTAssertEqual([knob.x + knob.w / 2, knob.y + knob.h / 2], [496, 472], surface.id)
+      let lamps = surface.parts.filter { $0.lampStyle == .tier }.map { $0.rect.x + $0.rect.w / 2 }.sorted()
+      XCTAssertEqual(lamps, [460.5, 460.5, 496, 531.5, 531.5], surface.id)
+    }
+    for theme in TEShellScene.themes {
+      XCTAssertEqual(Array(try XCTUnwrap(TEShellScene.bundled(theme).uniforms["uKnob"]).prefix(2)), [496, 472], theme)
+    }
+  }
+
   func testSharedLayoutsDecodeAndKeepTheirCutoutsAndFocusOrder() throws {
     let desktop = URL(fileURLWithPath: #filePath)
       .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

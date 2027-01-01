@@ -84,6 +84,7 @@ func tableScenes() []scene {
 		{Name: "old_week", input: []sub{aged(sub{tool: "codex", windows: []rows.WindowInput{week(34, 4*day)}}, 25*time.Minute)}},
 		{Name: "monthly_only", input: []sub{{tool: "grok", windows: []rows.WindowInput{judged(month(50, 12*day))}}}},
 		{Name: "wallet_only", input: []sub{wallet}},
+		{Name: "wallet_kept", input: []sub{failed(wallet, rows.CodeNetwork, 80*time.Minute)}},
 		{Name: "one_week", input: []sub{{tool: "codex", windows: []rows.WindowInput{judged(week(34, 4*day))}}}},
 		{Name: "quiet", input: []sub{unreadable("codex", rows.CodeNetwork), gone("claude", rows.CodeTimeout), lasting("kimi")}},
 		{Name: "card_peak", input: two, peaks: []wire.CockpitPeak{{RowID: "codex", StartsAt: now.Add(-time.Hour), EndsAt: in(7*time.Hour + 30*time.Minute), Status: "confirmed"}}},

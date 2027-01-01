@@ -638,6 +638,52 @@ import XCTest
     XCTAssertEqual(rig.event(2)?["pointerGen"] as? Int, 4)
   }
 
+  /// #4273: the small display is state. A value that found no room is told later; an older one is never told after a newer.
+  func testAFullQueueStillTellsThePageTheLastDisplayAndTheFrameKeepsItsFace() throws {
+    let rig = try Rig()
+    for gen in 1...32 { rig.shell.press(gen) }
+    for display in [HardwareLaunchDisplayState.preparing, .waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+    rig.answerAll(from: 0)
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(32), ["kind": "launchDisplay", "display": "normal"])
+    var message = rig.frameMessage(.h, through: rig.sequence(32))
+    var frame = try XCTUnwrap(message["frame"] as? [String: Any])
+    frame["knobFace"] = "button"
+    message["frame"] = frame
+    rig.post(message)
+    XCTAssertEqual(rig.shell.frames.last?.knobFace, .button)
+  }
+
+  func testOrdinaryDeliveryMakesRoomForTheLastLaunchDisplayWithoutAnotherHardwareMessage() throws {
+    let rig = try Rig()
+    for _ in 0..<32 { rig.delivery.send(#"{"type":"tick"}"#) }
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    rig.shell.make(.launchDisplay(.init(display: .preparing)))
+    rig.shell.make(.launchDisplay(.init(display: .waiting)))
+    // No hardware frame or input: the first ordinary completion must take the owed display.
+    rig.calls[0].complete(.accepted)
+    XCTAssertEqual(rig.delivery.outstanding, 32)
+    for index in 1..<32 { rig.calls[index].complete(.accepted) }
+    XCTAssertEqual(rig.calls.count, 33)
+    XCTAssertEqual(rig.event(rig.calls.count - 1), ["kind": "launchDisplay", "display": "waiting"])
+  }
+
+  /// An older value on its way to the page does not hide a newer one that found no room, and does not come back over it
+  /// when its call fails.
+  func testANewerSmallDisplayIsKeptWhileAnOlderOneIsStillOnItsWay() throws {
+    for olderFails in [false, true] {
+      let rig = try Rig()
+      if olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for gen in 1...31 { rig.shell.press(gen) }
+      if !olderFails { rig.shell.make(.launchDisplay(.init(display: .preparing))) }
+      for display in [HardwareLaunchDisplayState.waiting, .normal] { rig.shell.make(.launchDisplay(.init(display: display))) }
+      if olderFails { rig.calls[0].complete(.failed) }
+      rig.answerAll(from: olderFails ? 1 : 0)
+      let displays = rig.calls.indices.compactMap { rig.event($0)?["display"] as? String }
+      XCTAssertEqual(displays, ["preparing", "normal"], "the older call fails: \(olderFails)")
+    }
+  }
+
   // MARK: the end of a knob preview (#4295)
 
   private let previewExit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))

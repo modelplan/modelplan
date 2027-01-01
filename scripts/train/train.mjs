@@ -28,7 +28,7 @@ import { client } from "../merge-gates/github.mjs";
 import { NONGUI_NOTICE } from "../ci-pool/select.mjs";
 import { HOSTED_MAC_LEGS, HOSTED_RUNNER_GROUP, onHostedMac, unassignedGroup } from "../merge-gates/hosted.mjs";
 import { FALLBACK_LEGS, fallbackName, hostedMatch, isCapacityMiss, readCapacity, stem } from "./fallback.mjs";
-import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
+import { SHARED_MAC_LEGS, SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE, sharedMacMembers, sharedMacJobs } from "./shared-mac.mjs";
 import { admissionRefused, onlyPublisherJobFailed, PUBLISHER_JOB, retryJobs, trainUnstarted, withoutPublisherJob } from "../merge-gates/hosted-retry.mjs";
 export { stem };
 export const DEFERRED_CONTEXT = "train-deferred";
@@ -193,10 +193,18 @@ export function trainVerdict({ run, jobs, sha, policy = POLICY, capacity = { not
   let legs = allLegs(policy, physicalGroups.size > 0);
   // The red-train policy follows the shared checks that existed in that train.
   // Full train proof always requires every logical leg, including standalone jobs.
-  if (policy.sharedMain && !policy.hostedMain && physicalGroups.size && !physicalGroups.has(SHARED_MAC_EVIDENCE)) {
-    const evidenceGroup = physicalGroups.has("hosted-mac-evidence-v2") || physicalGroups.has(SHARED_MAC_CHECKS)
+  const split = physicalGroups.has(SHARED_MAC_CHECKS) || physicalGroups.has(SHARED_MAC_DOCK);
+  if (split) {
+    // A standalone job or an older group cannot fill a missing half, even across attempts.
+    legs = legs.map((leg) => {
+      const group = SHARED_MAC_LEGS[leg.key]?.job;
+      if (group !== SHARED_MAC_CHECKS && group !== SHARED_MAC_DOCK) return leg;
+      return { ...leg, job: group + " / " + SHARED_MAC_LEGS[leg.key].step, match: (j) => j.shared === group && leg.match(j) };
+    });
+  } else if (policy.sharedMain && !policy.hostedMain && physicalGroups.size && !physicalGroups.has(SHARED_MAC_EVIDENCE)) {
+    const evidenceGroup = physicalGroups.has("hosted-mac-evidence-v2") || physicalGroups.has("hosted-mac-checks-v2")
       ? "hosted-mac-evidence-v2" : "hosted-mac-evidence";
-    const checksGroup = evidenceGroup === "hosted-mac-evidence-v2" ? SHARED_MAC_CHECKS : "hosted-mac-checks";
+    const checksGroup = evidenceGroup === "hosted-mac-evidence-v2" ? "hosted-mac-checks-v2" : "hosted-mac-checks";
     const legacyKeys = new Set([checksGroup, evidenceGroup].flatMap((group) => sharedMacMembers(group).map(([key]) => key)));
     legs = legs.filter((leg) => !SHARED_MAC_LEGS[leg.key] || legacyKeys.has(leg.key) || policy.legs.some((owner) => owner.key === leg.key));
   }

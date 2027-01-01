@@ -96,6 +96,8 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 	oldSpent := one(week(0, 4*day))
 	oldSpent.age = 45 * time.Minute
 	keptWallet := kept(wallet, rows.CodeHTTP401)
+	oldWallet := wallet
+	oldWallet.age = 45 * time.Minute
 	key := sub{tool: "deepseek", key: true}
 	for _, c := range []struct {
 		name   string
@@ -114,7 +116,7 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		{"old, counted as used", old, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧/已用, 66%, -, none, 5| grey", "kept: , old/used, 66%, -, none, 5| grey"},
 		{"kept after a failure, counted as used", kept(one(week(34, 4*day)), rows.CodeNetwork), func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧/已用, 66%, -, none, 5| grey", "kept: , old/used, 66%, -, none, 5| grey"},
 		{"kept, the user must act, counted as used", kept(one(week(34, 4*day)), rows.CodeLoginExpired), func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧/已用, 66%, -, question, 5 grey act", "kept: , old/used, 66%, -, question, 5 grey act"},
-		{"wallet kept after a failure, counted as used", keptWallet, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
+		{"wallet kept after a failure, counted as used", keptWallet, func(in *Input) { in.Params.Basis = wire.SurfaceBasisUsed }, "kept: , 旧, $18.46/余额, -, question, - grey act", "kept: , old, $18.46/Balance, -, question, - grey act"},
 		{"old", old, nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
 		// The return time belongs to a current reading only: an old one keeps its number.
 		{"used up, old", oldSpent, nil, "kept: , 旧, 0%, -, none, 0| grey", "kept: , old, 0%, -, none, 0| grey"},
@@ -122,7 +124,9 @@ func TestEveryStateOfATileIsStated(t *testing.T) {
 		{"kept after a failure, nothing to do", kept(one(week(34, 4*day)), rows.CodeNetwork), nil, "kept: , 旧, 34%, -, none, 5| grey", "kept: , old, 34%, -, none, 5| grey"},
 		{"kept after a failure, the user must act", kept(one(week(34, 4*day)), rows.CodeLoginExpired), nil, "kept: , 旧, 34%, -, question, 5 grey act", "kept: , old, 34%, -, question, 5 grey act"},
 		{"wallet", wallet, nil, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
-		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46, -, question, - grey act", "kept: , old, $18.46, -, question, - grey act"},
+		{"wallet kept after a failure", keptWallet, nil, "kept: , 旧, $18.46/余额, -, question, - grey act", "kept: , old, $18.46/Balance, -, question, - grey act"},
+		{"wallet kept after a failure, nothing to do", kept(wallet, rows.CodeNetwork), nil, "kept: , 旧, $18.46/余额, -, none, - grey", "kept: , old, $18.46/Balance, -, none, - grey"},
+		{"wallet, old", oldWallet, nil, "kept: , 旧, $18.46/余额, -, none, - grey", "kept: , old, $18.46/Balance, -, none, - grey"},
 		{"spend without a balance", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},
 		{"a balance comes before what was spent", wallet, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000001": 3.4} }, "amount: , 余额, $18.46/余额, -, none, -", "amount: , Balance, $18.46/Balance, -, none, -"},
 		{"another account's spend", key, func(in *Input) { in.SpentToday = map[string]float64{"0000000000000002": 3.4} }, "nothing: 1, , —, -, none, - grey", "nothing: 1, , —, -, none, - grey"},

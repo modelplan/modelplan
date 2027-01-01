@@ -1171,7 +1171,7 @@ class Script(unittest.TestCase):
 
     def first_run_closed(self, focuses, lost=0):
         """Cmd-W reaches only the focused window. The first `lost` clicks do nothing."""
-        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+        page = {"role": "AXWindow", "title": "设置 ModelPlan", "frame": [100, 50, 536, 448]}
 
         class Host(FakeHost):
             front, clicks = {"frontmostPid": 7, "focused": None}, 0
@@ -1312,7 +1312,7 @@ class Script(unittest.TestCase):
             launcher.wait.assert_called_once_with()
 
     def test_synthetic_focus_facts_survive_the_failed_second_start(self):
-        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+        page = {"role": "AXWindow", "title": "设置 ModelPlan", "frame": [100, 50, 536, 448]}
         finder = {"pid": 7, "name": "Finder", "bundleId": "com.apple.finder"}
         modelplan = {"pid": 42, "name": "ModelPlan", "bundleId": "test.modelplan"}
 
@@ -1377,7 +1377,7 @@ class Script(unittest.TestCase):
             self.assertEqual([json.loads(line) for line in artifact.read_text().splitlines()], first + second)
 
     def test_other_profiles_do_not_record_focus_facts(self):
-        page = {"role": "AXWindow", "title": "开始使用 ModelPlan", "frame": [100, 50, 536, 448]}
+        page = {"role": "AXWindow", "title": "设置 ModelPlan", "frame": [100, 50, 536, 448]}
         for name in ("dogfood", "keychain"):
             with self.subTest(name=name), tempfile.TemporaryDirectory() as out:
                 host = FakeHost(tree={"windows": [page]})
