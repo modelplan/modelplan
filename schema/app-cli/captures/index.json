@@ -4168,6 +4168,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "unusable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "savedGeneration",
           "omission": true,
           "null": false,

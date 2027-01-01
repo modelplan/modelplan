@@ -7,7 +7,7 @@ extension SettingsDiagnosticCode {
     public init?(rowsReason code: RowsCode) {
         switch code {
         case .keychainUnset, .keychainDenied, .keychainCanceled, .keychainConfirmationNeeded, .consentRequired, .consentDenied,
-             .browserSessionConsentRequired, .privacyBlocked, .http401, .savedKeyRefused, .keySaveUnconfirmed, .loginExpired:
+             .browserSessionConsentRequired, .privacyBlocked, .http401, .savedKeyRefused, .savedKeyWaits, .keySaveUnconfirmed, .loginExpired:
             self = .permissionDenied
         case .updateRequired, .unsupportedLogin, .schemaChanged, .catalogueRetired:
             self = .unsupported

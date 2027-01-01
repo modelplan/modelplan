@@ -1,0 +1,4 @@
+{
+  "en": "{balance} · {percent} of the starting balance {amount} used",
+  "zh-CN": "{balance} · 已用起始余额 {amount} 的 {percent}"
+}

@@ -152,11 +152,14 @@ enum HostVerifiedWindowError: Error, Equatable {
             let admitted = subscriptions[input.id].map {
                 !$0.isUnstable && ($0.source == .fresh || $0.source == .stale)
             } ?? false
+            // A failed read leaves the account without a reading, not without the date of its last good one (#4291).
+            let failedAfterRead = subscriptions[input.id].map { !$0.isUnstable && $0.source == .unavailable } == true
+                && row.failureCause.map { $0.code != "ok" } == true
             let unproved = input.dataState == .unavailable && subscriptions[input.id]?.source == .fresh
             let reason = unproved ? (language == "en" ? "Reading unavailable" : "读数不可用") : row.reason
             let nextStep = unproved ? (language == "en" ? "Check Settings" : "请检查设置") : row.nextStep
             rows[input.id] = .init(input: input, reason: reason, nextStep: nextStep,
-                originalObservedAt: admitted ? row.originalObservedAt : nil,
+                originalObservedAt: admitted || failedAfterRead ? row.originalObservedAt : nil,
                 plan: admitted ? row.plan : "", sourceName: admitted ? row.sourceName : "",
                 resetTimes: safeResetTimes,
                 windowDescriptions: row.windowDescriptions.filter { shownIDs.contains($0.key) },

@@ -79,6 +79,7 @@ func TestEveryCauseNamesItsReasonAndNextStep(t *testing.T) {
 		CodeParseError:                     {Text{"The reader could not parse the response", "返回的数据读不懂"}, Text{"Check for updates", "检查更新"}},
 		CodeSchemaChanged:                  {Text{"The vendor changed its format", "这家的接口变了"}, refresh},
 		CodeSavedKeyRefused:                {Text{"Key no longer works", "密钥已失效"}, Text{"Replace or remove the key in Settings", "在设置中更换或移除密钥"}},
+		CodeSavedKeyWaits:                  {Text{"Saved key needs permission", "保存的密钥需要授权"}, Text{"An older saved key may be here. Allow API key reading to show the quota.", "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"}},
 		CodeKeySaveUnconfirmed:             {Text{"Key save not confirmed", "密钥保存未确认"}, Text{"Remove both keys in Settings, then paste your key again", "在设置中移除两个密钥，再重新粘贴"}},
 		CodeHTTP403:                        {Text{"No permission to read", "没有读取权限"}, Text{"The provider denied the request; check the account's access there", "服务商拒绝了请求，请到服务商处确认账号权限"}},
 		CodeHTTP429:                        {Text{"The provider is limiting requests", "服务商正在限制请求"}, retry},

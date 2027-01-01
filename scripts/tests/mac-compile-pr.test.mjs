@@ -415,7 +415,7 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   assert.equal(jobs.pictures["continue-on-error"], true);
   assert.equal(jobs.pictures.if, "${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}");
   assert.equal(jobs.build["timeout-minutes"], 90);
-  assert.equal(jobs.pictures["timeout-minutes"], 35);
+  assert.equal(jobs.pictures["timeout-minutes"], 52);
   assert.ok(!jobs.build.steps.some(s => ["captures", "capture", "keep"].includes(s.id)));
   assert.ok(!steps.some(s => s.env?.PHASE));
   const at = steps.findIndex((s) => s.id === "captures");

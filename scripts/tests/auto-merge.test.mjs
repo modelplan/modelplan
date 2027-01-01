@@ -170,7 +170,7 @@ function restPull(p, list) {
     number: p.number, state: p.state === "OPEN" ? "open" : "closed", draft: !!p.isDraft,
     merged_at: p.state === "MERGED" ? "2026-12-04T11:00:00Z" : null,
     head: { sha: p.headRefOid, ref: branch(p), repo: { full_name: REPO } },
-    base: { ref: p.baseRefName, sha: ["main", "release"].includes(p.baseRefName) ? MAIN_SHA : list.find(q => branch(q) === p.baseRefName)?.headRefOid,
+    base: { ref: p.baseRefName, sha: p.baseSha ?? (["main", "release"].includes(p.baseRefName) ? MAIN_SHA : list.find(q => branch(q) === p.baseRefName)?.headRefOid),
       repo: { full_name: REPO } },
     // GitHub omits the field on a PR outside a stack.
     labels: p.labels.nodes, ...(p.stack ? { stack: { number: stackNumber(p) } } : {}),
@@ -1824,6 +1824,35 @@ test("#2480 a P1 wake withdraws the earlier merge requests of P2 and P3 at other
   {
     const none = await lander([...lows, pr({ number: 8, headRefOid: H2, ...over })], "on", wake);
     assert.deepEqual(disarms(none.gh), [], JSON.stringify(over));
+  }
+});
+
+test("#4654 a pushed, conflicting P1 with a lagging draft child leaves the green P2 free", async () => {
+  const low = pr({ number: 4396, labels: ["priority:P2"] });
+  const stack = { id: "ST_4598" };
+  const bottom = parent({ number: 4594, stack, headRefOid: P2, labels: ["priority:P1"], mergeable: "CONFLICTING" });
+  const lagging = child({ number: 4596, stack, baseSha: P, isDraft: true });
+  for (const sw of ["on", "canary:4396"]) {
+    const { gh, result } = await lander([bottom, lagging, low], sw, stacked());
+    assert.equal(result.failed, 0);
+    assert.deepEqual(submissions(gh), [["/pulls/4396/merge-async", H]], sw);
+  }
+  const ready = await lander([{ ...bottom, mergeable: "MERGEABLE" }, lagging, low], "on", stacked());
+  assert.deepEqual(submissions(ready.gh), [["/pulls/4594/merge-async", P2]]);
+  assert.deepEqual(ready.result.acted[0].members, [4594]);
+  const rewritten = await lander([{ ...bottom, mergeable: "UNKNOWN" }, lagging, low], "on", stacked(),
+    { compare: { [`${P}...${P2}`]: { status: "diverged", ahead_by: 1, behind_by: 1 } } });
+  assert.deepEqual(writes(rewritten.gh), []);
+  assert.ok(rewritten.lines.includes("::warning::#4594: stack membership is unresolved; lower priorities wait"));
+});
+
+test("#4654 an unreadable stack holds P2 only if its bottom could land", async () => {
+  const low = pr({ labels: ["priority:P2"] });
+  for (const sw of ["on", "canary:7"]) {
+    for (const over of [{ mergeable: "CONFLICTING", ...armed }, { isDraft: true, ...armed }, { mergeable: "UNKNOWN" }]) {
+      const { gh } = await lander([parent(over), child(), low], sw, stacked(), { stacks: [] });
+      assert.deepEqual(submissions(gh), over.mergeable === "UNKNOWN" ? [] : [["/pulls/7/merge-async", H]], sw);
+    }
   }
 });
 

@@ -1,0 +1,4 @@
+{
+  "en": "; otherwise the key in DEEPSEEK_API_KEY, if it is set",
+  "zh-CN": "；没有时用 DEEPSEEK_API_KEY 里的密钥（如已设置）"
+}

@@ -3,6 +3,7 @@ package rows
 
 import (
 	"fmt"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"slices"
 	"strings"
 )
@@ -67,6 +68,7 @@ var outcomes = map[Code]Outcome{
 	CodeParseError:                     {State: StateFailed, Class: ClassNothingToDo, Code: CodeParseError, Action: ActionUpdateCLI, Text: Text{EN: "The reader could not parse the response", ZH: "返回的数据读不懂"}},
 	CodeSchemaChanged:                  {State: StateFailed, Class: ClassNothingToDo, Code: CodeSchemaChanged, Action: ActionRefresh, Text: Text{EN: "The vendor changed its format", ZH: "这家的接口变了"}},
 	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key no longer works", ZH: "密钥已失效"}},
+	CodeSavedKeyWaits:                  {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyWaits, Action: ActionOpenSettingsConsent, Text: deliveredText(catalogue.Message{Key: "rows.savedKeyWaits"})},
 	CodeKeySaveUnconfirmed:             {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeKeySaveUnconfirmed, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key save not confirmed", ZH: "密钥保存未确认"}},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "No permission to read", ZH: "没有读取权限"}},
 	CodeHTTP429:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP429, Action: ActionRefresh, Text: Text{EN: "The provider is limiting requests", ZH: "服务商正在限制请求"}},
@@ -229,6 +231,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalError, "file_missing"}:                       CodeFileMissing,
 	{SignalError, "file_unreadable"}:                    CodeFileUnreadable,
 	{SignalError, "file_linked"}:                        CodeFileLinked,
+	{SignalError, "saved_key_waits"}:                    CodeSavedKeyWaits,
 	{SignalError, "parse_error"}:                        CodeParseError,
 	{SignalError, "schema_changed"}:                     CodeSchemaChanged,
 	{SignalError, "http_403"}:                           CodeHTTP403,
@@ -257,6 +260,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalBlocked, "no-native-reader"}:                 CodeNoReader,
 	{SignalBlocked, "no-key"}:                           CodeKeyMissing,
 	{SignalBlocked, "file-linked"}:                      CodeFileLinked,
+	{SignalBlocked, "saved-key-waits"}:                  CodeSavedKeyWaits,
 	{SignalBlocked, "reader-consent-or-privacy"}:        CodeNotAdmitted,
 	{SignalBlocked, "codexbar-not-audited"}:             CodeCodexBarNotAudited,
 	{SignalBlocked, "codexbar-not-read"}:                CodeCodexBarNotRead,

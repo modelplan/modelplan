@@ -11,6 +11,8 @@ public enum RowFixTarget: String, Sendable, Equatable {
     case restartTool
     /// b8-owner-56: a changed reading format is fixed by a newer ModelPlan, so the button checks for updates (D531).
     case checkUpdate
+    /// #4291: decide about a possible older saved key: the consent of the tool's API key path.
+    case allowKey
     /// #4290: say under the row where a key that ModelPlan does not hold is set.
     case showKeyPlace
 }
@@ -138,6 +140,8 @@ public enum ReaderRowFix {
         case "saved_key_refused":
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
+        case "saved_key_waits":
+            return .init(action: .init(catalogue: { WireCatalogue.sentence("settings.allowKey", locale: $0)! }), target: .allowKey)
         case "key_save_unconfirmed":
             // #4292: the button opens this row's key field, whose Remove takes both keys away. There is nothing to retry.
             return .init(action: .init("Remove saved keys…", "移除已存密钥…"), target: keyEntryAvailable ? .addKey : .openSettings)
