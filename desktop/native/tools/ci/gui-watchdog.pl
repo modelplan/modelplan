@@ -9,13 +9,24 @@
 use strict;
 use warnings;
 no warnings 'exec';
-use POSIX qw(setsid);
+use POSIX qw(setsid WNOHANG);
 use JSON::PP;
 
 my $deadline = shift @ARGV;
 die "usage: gui-watchdog.pl <seconds> <command> [args...]\n" unless defined $deadline && $deadline =~ /^\d+$/ && @ARGV;
 
 my $began = time;
+my $commit = $ENV{GUI_COMMIT} // $ENV{GITHUB_SHA};
+if ($commit && $ENV{RUNNER_TEMP}) {
+    my $file = "$ENV{RUNNER_TEMP}/app-integration-runner.log";
+    if (!-e $file && open my $out, '>', $file) {
+        print $out "Commit: $commit\n";
+        print $out "Runner: ", join(' ', map { $ENV{$_} // 'unknown' } qw(RUNNER_ENVIRONMENT ImageOS ImageVersion)), "\n";
+        print $out "Agent: ", $ENV{RUNNER_VERSION} // 'unknown', "\n";
+        print $out scalar `sw_vers`, scalar `xcodebuild -version` if $^O eq 'darwin';
+        close $out;
+    }
+}
 my $pid = fork();
 die "fork: $!\n" unless defined $pid;
 if (!$pid) {
@@ -26,6 +37,11 @@ if (!$pid) {
 }
 
 $SIG{ALRM} = sub {
+    if (my $file = $ENV{GUI_TIMEOUT_FILE}) {
+        # Measure PR inactivity at the deadline, before sampling or shutdown.
+        if (open my $out, '>', $file) { print $out time; close $out; }
+    }
+    sample_group($pid);
     kill 'TERM', -$pid;
     my $until = time + 5;
     sleep 1 while time < $until && kill(0, -$pid);
@@ -40,6 +56,41 @@ my $status = $?;
 if ($status) { eval { keep_crash(); 1 } or print STDERR "gui-watchdog: the crash report could not be read: $@"; }
 exit(($status & 127) ? 128 + ($status & 127) : $status >> 8);
 
+# The sampler runs outside the test group. Even a stuck ps or sample must leave
+# time for the watchdog to stop the tests and for Actions to upload the logs.
+sub sample_group {
+    my ($group) = @_;
+    my $temp = $ENV{RUNNER_TEMP};
+    return unless ($ENV{RUNNER_ENVIRONMENT} // '') eq 'github-hosted' && $temp;
+    my $worker = fork();
+    return unless defined $worker;
+    if (!$worker) {
+        setsid() or POSIX::_exit(1);
+        my $path = "$temp/app-integration-sample-$group.log";
+        open STDERR, '>', "$temp/app-integration-sampler-$group.log" or POSIX::_exit(1);
+        open STDOUT, '>&', STDERR or POSIX::_exit(1);
+        my @rows = `ps -ax -o pid=,pgid=,comm=`;
+        my $target = $group;
+        for (@rows) {
+            next unless /^\s*(\d+)\s+(\d+)\s+.*\bxctest\s*$/ && $2 == $group;
+            $target = $1;
+            last;
+        }
+        print STDERR "Sampling PID $target in test group $group\n";
+        exec 'sample', $target, '1', '-file', $path;
+        print STDERR "sample: $!\n";
+        POSIX::_exit(1);
+    }
+    my $until = time + 4;
+    while (time < $until) {
+        return if waitpid($worker, WNOHANG) != 0;
+        select undef, undef, undef, 0.1;
+    }
+    kill 'KILL', -$worker;
+    kill 'KILL', $worker;
+    waitpid($worker, 0);
+}
+
 # The step's log says "unexpected signal code"; macOS writes the report some 15 seconds later. Only a report of the app
 # integration tests' own process that began during this command is taken: it goes to $RUNNER_TEMP/app-integration-crash-*.log,
 # which the GUI leg uploads with its test log, and the frames of the thread that crashed go to the output.
@@ -47,11 +98,11 @@ sub keep_crash {
     my ($temp, $home) = @ENV{qw(RUNNER_TEMP HOME)};
     return unless ($ENV{RUNNER_ENVIRONMENT} // '') eq 'github-hosted' && $temp && $home;
     sleep 1; # tee writes the last lines
-    return unless grep { -f && (stat _)[9] >= $began && slurp($_) =~ /unexpected signal code/ }
-        glob("'$temp'/app-integration-*.log '$temp'/pr-gui/batch.log");
+    my @logs = $ENV{GUI_TIMEOUT_FILE} ? ("$temp/pr-gui/batch.log") : glob("'$temp'/app-integration-*.log");
+    return unless ($status & 127) || grep { -f && (stat _)[9] >= $began && slurp($_) =~ /unexpected signal code/ } @logs;
     my @reports;
     for (1 .. $ENV{GUI_CRASH_WAIT_S} // 45) {
-        @reports = grep { (stat $_)[9] >= $began && slurp($_) =~ /ModelPlanAppIntegrationPackageTests/ }
+        @reports = grep { (stat $_)[9] >= $began && slurp($_) =~ /\bModelPlanAppIntegrationPackageTests\b/ }
             glob("'$home'/Library/Logs/DiagnosticReports/xctest-*.ips");
         last if @reports;
         sleep 1;

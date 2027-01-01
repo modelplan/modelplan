@@ -153,7 +153,16 @@
     {
       "file": "RowsAccountActivity.json",
       "type": "RowsAccountActivity",
-      "optional": [],
+      "optional": [
+        {
+          "field": "subagentAt",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "sessionRef",
         "subscriptionRef",
@@ -1957,6 +1966,53 @@
       ]
     },
     {
+      "file": "WireCockpitLastModel.json",
+      "type": "WireCockpitLastModel",
+      "optional": [
+        {
+          "field": "model",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "modelDisplay",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "approx",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "effort",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "fast",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": []
+    },
+    {
       "file": "WireCockpitLocalCountModel.json",
       "type": "WireCockpitLocalCountModel",
       "optional": [],
@@ -2838,6 +2894,24 @@
       ]
     },
     {
+      "file": "WireCockpitTokenShare.json",
+      "type": "WireCockpitTokenShare",
+      "optional": [
+        {
+          "field": "percent",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "base",
+        "state"
+      ]
+    },
+    {
       "file": "WireCockpitUsage.json",
       "type": "WireCockpitUsage",
       "optional": [
@@ -3131,6 +3205,38 @@
           "wrongType": false,
           "strict": true,
           "nullPolicy": "coalesced"
+        },
+        {
+          "field": "titleOrigin",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "tokenShares",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lastModel",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "sameMinuteNumber",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
         }
       ],
       "required": [

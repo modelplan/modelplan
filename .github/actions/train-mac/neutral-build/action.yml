@@ -16,7 +16,7 @@ runs:
         python-version: "3.12"
     - uses: actions/setup-go@v5
       with:
-        go-version: "1.24"
+        go-version: "1.24.13"
         cache: false
     - name: Pin Xcode 26.6 (17F113)
       id: xcode
@@ -60,11 +60,11 @@ runs:
         MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/neutral-build/modelplan-fetch-cache
       shell: bash
       run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/neutral-build/credential-agent-input" --github-env "$GITHUB_OUTPUT"
-    - name: Fetch CLI archives from the reviewed native consent pin
+    - name: Build the app engine from this commit
       env:
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
-      run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/neutral-build/cli-archives"
+      run: python3 desktop/native/tools/distribution/source_cli.py --app --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/neutral-build/cli-archives"
     - name: Build the Apple silicon release app (ad-hoc only)
       env:
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
@@ -79,11 +79,11 @@ runs:
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
       run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/neutral-build/neutral-build/ModelPlan.app" --edition official
-    - name: Require the bundled helper to be the pinned CLI release
+    - name: Require the bundled helper to match this commit
       env:
         DEVELOPER_DIR: ${{ steps.xcode.outputs.DEVELOPER_DIR }}
       shell: bash
-      run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/neutral-build/neutral-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+      run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/neutral-build/neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA" --require-release-identity
     - name: Reject known private SPI in the built release binary
       working-directory: cli
       env:

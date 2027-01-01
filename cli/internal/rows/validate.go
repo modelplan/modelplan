@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/catalogue"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 // Validate checks wire fields against their own provenance/vocabulary, not a
@@ -226,12 +227,12 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 	fail := func(field string) error { return fmt.Errorf("invalid rows account field: %s", field) }
 	seenActivity := map[string]bool{}
 	for _, v := range a.Activity {
-		if a.SubscriptionRef == nil || v.SubscriptionRef != *a.SubscriptionRef || !v.BindingVerified || !refPattern.MatchString(v.SessionRef) || seenActivity[v.SessionRef] || !validActivityWindow(v.Phase, v.RecordAt, v.ExpiresAt, in.Now) {
+		if a.SubscriptionRef == nil || v.SubscriptionRef != *a.SubscriptionRef || !v.BindingVerified || !refPattern.MatchString(v.SessionRef) || seenActivity[v.SessionRef] || !v.validWindow(tool, in.Now) {
 			return fail("activity")
 		}
 		matched := false
 		for _, raw := range in.Activities {
-			if raw.BindingVerified && raw.SubscriptionRef == v.SubscriptionRef && raw.SessionRef == v.SessionRef && raw.Phase == v.Phase && raw.RecordAt.Equal(v.RecordAt) && raw.ExpiresAt.Equal(v.ExpiresAt) {
+			if CanonicalTool(raw.ToolID) == tool && raw.accountActivity().matches(v) {
 				matched = true
 				break
 			}
@@ -455,9 +456,28 @@ func validActivityPhase(v ActivityPhase) bool {
 	return false
 }
 
-func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
+func (v ActivityInput) accountActivity() AccountActivity {
+	return AccountActivity{v.SessionRef, v.SubscriptionRef, v.BindingVerified, v.Phase, v.RecordAt, v.ExpiresAt, v.SubagentAt}
+}
+
+func (a AccountActivity) matches(b AccountActivity) bool {
+	return a.BindingVerified && a.SubscriptionRef == b.SubscriptionRef && a.SessionRef == b.SessionRef &&
+		a.Phase == b.Phase && a.RecordAt.Equal(b.RecordAt) && a.ExpiresAt.Equal(b.ExpiresAt) &&
+		(a.SubagentAt == nil && b.SubagentAt == nil || a.SubagentAt != nil && b.SubagentAt != nil && a.SubagentAt.Equal(*b.SubagentAt))
+}
+
+func (a AccountActivity) validWindow(tool string, now time.Time) bool {
+	return (a.SubagentAt == nil || tool == toolid.Claude) && a.validActivityWindow(now)
+}
+
+func (a AccountActivity) validActivityWindow(now time.Time) bool {
+	phase, at, until := a.Phase, a.RecordAt, a.ExpiresAt
 	if !validActivityPhase(phase) || at.IsZero() || at.After(now) || !now.Before(until) {
 		return false
+	}
+	if child := a.SubagentAt; child != nil {
+		return (phase == ActivityPhaseModel || phase == ActivityPhaseTool) &&
+			child.After(at) && !child.After(now) && until.Equal(child.Add(10*time.Minute))
 	}
 	grace := 90 * time.Second
 	switch phase {
@@ -472,7 +492,7 @@ func validActivityWindow(phase ActivityPhase, at, until, now time.Time) bool {
 // WorkingAt uses the Dock's two-second hold across adjacent turns. The
 // timestamp still describes the original log record and is never extended.
 func (a AccountActivity) WorkingAt(now time.Time) bool {
-	return validActivityWindow(a.Phase, a.RecordAt, a.ExpiresAt, now) &&
+	return a.validActivityWindow(now) &&
 		(a.Phase != ActivityPhaseFinished || now.Before(a.RecordAt.Add(2*time.Second)))
 }
 

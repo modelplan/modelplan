@@ -260,6 +260,7 @@ jobs:
           GATE_PR_EVALUATIONS_FILE: ${{ github.ref == 'refs/heads/main' && '.merge-gates-pr-evaluations.json' || '' }}
           # Shadow records designer decisions; enforce requires exact-head approval. Manual holds remain active.
           DESIGN_VERDICT_MODE: ${{ vars.DESIGN_VERDICT_MODE }}
+          DESIGN_SOURCE_CHECK: ${{ vars.DESIGN_SOURCE_CHECK }}
           # GLM-out fallback window (rules.mjs): unset = closed, so (sonnet) GLMREV markers never pass.
           GLM_FALLBACK_UNTIL: ${{ vars.GLM_FALLBACK_UNTIL }}
           REVIEW_GLM_TIERS: ${{ vars.REVIEW_GLM_TIERS }}

@@ -102,6 +102,15 @@ func TestAppServerObservesLiveSessionsItself(t *testing.T) {
 // The real app-server, with no plugin hook, on a Claude Code turn waiting for a tool: the signed-in
 // account's row carries verified activity, which is what lights the flames in the app.
 func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
+	checkClaudeAccountActivity(t, false)
+}
+
+func TestAppServerClaudeSubagentReachesTheAccountRow(t *testing.T) {
+	checkClaudeAccountActivity(t, true)
+}
+
+func checkClaudeAccountActivity(t *testing.T, subagent bool) {
+	t.Helper()
 	home := setupQueryHome(t)
 	t.Setenv("MODELPLAN_CODEX_ACCOUNT", "off")
 	if err := os.WriteFile(filepath.Join(home, ".claude.json"), []byte(`{"oauthAccount":{"accountUuid":"synthetic-account-001","organizationUuid":"synthetic-org-001"}}`), 0o600); err != nil {
@@ -129,14 +138,41 @@ func TestAppServerSessionActivityReachesTheAccountRow(t *testing.T) {
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC().Format(time.RFC3339Nano) // after the grant: older records stay unbound
+	parentTime := time.Now().UTC() // after the grant: older records stay unbound
+	at := parentTime.Format(time.RFC3339Nano)
 	log := fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"a question"},"timestamp":%q}
 {"isSidechain":false,"type":"assistant","requestId":"req-1","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","usage":{"output_tokens":20}},"timestamp":%q}
 `, at, at)
+	phase := "tool"
+	if subagent {
+		phase = "model"
+		log = strings.Replace(log, "tool_use", "end_turn", 1)
+	}
 	if err := os.WriteFile(filepath.Join(project, "session.jsonl"), []byte(log), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	c := waitForActivity(t, binary, "claude", "tool")
+	if subagent {
+		// File creation times can lag the wall clock. The row requires the
+		// child write to follow the parent record as well as its file time.
+		if err := os.Chtimes(filepath.Join(project, "session.jsonl"), parentTime, parentTime); err != nil {
+			t.Fatal(err)
+		}
+		dir := filepath.Join(project, "session", "subagents")
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		child := filepath.Join(dir, "agent-a.jsonl")
+		childTime := parentTime.Add(time.Second)
+		time.Sleep(time.Until(childTime))
+		record := fmt.Sprintf(`{"type":"assistant","message":{},"timestamp":%q}`+"\n", childTime.Format(time.RFC3339Nano))
+		if err := os.WriteFile(child, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(child, childTime, childTime); err != nil {
+			t.Fatal(err)
+		}
+	}
+	c := waitForActivity(t, binary, "claude", phase)
 	// The cockpit's session names the same account, so a record line can link to its column.
 	linked := time.Now().Add(30 * time.Second)
 	for {
@@ -177,6 +213,9 @@ func waitForActivity(t *testing.T, binary, tool, phase string) *queryBinary {
 						activity := account.Activity[0]
 						if !activity.BindingVerified || string(activity.Phase) != phase || account.SubscriptionRef == nil || activity.SubscriptionRef != *account.SubscriptionRef {
 							t.Fatalf("activity = %+v", activity)
+						}
+						if tool == "claude" && phase == "model" && (!activity.WorkingAt(time.Now()) || activity.SubagentAt == nil || !activity.ExpiresAt.Equal(activity.SubagentAt.Add(10*time.Minute))) {
+							t.Fatalf("unexpected subagent window: %+v", activity)
 						}
 						return true
 					}
