@@ -1367,6 +1367,33 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(result.accessToken, keyA)
     }
 
+    func testRestartWithholdsTheSurvivorOnTheFirstStatusAfterAnInterruptedPaste() async throws {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.setRecordedRegion(.china)
+        await s.engine.refuse(.lostWithoutACount)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        s.items.failDeletes()
+        let partial = await s.backend.remove(.zai)
+        XCTAssertEqual(partial.outcome, .oneKeyRemoved)
+        let generation = await s.engine.generation
+        // Stop after staging the paste, before the engine records it.
+        let staged = await s.vault.keep(keyA, for: "zai", replacesUnreadable: true, over: .generation(generation))
+        XCTAssertNotNil(staged)
+        XCTAssertEqual(s.items.marker("zai"), .retired)
+        XCTAssertEqual(s.items.marker(spare), .pending(.generation(generation)))
+
+        let next = await relaunch(s, settles: false)
+        let first = await next.backend.status(.zai)
+        XCTAssertNil(s.items.key(spare))
+        XCTAssertTrue(first.removalStopped)
+        XCTAssertNil(first.region)
+        XCTAssertTrue(next.backend.leavesRemovalUnfinished(.zai))
+        XCTAssertFalse(next.backend.leavesSaveUnconfirmed(.zai))
+        let result = await agent(next).handle(try operation())
+        XCTAssertEqual(result.outcome, .removalUnfinished)
+        XCTAssertNil(result.accessToken)
+    }
+
     func testARefusedPasteKeepsTheRemovalBlockedUntilANewSaveIsAccepted() async throws {
         let s = setup(item: keyB, inKeychain: true)
         await s.engine.setRecordedRegion(.china)

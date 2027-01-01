@@ -449,7 +449,11 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 			if at := m.readTime(); at != nil && short != (rows.Text{}) {
 				row.Detail = b.timeOrDate(*at)
 			}
-			row.Spoken = plus(m.name, wordf("，%s", ", %s", joined(" · ", cause(m), *last.NextStep, read)), opensDeck)
+			failureWords := joined(" · ", cause(m), *last.NextStep, read)
+			row.Spoken = plus(m.name, spokenText(
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.EN}},
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.ZH}},
+			), opensDeck)
 			for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
 				if cell != nil {
 					cell.Mark, cell.Emphasis = wire.SurfaceMarkNone, wire.SurfaceEmphasisNone

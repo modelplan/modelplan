@@ -81,6 +81,14 @@ import ModelPlanWire
     private func compared(_ provider: ReaderKeyProvider, _ result: WireReaderKeyResult?) async -> ReaderKeyStatus {
         let recorded = reply(result).status
         guard let vault else { return recorded }
+        // Recovery can discard an unrecorded paste and expose a retired survivor.
+        // Check the resulting markers before publishing the engine's region.
+        let recovered: Bool?
+        if vault.keepsKeys, let result, result.outcome == .ok {
+            recovered = await vault.recover(wire(provider).rawValue, record: record(result))
+        } else {
+            recovered = nil
+        }
         if vault.keepsKeys, await vault.removalStopped(wire(provider).rawValue) {
             unfinished.insert(provider)
             found.remove(provider); undecided.remove(provider); refused.remove(provider)
@@ -102,8 +110,12 @@ import ModelPlanWire
         }
         // An unfinished replacement ends here, after a restart too: by the same comparison as in `keep`. Any other
         // answer than a status decides nothing, and a pair that is still there after it is unconfirmed.
-        let waits = result.outcome == .ok ? await vault.recover(wire(provider).rawValue, record: record(result))
-            : await vault.holdsUnconfirmedPair(wire(provider).rawValue)
+        let waits: Bool
+        if let recovered {
+            waits = recovered
+        } else {
+            waits = await vault.holdsUnconfirmedPair(wire(provider).rawValue)
+        }
         if waits {
             found.remove(provider); undecided.insert(provider)
             return recorded.unconfirmedSave()
