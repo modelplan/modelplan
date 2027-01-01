@@ -38,6 +38,8 @@ type ActivityBinding struct {
 type SessionActivity struct {
 	TurnActivity
 	Source, SessionKey, SessionRef, SubscriptionRef string
+	// SubagentAt is the active child's write time. Binding still uses RecordAt.
+	SubagentAt time.Time
 	// StartedAt (ZCode only): when the deciding turn started, from its turn.started record, in the tail
 	// or seen there by this observer before. Zero when neither: a later record of the turn is no start.
 	// A binding that began later than this, or an unknown start, never takes the turn (b11-owner-4
@@ -607,6 +609,7 @@ func (o *ActivityObserver) claudeSubagentActivity(parent string, written, now ti
 			}
 			if !claudeSubagentFinished(path) {
 				v.Phase = phase
+				v.SubagentAt = fi.ModTime()
 				v.ExpiresAt = fi.ModTime().Add(claudeSubagentWindow)
 				written = fi.ModTime()
 			}

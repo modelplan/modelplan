@@ -138,10 +138,11 @@ func buildAccounts(in Input, c *candidate) []Account {
 			}
 			if !discard && !in.ConsentChanged && !in.ReadersOff && !in.PrivacyBlocked && a.SubscriptionRef != nil {
 				for _, v := range in.Activities {
-					if CanonicalTool(v.ToolID) != c.id || !v.BindingVerified || v.SubscriptionRef != *a.SubscriptionRef || !refPattern.MatchString(v.SessionRef) || !validActivityWindow(v.Phase, v.RecordAt, v.ExpiresAt, in.Now) {
+					activity, ok := v.accountActivity(c.id, *a.SubscriptionRef, in.Now)
+					if !ok {
 						continue
 					}
-					a.Activity = append(a.Activity, AccountActivity{v.SessionRef, v.SubscriptionRef, true, v.Phase, v.RecordAt, v.ExpiresAt})
+					a.Activity = append(a.Activity, activity)
 					if len(a.Activity) >= 64 {
 						break
 					}

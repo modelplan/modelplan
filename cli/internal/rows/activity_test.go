@@ -6,6 +6,34 @@ import (
 	"time"
 )
 
+func TestSubagentWindowRequiresClaudeChildProvenance(t *testing.T) {
+	now := testNow
+	ref := "aaaaaaaaaaaaaaaa"
+	input := ActivityInput{ToolID: "claude", SubscriptionRef: ref, SessionRef: "bbbbbbbbbbbbbbbb",
+		BindingVerified: true, Phase: ActivityPhaseModel, RecordAt: now.Add(-time.Minute),
+		SubagentAt: now, ExpiresAt: now.Add(10 * time.Minute)}
+	for _, tc := range []struct {
+		name, tool    string
+		phase         ActivityPhase
+		child, expiry time.Time
+	}{
+		{"ordinary turn", "claude", ActivityPhaseModel, time.Time{}, input.RecordAt.Add(10 * time.Minute)},
+		{"other tool", "codex", ActivityPhaseModel, now, input.ExpiresAt},
+		{"finished", "claude", ActivityPhaseFinished, now, input.ExpiresAt},
+		{"future", "claude", ActivityPhaseTool, now.Add(time.Second), input.ExpiresAt.Add(time.Second)},
+		{"same time", "claude", ActivityPhaseTool, input.RecordAt, input.RecordAt.Add(10 * time.Minute)},
+		{"wrong expiry", "claude", ActivityPhaseModel, now, input.ExpiresAt.Add(time.Second)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			v := input
+			v.ToolID, v.Phase, v.SubagentAt, v.ExpiresAt = tc.tool, tc.phase, tc.child, tc.expiry
+			if _, ok := v.accountActivity(tc.tool, ref, now); ok {
+				t.Fatal("invalid window accepted")
+			}
+		})
+	}
+}
+
 func TestActivityStaysOnItsVerifiedAccountAndExpires(t *testing.T) {
 	in := sampleInput()
 	ref := "aaaaaaaaaaaaaaaa"

@@ -50,6 +50,7 @@ type ActivityInput struct {
 	BindingVerified                     bool
 	Phase                               ActivityPhase
 	RecordAt, ExpiresAt                 time.Time
+	SubagentAt                          time.Time
 }
 
 // CatalogueEntry contains evaluated catalogue facts, not remote display text,
