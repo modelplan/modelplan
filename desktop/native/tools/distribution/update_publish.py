@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: MIT
 """Hand a notarized build to the update feed (D531, D594).
 
-Runs only in the feed job of .github/workflows/macos-release.yml (environment macos-update):
+In the feed job of .github/workflows/macos-release.yml (environment macos-update):
 
   receipt  check the sign job's build receipt (Developer ID, notarized, stapled, this version and build, this feed)
            and copy the archive under its never-reused feed name ModelPlan-<version>-<build>-arm64.zip
@@ -11,10 +11,9 @@ In that workflow's candidate job, before anything is built (#3059):
 
   check-build  the build number of the commit to release must be higher than the channel's highest published build
 
-Uploading to the update host is manual for now (CR-1796701374). Before any write to the bucket the owner runs, on
-their own Mac:
+In macos-update-publish.yml, after the public prerelease and the update rehearsal:
 
-  check-upload  the draft files must be byte for byte the files of the owner-approved release run's own artifact
+  check-upload  the release files must be byte for byte the files of the owner-approved release run's own artifact
                 (--run-id; R1393-5): a draft editor can replace draft files, SHA256SUMS and the release body together,
                 but not a finished run's artifact. #4337: that artifact holds the feeds and the digests, never the signed
                 archive, which every signed-in user could download. It checks the highest published build of each target feed (R1393-8); a
@@ -23,7 +22,9 @@ their own Mac:
                 (appcast.xml) is refused unless the archive's own Info.plist keeps the cockpit entry closed; only the
                 beta channel package opens it.
 
-After the upload, on any machine and daily in .github/workflows/macos-publication-check.yml:
+  upload        create the immutable archive, verify its public digest, then write and verify each planned feed.
+
+After the upload and daily in .github/workflows/macos-publication-check.yml:
 
   publication   one record per signed build: signing, upload, live archive digest, live feed digest and GitHub
                 publication, each with an owner and a deadline (#2755). Exits non-zero for a step that is open past its
@@ -35,6 +36,7 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import importlib.util
 import json
+import os
 from pathlib import Path
 import plistlib
 import re
@@ -52,7 +54,7 @@ DOWNLOAD_BASE = 'https://updates.modelplan.ai/macos'
 CONTENT_TYPES = {'zip': 'application/zip', 'xml': 'application/xml'}
 REPOSITORY = 'modelplan/modelplan'
 # #2755: the steps of one signed build: (key, label, owner, hours after signing by which it must be done).
-RELEASE_OWNER = 'release owner'  # the person who approves the release environments and publishes by hand
+RELEASE_OWNER = 'release owner'  # the person who approves the release environments
 PUBLICATION_STEPS = (
     ('signing', 'Signing', 'macos-release.yml', 0),
     ('upload', 'Upload to the update host', RELEASE_OWNER, 24),
@@ -155,7 +157,8 @@ def compare_live_build(feeds, name, url, live, build):
     return highest, highest is None or build > feeds.build_version(highest)
 
 
-def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DOWNLOAD_BASE, first_publication=()):
+def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DOWNLOAD_BASE, first_publication=(),
+                 resume=False):
     """The ordered uploads for a reviewed draft, or PublishError before anything is written.
 
     approved: {file name: SHA-256} recorded at review, independent of the draft. fetch_live(url): the live feed bytes,
@@ -208,6 +211,11 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
     if 'appcast.xml' in appcasts and archive_cockpit_entry(archive) is not False:
         raise PublishError(f'{archive.name} does not keep the cockpit entry closed; appcast.xml never offers an open-cockpit build (D770)')
     build = feeds.build_version(version)
+    if resume:
+        display, number = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive.name).groups()
+        # As in macos-release.yml: a pre-release (beta or rc) goes to beta only, a plain version may go to either.
+        if number != version or '-' in display and channel != 'beta':
+            raise PublishError('archive and feed disagree on build or channel')
     base = download_base.rstrip('/')
     plan = [{'file': archive, 'key': f'macos/{archive.name}', 'url': f'{base}/{archive.name}', 'contentType': CONTENT_TYPES['zip']}]
     for index, (name, url) in enumerate(targets):
@@ -216,6 +224,8 @@ def check_upload(draft, approved, fetch_live, *, feed=FEED_URL, download_base=DO
             if name not in first_publication:
                 raise PublishError(f'{url} could not be read; pass --first-publication {name} only if it was never published')
         else:
+            if resume and hashlib.sha256(live).hexdigest() == approved[name]:
+                continue  # A retry can skip only this exact feed, never a different equal build.
             newest, higher = compare_live_build(feeds, name, url, live, build)
             if not higher:
                 if index == 0:
@@ -287,6 +297,29 @@ def approved_from_run(run_id, *, gh=_gh):
     return approved
 
 
+def prepare_publication(run_id, version, directory, rehearsal, *, gh=_gh, fetch_live=None):
+    """Bind the protected rehearsal record and public assets to one successful release run."""
+    approved = approved_from_run(run_id, gh=gh)
+    archive = next(name for name in approved if ARCHIVE_NAME.fullmatch(name))
+    display, build = re.fullmatch(r'ModelPlan-(.+)-([0-9]+)-arm64\.zip', archive).groups()
+    if display != version:
+        raise PublishError('the approved release run made another version')
+    if rehearsal != f'pass:{run_id}:{approved[archive]}':
+        raise PublishError('missing or failed update rehearsal for this run and archive')
+    tag = f'macos-v{display}-b{build}'
+    release = json.loads(gh(['api', f'repos/{REPOSITORY}/releases/tags/{tag}']))
+    if (release.get('draft') is not False or release.get('prerelease') is not True
+            or release.get('tag_name') != tag or not release.get('published_at')):
+        raise PublishError('a public GitHub prerelease is required')
+    directory.mkdir()
+    args = ['release', 'download', tag, '-R', REPOSITORY, '-D', str(directory)]
+    for name in (archive, 'appcast*.xml', 'SHA256SUMS', 'build-receipt.json'):
+        args.extend(['--pattern', name])
+    gh(args)
+    plan = check_upload(directory, approved, fetch_live or fetch_public, resume=True)
+    return {step['file'].name: approved[step['file'].name] for step in plan}
+
+
 def _download(request, **options):
     release = _release()
     try:
@@ -314,6 +347,58 @@ def live_archive_digest(url):
 
     request = Request(url, headers={'User-Agent': 'modelplan-update-check'})
     return _download(request, read=digest_response)
+
+
+def r2(*args):
+    """Use the hosted runner's AWS CLI. Keep credentials in the step environment and diagnostics private."""
+    account = os.environ.get('R2_ACCOUNT_ID', '')
+    if not re.fullmatch(r'[0-9a-f]{32}', account) or not all(
+            os.environ.get(key) for key in ('AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY')):
+        raise PublishError('missing R2 configuration')
+    command = ['aws', 's3api', '--endpoint-url', f'https://{account}.r2.cloudflarestorage.com',
+               '--no-cli-pager', '--output', 'json', *args]
+    result = subprocess.run(command, capture_output=True, timeout=300)
+    if result.returncode:
+        raise PublishError('R2 request failed')
+    return json.loads(result.stdout)
+
+
+def upload(directory, plan, mode, *, store=r2, archive_digest=live_archive_digest, fetch_live=fetch_public):
+    """Only the checked file names can become keys. An existing archive is read-only."""
+    if mode == 'publish':
+        prefix = 'macos'
+    elif mode in ('rehearsal', 'rehearsal-fault'):
+        run_id = os.environ.get('GITHUB_RUN_ID', '')
+        if not re.fullmatch(r'[1-9][0-9]{0,19}', run_id):
+            raise PublishError('missing rehearsal run ID')
+        prefix = f'rehearsal/{run_id}'
+    else:
+        raise PublishError('unknown publication mode')
+    archive, *feeds = plan
+    if not ARCHIVE_NAME.fullmatch(archive) or not set(feeds) <= {'appcast.xml', 'appcast-beta.xml'}:
+        raise PublishError('unexpected upload plan')
+    for name, digest in plan.items():
+        path = directory / name
+        if path.is_symlink() or sha256(path) != digest:
+            raise PublishError(f'{name} changed after check-upload')
+
+    base = f'https://updates.modelplan.ai/{prefix}'
+    bucket = ('--bucket', 'modelplan-updates')
+    key = f'{prefix}/{archive}'
+    listing = store('list-objects-v2', *bucket, '--prefix', key)
+    if not any(item['Key'] == key for item in listing.get('Contents', [])):
+        # The conditional write also protects the interval between listing and putting.
+        store('put-object', *bucket, '--key', key, '--body', str(directory / archive),
+              '--content-type', CONTENT_TYPES['zip'], '--if-none-match', '*')
+    digest = archive_digest(f'{base}/{archive}')
+    if mode == 'rehearsal-fault' or digest != plan[archive]:
+        raise PublishError('public archive digest check failed before the feeds')
+    for name in feeds:
+        store('put-object', *bucket, '--key', f'{prefix}/{name}', '--body', str(directory / name),
+              '--content-type', CONTENT_TYPES['xml'])
+        data = fetch_live(f'{base}/{name}')
+        if data is None or hashlib.sha256(data).hexdigest() != plan[name]:
+            raise PublishError(f'public {name} digest check failed')
 
 
 def _time(value):
@@ -514,9 +599,17 @@ def main(argv=None):
     r.add_argument('--channel', choices=('beta', 'stable'), required=True, help='D770: the dispatch channel')
     r.add_argument('--output', type=Path, required=True)
     r.add_argument('--github-output', type=Path)
-    c = sub.add_parser('check-upload', help='check a reviewed draft before any bucket write; prints the upload order')
+    c = sub.add_parser('check-upload', help='check approved files before any bucket write')
     c.add_argument('--draft', type=Path, required=True)
     c.add_argument('--run-id', required=True, help='the owner-approved macos-release run that made this draft')
+    c.add_argument('--version', help='download the public prerelease of this approved version')
+    c.add_argument('--plan', type=Path, help='save the checked names and digests for upload')
+    modes = ('rehearsal', 'rehearsal-fault', 'publish')
+    c.add_argument('--mode', choices=modes)
+    u = sub.add_parser('upload', help='apply the checked plan and verify public bytes')
+    u.add_argument('--draft', type=Path, required=True)
+    u.add_argument('--plan', type=Path, required=True)
+    u.add_argument('--mode', required=True, choices=modes)
     c.add_argument('--first-publication', action='append', default=[], metavar='NAME',
                    help='a feed file that has never been published (appcast.xml or appcast-beta.xml)')
     b = sub.add_parser('check-build', help='read-only: refuse a build number that is not higher than the published one')
@@ -537,7 +630,20 @@ def main(argv=None):
         print(f'build {args.build} is higher than the published build {newest}' if newest is not None else
               f'no published {args.channel} build yet; check-upload asks for --first-publication')
         return
+    if args.stage == 'upload':
+        checked = json.loads(args.plan.read_text())
+        if checked['mode'] != args.mode:
+            raise PublishError('publication mode changed after check-upload')
+        upload(args.draft, checked['files'], args.mode)
+        return
     if args.stage == 'check-upload':
+        if args.version or args.plan or args.mode:
+            if not (args.version and args.plan and args.mode) or args.first_publication:
+                parser.error('publication requires --version, --plan and --mode together')
+            files = prepare_publication(args.run_id, args.version, args.draft, os.getenv('UPDATE_REHEARSAL'))
+            with args.plan.open('x') as handle:
+                json.dump({'mode': args.mode, 'files': files}, handle)
+            return
         approved = approved_from_run(args.run_id)
         plan = check_upload(args.draft, approved, fetch_public, first_publication=set(args.first_publication))
         for number, step in enumerate(plan, 1):

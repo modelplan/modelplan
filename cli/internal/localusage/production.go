@@ -6,8 +6,10 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -26,6 +28,75 @@ func HistoryProviders() []string {
 	}
 	sort.Strings(tools)
 	return tools
+}
+
+// HistoryDiagnostic describes the last saved count pass, including unchanged
+// files. It contains neither the cache keys nor the entries they identify.
+type HistoryDiagnostic struct {
+	State        string           `json:"state"`
+	FilesRead    int              `json:"filesRead"`
+	FilesRefused int              `json:"filesRefused"`
+	Refusals     []historyRefusal `json:"refusals,omitempty"`
+}
+
+// CachedHistoryDiagnostics resolves the same profile as production without
+// probing vendor directories, creating an identity or migrating consent.
+func CachedHistoryDiagnostics(cache string, admission consent.Admission) map[string]HistoryDiagnostic {
+	if cache == "" || admission.Mode() == consent.Off || os.Getenv("MODELPLAN_HISTORY") == "off" {
+		return nil
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return nil
+	}
+	setting, err := loadSetting(SettingsPath(home))
+	if err != nil {
+		return nil
+	}
+	key, err := hex.DecodeString(setting.Key)
+	if err != nil || len(key) != 32 {
+		return nil
+	}
+	state := admission.State()
+	out := map[string]HistoryDiagnostic{}
+	for _, tool := range HistoryProviders() {
+		scope := state.ScopeFor(tool, consent.Local)
+		if tool == antigravityTool || !state.AllowsScope(scope, admission.Mode()) ||
+			admission.CleanupPending(tool) || admission.CleanupPending(scope) {
+			continue
+		}
+		if (tool == toolid.Gemini && (!setting.Enabled || os.Getenv("MODELPLAN_GEMINI") == "off")) ||
+			(tool == toolid.Qwen && (!setting.Qwen || os.Getenv("MODELPLAN_QWEN") == "off")) {
+			continue
+		}
+		root := productionHistoryRoot(home, tool)
+		a := HistoryAccess{Key: key, ProfileRef: historyHash(key, "production/profile", tool+"\x00"+root)}
+		a.CaptureAllowed = func(stamp *consent.CaptureStamp) bool { return state.CaptureAllowed(stamp, scope) }
+		s := historyReadProfile(cache, tool, a)
+		report := HistoryDiagnostic{}
+		switch s.Availability {
+		case "ok", "denied", "not_detected", "not_supported_yet", "stale":
+			report.State = s.Availability
+		case "partial":
+			report.State = "incomplete"
+		default:
+			continue
+		}
+		for _, id := range slices.Sorted(maps.Keys(s.Files)) {
+			cursor := s.Files[id]
+			if !cursor.Checked {
+				continue
+			}
+			if cursor.Status == "ok" {
+				report.FilesRead++
+			} else {
+				report.FilesRefused++
+				report.Refusals = append(report.Refusals, cursor.Refusal.safe(tool))
+			}
+		}
+		out[tool] = report
+	}
+	return out
 }
 
 func productionHistoryRoot(home, tool string) string {
@@ -49,6 +120,9 @@ func productionHistoryRoot(home, tool string) string {
 	case "kimi":
 		return kimiHistoryRoot(home)
 	case "copilot":
+		if root := detect.CopilotHomeOverride(os.Getenv("COPILOT_HOME")); root != "" {
+			return filepath.Join(root, "session-state")
+		}
 		return filepath.Join(home, ".copilot", "session-state")
 	case "grok":
 		root := os.Getenv("GROK_HOME")

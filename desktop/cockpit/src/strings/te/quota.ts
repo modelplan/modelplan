@@ -1,5 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { teCopy } from './common.js';
+import type { WireText } from '../../../generated/wire.js';
+
+/** On a subscription's page, the availability heading refers to its quota. */
+export function teSelectedQuotaHeading(heading: WireText): WireText {
+  return heading.zh === '暂不清楚哪些订阅可用' ? { ...heading, zh: '暂不清楚额度是否可用' } : heading;
+}
 
 export const teEdgeWords = {
   en: { freshness: 'Latest quota needs a fresh reading', noSubscriptions: 'No subscriptions yet', empty: 'Add one in Subscriptions',

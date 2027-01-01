@@ -6,9 +6,62 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 )
+
+func TestGrokHistoryRefusalRulesAndCacheSafety(t *testing.T) {
+	for _, tc := range []struct {
+		file, body, rule string
+		fields           map[string]string
+	}{
+		{"summary.json", `{"info":{"private":"secret"},"num_messages":1}`, "summary_required", map[string]string{"info": "object", "num_messages": "number"}},
+		{"summary.json", `{"created_at":false}`, "summary_fields", map[string]string{"created_at": "boolean"}},
+		{"usage.json", `{"turns":null,"private/key":"secret"}`, "turns_required", map[string]string{"turns": "null"}},
+		{"usage.json", `{"turns":`, "invalid_json", nil},
+	} {
+		state := historyDecodeState{grokFile: tc.file}
+		_, err := decodeHistory("grok", []byte(tc.body), false, &state)
+		if err == nil {
+			t.Fatalf("accepted %s", tc.body)
+		}
+		got := historyDecodeRefusal([]byte(tc.body), err)
+		if got.Rule != tc.rule || !reflect.DeepEqual(got.Fields, tc.fields) {
+			t.Fatalf("unexpected refusal: %+v", got)
+		}
+	}
+	tampered := historyRefusal{Rule: "turn_fields", Fields: map[string]string{"turns": "array", "private": "string", "endedAt": "private"}}
+	if got := tampered.safe("grok"); !reflect.DeepEqual(got.Fields, map[string]string{"turns": "array"}) {
+		t.Fatalf("untrusted cache field survived: %+v", got)
+	}
+	tampered.Rule = "private"
+	if got := tampered.safe("grok"); got.Rule != "unknown" || got.Fields != nil {
+		t.Fatalf("untrusted cache rule survived: %+v", got)
+	}
+}
+
+func TestGrokHistoryRefusalClearsOnRepair(t *testing.T) {
+	a := historyTestAccess(t)
+	root, cache := t.TempDir(), t.TempDir()
+	dir := filepath.Join(root, "project", "session")
+	fixtureFile(t, filepath.Join(dir, "summary.json"), `{"info":{},"created_at":"2026-10-23T09:00:00Z","num_messages":1}`)
+	usage := filepath.Join(dir, "usage.json")
+	fixtureFile(t, usage, `{"turns":false}`)
+	if got := RefreshHistory(context.Background(), "grok", root, cache, a, testNow); got.Availability != "partial" || len(got.Rows) != 0 {
+		t.Fatal(got)
+	}
+	fixtureFile(t, usage, `{"turns":[{"endedAt":"2026-10-23T10:00:00Z","totalTokens":10,"primaryModelId":"grok-a"}]}`)
+	got := RefreshHistory(context.Background(), "grok", root, cache, a, testNow.Add(15*time.Minute))
+	if got.Availability != "ok" || grokHistoryTotal(t, got) != 10 {
+		t.Fatal(got)
+	}
+	for _, cursor := range historyReadProfile(cache, "grok", a).Files {
+		if cursor.Refusal != nil || !cursor.Checked {
+			t.Fatal("stale refusal after repair")
+		}
+	}
+}
 
 // CodexBar 7e51f6593 (behaviour only): Grok's usage.json records every turn, and each turn's
 // totalTokens and endedAt are authoritative. A turn counts once: the session-level totals are never
