@@ -81,6 +81,10 @@ A change of a surface that no scenario shows brings its own scenario in the same
 The job takes the registry and verifiers from the pull request's head. Each declared harness file must exist
 at the head. The job compiles its merged contents, including changes from the base and the pull request.
 
+Scenes with the same ordered list of Swift flags share a SwiftPM scratch directory. Before each build the job
+restores the merged test target, removes unused pilot files and preserves the modification time of each unchanged
+source. SwiftPM can then reuse the build across scenes. Each scene runs its own anchored test filter.
+
 Add one line to the PR body:
 
 ```
@@ -105,6 +109,7 @@ registered ids. An empty line fails too.
 | `te-comparison-end` | Quota after turning from H to XH and back, at release and after a cover longer than four seconds. Alerts closes after the same interval on H and on XH. On XH the Deck is also pictured with Alerts still open. The five pictures show the LCD, needle, tier lamps and selected model key in silver and black, en-US and zh-CN, 1x. | none |
 | `4207-te-deck-range` | Quota overview in silver and black, English and zh-CN, at 1x and 2x. The whole Deck shows each range, a halfway drag, keyboard focus and focus with increased contrast. The preview mark sits on the field for Today and on the floor for 30d. | same |
 | `2083-te-deck-light` | the TE Deck (Quota overview) with the experimental light that follows it switched on and the Deck a full display away from its opening place: `deck-light-far-left-*`, `deck-light-far-right-*`, `deck-light-low-*`; silver and black, en, 1x. The harness puts the menu-bar icon at the other side for each side. Only for a PR that contains #2083; without it the light never moves and the scenario fails | same |
+| `te-consent-location` | the TE Deck's consent rows with no reading place (CR-4503a): the first-run list with a tool that waits for consent, a detected-only tool and a tool with a named place (`first-run-mixed-*`), the same list during the tour (`first-run-tour-*`), and on Quota a consent row with no place beside a named one and a row with readings (`quota-consent-*`); silver and black, en and zh-CN, 1x. The app's own Deck keeps consent rows off Quota (D943), so `quota-consent-*` draws the page without the host's `seen` message | same |
 | `2487-te-deck-waiting` | the TE Deck Usage, Where and Models pages while Codex waits for consent. Only for a PR that contains #2416, which makes the keys of the app's Deck open the disclosure | same |
 | `2400-te-quota-counts` | tools that give local token counts only: TE Quota for all and for one subscription; silver and black, en and zh-CN, 1x. Only for a PR that contains #2400, which adds these counts to the wire | same |
 | `2400-te-local-counts` | the same data on TE Usage and Where (a history notice beside the one about local counts), then Models with Qwen counts and no subscription. Only for a PR that contains #2400 | same |
@@ -154,7 +159,8 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 ## When a run fails
 
 The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage
+with the next requested scene. The capture step has 23 minutes for all scenes. The summary gives each scene's
+total elapsed time, SwiftPM build seconds, picture test seconds and picture coverage
 (complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
 `design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
@@ -194,6 +200,9 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
+
+Keep capture functions within 250 lines, including nested functions. The registry test checks every pilot
+source and every registered harness file.
 
 A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
 (`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:

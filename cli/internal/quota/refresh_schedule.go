@@ -164,7 +164,7 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 		if p.Cache == "" {
 			return plan, errors.New("reader budget unavailable")
 		}
-		var previous codexbarEntry
+		var previous nativeCacheEntry
 		if capture := loadNative(p.Cache); capture != nil {
 			for _, entry := range capture.Providers {
 				if entry.Provider == definition.Tool {
@@ -295,7 +295,7 @@ func (p Paths) readAgain(next, last time.Time, code string, signInChanged bool, 
 }
 
 // legacyRefreshDeadlines applies the rule to a reader whose reservation is its reader-attempt file.
-func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry, now time.Time) (readDeadlines, error) {
+func legacyRefreshDeadlines(p Paths, provider string, previous nativeCacheEntry, now time.Time) (readDeadlines, error) {
 	if provider == zaiVendor {
 		return zaiRefreshDeadlines(p, previous)
 	}
@@ -348,7 +348,7 @@ func legacyRefreshDeadlines(p Paths, provider string, previous codexbarEntry, no
 // zaiRefreshDeadlines joins the native and typed clocks. Typed state belongs only to the configured
 // route. ZCode's own files may be read a minute after they changed while a reading of them is kept
 // (zcodeGenerationRetryAt), and a requested retry of a failure waits explicitReaderSpacing.
-func zaiRefreshDeadlines(p Paths, previous codexbarEntry) (readDeadlines, error) {
+func zaiRefreshDeadlines(p Paths, previous nativeCacheEntry) (readDeadlines, error) {
 	budget, err := readReaderAttempt(p.Cache, "zai")
 	if err != nil {
 		return readDeadlines{}, err
@@ -394,7 +394,7 @@ func (p Paths) explicitReadAgain(next, last time.Time, code string, signInChange
 }
 
 // pastedKeyChanged: a key the user saved in ModelPlan took the place of the one last read.
-func pastedKeyChanged(p Paths, provider string, previous codexbarEntry) bool {
+func pastedKeyChanged(p Paths, provider string, previous nativeCacheEntry) bool {
 	if !ManualKeyProvider(provider) {
 		return false
 	}

@@ -386,9 +386,6 @@ jobs:
       - name: "claude-code: the plugins pin a published CLI release, checksums matching"
         if: ${{ !cancelled() }}
         run: node scripts/pin-cli.mjs --check
-      - name: "claude-code: the CLI pins a published CodexBar release, checksums matching"
-        if: ${{ !cancelled() }}
-        run: node scripts/pin-codexbar.mjs --check
       - name: "data: data/ is an exact mirror of the open data"
         if: ${{ !cancelled() }}
         run: node --test scripts/data-sync.test.mjs && node scripts/data-sync.mjs --check

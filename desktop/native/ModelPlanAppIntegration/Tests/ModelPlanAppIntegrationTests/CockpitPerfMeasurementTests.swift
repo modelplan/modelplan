@@ -203,7 +203,8 @@ extension CommunityCockpitEntryTests {
             let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
             let launch = ContinuousClock.now
             let entry = makeEntry()
-            tearDownOnMain { [weak entry] in await entry?.composition.stop() }
+            var stopped = false
+            tearDownOnMain { if !stopped { await entry.prepareForTermination() } }
             await entry.prepare()
             await entry.composition.start()
             Self.openTEDeck(entry)
@@ -234,7 +235,8 @@ extension CommunityCockpitEntryTests {
                          "timing launch stage=first-rendered-with-data uptimeMs=0 sinceStartMs=\(data)"]
             }
             if let page = probe.made.last { try await Self.perfClose(page, probe) }
-            await entry.composition.stop()
+            await entry.prepareForTermination()
+            stopped = true
             guard data >= 0 else {
                 try Self.perfWrite(cold, "cold-start.log", in: out)
                 XCTFail("Cold start \(run): the official TE Deck never drew a quota reading")
@@ -253,7 +255,8 @@ extension CommunityCockpitEntryTests {
         let makeEntry = try await Self.teMeasurementEntry(root: root, app: app, helper: helper)
         let sessionStart = ContinuousClock.now
         let entry = makeEntry()
-        tearDownOnMain { [weak entry] in await entry?.composition.stop() }
+        var stopped = false
+        tearDownOnMain { if !stopped { await entry.prepareForTermination() } }
         await entry.prepare()
         await entry.composition.start()
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -345,7 +348,8 @@ extension CommunityCockpitEntryTests {
         for batch in 1...4 {
             try await section("detached-\(batch)", detached: true)
         }
-        await entry.composition.stop()
+        await entry.prepareForTermination()
+        stopped = true
     }
 }
 #endif

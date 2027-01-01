@@ -67,7 +67,6 @@ func Collect(cache, version string) Report {
 		{"claude-code", "claude-code.json"},
 		{"codex-account", "codex-account.json"},
 		{"native", "native.json"},
-		{"codexbar", "codexbar.json"},
 	} {
 		var envelope struct {
 			SchemaVersion int    `json:"schemaVersion"`
@@ -86,7 +85,7 @@ func Collect(cache, version string) Report {
 			status = safeStatus(envelope.Status)
 		}
 		r.Sources = append(r.Sources, shareSource(item.name, status))
-		if cacheStatus != "cached" || (item.name != "native" && item.name != "codexbar") {
+		if cacheStatus != "cached" || item.name != "native" {
 			continue
 		}
 		// This is a diagnostics output allowlist, not a detector or reader catalogue.

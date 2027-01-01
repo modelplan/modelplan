@@ -41,11 +41,11 @@ func (copilotAdapter) Routes() []contract.Route {
 
 func (copilotAdapter) DiagnosticRoute() string { return "stdio" }
 
-var copilotReader = &nativeReader{Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
+var copilotReader = &nativeReader{Name: "GitHub Copilot", Regions: []string{"local"}, Collect: collectCopilot, Fetch: fetchCopilot}
 
 func (copilotAdapter) Read() *nativeReader { return copilotReader }
 
-func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (copilotAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	return parseCopilot(raw, now)
 }
 
@@ -61,8 +61,8 @@ var copilotBin = func() string {
 	return toolcli.Find(home, copilotProgram)
 }
 
-func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchCopilot(ctx context.Context, _ *http.Client, _, _ string, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	adapter := copilotAdapter{}
 	bin := adapter.Detect(ctx).runtime
 	if bin == "" {
@@ -304,8 +304,8 @@ func readCopilotFrame(r *bufio.Reader) ([]byte, error) {
 	return body, nil
 }
 
-func parseCopilot(raw json.RawMessage, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "parse_error", Status: "error", ObservedAt: now.UTC()}
+func parseCopilot(raw json.RawMessage, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "parse_error", Status: "error", ObservedAt: now.UTC()}
 	var r struct {
 		Snapshots map[string]*struct {
 			Used      *int64   `json:"usedRequests"`

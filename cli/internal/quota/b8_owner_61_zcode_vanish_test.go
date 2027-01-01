@@ -182,8 +182,9 @@ func TestZCodePastedKeyTimeoutKeepsDeckGlanceAndWidget(t *testing.T) {
 		}
 		read := h.t0.In(time.UTC).Format("15:04")
 		if step.failure != "" && (glance.Plan.EN != "Can't read · last "+read || glance.Plan.ZH != "读不到 · 上次 "+read ||
-			!strings.Contains(widget.Spoken.EN, "can't read, last read "+read)) {
-			t.Errorf("timeout: surfaces must say the read failed and when the reading was taken: Glance %+v, widget %q", glance.Plan, widget.Spoken.EN)
+			!strings.Contains(widget.Spoken.EN, "can't read · last ok "+read) ||
+			!strings.Contains(widget.Spoken.ZH, "读不到 · 上次成功 "+read)) {
+			t.Errorf("timeout: surfaces must say the read failed and when the reading was taken: Glance %+v, widget %+v", glance.Plan, widget.Spoken)
 		}
 		if step.failure != "" {
 			snapshot := loadNative(h.cache)

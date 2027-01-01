@@ -138,7 +138,7 @@
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:copilot",
+      "id": "native:copilot",
       "installed": {
         "status": "not-applicable"
       },
@@ -151,81 +151,85 @@
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:cursor",
+      "id": "native:cursor",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:kiro",
+      "id": "native:kiro",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:opencodego",
+      "id": "native:opencodego",
       "installed": {
         "status": "yes"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
     {
       "authorization": {
-        "reason": "MODELPLAN_CODEXBAR",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "history": {
         "reason": "quota-only",
         "status": "not-applicable"
       },
-      "id": "codexbar:zai",
+      "id": "native:zai",
       "installed": {
         "status": "not-applicable"
       },
       "kind": "quota",
       "quota": {
         "binding": "unknown",
-        "status": "off"
+        "reason": "not-enabled",
+        "status": "no"
       },
       "support": "quota-only"
     },
@@ -433,7 +437,7 @@
     "from": null,
     "recording": false
   },
-  "dataRevision": "17f8d5ab61ebea4956d89ad34dce674799d823e5c928773769157b9e2f4c0524",
+  "dataRevision": "300496c61dfbf575f40bae03258eeb7175249c01741ca38e12ec571000c7252e",
   "events": [],
   "generatedAt": "2030-01-02T03:04:05Z",
   "hourly": [],

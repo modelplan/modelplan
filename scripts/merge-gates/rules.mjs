@@ -197,7 +197,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   // The TE drawings no Swift file reads; a visual change still declares its captures, and gets the Mac through that. The
   // package's resources, sources and menu bar pictures count.
   /^desktop\/official-visuals\/te\/(deck-(black|silver)\.svg|deck\.css)$/,
-  /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect)\/|internal\/quota\/routes\.registry\.json$)/,
+  /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect|catalogue)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
   /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
@@ -216,7 +216,6 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/cockpit/port.mjs",
   "desktop/tests/cockpit/quota-display-fixture.mjs",
   "desktop/tests/cockpit/quota-states-fixture.mjs",
-  "desktop/tests/cockpit/rocket-frozen.json",
   "desktop/tests/cockpit/te-comparison-fixture.mjs",
   "desktop/tests/cockpit/te-edge-fixture.mjs",
   "desktop/tests/cockpit/te-moment-capture-fixture.mjs",
@@ -506,7 +505,8 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/distribution/check_cli_pin_consistency.py",
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
   // Other required workflows: scripts whose result can leave a wrong change green or ship a wrong artifact.
-  "scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
+  "scripts/catalogue/generate.mjs", // validates the native resources and builds the cockpit catalogue
+  "scripts/pin-cli.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
   "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
   "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/app-smoke/test_bundle_identity.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",

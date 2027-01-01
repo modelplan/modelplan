@@ -916,7 +916,7 @@ func TestUnsafeSavedKeyFileDoesNotAffectProvidersWithoutManualKeys(t *testing.T)
 func TestReplacingOrRemovingAKeyDropsOnlyThatProvidersCachedReading(t *testing.T) {
 	dir := t.TempDir()
 	write := func() {
-		s := &nativeSnap{SchemaVersion: 1, ObservedAt: time.Now().UTC(), Providers: []codexbarEntry{
+		s := &nativeSnap{SchemaVersion: 1, ObservedAt: time.Now().UTC(), Providers: []nativeCacheEntry{
 			{Provider: "opencodego", Status: "ok", ObservedAt: time.Now().UTC()},
 			{Provider: "zai", Status: "ok", ObservedAt: time.Now().UTC()},
 		}}
@@ -976,7 +976,7 @@ func TestInFlightReadWithTheOldKeyIsNotCachedAfterTheKeyChanges(t *testing.T) {
 					t.Fatal(err)
 				}
 				if seeded {
-					s := &nativeSnap{SchemaVersion: 1, ObservedAt: time.Now().UTC(), Providers: []codexbarEntry{{Provider: "opencodego", Status: "ok", ObservedAt: time.Now().UTC()}}}
+					s := &nativeSnap{SchemaVersion: 1, ObservedAt: time.Now().UTC(), Providers: []nativeCacheEntry{{Provider: "opencodego", Status: "ok", ObservedAt: time.Now().UTC()}}}
 					b, _ := json.Marshal(s)
 					if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0o700); err != nil {
 						t.Fatal(err)
@@ -1333,8 +1333,8 @@ func TestGLMKeyChangePreservesLegacyDeadline(t *testing.T) {
 					t.Fatal(err)
 				}
 				at := time.Now().UTC().Truncate(time.Second)
-				old := codexbarEntry{Provider: "zai", Status: status, ObservedAt: at, DetectedKeyRef: "detected-ref"}
-				data, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{old}})
+				old := nativeCacheEntry{Provider: "zai", Status: status, ObservedAt: at, DetectedKeyRef: "detected-ref"}
+				data, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{old}})
 				if err := os.WriteFile(nativePath(p.Cache), data, 0600); err != nil {
 					t.Fatal(err)
 				}
@@ -1389,7 +1389,7 @@ func TestGLMKeyChangeDuringRefreshKeepsDetectedReference(t *testing.T) {
 			if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true}); err != nil {
 				t.Fatal(err)
 			}
-			seed := &nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "zai", Status: "ok", DetectedKeyRef: "detected-ref"}}}
+			seed := &nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{{Provider: "zai", Status: "ok", DetectedKeyRef: "detected-ref"}}}
 			b, _ := json.Marshal(seed)
 			if err := os.MkdirAll(filepath.Dir(nativePath(p.Cache)), 0700); err != nil {
 				t.Fatal(err)
@@ -1461,7 +1461,7 @@ func TestGLMKeyChangeCacheFailureKeepsCredential(t *testing.T) {
 			}
 			used := 61.0
 			at := time.Now().UTC()
-			seed := nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "zai", Source: "api", Plan: "Synthetic old account", Status: "ok", ObservedAt: at, DetectedKeyRef: "detected-ref", SubscriptionRef: "0123456789abcdef", ManualKeyGeneration: manualKeyGenerations(p.Cache)["zai"], Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}}}}}
+			seed := nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{{Provider: "zai", Source: "api", Plan: "Synthetic old account", Status: "ok", ObservedAt: at, DetectedKeyRef: "detected-ref", SubscriptionRef: "0123456789abcdef", ManualKeyGeneration: manualKeyGenerations(p.Cache)["zai"], Windows: []Window{{Kind: "five_hour", UsedPercent: &used, ObservedAt: at}}}}}
 			b, _ := json.Marshal(seed)
 			if err := writeAtomic(nativePath(p.Cache), b); err != nil {
 				t.Fatal(err)
@@ -1558,7 +1558,7 @@ func TestGLMKeyChangeDoesNotRestoreReadingsAForgetErased(t *testing.T) {
 				}
 				used := 40.0
 				at := time.Now().UTC()
-				seed := nativeSnap{SchemaVersion: 1, ObservedAt: at, Providers: []codexbarEntry{
+				seed := nativeSnap{SchemaVersion: 1, ObservedAt: at, Providers: []nativeCacheEntry{
 					{Provider: "zai", Status: "ok", ObservedAt: at, DetectedKeyRef: "detected-ref"},
 					{Provider: "opencodego", Status: "ok", ObservedAt: at, Plan: "Synthetic Go", Windows: []Window{{Kind: "weekly", UsedPercent: &used, ObservedAt: at}}},
 				}}

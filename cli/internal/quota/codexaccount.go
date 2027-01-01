@@ -898,8 +898,8 @@ func codexFirstRoute(state consent.State, mode string) string {
 
 // ParseWindows reads the answer of either route, the app-server's account/rateLimits/read result or the
 // wham/usage body, with the parsers of the live read. Every pool, the balance and the reset cards stay.
-func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
-	failed := codexbarEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
+	failed := nativeCacheEntry{Provider: toolid.Codex, Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
 	var r rlResponse
 	if json.Unmarshal(raw, &r) != nil {
 		return failed
@@ -910,7 +910,7 @@ func (codexAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEnt
 		}
 	}
 	s := snapFrom(&r, now)
-	e := codexbarEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
+	e := nativeCacheEntry{Provider: toolid.Codex, Status: s.Status, Plan: s.Plan, Windows: s.Windows, Balance: s.Usage, ObservedAt: s.ObservedAt}
 	if s.Credits != nil && s.Credits.Count > 0 {
 		e.Cards = creditCards(s.Credits.Count, s.Credits.Expiries)
 	}

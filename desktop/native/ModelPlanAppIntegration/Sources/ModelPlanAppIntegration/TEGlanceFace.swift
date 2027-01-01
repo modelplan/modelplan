@@ -38,11 +38,11 @@ import ModelPlanWire
             return retired(event)
         }
         // Older engines send only the finished words. Confirmations use the latest one for the plan.
-        if subject.rest.en.hasPrefix(WireCatalogue.glanceExtraReset(locale: "en")) {
+        if subject.rest.en.hasPrefix(WireCatalogue.sentence("glance.extraReset", locale: "en")!) {
             let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
             return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
         }
-        guard subject.rest.en.contains(WireCatalogue.glanceAnnouncedReset(locale: "en")) else { return false }
+        guard subject.rest.en.contains(WireCatalogue.sentence("glance.announcedReset", locale: "en")!) else { return false }
         let settled = Set(events.compactMap(\.confirms))
         let announced = events.filter {
             if case .arrived? = $0.arrivals[subject.memberId] { return false }
@@ -60,7 +60,7 @@ import ModelPlanWire
         let words = local(subject.rest)
         var locale = "en"
         if chinese { locale = "zh-CN" }
-        let separator = WireCatalogue.glanceConditionalResetSeparator(locale: locale)
+        let separator = WireCatalogue.sentence("glance.conditionalResetSeparator", locale: locale)!
         guard let suffix = words.range(of: separator) else { return "" }
         return String(words[..<suffix.lowerBound])
     }
@@ -439,10 +439,11 @@ import ModelPlanWire
         let tagRoom = min(ink.width(tag, size: 11), 76)
         let markRoom = dense && asks ? (tag.isEmpty ? 10 : badge) : 0
         let besideName = markRoom > 0 || !tag.isEmpty
+        // The arrow takes only spare room. Keep the age and the twin number before shortening the name.
         let nameRoom = besideName ? room - markRoom - tagRoom - 5 : room
         // Old twins have no plan to tell them apart: the number the engine puts behind the second name stays whole, and
         // a name of the user's own keeps its end.
-        let oldTwin = besideName && (old || asks) && isTwin(row)
+        let oldTwin = besideName && (old || asks || row.planIsAge == true) && isTwin(row)
         var shown = name, number = ""
         if oldTwin, ink.width(name, size: 14, bold: true) > nameRoom,
            let suffix = name.range(of: " · [0-9]+$", options: .regularExpression) {
@@ -466,8 +467,10 @@ import ModelPlanWire
                                 color: old || row.planIsAge == true ? TEQuotaInk.muted : TEQuotaInk.light, cut: .middle)
             }
         }
-        // The name takes the arrow's room first; the whole row opens the Deck either way.
-        if !row.memberId.isEmpty || settingsLink, end + 10 <= Self.left + room { ink.chevron(x: end + 4, baseline: base, lit: lit) }
+        if !row.memberId.isEmpty || settingsLink, ink.width(name, size: 14, bold: true) <= nameRoom,
+           end + 10 <= Self.left + room {
+            ink.chevron(x: end + 4, baseline: base, lit: lit)
+        }
         // A long cause leaves 12 pt before the short cell's column. The wider of the two languages decides for both.
         let longCause = !dense && asks
             && max(ink.width(row.plan.en, size: 11), ink.width(row.plan.zh, size: 11)) > room - badge - 12

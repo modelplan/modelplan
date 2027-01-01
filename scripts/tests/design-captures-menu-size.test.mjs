@@ -9,8 +9,8 @@ const harness = new URL('../../desktop/native/tools/ci/design-capture-pilot/Desi
 // take, and its windowSizePoints must still be the measured size of the status item window (#2674).
 test('the menu-bar capture reports the measured window size, not one made up from the image width', () => {
   const source = readFileSync(harness, 'utf8');
-  const start = source.indexOf('private func edgeMenuBar(');
-  const end = source.indexOf('private actor EdgeRouteClient');
+  const start = source.indexOf('func edgeMenuBar(');
+  const end = source.indexOf('\n    }', start);
   assert.ok(start > 0 && end > start, 'the menu-bar capture function');
   const body = source.slice(start, end);
   assert.match(body, /let size = try XCTUnwrap\(button\.window\)\.frame\.size\b/);

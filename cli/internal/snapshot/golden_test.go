@@ -24,7 +24,7 @@ func n(v int) *int       { return &v }
 func i64(v int64) *int64 { return &v }
 
 // golden is a full snapshot: two harness sessions (one on a tight window, one on Codex Fast with a
-// Reserve allowance), a CodexBar account, the advice a desktop client notifies about and measured
+// Reserve allowance), a native account, the advice a desktop client notifies about and measured
 // speed from both ledgers. desktop/ reads testdata/snapshot.json, so the shell and the CLI share one contract.
 func golden(t *testing.T) Snapshot {
 	t.Helper()
@@ -60,9 +60,9 @@ func golden(t *testing.T) Snapshot {
 				{Kind: "weekly", Limit: "reserve", UsedPercent: f(10), WindowMinutes: 10080, ResetsAt: at(2880), ResetMode: "fixed", ObservedAt: seen, RemainingPercent: f(90),
 					ResetsInMinutes: n(2880), AgeMinutes: n(2), Pace: "on_track"},
 			}},
-		{Source: "codexbar:zai", Plan: "GLM Coding Plan", ObservedAt: seen, Headroom: "normal", Via: "codexbar",
+		{Source: "native:zai", Plan: "GLM Coding Plan", ObservedAt: seen, Headroom: "normal", Via: "native",
 			Windows: []quota.Window{{Kind: "monthly", UsedPercent: f(40), ResetsAt: at(12 * 1440), ObservedAt: seen, RemainingPercent: f(60), ResetsInMinutes: n(12 * 1440), Pace: "on_track"}}},
-	}, Sources: []quota.SourceStatus{{Source: "claude-code", Status: "ok"}, {Source: "codex", Status: "ok"}, {Source: "user", Status: "missing"}, {Source: "codexbar:zai", Status: "ok"}}}
+	}, Sources: []quota.SourceStatus{{Source: "claude-code", Status: "ok"}, {Source: "codex", Status: "ok"}, {Source: "user", Status: "missing"}, {Source: "native:zai", Status: "ok"}}}
 
 	tight := advise.Event{Type: advise.WindowTight, Key: "window_tight|claude-code||five_hour|" + at(95).Format(time.RFC3339), Severity: "warn", Source: "claude-code",
 		Window: "five_hour", At: at(95), InMinutes: n(95), RemainingPercent: f(12), RunsOutInMinutes: n(35), Model: "claude-opus-5-5", Effort: "high",
@@ -124,11 +124,11 @@ func golden(t *testing.T) Snapshot {
 	}
 	pace := &history.PaceView{OK: true, Recording: true, Now: now, Ledger: history.PaceLedger{SchemaVersion: 1, Since: now.Add(-3 * 24 * time.Hour), Cycles: []history.PaceCycle{
 		cyc(-10*time.Hour, 5, 65, 3*time.Hour, 0), cyc(-5*time.Hour+5*time.Minute, 0, 70, 3*time.Hour+30*time.Minute, 0), cyc(95*time.Minute, 30, 88, 2*time.Hour, 0)}}}
-	// Connections: Codex and Claude Code installed, Kiro's CLI on the path, CodexBar on for Z.ai.
-	cb := filepath.Join(t.TempDir(), "codexbar.json")
-	_ = os.WriteFile(cb, []byte(`{"schemaVersion":1,"providers":["zai"]}`), 0o600)
+	// Connections: Codex and Claude Code installed, Kiro's CLI on the path, the native reader on for Z.ai.
+	cb := filepath.Join(t.TempDir(), "connections.json")
+	_ = os.WriteFile(cb, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native","enabled":true}]}`), 0o600)
 	found := map[string]bool{"/home/u/.codex": true, "/home/u/.claude": true, "/home/u/.local/bin/kiro-cli": true}
-	conns := connections.Diagnose(connections.Env{Home: "/home/u", CodexHome: "/home/u/.codex", CodexBarFile: cb, Exists: func(p string) bool { return found[p] }}, r)
+	conns := connections.Diagnose(connections.Env{Home: "/home/u", CodexHome: "/home/u/.codex", ConnectionsFile: cb, Exists: func(p string) bool { return found[p] }}, r)
 	return Build(Input{Report: r, Digest: d, Events: []advise.Event{tight, back, better, surplus}, Measured: measured, Perf: perf, Pace: pace, Connections: conns, Recording: true, CLIVersion: "0.5.25", Now: now,
 		State: store.State{PublicationID: "0d726f2402d395a043fb170e", PublishedAt: "2026-10-18T01:50:38Z", CheckedAt: now.Add(-20 * time.Minute), VerifiedAt: now.Add(-20 * time.Minute)}})
 }

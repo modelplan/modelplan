@@ -1,0 +1,17 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://modelplan.ai/schema/app-cli/version.json",
+  "$comment": "SPDX-License-Identifier: MIT. App–CLI contract; generated fixtures come from the real binary.",
+  "x-behavior": {
+    "network": "none",
+    "credentials": "none",
+    "writes": "none",
+    "backgroundRefresh": "never",
+    "exitCodes": {
+      "0": "CLI version line"
+    }
+  },
+  "type": "string",
+  "description": "The modelplan name and version on one line, including the terminating newline.",
+  "pattern": "^modelplan v?[0-9]+\\.[0-9]+\\.[0-9]+(-[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?(\\+[A-Za-z0-9-]+(\\.[A-Za-z0-9-]+)*)?\\n$"
+}
