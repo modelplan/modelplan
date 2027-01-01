@@ -193,6 +193,14 @@ function borrowed(scenario, files = sources) {
   const flags = new Set(['DEBUG', ...scenario.swiftFlags.map(flag => flag.slice(2))]);
   const all = [...files].map(([file, text]) => [file, facts(file, text, flags)]);
   const testTypes = new Set(all.flatMap(([, f]) => [...f.types]));
+  // Index this scenario's active declarations once, preserving file and declaration order.
+  const declarations = new Map();
+  for (const [path, facts] of all) {
+    for (const d of facts.declared) {
+      if (!declarations.has(d.name)) declarations.set(d.name, []);
+      declarations.get(d.name).push({ path, d });
+    }
+  }
   const staged = new Set(scenario.harnessFiles);
   const out = new Map();
   for (const file of staged) {
@@ -203,9 +211,9 @@ function borrowed(scenario, files = sources) {
       if (member ? own.members.has(name) : own.bound.has(name)) continue;
       // A member of a test type is reachable only from a file that names the type; an extension of an app or system
       // type from any file, but only with a dot.
-      const reaches = d => d.name === name && (d.type === '' ? !member
-        : testTypes.has(d.type) ? mentioned.has(d.type) : member);
-      const owners = all.flatMap(([path, f]) => f.declared.filter(reaches).map(d => ({ path, d })));
+      const reaches = ({ d }) => d.type === '' ? !member
+        : testTypes.has(d.type) ? mentioned.has(d.type) : member;
+      const owners = (declarations.get(name) ?? []).filter(reaches);
       if (!owners.length || owners.some(owner => staged.has(owner.path))) continue;
       for (const { path, d } of owners) {
         const symbol = d.type ? `${d.type}.${name}` : name;

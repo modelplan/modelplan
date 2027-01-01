@@ -21,6 +21,6 @@ Publishing checklist for the GitHub release body
 - [ ] the release run id recorded (the approval is that run's artifact, never this release body; R1393-5)
 - [ ] `build-receipt.json`: notarized, stapled, Developer ID Application, ai.modelplan.app, this version and build
 - [ ] Update rehearsal passed for the archive digest in the run artifact
-- [ ] GitHub prerelease published
+- [ ] GitHub prerelease published, not as latest; `releases/latest` is still a CLI version
 - [ ] `macos-update-publish.yml` approved for this version and run
 - [ ] Public archive and selected feeds verified by the publisher
