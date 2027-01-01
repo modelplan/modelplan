@@ -4,7 +4,8 @@
   "filter": "DesignCaptureWidget/testHostedDesignCapture2776WidgetLamp",
   "harnessFiles": [
     "desktop/native/tools/ci/design-capture-pilot/DesignCaptureWidget.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [
     "-DMODELPLAN_WIDGET_UNREAD"

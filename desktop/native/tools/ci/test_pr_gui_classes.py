@@ -249,6 +249,15 @@ class StateRowTests(Repo):
         self.write(selection.SCENES, json.dumps({"version": 1, "scenes": [{"name": "normal", "n": 1}, {"name": "used_up", "n": 2}]}))
         self.assertEqual(self.pick(), "AlphaTests,GammaTests")
 
+    def test_a_split_scene_stands_for_the_rows_it_shows(self):
+        self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }')
+        self.write(f"{TESTS}/RowSupport.swift", 'struct CardRow { static let table = "schema/app-cli/surfaces/scenes" }')
+        path = f"{selection.SCENE_DIRECTORY}/used_up.json"
+        self.write(path, json.dumps({"name": "used_up", "n": 1}))
+        self.base = self.commit()
+        self.write(path, json.dumps({"name": "used_up", "n": 2}))
+        self.assertEqual(self.pick(), "AlphaTests,GammaTests")
+
     def test_a_changed_scene_picks_a_class_that_reads_only_the_row_table(self):
         self.write(f"{TESTS}/AlphaTests.swift", 'final class AlphaTests: XCTestCase { func testA() { _ = CardRow.named("late") } }\n')
         self.write(f"{TESTS}/BetaTests.swift", 'final class BetaTests: XCTestCase { func testB() { _ = CardRow.named("calm") } }\n')

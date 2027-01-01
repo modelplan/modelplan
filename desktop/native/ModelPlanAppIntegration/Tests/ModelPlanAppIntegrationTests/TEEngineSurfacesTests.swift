@@ -93,8 +93,9 @@ private actor FeedTimer {
     }
     nonisolated static func page(_ title: String, nextChangeAt: String?, scene: String? = nil) throws -> WireSurfaces {
         let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/" + (scene == nil ? "captures/WireSurfaces.json" : "surfaces/scenes.json")).standardizedFileURL
-        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireSurfaces.json").standardizedFileURL
+        let data = try scene == nil ? Data(contentsOf: url) : SurfaceScenes.data()
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
         if let scene, scene == "glanceExpiry" || scene == "walletExpiry" {
             root = try XCTUnwrap(root[scene] as? [String: Any])
         } else if let scene {

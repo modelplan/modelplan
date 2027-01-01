@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // Shared synthetic design evidence for issue #2487. Keep the base rich scene intact.
+import { loadScenes } from "../../../scripts/surfaces/load.mjs";
 import { pathToFileURL } from 'node:url';
-import { readFileSync } from 'node:fs';
 import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
@@ -918,7 +918,7 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
   const display = withQuotaDisplay(data);
   if (captureDate) {
     // Reuse the engine's candidate and move its local midnight to the capture clock.
-    const scenes = JSON.parse(readFileSync(new URL('../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+    const scenes = loadScenes();
     const source = scenes.scenes.find(item => item.name === 'glance_date_reset_today');
     const candidates = source.projection.rows[0].accounts[0].quotaDisplay[0].events;
     const midnight = new Date(now);

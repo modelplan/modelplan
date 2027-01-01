@@ -90,7 +90,9 @@ test("#3032: no Mac only when every changed file is provably unaffected", () => 
   // Dependencies, build settings, generators, fixtures and anything unknown count.
   for (const file of [
     "desktop/native/Package.swift", "desktop/native/Package.resolved", "desktop/package-lock.json",
-    "clients/swift/ModelPlanWire/Package.swift", "schema/app-cli/app-server.json", "testdata/contract-v1/a.json", "cli/go.mod",
+    "clients/swift/ModelPlanWire/Package.swift", "schema/app-cli/app-server.json",
+    "schema/app-cli/surfaces/scenes.json", "schema/app-cli/surfaces/scenes/normal.json", "scripts/surfaces/load.mjs",
+    "testdata/contract-v1/a.json", "cli/go.mod",
     "cli/internal/snapshot/a.go", "cli/internal/quota/routes.registry.json", "codex/cli-pin.json", "scripts/gen-ui-tokens.mjs",
     "scripts/mac-compile/run.sh", ".github/workflows/mac-compile-pr-job.yml", ".github/workflows/trusted-mac.yml", "a-new-directory/file",
     "desktop/native/tools/ci/native-test-partition.json",

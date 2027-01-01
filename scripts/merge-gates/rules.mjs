@@ -200,7 +200,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect|catalogue)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
-  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
+  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour|surfaces\/load\.mjs$)/,
   /^desktop\/native\/verification\/.+\.(py|md)$/,
 ]);
 // What Swift sources, Swift tests and the Mac job's planner read in the folders above, and what those fixtures import.
@@ -236,7 +236,9 @@ export const MAC_READS = Object.freeze([
   "desktop/tests/shared/surface-figures.generated.json",
   "desktop/tests/shared/surface-figures.json",
 ]);
-export const macAffected = (path) => MAC_READS.includes(path) || !distributionTest(path) && !MAC_UNAFFECTED.some((re) => re.test(path));
+// Both generations of the engine fixture feed the Swift tests.
+const ENGINE_SCENES = /^schema\/app-cli\/surfaces\/scenes(?:\.json|\/[^/]+\.json)$/;
+export const macAffected = (path) => ENGINE_SCENES.test(path) || MAC_READS.includes(path) || !distributionTest(path) && !MAC_UNAFFECTED.some((re) => re.test(path));
 // A PR that changes (or renames away) such a file cannot merge without a mac-compile success status at its head.
 // Except a PR of the approved target alone (#3052): it needs no Mac job. Swift tests read some state tables, so this holds
 // only for the change as a whole; beside any other file a target counts like every file.

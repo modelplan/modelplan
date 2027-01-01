@@ -80,9 +80,7 @@ struct WidgetTableRow: Decodable {
 
     // Each size, finish and language starts a fresh app. Parse the immutable catalog once per test process.
     private static let catalog = Result<[String: Any], Error> {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        let data = try SurfaceScenes.data()
         return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 
