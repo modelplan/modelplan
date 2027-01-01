@@ -49,7 +49,7 @@ func (options cockpitUsageOptions) project(perf speed.PerfView, allowed map[stri
 			}
 		}
 	}
-	conv := func(w speed.UsageWindow) wire.CockpitUsageWindow {
+	conv := func(w speed.UsageWindow, minutes map[string]int) wire.CockpitUsageWindow {
 		out := wire.CockpitUsageWindow{Tokens: usageTokens(w.Total), SessionCount: w.Sessions, ProjectCount: w.Projects,
 			Projects: []wire.CockpitUsageProject{}, Sessions: []wire.CockpitUsageSession{},
 			OtherProjects: usageOther(w.OtherProjects), OtherSessions: usageOther(w.OtherSessions)}
@@ -84,7 +84,9 @@ func (options cockpitUsageOptions) project(perf speed.PerfView, allowed map[stri
 			out.Projects = append(out.Projects, usageProject(r, labels, models))
 		}
 		for _, r := range w.SessionRows {
-			out.Sessions = append(out.Sessions, usageSession(r, labels, models))
+			session := usageSession(r, labels, models)
+			session.SameMinuteNumber = minutes[r.Ref]
+			out.Sessions = append(out.Sessions, session)
 		}
 		if w.Review.Runs > 0 {
 			b := &wire.CockpitBackgroundReview{Runs: w.Review.Runs, Tokens: usageTokens(w.Review.Tokens), Share: usageShare(w.Review.Share),
@@ -102,7 +104,9 @@ func (options cockpitUsageOptions) project(perf speed.PerfView, allowed map[stri
 	verified := func(ref string) bool { _, ok := groups[ref]; return ok }
 	for limit := speed.RankCap; ; limit /= 2 {
 		u := view.UsageCappedWithProjectScopes(pricer, limit, verified)
-		out := &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today), Recent7d: conv(u.Recent7d), Recent30d: conv(u.Recent30d)}
+		// Every session of the shorter windows is in the longest one, so the numbers are the same in each.
+		minutes := sameMinuteNumbers(u.Recent30d.AllSessionRows, labels)
+		out := &wire.CockpitUsage{Measure: u.Measure, Today: conv(u.Today, minutes), Recent7d: conv(u.Recent7d, minutes), Recent30d: conv(u.Recent30d, minutes)}
 		if options.coverage {
 			out.AccountingVersion = 1
 			if pricer != nil {
@@ -319,15 +323,87 @@ func usageSession(r speed.UsageRow, labels bool, models []digest.Model) wire.Coc
 	s := wire.CockpitUsageSession{SessionRef: r.Ref, Source: r.Source, SubscriptionRef: r.SubscriptionRef, ProjectRef: r.ProjectRef, ProjectKind: kind,
 		ProjectLabel: label, ProjectState: state, FirstObservedAt: r.FirstAt.UTC(), LastObservedAt: r.LastAt.UTC(), Running: r.Running,
 		Tokens: usageTokens(r.Tokens), Share: usageShare(r.Share), ModelApprox: r.ModelApprox, Effort: usageEffort(r.Configs)}
-	if labels && r.Title != nil && safeCockpitTitle(*r.Title) {
-		s.Title = r.Title
+	if labels {
+		s.Title, s.TitleOrigin = usageTitle(r)
 	}
+	s.TokenShares = usageShares(r)
+	s.LastModel = usageLastModel(r, models)
 	s.CostUsd, s.CostState = usageCost(r.Cost)
 	s.Model = usageModel(r.Model, r.Source, models)
 	if s.Model == nil && !s.ModelApprox {
 		s.ModelDisplay = cockpitUnlistedModelDisplay("unknown", r.Model)
 	}
 	return s
+}
+
+// usageTitle is the session's title and its origin. A given title that cannot be shown on one line is no title.
+func usageTitle(r speed.UsageRow) (*string, wire.CockpitTitleOrigin) {
+	switch {
+	case r.TitleOrigin == speed.TitleNamed && r.Title != nil && safeCockpitTitle(*r.Title):
+		return r.Title, wire.TitleOriginNamed
+	case r.TitleOrigin == speed.TitleFirstMessage:
+		return nil, wire.TitleOriginFirstMessage
+	}
+	return nil, wire.TitleOriginUnknown
+}
+
+func usageShares(r speed.UsageRow) []wire.CockpitTokenShare {
+	entry := func(base wire.CockpitShareBase, share speed.TokenShare) wire.CockpitTokenShare {
+		out := wire.CockpitTokenShare{Base: base, State: wire.CockpitShareState(share.State)}
+		if share.State == speed.ShareKnown {
+			out.Percent = &share.Percent
+		}
+		return out
+	}
+	out := []wire.CockpitTokenShare{entry(wire.ShareBaseAll, r.ShareOfAll)}
+	if r.ShareOfSubscription != nil {
+		out = append(out, entry(wire.ShareBaseSubscription, *r.ShareOfSubscription))
+	}
+	return out
+}
+
+func usageLastModel(r speed.UsageRow, models []digest.Model) *wire.CockpitLastModel {
+	use := r.LastUse
+	out := &wire.CockpitLastModel{Model: usageModel(use.Model, r.Source, models), Approx: use.Approx, Effort: reportedUsageEffort(use.Effort, "reported")}
+	if out.Model == nil && !use.Approx {
+		out.ModelDisplay = cockpitUnlistedModelDisplay("unknown", use.Model)
+	}
+	if out.Model == nil && out.ModelDisplay == nil {
+		return nil
+	}
+	if use.Fast {
+		out.Fast = &use.Fast
+	}
+	return out
+}
+
+// sameMinuteNumbers numbers the sessions that share the minute of their first record and the project name a surface can
+// show. Without a name to show (none, unreadable or hidden) they read alike whatever their project, so they are numbered
+// together. The order is by reference: it is random but stays the same from one reply to the next.
+func sameMinuteNumbers(rows []speed.UsageRow, labels bool) map[string]int {
+	type group struct {
+		project string
+		minute  int64
+	}
+	groups := map[group][]string{}
+	for _, r := range rows {
+		key := group{minute: r.FirstAt.Unix() / 60}
+		if state, label := cockpitProjectState(r.ProjectRef, r.Label, usageKind(r.ProjectKind), labels); state == wire.ProjectNamed {
+			key.project = *label
+		}
+		groups[key] = append(groups[key], r.Ref)
+	}
+	numbers := map[string]int{}
+	for _, refs := range groups {
+		if len(refs) < 2 {
+			continue
+		}
+		sort.Strings(refs)
+		for i, ref := range refs {
+			numbers[ref] = i + 1
+		}
+	}
+	return numbers
 }
 
 // safeCockpitTitle: a session title is shown as is, one line, bounded.

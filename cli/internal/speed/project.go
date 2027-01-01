@@ -96,11 +96,11 @@ func ClearProjectLabels(cache string) error {
 	if !ok || l.Since.IsZero() {
 		return nil // nothing of ours to change
 	}
-	changed := false
+	changed := l.titlesDropped
 	for i := range l.Sessions {
-		if l.Sessions[i].ProjectLabel != "" || l.Sessions[i].Title != "" {
-			l.Sessions[i].ProjectLabel, l.Sessions[i].Title, changed = "", "", true
-		}
+		s := &l.Sessions[i]
+		changed = s.clearTitle() || s.ProjectLabel != "" || changed
+		s.ProjectLabel = ""
 	}
 	for i := range l.Live {
 		if l.Live[i].ProjectLabel != "" {
@@ -115,7 +115,8 @@ func ClearProjectLabels(cache string) error {
 }
 
 // nativeProject is what a tool's own store names for a session: its project (OpenCode, ZCode), its thread id
-// (Codex, to tell an independent chat) and its generated title.
+// (Codex, to tell an independent chat) and its title, which
+// guards the project label and is no statement of who wrote it (titleorigin.go).
 type nativeProject struct{ ID, Name, Thread, Title string }
 
 // projector names a session's project: its reference and, with labels on, its label. Nil when the
