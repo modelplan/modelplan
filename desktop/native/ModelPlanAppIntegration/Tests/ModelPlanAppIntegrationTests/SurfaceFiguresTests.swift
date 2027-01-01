@@ -3,6 +3,8 @@ import AppKit
 import Foundation
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanTEShell
 @testable import ModelPlanSettings
@@ -174,7 +176,7 @@ import ModelPlanTEShell
         let marks: [(surface: String, issue: String, money: [String: String])]
         /// The engine's reason words of the row.
         let reason: (en: String, zh: String)
-        let projection: [String: Any]
+        var projection: [String: Any]
         let surfaces: [String: Any]
 
         func figure(_ basis: PercentageMode) -> String? { (basis == .used ? used : left).map { $0 + "%" } }
@@ -339,6 +341,62 @@ import ModelPlanTEShell
             host.close()
             await shown.app.composition.stop()
         }
+    }
+
+    /// #4370: the CNY wallet measured against a starting balance, both 1,000 or more. The numbers are the only thing this
+    /// adds to the reading. The row the card is built from carries the product's starting-balance sentence; the TE card of
+    /// an API account draws no such line, whole or cut.
+    func drawBaselineWalletCard(theme: SettingsTheme, language: SettingsLanguage,
+                                save: @MainActor (String, NSView) throws -> Void) async throws {
+        let list = try Self.list()
+        var entry = try XCTUnwrap(list.cases.first { $0.id == "wallet-cny" })
+        var row = try XCTUnwrap((entry.projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(credits["balance"] as? Double), 1000)
+        credits["baseline"] = 2000.0
+        credits["baselineSince"] = "2026-12-01T02:00:00Z"
+        account["credits"] = credits
+        row["accounts"] = [account]
+        entry.projection["rows"] = [row]
+
+        let sentence = try await creditsDetail(entry, now: list.now, language: language)
+        // The yen sign and no thousands separator, from the formatter the card's own figures come from.
+        XCTAssertTrue(sentence.contains("¥2000.00"), sentence)
+
+        let shown = try await launch(entry, now: list.now, language: language, basis: .remaining, theme: theme)
+        let host = shown.app.composition.dock
+        do {
+            try presentSyntheticHostCard(host, id: Self.ref(entry))
+            let conclusion = try XCTUnwrap(dockCardText("te.conclusion", in: host.card))
+            XCTAssertEqual(String(conclusion.prefix { $0 != " " }), entry.money)
+            let painted = host.card.paintedLinesForChecks
+            let name = String(sentence.prefix { $0 != "¥" }).trimmingCharacters(in: .whitespaces)
+            XCTAssertFalse(name.isEmpty, sentence)
+            for part in [name, "2000", "2,000", "%"] { XCTAssertFalse(painted.contains(part), "\(part): \(painted)") }
+            try save("wallet-cny-baseline", host.card)
+        } catch {
+            host.close()
+            await shown.app.composition.stop()
+            throw error
+        }
+        host.close()
+        await shown.app.composition.stop()
+    }
+
+    /// The detail of the money row the content provider makes of the case, on the default basis (the starting balance).
+    private func creditsDetail(_ entry: Case, now: Date, language: SettingsLanguage) async throws -> String {
+        let rows = try Self.snapshot(entry)
+        let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+        provider.language = language == .english ? "en" : "zh-CN"
+        let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+        await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 7, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+        let content = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: now)).content
+        let input = try XCTUnwrap(content.snapshot.inputs.first, entry.id)
+        let shown = try XCTUnwrap(content.snapshot.presentationRows[input.id], entry.id)
+        return try XCTUnwrap(shown.additionalRows.first { $0.id == "credits" }?.detail, entry.id)
     }
 
     // MARK: - What is drawn
