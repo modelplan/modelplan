@@ -2,18 +2,16 @@
 name: Test build walkthrough
 # D587 WP2: the title names the subject, so scripts/train/train.mjs build-check binds a green walkthrough to exactly one
 # commit. Dispatch with ref=<full commit sha> for a test build.
-# TG-05 (D615b): a daily scheduled run walks main's head and binds both its title and the packaged object to the
-# github.sha it was triggered at (never to a ref read later), so a later commit cannot borrow its green. The manual
-# dispatch with a candidate sha stays as the fallback for a commit with no scheduled run of its own.
 run-name: "Test build walkthrough ${{ inputs.ref || github.sha }}"
 # Synthetic walkthrough of a packaged owner test app on a hosted Mac: desktop/native/verification/
 # walkthrough/WALKTHROUGH.md. Hosted on purpose: trusted-mac.yml is pinned, and this runner is free
 # for a public repository and is thrown away after the job.
 on:
-  schedule:
-    - cron: "17 10 * * *"
   workflow_dispatch:
     inputs:
+      daily:
+        type: boolean
+        default: false
       ref:
         description: Branch or commit of the test build
         type: string
@@ -30,43 +28,26 @@ jobs:
   resolve:
     # The subject is resolved once, for every leg and the geometry job: a full commit sha (never empty, never a ref read
     # again later).
-    if: ${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'schedule' && github.ref == 'refs/heads/main')) }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
-      busy: ${{ steps.find.outputs.busy }}
       sha: ${{ steps.find.outputs.sha }}
     steps:
       - name: Find the subject commit
         id: find
         env:
           GH_TOKEN: ${{ github.token }}
-          # A scheduled run has no inputs: its subject is the commit it was triggered at.
           SUBJECT_REF: ${{ inputs.ref || github.sha }}
         run: |
           set -euo pipefail
-          # Owner-approved train rule (2026-12-21): a scheduled walk leaves the hosted Macs to a queued or running main
-          # train. A dispatch is release evidence and always runs. An unreadable status runs the walk.
-          if [ "$GITHUB_EVENT_NAME" = schedule ]; then
-            busy=false
-            for status in queued pending waiting requested in_progress; do
-              count=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/train.yml/runs?branch=main&status=$status&per_page=1" --jq .total_count) || { echo "Running: train status unreadable"; busy=false; break; }
-              if [ "$count" != 0 ]; then busy=true; fi
-            done
-            echo "busy=$busy" >> "$GITHUB_OUTPUT"
-            if [ "$busy" = true ]; then echo "Skipping the scheduled walkthrough: a main train is queued or running, hosted Macs go to the train first" | tee -a "$GITHUB_STEP_SUMMARY"; exit 0; fi
-          fi
           sha=$(gh api "repos/$GITHUB_REPOSITORY/commits/${SUBJECT_REF//\//%2F}" -q .sha)
           if ! [[ "$sha" =~ ^[0-9a-f]{40}$ ]]; then
             echo "could not resolve $SUBJECT_REF to a commit" >&2; exit 1
           fi
-          if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$sha" != "$GITHUB_SHA" ]; then
-            echo "scheduled run resolved $sha, not the triggering commit $GITHUB_SHA" >&2; exit 1
-          fi
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
   package:
     needs: resolve
-    if: ${{ needs.resolve.outputs.busy != 'true' }}
     runs-on: macos-15
     timeout-minutes: 45
     outputs:
@@ -130,7 +111,7 @@ jobs:
     # variants provide the packaged D766 evidence for both finishes and languages.
     name: walkthrough (${{ matrix.leg }})
     needs: [resolve, package]
-    if: ${{ needs.resolve.outputs.busy != 'true' && needs.package.result == 'success' }}
+    if: ${{ needs.package.result == 'success' }}
     runs-on: macos-15
     timeout-minutes: 45
     strategy:
@@ -138,7 +119,7 @@ jobs:
       # #3091: nobody waits for the daily run, so it walks one leg at a time. A dispatch on main is release evidence
       # somebody waits for: 256 is the most legs a matrix can have, so it is never limited. A dispatch from another
       # branch walks two legs at a time and leaves hosted Macs to approved changes (#3163).
-      max-parallel: ${{ github.event_name == 'schedule' && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}
+      max-parallel: ${{ inputs.daily && 1 || github.ref == 'refs/heads/main' && 256 || 2 }}
       matrix:
         include:
           - leg: synthetic
@@ -304,7 +285,6 @@ jobs:
     needs: resolve
     runs-on: macos-15
     timeout-minutes: 30
-    if: ${{ needs.resolve.outputs.busy != 'true' }}
     steps:
       - uses: actions/checkout@v4
         with:
