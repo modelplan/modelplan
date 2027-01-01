@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { HOSTED_MAC_LEGS, TRAIN_OWN_LEGS, HOSTED_RUNNER_GROUP, onHostedMac } from "../merge-gates/hosted.mjs";
 
-export const SHARED_MAC_CHECKS = "hosted-mac-checks-v2";
+export const SHARED_MAC_CHECKS = "hosted-mac-cockpit";
+export const SHARED_MAC_DOCK = "hosted-mac-dock";
 export const SHARED_MAC_EVIDENCE = "hosted-mac-evidence-v3";
+export const SHARED_MAC_CURRENT = Object.freeze([SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE]);
 export const MAX_ATTEMPTS = 3;
 export const stem = (path) => path.split("/").pop().replace(/\.ya?ml$/, "");
 
@@ -27,10 +29,27 @@ const legacyGroups = {
 
 const groups = {
   ...legacyGroups,
-  [SHARED_MAC_CHECKS]: {
+  // Historical job records only. The current workflow runs the two groups below.
+  "hosted-mac-checks-v2": {
     "desktop:cockpit-spi-tests": "cockpit-spi-tests",
     "official-dock:geometry": "geometry",
     ...legacyGroups["hosted-mac-checks"],
+  },
+  [SHARED_MAC_CHECKS]: {
+    "desktop:cockpit-spi-tests": "cockpit-spi-tests",
+    sequences: "sequences",
+    "verification-pointer-helper:pointer-helper": "pointer-helper",
+    "u14-engine-drive:engine-drive": "engine-drive",
+    "u7-credential-agent:fake-contract": "fake-contract",
+    "u4-swift-wire:swift-decoder": "swift-decoder",
+    "u7-helper-producer:universal-helper": "universal-helper",
+    "ci:claude-code-macos": "claude-code-macos",
+    "repo-checks:notices-macos": "notices-macos",
+  },
+  [SHARED_MAC_DOCK]: {
+    "official-dock:geometry": "geometry",
+    transport: "transport",
+    "dock-host-port:contracts": "dock-contracts",
   },
   "hosted-mac-evidence-v2": {
     "desktop:app-smoke": "app-smoke",
@@ -58,7 +77,7 @@ export function sharedMacMembers(job) {
 }
 
 export const SHARED_MAC_LEGS = Object.freeze(Object.fromEntries(
-  [SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE].flatMap(sharedMacMembers)));
+  SHARED_MAC_CURRENT.flatMap(sharedMacMembers)));
 
 // Readers keep the logical names used by earlier trains. A new shared job is
 // authoritative for its named steps. Ignore the old called jobs it supersedes
@@ -74,11 +93,12 @@ export function sharedMacJobs(jobs = []) {
       return matches.length === 1 && matches[0].status === "completed" ? matches[0] : null;
     });
     // Keep a physical job failure distinct from otherwise green checks.
-    const outsideChecks = j.conclusion !== "success" && results.every((s) => s?.conclusion === "success");
+    const skipped = j.conclusion === "skipped";
+    const outsideChecks = !skipped && j.conclusion !== "success" && results.every((s) => s?.conclusion === "success");
     return members.map(({ original }, i) => {
       const step = results[i];
       return {
-        ...j, name: original, conclusion: j.runner_name ? step?.conclusion ?? "skipped" : j.conclusion,
+        ...j, name: original, conclusion: j.runner_name && !skipped ? step?.conclusion ?? "skipped" : j.conclusion,
         shared: j.name, outsideChecks,
         steps: !j.runner_name ? steps : step ? [step] : [],
         step: step?.conclusion === "failure" ? step.name : null,

@@ -5,6 +5,8 @@ import { compare, compareModels } from '../overlays/comparison.js';
 import { historySettingsHTML, historyNoticeHTML } from '../usage-data.js';
 import { pagesFor } from '../../../display/pages.js';
 import { modelMap } from '../models.js';
+import { launchShown } from '../launch-display.js';
+import { teLaunchWords } from '../../../strings/te/launch.js';
 import { modelLegend } from '../../../display/models-page.js';
 import { earlierMarks, entryLower, fitEntry, missingScore, undrawnLine } from '../models-entry.js';
 import type { ModelsPage } from '../page.js';
@@ -77,7 +79,7 @@ export function createModelsPage(): ModelsPage {
         legend.nothingUsed ? words.noneUsed(words.ranges[c.tapeHome ?? c.range]) : words.ringNote;
       const hint = map.wireframe ? `<span data-role="te-3d-hint">${html(key ? words.seeAll : words.singleOut)}</span>` : '';
       const lower = offer || (comparison ?? (!key ? hint : unscored ? missingScore(chart.selected!, keys, v.appearance.locale) :
-        entry ?? compare(c, key, true, map.hint, hint)));
+        entry ?? compare(c, key, true, map.wireframe && launchShown(c) ? teLaunchWords[v.appearance.locale].seeFlat : map.hint, hint)));
       // The number counts used models: with one not seen used drawn too, ringed or of unknown use, it says so, as the
       // points no longer add up to it.
       const counted = unscoredCount ? words.withoutScore(count, unscoredCount) :

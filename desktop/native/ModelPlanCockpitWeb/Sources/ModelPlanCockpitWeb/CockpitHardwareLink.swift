@@ -17,24 +17,27 @@ import ModelPlanShellInterface
 ///   The shell's `focusChanged` for a directive only confirms it, so it never retires a newer one;
 /// - the end of a gesture is never lost: if it cannot be delivered, the page gets a cancel before any later input, as
 ///   soon as the queue has room. The tape has no pointer number to cancel, so it gets its end late, and so does a knob
-///   preview, whose clock runs in the shell only (#4295). The focused part is state, so its last value is delivered late
-///   rather than never.
+///   preview, whose clock runs in the shell only (#4295). The focused part and launch display are state, so their last
+///   value is delivered late rather than never.
 @MainActor final class CockpitHardwareLink {
   private let bridge: CockpitBridgeState
   private unowned let delivery: CockpitPageDelivery
   private weak var shell: (any HardwareShell)?
   private var view: CockpitBridgeState.HardwareView?
   /// `confirms`: the `focusChanged` that answers a directive of the page, not a move by the user.
+  /// `made`: its place in the order in which the shell made its inputs.
   private struct Input {
     let event: HardwareInputEvent
     var confirms = false
+    var made = 0
     var accepted = false
   }
+  private var made = 0
   /// Calls still in flight and accepted terminations whose frame has not arrived, by host sequence.
   private var calling: [UInt64: Input] = [:]
   /// Inputs that no frame has answered and that the page has not refused.
   private var unanswered: Set<UInt64> = []
-  /// What the page must still hear before the next input: cancels, and at most one focus change.
+  /// What the page must still hear before the next input: terminations, and at most one focus change and one display.
   private var owed: [Input] = []
   /// The newest frame, waiting for its turn, and the last one shown. Neither carries its focus.
   private var held: HardwareFrame?, shown: HardwareFrame?
@@ -56,7 +59,7 @@ import ModelPlanShellInterface
   }
 
   func deliveryAdvanced() {
-    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture }) else { return }
+    guard resumeInput != nil || owed.contains(where: { $0.event.terminatesGesture || $0.event.isLaunchDisplay }) else { return }
     sync()
     flush()
     guard !owed.contains(where: { $0.event.terminatesGesture }),
@@ -100,7 +103,8 @@ import ModelPlanShellInterface
     }
     sync()
     flush()
-    let made = Input(event: input.event, confirms: confirms(input.event))
+    made += 1
+    let made = Input(event: input.event, confirms: confirms(input.event), made: made)
     let isCurrent = view == .init(context: input.context, viewRevision: input.viewRevision)
     if owed.isEmpty, isCurrent, submit(made) { return }
     CockpitFailureLog.record("hardware-input skipped ready=\(bridge.ready) blocked=\(bridge.blocked) outstanding=\(delivery.outstanding)")
@@ -235,6 +239,11 @@ import ModelPlanShellInterface
       if !input.confirms { focus = nil }
       owed.removeAll { $0.event.isFocusChange }
       owed.append(input)
+    case .launchDisplay:
+      // The newest value wins, on its way to the page or still owed. An older one on its way does not replace this one.
+      guard !(calling.values + owed).contains(where: { $0.event.isLaunchDisplay && $0.made > input.made }) else { return }
+      owed.removeAll { $0.event.isLaunchDisplay }
+      owed.append(input)
     case .cancel(let cancel): owe(cancel)
     case .knobDrag(let drag) where drag.phase == .ended || drag.phase == .cancelled:
       owe(.init(partId: drag.partId, pointerGen: drag.pointerGen, reason: .superseded))
@@ -289,6 +298,7 @@ private extension HardwareInputEvent {
   }
   var beginsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .began } else { return false } }
   var endsTape: Bool { if case .tapeScroll(let scroll) = self { return scroll.phase == .ended } else { return false } }
+  var isLaunchDisplay: Bool { if case .launchDisplay = self { return true } else { return false } }
   var endsPreview: Bool { if case .knobPreviewExit = self { return true } else { return false } }
   var turnsKnob: Bool {
     switch self {
@@ -311,7 +321,7 @@ private extension HardwareFrame {
   func with(focus: HardwareFocus?) -> HardwareFrame {
     .init(context: context, viewRevision: viewRevision, lamps: lamps, disabled: disabled, legends: legends,
           knobLadder: knobLadder, currentTier: currentTier, previewTier: previewTier, recommendedTier: recommendedTier,
-          fallbackTier: fallbackTier,
+          fallbackTier: fallbackTier, knobFace: knobFace,
           sliderPosition: sliderPosition, sliderPreview: sliderPreview, a11ySummary: a11ySummary, focus: focus, inputLock: inputLock, tour: tour)
   }
 }

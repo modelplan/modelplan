@@ -17,7 +17,8 @@ const placements = new Map<string, { scale: number; x: number; y: number }>();
 function measure(mark: HTMLImageElement | HTMLCanvasElement) {
   const side = 256, canvas = mark instanceof HTMLCanvasElement ? mark : document.createElement('canvas');
   canvas.width = canvas.height = side;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   if (mark instanceof HTMLImageElement) {
     const factor = side / Math.max(mark.naturalWidth, mark.naturalHeight);
     const w = mark.naturalWidth * factor, h = mark.naturalHeight * factor;
@@ -28,7 +29,16 @@ function measure(mark: HTMLImageElement | HTMLCanvasElement) {
     ctx.textBaseline = 'middle';
     ctx.fillText(mark.textContent!, side / 2, side / 2);
   }
-  const { left, right, top, bottom, area } = providerMarkInk(ctx, side);
+  // A WKWebView can display an image from its resource scheme while denying
+  // canvas readback. Keep the artwork in its slot and let the display finish.
+  let ink;
+  try {
+    ink = providerMarkInk(ctx, side);
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'SecurityError') return;
+    throw error;
+  }
+  const { left, right, top, bottom, area } = ink;
   if (right <= left || bottom <= top) return { scale: 1, x: 0, y: 0 };
   const { inkArea, minimumSpan, maximumSpan, maximumWidth, wideAspect } = teParams.providerOptics;
   const width = right - left, height = bottom - top;
@@ -62,6 +72,7 @@ export function fitBrands(root: Element) {
       }
       const key = mark instanceof HTMLImageElement ? mark.src : '';
       const placement = placements.get(key) ?? measure(mark);
+      if (!placement) return;
       if (key) placements.set(key, placement);
       const { x, y } = placement;
       // Round the artwork inward at the backing scale. A centred fractional width can

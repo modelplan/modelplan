@@ -9,6 +9,7 @@ import { teModelWords } from '../../strings/te/models.js';
 import { brand, brandLegend, fitBrands } from './brand.js';
 import { dotMatrix, effortMark, fullMatrix } from './dot.js';
 import { fitName } from './label.js';
+import { launchShown, paintLaunchDisplay } from './launch-display.js';
 import { pendingTools } from './overlays/consent.js';
 import type { TELegend } from './hardware.js';
 import { brandID } from './page.js';
@@ -335,7 +336,7 @@ function paintModelKeys(c: TE) {
 }
 
 export function canPlayRefill(c: TE) {
-  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial &&
+  return c.active && !c.tapeOffset && !c.preview && !c.holdingDial && !launchShown(c) &&
     c.root.dataset.reduceMotion !== 'true' && c.root.dataset.tourStep === undefined;
 }
 
@@ -372,6 +373,7 @@ export function paintDot(c: TE, key: ModelKey | undefined, displayedEffort: stri
     c.refill.timer.cancel();
     c.refill = undefined;
   }
+  if (paintLaunchDisplay(c, dot)) return showingPreview;
   const words = teModelWords[c.appearance.locale];
   const effort = showingPreview ? displayedEffort : key ? keyEffort(key.model, key.current) : null;
   const recommended = !!effort && effort === key?.model.recommended && !key?.current;

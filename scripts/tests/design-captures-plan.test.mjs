@@ -216,6 +216,24 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   assert.deepEqual(pages.outputs, [...settings, ...connectionPictures, ...retry, ...nativeAnswers]);
 });
 
+test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
+  const scenes = [
+    ["4409-te-deck-no-tool", ["deck-no-tool"]],
+    ["4409-te-where-no-project", ["where-no-project"]],
+    ["4409-te-setup-menu-tip", []],
+  ];
+  for (const [id, stems] of scenes) {
+    const result = plan("Design-captures: " + id, registry);
+    assert.equal(result.error, undefined);
+    const [scene] = result.scenarios;
+    const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+    assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
+    const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
+      ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
+    assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
+  }
+});
+
 test("Where captures unassigned rows in both finishes and languages", () => {
   const p = plan("Design-captures: te-where-unassigned", registry);
   assert.equal(p.error, undefined);
@@ -380,8 +398,9 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   for (const name of names) assert.ok(engine.has(name), name);
   assert.deepEqual(s.outputs, [...names.flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].map((locale) => `widget-${size}-${name.replaceAll("_", "-")}-${finish}-${locale}.png`)))),
-    ...["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
-      ["en", "zh"].map((locale) => ["widget", size, "kept-balance", finish, locale].join("-") + ".png"))),
+    ...["kept-balance", "kept-balance-hidden", "kept-balance-must-act", "kept-balance-must-act-hidden", "kept-balance-twins"]
+      .flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
+        ["en", "zh"].map((locale) => ["widget", size, name, finish, locale].join("-") + ".png")))),
   ]);
   assert.ok(harness.includes("drawKeptBalance(into: out)"));
 });
@@ -405,10 +424,13 @@ test("the widget state scenario names a test of its harness, and every picture t
   const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 29, 2, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 33, 2, 6]);
   for (const name of ["long-names", "lasts", "deck-overlap"]) assert.ok(cards.includes(name), name);
   for (const name of ["kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated",
     "daily-only", "named-window"]) assert.ok(cards.includes(name), name);
+  for (const name of ["monthly-only", "monthly-lasts", "fallback-five-hour", "fallback-daily", "fallback-named"]) {
+    assert.ok(cards.includes(name), name);
+  }
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
@@ -1053,7 +1075,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });

@@ -139,6 +139,17 @@ import ModelPlanWire
                 }
                 check(id, language, holds)
             }
+            // #3744: the engine's kept wallet paints its amount, "old" and the balance word at every size.
+            let kept = try teWidgetScene("wallet_kept")
+            let wallet = try XCTUnwrap(kept.rows.first)
+            XCTAssertEqual(wallet.tile, .kept)
+            let words = language == .english ? ["old", "Balance"] : ["旧", "余额"]
+            for side in [48, 56, 64] as [CGFloat] {
+                let lines = try painted(kept, language, side: side)
+                for word in [wallet.value.en] + words {
+                    XCTAssertTrue(lines.contains(plain(word)), "\(word) \(side) \(language): \(lines)")
+                }
+            }
             let spent = try painted(teWidgetScene("spent_today"), language)
             XCTAssertTrue(spent.contains("—"))
             XCTAssertFalse(spent.contains(language == .chinese ? "今天" : "today"))
