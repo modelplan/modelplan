@@ -32,6 +32,7 @@ export type WireAccountActivity = {
   readonly "phase": "model" | "tool" | "finished" | "fallback";
   readonly "recordAt": string;
   readonly "sessionRef": string;
+  readonly "subagentAt"?: string;
   readonly "subscriptionRef": string;
 };
 
@@ -268,6 +269,14 @@ export type WireCockpitHistorySums = {
 export type WireCockpitLadderBaseline = {
   readonly "basis": string;
   readonly "effort": string;
+};
+
+export type WireCockpitLastModel = {
+  readonly "approx"?: boolean;
+  readonly "effort"?: string;
+  readonly "fast"?: boolean;
+  readonly "model"?: string;
+  readonly "modelDisplay"?: string;
 };
 
 export type WireCockpitLocalCountModel = {
@@ -537,6 +546,12 @@ export type WireCockpitToday = {
   readonly "source": string;
 };
 
+export type WireCockpitTokenShare = {
+  readonly "base": "all" | "subscription";
+  readonly "percent"?: number;
+  readonly "state": "known" | "under-one-percent" | "total-incomplete" | "account-unknown";
+};
+
 export type WireCockpitUsage = {
   readonly "accountingVersion"?: number;
   readonly "measure": string;
@@ -615,6 +630,7 @@ export type WireCockpitUsageSession = {
   readonly "costUsd": number | null;
   readonly "effort": string | null;
   readonly "firstObservedAt": string;
+  readonly "lastModel"?: WireCockpitLastModel;
   readonly "lastObservedAt": string;
   readonly "model": string | null;
   readonly "modelApprox": boolean;
@@ -624,11 +640,14 @@ export type WireCockpitUsageSession = {
   readonly "projectRef": string | null;
   readonly "projectState": "named" | "unnamed" | "hidden" | "none";
   readonly "running": boolean;
+  readonly "sameMinuteNumber"?: number;
   readonly "sessionRef": string;
   readonly "share": number;
   readonly "source": string;
   readonly "subscriptionRef": string | null;
   readonly "title": string | null;
+  readonly "titleOrigin"?: "named" | "first-message" | "unknown";
+  readonly "tokenShares"?: ReadonlyArray<WireCockpitTokenShare>;
   readonly "tokens": WireCockpitUsageTokens;
 };
 
@@ -1185,6 +1204,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "sessionRef": {
+        "type": "string"
+      },
+      "subagentAt": {
+        "format": "date-time",
         "type": "string"
       },
       "subscriptionRef": {
@@ -2438,6 +2461,32 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "effort",
       "basis"
     ],
+    "type": "object"
+  },
+  "CockpitLastModel": {
+    "additionalProperties": false,
+    "properties": {
+      "approx": {
+        "type": "boolean"
+      },
+      "effort": {
+        "type": "string"
+      },
+      "fast": {
+        "type": "boolean"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [],
     "type": "object"
   },
   "CockpitLocalCountModel": {
@@ -3721,6 +3770,37 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitTokenShare": {
+    "additionalProperties": false,
+    "properties": {
+      "base": {
+        "enum": [
+          "all",
+          "subscription"
+        ],
+        "type": "string"
+      },
+      "percent": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "state": {
+        "enum": [
+          "known",
+          "under-one-percent",
+          "total-incomplete",
+          "account-unknown"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "base",
+      "state"
+    ],
+    "type": "object"
+  },
   "CockpitUsage": {
     "additionalProperties": false,
     "properties": {
@@ -4157,6 +4237,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "lastModel": {
+        "$ref": "#/$defs/CockpitLastModel"
+      },
       "lastObservedAt": {
         "format": "date-time",
         "type": "string"
@@ -4222,6 +4305,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "running": {
         "type": "boolean"
       },
+      "sameMinuteNumber": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "sessionRef": {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
@@ -4256,6 +4343,21 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "titleOrigin": {
+        "enum": [
+          "named",
+          "first-message",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "tokenShares": {
+        "items": {
+          "$ref": "#/$defs/CockpitTokenShare"
+        },
+        "maxItems": 2,
+        "type": "array"
       },
       "tokens": {
         "$ref": "#/$defs/CockpitUsageTokens"

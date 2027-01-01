@@ -41,8 +41,10 @@ test('Models capture registration covers both locales and the specified finishes
   const result = plan('Design-captures: 2525-te-models, 2487-te-deck-waiting, 3987-te-models-off-dock', registry);
   assert.equal(result.npm, true);
   const [models, waiting, hidden] = result.scenarios;
-  assert.equal(models.filter, 'G1SettingsJourneys/testHostedDesignCaptureModels2525');
-  assert.equal(hidden.filter, 'G1SettingsJourneys/testHostedDesignCaptureModels3987');
+  for (const [scene, state] of [[models, 'models-nine'], [hidden, 'models-off-dock']]) {
+    assert.equal(scene.filter, 'G1SettingsJourneys/testHostedDesignCaptureStates');
+    assert.deepEqual(scene.states, [state]);
+  }
   checkImages(models, states);
   checkImages(hidden, offDock);
   assert.equal(waiting.outputs.filter(name => name.startsWith('deck-waiting-models-')).length, 4);
@@ -50,8 +52,7 @@ test('Models capture registration covers both locales and the specified finishes
   // The Swift harness and registry come from the same head. Their image IDs must match.
   const harness = models.harnessFiles.map(file => readFileSync(new URL(file, root), 'utf8')).join('\n');
   assert.deepEqual(hidden.harnessFiles, models.harnessFiles);
-  assert.match(harness, /func testHostedDesignCaptureModels2525\(\)/);
-  assert.match(harness, /func testHostedDesignCaptureModels3987\(\).*edgeCaptures\("models-off-dock"\)/);
+  assert.match(harness, /func testHostedDesignCaptureStates\(\)/);
   const captured = [...harness.matchAll(/image\("deck-models-([\w-]+)"(?:, holdingComparison: true)?\)/g)].map(match => match[1]);
   assert.deepEqual(captured, [...states, ...offDock]);
 });
@@ -64,7 +65,7 @@ test('only the two held comparisons require the knob alone to be pressed while t
     ['order', false], ['history-level', true], ['session-level', true],
   ]);
   assert.match(harness, /edgeLampsSettled\(window, mount, web, scenario: [^\n]+\n\s*holdingComparison: holdingComparison/);
-  const settle = harness.split('private func edgeLampsSettled')[1].split('let end = ContinuousClock')[0];
+  const settle = harness.split('func edgeLampsSettled')[1].split('let end = ContinuousClock')[0];
   assert.match(settle, /if holdingComparison \{[\s\S]*knob\.holdingSpace, knob\.comparing/);
   assert.match(settle, /pressed == \["knob": \.knob\]/);
   assert.match(settle, /else if !mount\.input\.pressed\.isEmpty/);

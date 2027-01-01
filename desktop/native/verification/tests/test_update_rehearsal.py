@@ -236,6 +236,8 @@ class LocalHost(unittest.TestCase):
         self.feed.start()
         self.addCleanup(self.feed.stop)
         self.trust = ssl.create_default_context(cafile=str(ca))
+        # Python 3.13 and later check this by default.
+        self.trust.verify_flags |= ssl.VERIFY_X509_STRICT
 
     def get(self, path, host=rehearse.HOST, authorization=""):
         with rehearse.socket.create_connection(("127.0.0.1", self.feed.port), timeout=5) as plain:

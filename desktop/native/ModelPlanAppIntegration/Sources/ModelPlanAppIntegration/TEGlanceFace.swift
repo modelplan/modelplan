@@ -58,7 +58,9 @@ import ModelPlanWire
     private var back: String {
         guard retiredReset, let subject = surface.subject else { return "" }
         let words = local(subject.rest)
-        let separator = WireCatalogue.glanceConditionalResetSeparator(locale: chinese ? "zh-CN" : "en")
+        var locale = "en"
+        if chinese { locale = "zh-CN" }
+        let separator = WireCatalogue.glanceConditionalResetSeparator(locale: locale)
         guard let suffix = words.range(of: separator) else { return "" }
         return String(words[..<suffix.lowerBound])
     }

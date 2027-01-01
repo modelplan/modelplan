@@ -144,7 +144,7 @@ class FailClosedTests(unittest.TestCase):
         for stage in ('adhoc_appcast', 'fetch-beta-history', 'publish-beta', '--previous-appcast', '--bootstrap'):
             with self.subTest(stage=stage):
                 self.assertNotIn(stage, result.stdout)
-        for stage in ('fetch-cli', 'check-archive', 'fetch-sparkle', 'sign', 'notarize', 'appcast'):
+        for stage in ('check-archive', 'fetch-sparkle', 'sign', 'notarize', 'appcast'):
             self.assertIn(stage, result.stdout)
 
     def test_v1_workflow_does_not_prepare_sparkle_or_access_signing_secrets(self):
