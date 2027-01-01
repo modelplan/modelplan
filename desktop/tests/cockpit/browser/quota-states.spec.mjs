@@ -234,6 +234,14 @@ const shows = (id, what) => check('the row says it', async d => {
 /** One thing a state must do. `differs` names the languages where main does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
+const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
+  check(`the ${kind} window just reset`, async d => {
+    const reset = after((kind === 'week' ? 7 * 1440 : 300) - 5);
+    const subscription = sub('codex', { windows: [win(kind, { reset })] });
+    await d.open(view(subscription));
+    await d.says(words(id, d.locale)[0].split(' / ')[index]);
+  }, both('#4257')));
+
 const STATES = {
   'current-all': [
     check('title, weekly column and reset time', async d => {
@@ -272,6 +280,7 @@ const STATES = {
   'all-model-used-up': [column('all-model-used-up', d => d.open(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })])))],
   'all-paid-use': [column('all-paid-use', d => d.open(scene([overage()])))],
+  'all-just-reset': justReset('all-just-reset', subscription => scene([subscription])),
   'all-cannot-tell': [column('all-cannot-tell', d => d.open(scene([sub('codex')])))],
   'all-unreadable': [
     check('the row keeps its reason', async d => {
@@ -329,6 +338,7 @@ const STATES = {
     }),
   ],
   'one-early-hours': [beside('one-early-hours', () => early(4 * 1440 - 18 * 60))],
+  'one-just-reset': justReset('one-just-reset', opened),
   'one-cannot-tell': [beside('one-cannot-tell', () => [sub('codex')])],
   'show-used': [
     check('the figure says what is used', async d => {
