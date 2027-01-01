@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import { focusElement, type RowOrigin, type TE } from './state.js';
 import { openRow, returnToRow, rowDestination, type TEKey } from './input.js';
+import { backTitle, memberName } from '../../display/messages.js';
 import { tePageNames } from '../../strings/te/common.js';
 
 /** What of the chart takes the keys: a model's point, or a level of the lit model that the knob can choose. */
@@ -16,9 +17,7 @@ export function backLabel(c: TE) {
   const saved = c.navigation?.back;
   if (!saved) return '';
   const member = c.rows.find(row => row.id === saved.scope);
-  const place = saved.alerts ? c.text('alerts') :
-    tePageNames[c.appearance.locale][saved.screenPage] + ' · ' + (member ? c.local(member.row.name) : c.text('all'));
-  return c.text('back').replace('{place}', () => place);
+  return backTitle(c.appearance.locale, saved.screenPage, saved.alerts, member);
 }
 
 const picks = (c: TE) => c.more && !c.alerts ? [...c.lower.querySelectorAll<HTMLButtonElement>('button[data-act^="extra:"]')] : [];
@@ -150,7 +149,7 @@ function nameActions(c: TE) {
       // The reminder is a sentence. Only the name immediately before the mark is actionable.
       const mark = row.querySelector('.te-lead-mark');
       const member = c.rows.find(item => item.id === row.dataset.member);
-      const word = member && c.local(member.row.name);
+      const word = member && memberName(member, c.appearance.locale);
       const text = mark?.previousSibling;
       if (word && text instanceof Text && text.nodeValue?.endsWith(word)) {
         name = document.createElement('span');

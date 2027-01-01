@@ -47,7 +47,7 @@ public struct DockTiming: Equatable, Sendable {
     }
     private func name(_ value: Int?) -> String {
         value.flatMap { efforts.indices.contains($0) ? efforts[$0] : nil }
-            ?? WireCatalogue.commonUnknown(locale: chinese ? "zh-CN" : "en")
+            ?? WireCatalogue.sentence("common.unknown", locale: chinese ? "zh-CN" : "en")!
     }
     private func refreshSemantics() {
         setAccessibilityLabel(chinese ? "推理档位（仅本地试选）" : "Native effort (local trial only)")

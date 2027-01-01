@@ -237,6 +237,38 @@ func TestQwenPartialReplayKeepsFirstRecord(t *testing.T) {
 	}
 }
 
+func TestQwenResumedAnswer(t *testing.T) {
+	utc(t)
+	const answer = `{"type":"assistant","timestamp":"2026-11-16T10:00:00Z","sessionId":"s","model":"m","usageMetadata":{"promptTokenCount":100,"thoughtsTokenCount":20,"totalTokenCount":150`
+	partial := Qwen([]byte(answer+`}}`), "project", "chat", now)
+	complete := Qwen([]byte(answer+`,"candidatesTokenCount":30}}`), "project", "copy", now)
+	other := Qwen([]byte(answer+`,"cachedContentTokenCount":10,"candidatesTokenCount":30}}`), "project", "other", now)
+
+	for _, tc := range []struct {
+		name          string
+		first, second []QwenEntry
+	}{
+		{"partial first", partial, complete},
+		{"complete first", complete, partial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			window := Summarize(DedupeQwen(tc.first, tc.second), now)
+			if window.Entries != 1 || window.Today.Total != 150 {
+				t.Fatalf("entries = %d, daily total = %d, want one answer of 150 tokens", window.Entries, window.Today.Total)
+			}
+			got := DedupeQwen(append(tc.first, other...), tc.second)
+			if len(got) != 2 || got[0] != tc.first[0].Entry || got[1] != other[0].Entry {
+				t.Fatalf("entries: %+v", got)
+			}
+		})
+	}
+
+	distinct := Qwen([]byte(answer+`,"candidatesTokenCount":40}}`), "project", "distinct", now)
+	if got := DedupeQwen(complete, distinct); len(got) != 2 {
+		t.Fatalf("different reported outputs: %+v", got)
+	}
+}
+
 func TestQwenReplayUsesTimestampText(t *testing.T) {
 	// ccusage@63eef166 parser.rs, replay_keys_match_across_allocations_but_keep_distinct_source_timestamps.
 	raw := []byte(`{"type":"assistant","timestamp":"2026-02-23T14:24:56.857Z","sessionId":"s","model":"qwen3-coder-plus","usageMetadata":{"promptTokenCount":40,"candidatesTokenCount":7}}

@@ -150,7 +150,7 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
     /// The standing line about where the key is, when the user has something to know or decide.
-    public static let removalStoppedLine = SettingsText(catalogue: WireCatalogue.readerKeyRemovalStopped)
+    public static let removalStoppedLine = SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalStopped", locale: $0)! })
     public var keychainLine: SettingsText? {
         if removalStopped { return Self.removalStoppedLine }
         if saveUnconfirmed { return Self.unconfirmedLine }
