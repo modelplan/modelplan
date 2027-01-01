@@ -85,6 +85,7 @@ private actor V05SyntheticClient: EngineClient {
             deadlineNow: { now }, deadlineElapsed: { elapsed }, deadlineScheduling: timer,
             makeClient: { _, store in V05SyntheticClient(store: store, rows: snapshot) }, activateSettings: {})
         defer { app.composition.dock.close() }
+        try teAnswerCards(app.composition, ["native-reserve"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
         let tile = try dockTileFrame(dock, id: id)

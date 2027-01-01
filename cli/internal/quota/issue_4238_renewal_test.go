@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,7 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 	}{
 		{"nothing", true}, {"outage", true},
 		{"signed out", false}, {"API key", false}, {"different account", false}, {"hidden", false},
+		{"account changed during limits", false},
 		{"consent withdrawn", false}, {"identity off", false}, {"file absent", false}, {"file not verified", false},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
@@ -149,6 +151,24 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 			case "different account":
 				if err := RefreshCodexAccount(ctx, cache, fakeCodexLogin(t, "other@example.com", acctResponse), at); err != nil {
 					t.Fatal(err)
+				}
+			case "account changed during limits":
+				// The first account/read sees B. By the time limits arrive, A is back.
+				bin := fakeCodexLogin(t, "other@example.com", acctResponse)
+				script, err := os.ReadFile(bin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switched := strings.Replace(string(script), `*'"method":"account/rateLimits/read"'*)`,
+					`*'"method":"account/rateLimits/read"'*) email=Someone@Example.com;`, 1)
+				if err := os.WriteFile(bin, []byte(switched), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := RefreshCodexAccount(ctx, cache, bin, at); !errors.Is(err, errCodexAccountChanged) {
+					t.Fatalf("expected a discarded reading, got %v", err)
+				}
+				if in := CodexSessionIngest(cache, at); in.Subscription != "" || in.CodexHold != nil {
+					t.Fatal("the interrupted period still supplies evidence for a session")
 				}
 			case "hidden":
 				if err := RefreshCodexAccount(hiding(cache, ref), cache, good, at); err != nil || !loadAccount(cache).Withheld {

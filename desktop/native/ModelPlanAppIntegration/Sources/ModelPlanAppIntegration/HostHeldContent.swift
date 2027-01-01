@@ -57,9 +57,13 @@ enum HostHeldContent {
                 windowObservations: row.windowObservations.map { $0.filter { shown.contains($0.key) } },
                 cardReadingState: shown.isEmpty ? .error : (row.cardReadingState == .errorLastGood ? .errorLastGood : .stale),
                 fullWindowIDs: row.fullWindowIDs.intersection(shown))
+            next.resetNoticeUntil = row.resetNoticeUntil
             next.expiryTimes = row.expiryTimes.filter { shown.contains($0.key) && $0.value > now }
-            next.failureCause = row.failureCause
             next.cardFailure = row.cardFailure
+            // A later recount of the held content writes its menu line again.
+            next.heldMenuLine = row.heldMenuLine
+            next.heldUsedMenuLine = row.heldUsedMenuLine
+            next.heldMenuWindowID = row.heldMenuWindowID
             next.officialResets = row.officialResets
             // Published peaks are public and carry their own times (#3143).
             next.peaks = row.peaks
@@ -72,18 +76,15 @@ enum HostHeldContent {
         let snapshot = CommunityDockSnapshot(inputs: inputs, subscriptions: original.subscriptions,
             presentationRows: rows, unavailableReason: original.unavailableReason,
             readerDiagnostics: original.readerDiagnostics, emptyDiagnostic: original.emptyDiagnostic)
-        let failures = Set(original.subscriptions.filter { $0.cause != nil }.map(\.id))
-        let lines = inputs.map { input -> String in
-            let reading = try? DockInstrumentProjection.evaluate(input, now: now)
-            let step = failures.contains(input.id) ? rows[input.id]?.nextStep : nil
-            let number = EngineMenuBarTitle.menuReadout(reading, input: input)
-            return [reading?.alias ?? reading?.name ?? input.name, number, rows[input.id]?.reason, step]
-                .compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
-        }
         let signals = content.signals.map { original -> DockSubscriptionSignal in
             var signal = original
             signal.dataState = live[original.id] == nil ? .unavailable : .stale
             return signal
+        }
+        let lines = inputs.compactMap { input -> String? in
+            guard let row = original.presentationRows[input.id], let main = row.heldMenuWindowID,
+                  live[input.id]?.contains(main) == true else { return nil }
+            return input.showUsedPercent ? row.heldUsedMenuLine : row.heldMenuLine
         }
         return .init(snapshot: snapshot, menuStatusLines: lines, emptyText: content.emptyText,
                      signals: signals, recomputeDeadline: content.recomputeDeadline)

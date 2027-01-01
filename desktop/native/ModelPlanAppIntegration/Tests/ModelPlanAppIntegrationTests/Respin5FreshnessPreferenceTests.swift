@@ -5,6 +5,7 @@ import ModelPlanCore
 import ModelPlanDock
 import ModelPlanSettings
 import ModelPlanShell
+import ModelPlanWire
 @testable import ModelPlanCommunityHost
 @testable import ModelPlanAppIntegration
 
@@ -51,39 +52,68 @@ import ModelPlanShell
         CommunityPlacementBinding.install(on:dock,application:value)
         return value
     }
-    private func descendants(_ root: NSView) -> [NSView] { [root]+root.subviews.flatMap(descendants) }
+    private func ageCard(source: String, bound: Bool, observed: Bool) async throws -> DockCardContent {
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("respin5-age-" + UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["zh-CN"])
+        let stamp = ISO8601DateFormatter()
+        let wall = try XCTUnwrap(stamp.date(from: "2026-12-15T02:30:00Z"))
+        let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        var window = try XCTUnwrap((account["windows"] as? [[String: Any]])?.first)
+        row["id"] = source == "claude-code" ? "claude" : source
+        row["state"] = "fresh"; row["surfaces"] = ["dock"]
+        row["expiresAt"] = stamp.string(from: wall.addingTimeInterval(3600))
+        account["subscriptionRef"] = bound ? "0123456789abcdef" : NSNull()
+        account["valueState"] = "current"; account["lastFailure"] = NSNull()
+        account["freshUntil"] = row["expiresAt"]
+        account["observedAt"] = observed ? stamp.string(from: wall.addingTimeInterval(-7200)) : NSNull()
+        window.removeValue(forKey: "source"); window.removeValue(forKey: "modelScope")
+        window["id"] = "weekly:604800:main:main"; window["role"] = "weekly"
+        window["limitKey"] = "main"; window["poolKey"] = "main"; window["durationSeconds"] = 604800
+        window["remainingPercent"] = 75; window["current"] = true
+        window["observedAt"] = stamp.string(from: wall.addingTimeInterval(-15))
+        window["resetsAt"] = stamp.string(from: wall.addingTimeInterval(3600))
+        window["displayUntil"] = window["resetsAt"]
+        window["validUntil"] = window["resetsAt"]
+        account["windows"] = [window]; row["accounts"] = [account]
+        projection["rows"] = [row]; root["projection"] = projection
+        let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+        let entry = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
+            makeClient: { _, target in EntrySyntheticClient(store: target, rows: rows) }, activateSettings: {})
+        tearDownOnMain { await entry.composition.stop(); entry.composition.dock.close() }
+        await entry.prepare(); entry.allowDockPresentation(); await entry.composition.start()
+        let tool = source == "claude-code" ? "-claude" : ""
+        let binding = bound ? "" : "-unbound"
+        let scene = observed ? "native-hours" + tool + binding : "native-no-time"
+        try teAnswerAgain(entry.composition, [scene])
+        let id = try XCTUnwrap(entry.composition.presentedContent.snapshot.inputs.first?.id)
+        XCTAssertEqual(id, bound ? "0123456789abcdef" : (source == "claude-code" ? "claude" : source) + "#saved_login_api")
+        let host = entry.composition.dock
+        try presentSyntheticHostCard(host, id: id)
+        XCTAssertNil(host.nativePanel); XCTAssertNil(host.dockView.window)
+        return try XCTUnwrap(host.cardContent(for: id, at: wall))
+    }
     func testActualProductionCardsShowOriginalBoundAndUnboundAccountAgeInHours() async throws {
         for source in ["codex","claude-code"] { for bound in [true,false] {
-            let now = Date(), host = dock(); defer { host.close() }
-            let application = try app(host); await application.reload()
-            let snapshot = try joined([account(source,ref:bound ? "sub-a":nil,remaining:75,observed:now.addingTimeInterval(-7200),now:now)],now:now)
-            host.render(snapshot:snapshot,diagnostics:ready); host.setPresentationAllowed(true)
-            let id = try XCTUnwrap(CommunityDockSnapshot(snapshot:snapshot,diagnostics:ready,now:now).inputs.first?.id)
-            try presentSyntheticHostCard(host, id: id)
-            // The bound account's original time and the unbound reading's last-read time both sit below the headline.
-            let identifier = bound ? "dock.card.text.source" : "dock.card.text.te.basis"
-            let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()==identifier})
-            XCTAssertFalse(field.isHidden)
-            XCTAssertTrue(host.card.bounds.contains(field.frame))
-            if bound {
-                XCTAssertEqual(field.stringValue, "2 小时前更新"); XCTAssertEqual(field.accessibilityLabel(),field.stringValue)
-            } else {
-                XCTAssertTrue(field.stringValue.hasSuffix("上次 " + TEWidgetTime.lastRead(now.addingTimeInterval(-7200), now: now, chinese: true)),
-                              field.stringValue)
-            }
-            XCTAssertFalse(field.stringValue.contains("7200s"))
-            XCTAssertNil(host.nativePanel); XCTAssertNil(host.dockView.window)
+            let card = try await ageCard(source: source, bound: bound, observed: true)
+            // The TE layout uses the plan and the engine's conclusion on this card.
+            XCTAssertEqual(card.sourceAndAge, "2 小时前更新")
+            XCTAssertFalse(card.sourceAndAge.contains("7200s"))
+            XCTAssertEqual(card.rows.first { $0.id == "quota:weekly:604800:main:main" }?.value, "75%")
         }}
     }
     func testBoundCardDoesNotInventAgeFromWindowOrRenderTimeWhenAccountTimeIsMissing() async throws {
-        let now = Date(), host = dock(); defer {host.close()}
-        let application = try app(host); await application.reload()
-        let snapshot = try joined([account("codex",ref:"sub-a",remaining:75,observed:nil,now:now)],now:now)
-        host.render(snapshot:snapshot,diagnostics:ready);host.setPresentationAllowed(true);try presentSyntheticHostCard(host, id: "sub-a")
-        let field = try XCTUnwrap(descendants(host.card).compactMap{$0 as? NSTextField}.first{$0.accessibilityIdentifier()=="dock.card.text.source"})
-        XCTAssertFalse(field.isHidden);XCTAssertEqual(field.stringValue, "读数时间未知")
-        XCTAssertTrue(host.card.bounds.contains(field.frame))
-        XCTAssertEqual(field.accessibilityLabel(), field.stringValue)
+        let card = try await ageCard(source: "codex", bound: true, observed: false)
+        XCTAssertEqual(card.sourceAndAge, "读数时间未知")
+        XCTAssertTrue(card.rows.allSatisfy { $0.kind != .quota && $0.remainingFraction == nil })
+        XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value, "读取时间未知")
     }
     func testActualFactoryMenuUsesSameHiddenAndUsedPreferencesAsDock() async throws {
         let now = Date(), host = dock();defer{host.close()}

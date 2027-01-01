@@ -36,6 +36,16 @@ type builder struct {
 	plain bool
 	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
 	fixedReadTimes bool
+	// Preview builders keep the clock of the original query.
+	live *builder
+}
+
+// readingClock dates observations and schedules their next age change on the live query.
+func (b *builder) readingClock() *builder {
+	if b.live != nil {
+		return b.live
+	}
+	return b
 }
 
 // reach is how far ahead the strip and the sentence look.
@@ -86,9 +96,9 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
 	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, tiles = b.widgetRows(tiles)
-	widget.RestRows = []wire.SurfaceRow{}
-	widget.Sentence = tucked(tiles, widget.Rows, widget.Unread)
+	var cells []member
+	widget.Rows, widget.RestRows, cells = b.widgetRows(tiles)
+	widget.Sentence = tucked(cells, widget.Rows, widget.Unread)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -187,6 +197,9 @@ func (b *builder) base(m member, showBalance bool, speech *wire.SurfaceSpeech) w
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance, speech)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
+	} else {
+		reason := m.reason()
+		row.Reason = &reason
 	}
 	if m.State == rows.QuotaStateFailed && failure(m).Code == rows.CodeKeyRemovalUnfinished {
 		row.RunningUntil = nil
@@ -515,6 +528,7 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 
 // lastOK is the last good read: today its time, else its date, and in the long form both. Empty when it is not known.
 func (b *builder) lastOK(m member) (short, long rows.Text) {
+	b = b.readingClock()
 	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		return rows.Text{}, rows.Text{}
@@ -563,6 +577,13 @@ func planName(m member) rows.Text {
 		return text(name.ZH, name.EN)
 	}
 	return rows.Text{}
+}
+
+func (m member) reason() rows.Text {
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		return cause(m)
+	}
+	return m.row.Reason.Text
 }
 
 // failure is what the last read of a subscription ended with, in the engine's words for its tool (rows/causes.go): the

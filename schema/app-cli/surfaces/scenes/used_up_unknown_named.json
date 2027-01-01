@@ -835,6 +835,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000003",
           "rowId": "claude",
@@ -943,6 +947,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "gemini",
@@ -1048,6 +1056,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000002",
           "rowId": "grok",
@@ -1254,7 +1266,76 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 62%",
+              "zh": "额度剩 62%"
+            },
+            "legendTime": {
+              "en": "time left 60%",
+              "zh": "本周期时间剩 60%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Claude Code · Last reading · Remaining 62%",
+              "zh": "Claude Code · 上次读数 · 剩余 62%"
+            },
+            "usedMenuLine": {
+              "en": "Claude Code · Used 38% · Reading available",
+              "zh": "Claude Code · 已用 38% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Claude Code · Last reading · Used 38%",
+              "zh": "Claude Code · 上次读数 · 已用 38%"
+            },
+            "conclusion": {
+              "en": "5-hour lasts to its reset",
+              "zh": "5时额够用到下次重置"
+            },
+            "basis": {
+              "en": "resets in 3h · 13:30",
+              "zh": "3时后恢复 · 13:30"
+            },
+            "menuLine": {
+              "en": "Claude Code · Remaining 62% · Reading available",
+              "zh": "Claude Code · 剩余 62% · 已读到用量"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Claude Code",
               "zh": "Claude Code"
@@ -1265,6 +1346,22 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "71%",
+                    "zh": "71%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.71,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -1305,6 +1402,22 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "62%",
+                    "zh": "62%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.62,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -1467,7 +1580,76 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 0%",
+              "zh": "额度剩 0%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Gemini CLI · Last reading · Remaining 0%",
+              "zh": "Gemini CLI · 上次读数 · 剩余 0%"
+            },
+            "usedMenuLine": {
+              "en": "Gemini CLI · Used 100% · Reading available",
+              "zh": "Gemini CLI · 已用 100% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Gemini CLI · Last reading · Used 100%",
+              "zh": "Gemini CLI · 上次读数 · 已用 100%"
+            },
+            "conclusion": {
+              "en": "Daily used up",
+              "zh": "日额度已用完"
+            },
+            "basis": {
+              "en": "Reset time unknown",
+              "zh": "恢复时间未知"
+            },
+            "menuLine": {
+              "en": "Gemini CLI · Remaining 0% · Reading available",
+              "zh": "Gemini CLI · 剩余 0% · 已读到用量"
+            },
+            "mainWindowId": "daily:86400:main:main",
             "name": {
               "en": "Gemini CLI",
               "zh": "Gemini CLI"
@@ -1478,6 +1660,22 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "40%",
+                    "zh": "40%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.4,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -1518,6 +1716,29 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "Daily",
+                    "zh": "日额"
+                  },
+                  "value": {
+                    "en": "used",
+                    "zh": "用完"
+                  },
+                  "detail": {
+                    "en": "",
+                    "zh": ""
+                  }
+                },
+                "second": {
+                  "kind": "usedUp",
+                  "text": {
+                    "en": "used up",
+                    "zh": "已用完"
+                  }
+                },
+                "remainingFraction": 0,
+                "windowId": "daily:86400:main:main",
                 "name": {
                   "en": "Daily",
                   "zh": "每日"
@@ -1673,7 +1894,76 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 0%",
+              "zh": "额度剩 0%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Grok Build · Last reading · Remaining 0%",
+              "zh": "Grok Build · 上次读数 · 剩余 0%"
+            },
+            "usedMenuLine": {
+              "en": "Grok Build · Used 100% · Reading available",
+              "zh": "Grok Build · 已用 100% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Grok Build · Last reading · Used 100%",
+              "zh": "Grok Build · 上次读数 · 已用 100%"
+            },
+            "conclusion": {
+              "en": "Monthly used up",
+              "zh": "月额度已用完"
+            },
+            "basis": {
+              "en": "Reset time unknown",
+              "zh": "恢复时间未知"
+            },
+            "menuLine": {
+              "en": "Grok Build · Remaining 0% · Reading available",
+              "zh": "Grok Build · 剩余 0% · 已读到用量"
+            },
+            "mainWindowId": "monthly:2592000:main:main",
             "name": {
               "en": "Grok Build",
               "zh": "Grok Build"
@@ -1684,6 +1974,29 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Month",
+                    "zh": "月额"
+                  },
+                  "value": {
+                    "en": "used",
+                    "zh": "用完"
+                  },
+                  "detail": {
+                    "en": "",
+                    "zh": ""
+                  }
+                },
+                "second": {
+                  "kind": "usedUp",
+                  "text": {
+                    "en": "used up",
+                    "zh": "已用完"
+                  }
+                },
+                "remainingFraction": 0,
+                "windowId": "monthly:2592000:main:main",
                 "name": {
                   "en": "Month",
                   "zh": "月"

@@ -2,7 +2,7 @@
 import { readdirSync, readFileSync } from "node:fs";
 
 const directory = new URL("../../schema/app-cli/surfaces/scenes/", import.meta.url);
-const shared = new Set(["glanceExpiry", "glanceExpiryPictures", "noticeScenes", "now", "timeZone", "version", "walletExpiry"]);
+const shared = new Set(["glanceExpiry", "glanceExpiryPictures", "hoverCards", "noticeScenes", "now", "timeZone", "version", "walletExpiry"]);
 
 export function loadScenes() {
   const fixture = { scenes: [] };

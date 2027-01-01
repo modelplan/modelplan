@@ -246,7 +246,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
-                                      status: historyOnly ? historyOnlyMissingKey : (failCode == nil ? nil : failure?.settingsLine(tool: tool)) ?? SettingsText("Reading…", "正在读取…"),
+                                      status: historyOnly ? historyOnlyMissingKey : (failCode == nil ? nil : failure?.settingsLine(tool: tool)) ?? SettingsText(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
             row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason)
             return row

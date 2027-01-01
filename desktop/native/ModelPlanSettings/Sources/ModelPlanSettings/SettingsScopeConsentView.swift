@@ -676,7 +676,7 @@ import ModelPlanWire
     public static let cleanupPendingLine = SettingsText(
         "Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。")
     private func keychainAllowButton() -> ScopeConsentButton {
-        button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
+        button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
     private var codexInstalled: SettingsText? {
         guard case .result(.codex, .installed) = controller.pluginPhase else { return nil }
@@ -712,7 +712,7 @@ import ModelPlanWire
             // D380: one sentence with the engine row (rows.ZCodeKeychainText), including the "Always Allow" hint.
             label(Self.zcodeKeychainLine)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
-            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
+            line([button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
         }
         if controller.codexSavedLoginNoticePending {
             // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
