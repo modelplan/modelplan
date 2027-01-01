@@ -23,7 +23,7 @@ extension G1SettingsJourneys {
             for state in states {
                 images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark,
                                              given: state.rows, fixedNow: wallets.now) { page in
-                    try await walletPictures(state.area, page: page)
+                    try await self.walletPictures(state.area, page: page)
                 }
             }
             return images
