@@ -48,7 +48,7 @@ public struct AppUpdateConfiguration: Equatable, Sendable {
     }
 }
 
-/// Sparkle measures from the last check. Spread the hourly checks over five minutes.
+/// Measure from Sparkle's last check. Spread the hourly probes over five minutes.
 public enum AppUpdateSchedule {
     public static let baseInterval: TimeInterval = 3_600
     public static let maximumJitter: TimeInterval = 300
@@ -57,6 +57,20 @@ public enum AppUpdateSchedule {
         guard automatic, !busy else { return false }
         guard let lastCheck else { return true }
         return now.timeIntervalSince(lastCheck) >= interval
+    }
+
+    /// Launch, wake and the timer all use this path. A successful probe gets another deadline even
+    /// while its offer is still unread. A manual update window can keep Sparkle busy across a deadline.
+    static func poll(lastCheck: Date?, now: Date, interval: TimeInterval, automatic: Bool, busy: Bool,
+                     probe: () -> Void) -> TimeInterval? {
+        guard automatic else { return nil }
+        if busy { return 60 }
+        if overdue(lastCheck: lastCheck, now: now, interval: interval, automatic: automatic, busy: busy) {
+            probe()
+            return interval
+        }
+        let elapsed = lastCheck.map { now.timeIntervalSince($0) } ?? 0
+        return interval - max(0, elapsed)
     }
     /// R1393-7: Sparkle asks whether its own window may show a scheduled find; never, focused or not (gentle reminder).
     public static func showsScheduledWindow(immediateFocus: Bool) -> Bool { false }
@@ -284,6 +298,9 @@ public enum AppUpdateServiceFactory {
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
                                                                userDriverDelegate: relay)
     private var started = false
+    private var automaticChecks = false
+    private let interval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
+    private var nextProbe: Task<Void, Never>?
     private var channels = AppUpdateChannelGuard(selected: .stable)
     private var owedRetry: Task<Void, Never>?
     private var lastState: (SettingsUpdateState, AppUpdateOffer?) = (.notChecked, nil)
@@ -304,8 +321,10 @@ public enum AppUpdateServiceFactory {
         let updater = controller.updater
         updater.sendsSystemProfile = false
         updater.automaticallyDownloadsUpdates = false
-        updater.updateCheckInterval = AppUpdateSchedule.interval(unit: Double.random(in: 0..<1))
-        updater.automaticallyChecksForUpdates = automaticChecks
+        // A scheduled Sparkle window can hold the session open until the user answers. Information
+        // checks finish at the answer, so the app can ask again even with an outstanding reminder.
+        updater.automaticallyChecksForUpdates = false
+        self.automaticChecks = automaticChecks
         controller.startUpdater()
         report(.notChecked, offer: nil)
         NSWorkspace.shared.notificationCenter.addObserver(relay, selector: #selector(SparkleUpdaterRelay.didWake(_:)),
@@ -313,21 +332,34 @@ public enum AppUpdateServiceFactory {
         checkIfOverdue()
     }
 
-    /// Sparkle starts its scheduler on the next main queue turn. A quiet check started here owns that
-    /// cycle, and Sparkle schedules the next one on completion. On wake its timer may already be firing.
     fileprivate func checkIfOverdue() {
+        nextProbe?.cancel()
+        nextProbe = nil
         let updater = controller.updater
-        guard AppUpdateSchedule.overdue(lastCheck: updater.lastUpdateCheckDate, now: Date(),
-                                        interval: updater.updateCheckInterval, automatic: updater.automaticallyChecksForUpdates,
-                                        busy: updater.sessionInProgress || !updater.canCheckForUpdates) else { return }
-        channels.checkIssued()
-        updater.checkForUpdateInformation()
+        let delay = AppUpdateSchedule.poll(lastCheck: updater.lastUpdateCheckDate, now: Date(),
+                                           interval: interval, automatic: automaticChecks,
+                                           busy: updater.sessionInProgress || !updater.canCheckForUpdates) {
+            channels.checkIssued()
+            updater.checkForUpdateInformation()
+        }
+        guard let delay else { return }
+        nextProbe = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: UInt64(delay * 1_000_000_000))
+            guard !Task.isCancelled else { return }
+            self?.checkIfOverdue()
+        }
     }
 
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
         guard started else { return }
-        let updater = controller.updater
-        if updater.automaticallyChecksForUpdates != automaticChecks { updater.automaticallyChecksForUpdates = automaticChecks }
+        let toggled = self.automaticChecks != automaticChecks
+        self.automaticChecks = automaticChecks
+        if !automaticChecks {
+            nextProbe?.cancel()
+            nextProbe = nil
+            owedRetry?.cancel()
+            owedRetry = nil
+        }
         if relay.channel != channel {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
@@ -335,8 +367,10 @@ public enum AppUpdateServiceFactory {
             // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
             // is ready again.
             if channels.select(channel) { runOwedCheck() }
-        } else if automaticChecks && channels.checkOwed {
+        } else if toggled && automaticChecks && channels.checkOwed {
             runOwedCheck()
+        } else if toggled && automaticChecks {
+            checkIfOverdue()
         }
     }
 
@@ -345,7 +379,7 @@ public enum AppUpdateServiceFactory {
     private func runOwedCheck(attempt: Int = 0) {
         owedRetry?.cancel()
         owedRetry = nil
-        guard started, channels.checkOwed, controller.updater.automaticallyChecksForUpdates else { return }
+        guard started, channels.checkOwed, automaticChecks else { return }
         let updater = controller.updater
         if updater.canCheckForUpdates, !updater.sessionInProgress {
             channels.checkIssued()
@@ -372,9 +406,14 @@ public enum AppUpdateServiceFactory {
             stateBeforeCheck = nil
             if channels.acceptsResult { report(previous.0, offer: previous.1) }
         }
-        guard channels.sessionEnded() else { return }
+        let owed = channels.sessionEnded()
+        guard automaticChecks else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
-        Task { @MainActor [weak self] in self?.runOwedCheck() }
+        Task { @MainActor [weak self] in
+            guard let self, self.automaticChecks else { return }
+            if owed { self.runOwedCheck() }
+            else { self.checkIfOverdue() }
+        }
     }
 
     func checkNow() {

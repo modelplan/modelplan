@@ -12,10 +12,12 @@ is the D5 build: no Sparkle, no feed URL, no key; `check_app_architectures.py` r
   (`sparkle-public-key.txt` in this folder, the owner's committed public key).
 - `SUEnableAutomaticChecks` true: the General > "Check for updates automatically" toggle is the choice, so
   Sparkle's own first-launch question (which an accessory app would show behind other windows) never appears.
+- `SUAllowsAutomaticUpdates` false hides the automatic installation choice in Sparkle.
 - Never `SUAutomaticallyUpdate` or `SUEnableSystemProfiling`: an update is offered, not installed behind the
   user, and the check sends nothing but the request for the feed.
 
-Automatic checks run hourly with up to five minutes of jitter. The app checks on launch and wake if overdue. Settings > About has
+The app runs quiet information checks hourly with up to five minutes of jitter, even while an offer awaits an answer.
+It checks on launch and wake if overdue. Settings > About has
 "Check for updates" and the update channel (stable or beta).
 
 ## Two feeds, one per channel (R1393-9)

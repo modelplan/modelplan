@@ -82,16 +82,16 @@ const STATES = {
     check('what the row says', async d => {
       await openList(d, quiet(), update(true));
       await expect(item(d, 'ModelPlan')).toContainText(words('alerts-update-available', d.locale)[0], { timeout: 1000 });
-    }),
+    }, en(CHANGE)),
     check('its one button', async d => {
       await openList(d, quiet(), update(true));
       await expect(d.page.locator(ACTIONS)).toHaveCount(1);
       await expect(d.page.locator(ACTIONS)).toContainText(words('alerts-update-available', d.locale)[1], { timeout: 1000 });
-    }),
+    }, both(CHANGE)),
     check('no button without an updater', async d => {
       await openList(d, quiet(), update(false));
       await expect(d.page.locator(ACTIONS)).toHaveCount(0, { timeout: 1000 });
-    }),
+    }, both(CHANGE)),
   ],
   'alerts-format-failed': [
     check('the failed read has its row, without a view of an update', async d => {

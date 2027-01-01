@@ -129,7 +129,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'member' || action === 'view-update' ||
+    (action === 'member' || action === 'read-update' || action === 'update' && !!c.appearance.teUpdateReminder ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
@@ -304,8 +304,9 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (!c.hardware || c.screenPage !== 0) c.preview = null;
     c.more = false;
   }
-  else if (action === 'view-update' && c.alerts && c.appearance.teUpdateReminder && c.appearance.teCanUpdate) {
-    c.actions.action('teCheckUpdates');
+  else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
+    c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
+    c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== c.appearance.teUpdateReminder) ?? null;
     return;
   }
   else if (action === 'dial') c.preview = null;
@@ -442,10 +443,6 @@ export function releaseKey(c: TE, button: HTMLButtonElement) {
 
 function lcdRowKey(c: TE, target: Element): HTMLButtonElement | undefined {
   if (target.closest('button, a, input, select, textarea, [data-act], [data-lead]')) return;
-  if (c.alerts) {
-    const row = target.closest('.te-reminders li');
-    return row?.querySelector<HTMLButtonElement>('button[data-act="view-update"]') ?? undefined;
-  }
   const slot = target.closest<HTMLElement>('[data-lcd-key]')?.dataset.lcdKey;
   if (slot !== undefined) return c.subKeys[Number(slot)];
 }
@@ -825,6 +822,10 @@ export function wireInput(c: TE) {
   }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (event.target.closest('[data-update-offer]') && !event.target.closest('button')) {
+      if (allowsAction(c, 'update')) c.act('update');
+      return;
+    }
     const button = event.target.closest<HTMLButtonElement>('[data-act]:not([data-lead])') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act || !allowsAction(c, button.dataset.act, button)) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.

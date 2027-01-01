@@ -50,6 +50,42 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertFalse(due(86_400, busy: true))
     }
 
+    func testHourlyProbesReplaceAnUnansweredOfferThenRemoveItWhenWithdrawn() throws {
+        let start = Date(timeIntervalSince1970: 1_800_000_000)
+        let interval = AppUpdateSchedule.interval(unit: 0)
+        var lastCheck: Date?
+        var reminder = AppUpdateReminder()
+        reminder.automaticChecks = true
+        var checks = 0
+        func tick(_ age: TimeInterval, _ result: AppUpdateOutcome, busy: Bool = false) -> TimeInterval? {
+            let now = start.addingTimeInterval(age)
+            return AppUpdateSchedule.poll(lastCheck: lastCheck, now: now, interval: interval,
+                                          automatic: reminder.automaticChecks, busy: busy) {
+                checks += 1
+                lastCheck = now
+                if let (state, offer) = result.settingsState { reminder.observe(state, offer: offer) }
+            }
+        }
+        let first = AppUpdateOutcome.found(.init(buildVersion: "41", displayVersion: "1.0.1"))
+        let newer = AppUpdateOutcome.found(.init(buildVersion: "42", displayVersion: "1.0.2"))
+        XCTAssertEqual(tick(0, first), interval)
+        let id = try XCTUnwrap(reminder.unreadID)
+        XCTAssertEqual(tick(3_599, newer), 1)
+        XCTAssertEqual(reminder.unreadID, id)
+        XCTAssertEqual(tick(3_600, newer), interval)
+        XCTAssertEqual(reminder.offer?.buildVersion, "42")
+        XCTAssertNotEqual(try XCTUnwrap(reminder.unreadID), id)
+        XCTAssertEqual(tick(7_200, .noUpdate, busy: true), 60)
+        XCTAssertEqual(tick(7_200, .unreachable), interval)
+        XCTAssertEqual(reminder.offer?.buildVersion, "42")
+        XCTAssertEqual(tick(10_800, .noUpdate), interval)
+        XCTAssertNil(reminder.alert)
+        XCTAssertNil(reminder.unreadID)
+        reminder.automaticChecks = false
+        XCTAssertNil(tick(14_400, newer))
+        XCTAssertEqual(checks, 4)
+    }
+
     func testD831PendingOfferIsKeptForTheSameInstallationAndFeedOnly() throws {
         let url = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: url) }

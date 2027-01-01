@@ -51,6 +51,7 @@ case "$updater" in
         update_plist="<key>SUFeedURL</key><string>$update_feed</string>
 <key>SUPublicEDKey</key><string>$update_key</string>
 <key>SUEnableAutomaticChecks</key><true/>
+<key>SUAllowsAutomaticUpdates</key><false/>
 <key>ModelPlanUpdateChannel</key><string>$update_channel</string>
 "
         ;;
