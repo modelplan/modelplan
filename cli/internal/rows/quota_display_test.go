@@ -198,6 +198,10 @@ func TestQuotaDisplayTable(t *testing.T) {
 		if len(timeline[0].Cells) != 2 {
 			t.Errorf("%s: %d cells", c.name, len(timeline[0].Cells))
 		}
+		// The table is what a client without quotaConclusionV1 is sent, so no surface fixture has to conclude anything.
+		for i := range timeline {
+			timeline[i].Conclusion = nil
+		}
 		r := record{Name: c.name, Row: row, Account: account, Forecasts: []forecast{}, Display: timeline}
 		for _, w := range account.Windows {
 			if w.Forecast != nil {

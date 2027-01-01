@@ -9,7 +9,9 @@ import { resolveMessage, summarySentence, summaryText } from '../../../cockpit/.
 import { conforms } from '../../../cockpit/.tmp/compiled/src/schema.js';
 
 linkCompiledStudy();
-const { readersOffMessage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
+const { readersOffMessage } = await import('../../../cockpit/.tmp/compiled/src/display/quota-conclusion.js');
+const { pagesFor } = await import('../../../cockpit/.tmp/compiled/src/display/pages.js');
 
 const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/WireDisplayMessage.json', import.meta.url)));
 
@@ -42,7 +44,16 @@ test('Go label arguments stay literal and a missing or mismatched domain message
 });
 
 const delivered = { en: 'Reader access is off', zh: '读取功能已关闭' };
-const readersOff = (summaryMessage, locale) => readersOffMessage({
+function projectedMessage(page) {
+  const text = readersOffMessage(page, pagesFor(page.model));
+  // The catalogue accepts regional and unknown locales. The Deck itself ships two locales.
+  if (!['en', 'zh-CN'].includes(page.appearance.locale)) return text;
+  const html = conclusions({ ...page, models: [], scope: 'all', detected: [] }, undefined, [], 0, false);
+  if (text) assert.ok(html.startsWith('<h2>' + text + '</h2>'), html);
+  else assert.equal(html, '');
+  return text;
+}
+const readersOff = (summaryMessage, locale) => projectedMessage({
   rows: [], appearance: { locale }, local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
   model: { data: { projection: { rows: [], rowsSummary: { state: 'readers_off', text: delivered } }, subscriptions: [],
     ...(summaryMessage && { summaryMessage }) } },
@@ -65,6 +76,6 @@ test('an engine without the key, or with a key newer than the page, still puts i
 
 test('when only the host knows that reading is off, the Deck says the same sentence', () => {
   const page = { rows: [], appearance: { locale: 'zh-CN' }, model: undefined, readersOff: true };
-  assert.equal(readersOffMessage(page), '读取已关闭');
-  assert.equal(readersOffMessage({ ...page, readersOff: false }), undefined);
+  assert.equal(projectedMessage(page), '读取已关闭');
+  assert.equal(projectedMessage({ ...page, readersOff: false }), undefined);
 });

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import * as catalogue from '../../generated/catalogue.js';
 import { teUsageWords } from '../strings/te/usage.js';
-import { sharedKeySuffix } from './subscription-key.js';
+import { sharedKeySuffix } from './quota-events.js';
 import { effortMark } from './effort-mark.js';
 import { sessionShare, sessionSpeed, sessionTitle, sessionUsage, recordAge } from './where-session.js';
 import { observedModelName } from '../../shared/runtime/model-display.js';
@@ -124,7 +124,7 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const unknownAccount = !row;
     const planName = row?.account?.plan?.name?.[language];
     const sameTool = row ? rows.filter(other => other.row.id === row.row.id && other.account) : [];
-    const key = row ? sharedKeySuffix(rows, row, name => name[language], locale) : '';
+    const key = row && sameTool.length > 1 ? sharedKeySuffix(rows, row, name => name[language], locale) : '';
     const tag = (planName ?? '') + key;
     const plan = tag ? ' · ' + tag : '';
     const tool = sameTool.length > 1 ? toolName + plan : toolName;
