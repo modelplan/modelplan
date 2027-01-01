@@ -62,6 +62,7 @@ type PerfLedger struct {
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
 	codexHold         *CodexHold
+	codexVerification CodexVerification
 	endpoint          ClaudeEndpoint               // while observing: where the caller sees Claude Code run
 	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
 	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
@@ -105,6 +106,7 @@ type Ingest struct {
 	// Subscription; earlier work may be another account's and stays unbound. Zero binds all.
 	SubscriptionSince time.Time
 	CodexHold         *CodexHold
+	CodexVerification CodexVerification
 	// ZCodeAllows tests the recorded turn's start and storefront against the verified subscription.
 	ZCodeAllows func(time.Time, string) bool
 	// Endpoint: where the caller sees the Claude Code session run. It stands for the turns read now
@@ -325,6 +327,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
 	l.codexHold = in.CodexHold
+	l.codexVerification = in.CodexVerification
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	if l.cleared.Newer {

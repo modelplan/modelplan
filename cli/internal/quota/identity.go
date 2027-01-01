@@ -415,7 +415,15 @@ func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
 			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, Period: prior.HoldPeriod, VerifiedAt: prior.Observed}}
 		}
 	}
-	return speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since}
+	in := speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since}
+	if s.status == "ok" && e.Ref != "" {
+		in.CodexVerification = e.verification()
+	}
+	return in
+}
+
+func (e codexSessionEvidence) verification() speed.CodexVerification {
+	return speed.CodexVerification{Ref: e.Ref, Period: e.HoldPeriod, Since: e.Since, Observed: e.Observed, Limit: codexRenewalGap}
 }
 
 func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {

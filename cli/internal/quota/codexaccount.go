@@ -1105,7 +1105,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			// ends every hold, even for sessions outside the observer's recent logs.
 			if s.Status == "ok" || s.FailedReadBinding == nil {
 				e := s.binding().current(current, loginGeneration, now)
-				if err := speed.PublishCodexBinding(cache, e.Ref, e.HoldPeriod, e.Since, e.Observed, codexRenewalGap, publish); err != nil {
+				if err := speed.PublishCodexBinding(cache, e.verification(), publish); err != nil {
 					// The account lock and consent fence still protect the old snapshot.
 					// A busy ledger can delay settlement, but a later return to the old
 					// account must never bridge a break we already observed.

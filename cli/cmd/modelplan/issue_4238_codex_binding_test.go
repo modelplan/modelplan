@@ -961,3 +961,64 @@ func TestCodexHeldSessionsUnreadableIdentityOff(t *testing.T) {
 	}
 	j.checkSettledHolds("")
 }
+
+func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
+	for _, scenario := range []string{"renewal", "other account", "changed period", "disconnect"} {
+		t.Run(scenario, func(t *testing.T) {
+			j := newBindingJourney(t)
+			ref := j.holdTwo()
+			restore := j.hideHeldLedger()
+			login := accountA
+			if scenario == "other account" {
+				login = accountB
+			}
+			verified := j.verify(5, login)
+			if scenario == "changed period" {
+				// End the period without changing the runtime account or its cutoff.
+				if err := quota.EraseScope(quota.Paths{Cache: j.st.Dir}, consent.ScopeCodexAccountUsageSavedLogin, false); err != speed.ErrCodexHoldsUnreadable {
+					t.Fatalf("expected pending cleanup: %v", err)
+				}
+			}
+			restore()
+			j.turn("first", 6)
+			j.observe(7)
+			// Only the active session has another turn. The idle one must
+			// still be available to the next account reading.
+			observed := j.usage(ref, verified)
+			if scenario == "renewal" || scenario == "disconnect" {
+				if observed.accounts[ref] != 2*turnTokens {
+					t.Fatalf("the active session did not settle: %+v", observed)
+				}
+			} else if len(observed.accounts) != 0 {
+				t.Fatalf("an ended hold reached an account during observation: %+v", observed)
+			}
+			if scenario == "disconnect" {
+				if err := quota.ForgetTool(quota.Paths{Cache: j.st.Dir}, "codex"); err != nil {
+					t.Fatal(err)
+				}
+				data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+				if err != nil || bytes.Contains(data, []byte(ref)) || bytes.Contains(data, []byte(`"held"`)) {
+					t.Fatalf("disconnect left account evidence: %v", err)
+				}
+				if _, err := os.Stat(filepath.Join(j.st.Dir, "observed", "codex-account.json")); !os.IsNotExist(err) {
+					t.Fatalf("disconnect left the account snapshot: %v", err)
+				}
+				return
+			}
+			if j.verify(10, login) != verified {
+				t.Fatal("the next verification changed accounts")
+			}
+			got := j.usage(ref, verified)
+			want := ""
+			if scenario == "renewal" {
+				want = ref
+				if got.accounts[ref] != 3*turnTokens || got.total != 3*turnTokens {
+					t.Fatalf("want all three turns once under A, got %+v", got)
+				}
+			} else if len(got.accounts) != 0 {
+				t.Fatalf("an ended hold reached an account: %+v", got)
+			}
+			j.checkSettledHolds(want)
+		})
+	}
+}

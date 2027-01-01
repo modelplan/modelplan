@@ -135,9 +135,24 @@ func (h *CodexHold) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// CodexVerification is the successful account reading available to a writer.
+// It travels with the observation in memory only.
+type CodexVerification struct {
+	Ref, Period     string
+	Since, Observed time.Time
+	Limit           time.Duration
+}
+
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
 	if s.Unbound {
-		if s.Held != nil && (l.codexHold == nil || *s.Held != *l.codexHold || at.Before(l.subscriptionSince)) {
+		switch {
+		case s.Held == nil:
+		case at.Before(l.subscriptionSince):
+			s.Held = nil
+		case l.codexHold == nil:
+			// Publication may have succeeded while the ledger was unreadable.
+			l.settleCodexHold(s, l.codexVerification)
+		case *s.Held != *l.codexHold:
 			s.Held = nil
 		}
 		return
@@ -184,7 +199,7 @@ func (l *PerfLedger) setLiveSubscription(s *PerfSession) {
 // PublishCodexBinding takes the ledger lock before exposing the new account.
 // A busy writer must leave the previous snapshot and its holds together.
 // An empty reference makes every hold final without consulting the login.
-func PublishCodexBinding(cache, ref, period string, since, observed time.Time, limit time.Duration, publish func() error) error {
+func PublishCodexBinding(cache string, verified CodexVerification, publish func() error) error {
 	if _, err := os.Stat(PerfPath(cache)); os.IsNotExist(err) {
 		return publish()
 	}
@@ -201,25 +216,31 @@ func PublishCodexBinding(cache, ref, period string, since, observed time.Time, l
 		// The saved verification period fences these holds when history becomes readable.
 		return nil
 	}
-	return l.settleCodexHolds(cache, ref, period, since, observed, limit)
+	return l.settleCodexHolds(cache, verified)
 }
 
-func (l *PerfLedger) settleCodexHolds(cache, ref, period string, since, observed time.Time, limit time.Duration) error {
+func (l *PerfLedger) settleCodexHold(s *PerfSession, verified CodexVerification) {
+	held := s.Held
+	s.Held = nil
+	gap := verified.Observed.Sub(held.VerifiedAt)
+	if s.Source == toolid.Codex && verified.Ref != "" && held.Ref == verified.Ref && held.Period == verified.Period &&
+		!held.VerifiedAt.IsZero() && gap >= 0 && gap <= verified.Limit &&
+		!verified.Since.IsZero() && !verified.Since.After(held.VerifiedAt) &&
+		s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
+		s.SubscriptionRef, s.Unbound, s.BindingReason = verified.Ref, false, ""
+		l.setLiveSubscription(s)
+	}
+}
+
+func (l *PerfLedger) settleCodexHolds(cache string, verified CodexVerification) error {
 	changed := false
 	for i := range l.Sessions {
 		s := &l.Sessions[i]
-		held := s.Held
-		if held == nil || s.Source != toolid.Codex {
+		if s.Held == nil || s.Source != toolid.Codex {
 			continue
 		}
 		changed = true
-		s.Held = nil
-		gap := observed.Sub(held.VerifiedAt)
-		if ref != "" && held.Ref == ref && held.Period == period && !held.VerifiedAt.IsZero() && gap >= 0 && gap <= limit &&
-			!since.IsZero() && !since.After(held.VerifiedAt) && s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
-			s.SubscriptionRef, s.Unbound, s.BindingReason = ref, false, ""
-			l.setLiveSubscription(s)
-		}
+		l.settleCodexHold(s, verified)
 	}
 	if !changed {
 		return nil
@@ -252,5 +273,5 @@ func EraseCodexHoldsLocked(cache string, invalidate func() error) error {
 		}
 		return ErrCodexHoldsUnreadable
 	}
-	return l.settleCodexHolds(cache, "", "", time.Time{}, time.Time{}, 0)
+	return l.settleCodexHolds(cache, CodexVerification{})
 }
