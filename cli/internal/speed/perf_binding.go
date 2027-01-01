@@ -140,7 +140,6 @@ func (h *CodexHold) UnmarshalJSON(data []byte) error {
 type CodexVerification struct {
 	Ref, Period     string
 	Since, Observed time.Time
-	Limit           time.Duration
 }
 
 func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattributed bool) {
@@ -219,9 +218,10 @@ func PublishCodexBinding(cache string, verified CodexVerification, publish func(
 func (l *PerfLedger) settleCodexHold(s *PerfSession, verified CodexVerification) {
 	held := s.Held
 	s.Held = nil
-	gap := verified.Observed.Sub(held.VerifiedAt)
+	// A reading keeps the period only when it continues the verified account, across a renewal
+	// within codexRenewalGap. The same period is therefore the proof, however late it is read.
 	if s.Source == toolid.Codex && verified.Ref != "" && held.Ref == verified.Ref && held.Period == verified.Period &&
-		!held.VerifiedAt.IsZero() && gap >= 0 && gap <= verified.Limit &&
+		!held.VerifiedAt.IsZero() && !verified.Observed.Before(held.VerifiedAt) &&
 		!verified.Since.IsZero() && !verified.Since.After(held.VerifiedAt) &&
 		s.Unbound && s.SubscriptionRef == "" && s.BindingReason == SignedOutAtRead {
 		s.SubscriptionRef, s.Unbound, s.BindingReason = verified.Ref, false, ""

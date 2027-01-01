@@ -420,7 +420,7 @@ func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
 }
 
 func (e codexSessionEvidence) verification() speed.CodexVerification {
-	return speed.CodexVerification{Ref: e.Ref, Period: e.HoldPeriod, Since: e.Since, Observed: e.Observed, Limit: codexRenewalGap}
+	return speed.CodexVerification{Ref: e.Ref, Period: e.HoldPeriod, Since: e.Since, Observed: e.Observed}
 }
 
 func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {

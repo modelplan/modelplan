@@ -963,7 +963,7 @@ func TestCodexHeldSessionsUnreadableIdentityOff(t *testing.T) {
 }
 
 func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
-	for _, scenario := range []string{"renewal", "failed refresh", "other account", "changed period", "disconnect"} {
+	for _, scenario := range []string{"renewal", "failed refresh", "later refresh", "other account", "changed period", "disconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			j := newBindingJourney(t)
 			ref := j.holdTwo()
@@ -985,12 +985,19 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 				j.failedReading(15)
 				next = 16
 			}
+			if scenario == "later refresh" {
+				// A second good reading, later than the limit of a renewal, while nothing could settle.
+				if j.verify(20, login) != verified {
+					t.Fatal("the later reading changed accounts")
+				}
+				next = 21
+			}
 			restore()
 			j.turn("first", next)
 			j.observe(next + 1)
 			// Only one session has another turn. The idle one settles with it.
 			observed := j.usage(ref, verified)
-			if scenario == "renewal" || scenario == "failed refresh" || scenario == "disconnect" {
+			if scenario == "renewal" || scenario == "failed refresh" || scenario == "later refresh" || scenario == "disconnect" {
 				if observed.accounts[ref] != 3*turnTokens {
 					t.Fatalf("the held sessions did not settle: %+v", observed)
 				}
@@ -1015,7 +1022,7 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 			}
 			got := j.usage(ref, verified)
 			want := ""
-			if scenario == "renewal" || scenario == "failed refresh" {
+			if scenario == "renewal" || scenario == "failed refresh" || scenario == "later refresh" {
 				want = ref
 				if got.accounts[ref] != 3*turnTokens || got.total != 3*turnTokens {
 					t.Fatalf("want all three turns once under A, got %+v", got)

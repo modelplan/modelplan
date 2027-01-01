@@ -19,7 +19,7 @@ func TestCodexHoldWaitsForAVerification(t *testing.T) {
 		t.Fatalf("an undecided hold changed: %+v", s)
 	}
 	l.Sessions = []PerfSession{s}
-	l.settleCodexSessions(CodexVerification{Ref: "a", Period: "p", Since: at, Observed: at.Add(2 * time.Minute), Limit: time.Hour})
+	l.settleCodexSessions(CodexVerification{Ref: "a", Period: "p", Since: at, Observed: at.Add(2 * time.Minute)})
 	s = l.Sessions[0]
 	if s.Held != nil || s.Unbound || s.SubscriptionRef != "a" {
 		t.Fatalf("the next verification did not settle the hold: %+v", s)
