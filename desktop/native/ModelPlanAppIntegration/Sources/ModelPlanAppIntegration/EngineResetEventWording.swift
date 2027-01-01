@@ -23,6 +23,20 @@ public struct EngineResetEventWording: Sendable {
         return "Reset on this account since " + at
     }
 
+    private func confirmationTime(_ event: EngineResetEvent, now: Date) -> Date? {
+        guard event.confirmedAtBasis != "observed", event.confirmedAtBasis != "firstSeen",
+              let at = event.confirmedAt, at <= now else { return nil }
+        return at
+    }
+
+    func confirmedNotice(_ event: EngineResetEvent, now: Date) -> String {
+        guard let at = confirmationTime(event, now: now) else {
+            return english ? "extra reset (confirmed)" : "额外重置（已确认）"
+        }
+        let clock = TEWidgetCardWords.resetClock(at, now: now, chinese: !english, calendar: calendar)
+        return english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+    }
+
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
         // #3494: what this account's own reading shows, with or without a public confirmation, and only about this account.
         if let since = arrivedAt {
@@ -31,7 +45,9 @@ public struct EngineResetEventWording: Sendable {
         }
         if event.status == "confirmed" {
             // b8-owner-73: the time the confirmation arrived, in plain words ("20:40 收到确认"); the state is the line's own tag.
-            let at = event.confirmedAt ?? event.publishedAt
+            guard let at = event.isResetCredit ? event.confirmedAt : confirmationTime(event, now: now) else {
+                return english ? "Confirmation received" : "收到确认"
+            }
             return english ? "Confirmation received " + time(at, now: now) : time(at, now: now) + " 收到确认"
         }
         guard let from = event.scheduledFrom, let through = event.scheduledThrough else {
@@ -58,7 +74,8 @@ public struct EngineResetEventWording: Sendable {
     /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
     /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
-        let at = pastTime(event.confirmedAt ?? event.publishedAt, now: now)
+        guard let date = event.confirmedAt else { return "" }
+        let at = pastTime(date, now: now)
         return english ? "Issued " + at.replacingOccurrences(of: "Today ", with: "today ") + ": +1 spare reset" : at + " 发放，可用重置次数 +1"
     }
 

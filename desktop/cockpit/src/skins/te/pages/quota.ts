@@ -4,7 +4,7 @@ import { leadName, leadRow, nameHTML } from '../label.js';
 import { dayOffset } from '../../../calendar-time.js';
 import { moneyText } from '../../../prototype-data-adapter.js';
 import { teCommonWords, tePageNames, teRangeNames } from '../../../strings/te/common.js';
-import { tapeConclusion } from '../../../display/events.js';
+import { confirmedReset, tapeConclusion } from '../../../display/events.js';
 import { teEdgeWords, teExpiryText, teForecastLead, teForecastWindow, teGapSpan, teGlanceConclusion, teGlanceWords, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, tePayAsYouGo, teQuotaWords, teReserveText, teResetText, teReturnWindow, teRunsOutAt, teShortReserveText, teTapeLegend, teTapeWords, teWindowPeriod, teWindowWord, teQuotaNoun, teSelectedQuotaHeading, teSpelledDuration } from '../../../strings/te/quota.js';
 import { expiredHeading, expiredStatus, isTapeEstimate, tapeEventMark } from '../quota-events.js';
 import { compare } from '../overlays/comparison.js';
@@ -295,14 +295,17 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   if (!c.rows.length) return c.screenPage !== 3 ? '' : `<h2>${teEdgeWords[c.appearance.locale].noSubscriptions}</h2><p class="te-muted">${teEdgeWords[c.appearance.locale].empty}</p><button type="button" data-primary data-act="subscriptions">${teCommonWords[c.appearance.locale].subscriptions}</button>`;
   const gap = c.gap && !c.tapeOffset ? gapDetails(c, now, visible, selected) : '';
   if (gap) return gap;
-  const { next, unreadable, old, headline, notice, named, event, unavailable } =
+  const { next, unreadable, old, headline, notice, named, event: upcoming, unavailable } =
     tapeConclusion(tapeEventList(c), c.rows, selected, now, c.tapeOffset);
   const locale = c.appearance.locale, words = teQuotaWords[locale], events = teGlanceConclusion[locale];
+  const reset = !c.tapeOffset && !unreadable && !notice && !headline && (!upcoming || upcoming.kind === 'reset')
+    ? confirmedReset(pagesFor(c.model).tape, selected ? [selected] : c.rows, now) : undefined;
+  const event = reset ? undefined : upcoming;
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(selected ? teSelectedQuotaHeading(notice.heading) : notice.heading));
   const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
-  const eventName = event && c.local(event.row.row.name);
+  const eventName = reset ? c.local(reset.row.row.name) : event && c.local(event.row.row.name);
   const bank = event ? Math.floor(c.rows.indexOf(event.row) / PAGE_SIZE) : 0;
   const pageNote = !selected && bank !== c.page ? events.page(bank + 1) : '';
   // Spec section 5: in the preview the time is on the plate, so the event text carries none.
@@ -349,7 +352,8 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
   const state = moment && !event ? momentLine(c, moment.facts, selected, now) : undefined;
   const preview = teCommonWords[locale].previewBadge.trimEnd();
   const factName = state ? c.local(state.row.row.name) : eventName;
-  const factText = state ? state.full : eventText;
+  const factText = reset ? lead(events.confirmed(reset.at === null ? '' : tapeEventTime(locale, reset.at, now).text))
+    : state ? state.full : eventText;
   const fullEvent = factText ? pace + [selected ? '' : factName, factText].filter(Boolean).join(' ') : '';
   const heading = stamp ? [preview + ' ' + stamp, fullEvent].filter(Boolean).join(' · ') : fullEvent || fallback;
   // The conclusion is one line (spec section 5, D756): an announced reset's reason or a notice's detail runs on at its end,
@@ -378,7 +382,7 @@ export function conclusions(c: TE, selected: QuotaRow | undefined, visible: Quot
       ${stamp ? `<button type="button" class="te-tape-back" data-act="tape-now">${words.backToNow}</button>` : ''}
       <button type="button" data-act="tape-previous" aria-label="${words.previousEvent}"${stamp ? '' : ' disabled'}><i aria-hidden="true"></i></button>
       <button type="button" data-act="tape-next" aria-label="${words.nextEvent}"${next ? '' : ' disabled'}><i aria-hidden="true"></i></button></span>`;
-  const member = state?.row ?? (eventText ? event?.row : undefined);
+  const member = state?.row ?? reset?.row ?? (eventText ? event?.row : undefined);
   const link = !selected && member ? leadRow('conclusion', member.id) + ' data-act="tape-member"' : '';
   // What a screen reader hears after the chosen time.
   const spoken = stamp && fullEvent ? ` data-fact="${html(fullEvent)}"` : '';

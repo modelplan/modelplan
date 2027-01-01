@@ -27,6 +27,28 @@ function member(state, instant = now) {
   return quotaRows({ projection: { rows: [tool] }, subscriptions: [] }, instant)[0];
 }
 
+test('a confirmed reset after wake uses the account restart, the feed time or no clock', () => {
+  const row = member('normal');
+  row.account.subscriptionRef = 'account-one';
+  row.unstable = false;
+  const wake = new Date(now);
+  wake.setHours(11, 46, 0, 0);
+  const time = minutes => new Date(+wake - minutes * 60_000).toISOString();
+  const event = { id: 'reset', rowId: row.row.id, status: 'confirmed', kind: 'direct_reset', source: {},
+    publishedAt: time(200), confirmedAt: time(156), confirmedAtBasis: 'published', expiresAt: time(-60) };
+  const render = changes => conclusions({
+    appearance: { locale: 'en' }, rows: [row], models: [], scope: row.id, tapeOffset: 0, range: '7d',
+    page: 0, root: { dataset: {} }, model: { now: +wake, data: { details: { resetEvents: [{ ...event, ...changes }] } } },
+    local: text => text.en,
+  }, row, [row], +wake, false);
+  const arrival = { subscriptionRef: row.account.subscriptionRef, state: 'arrived', arrivedAt: time(158) };
+  assert.match(render({}), /Extra reset 09:10 \(confirmed\)/);
+  assert.match(render({ arrivals: [arrival] }), /Extra reset 09:08 \(confirmed\)/);
+  assert.match(render({ arrivals: [{ ...arrival, subscriptionRef: 'other' }] }), /Extra reset 09:10 \(confirmed\)/);
+  assert.match(render({ confirmedAt: undefined }), /Extra reset \(confirmed\)/);
+  assert.match(render({ confirmedAt: time(0), confirmedAtBasis: 'firstSeen' }), /Extra reset \(confirmed\)/);
+});
+
 test('the Deck uses the count-only notice in the overview and for the chosen subscription', () => {
   const at = sceneAt;
   const [count] = readScene('count-only');

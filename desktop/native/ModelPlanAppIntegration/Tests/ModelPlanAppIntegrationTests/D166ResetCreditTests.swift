@@ -87,8 +87,9 @@ final class D166ResetCreditTests: XCTestCase {
         let reset = try decoded(liveShapedRows(direct))
         XCTAssertFalse(reset.isResetCredit)
         XCTAssertEqual(zh.label(reset), "官方额度重置")
-        XCTAssertEqual(zh.title(reset, now: now), "18:20 收到确认", "b8-owner-73: the time the confirmation arrived, never \"18:20 前\"")
-        XCTAssertEqual(en.title(reset, now: now), "Confirmation received 18:20")
+        XCTAssertEqual(zh.title(reset, now: now), "收到确认")
+        XCTAssertEqual(en.title(reset, now: now), "Confirmation received")
+        XCTAssertEqual(en.confirmedNotice(reset, now: now), "extra reset (confirmed)")
         XCTAssertEqual(en.notification(reset, rose: true).title, "Codex limit reset confirmed")
         XCTAssertEqual(zh.notification(reset, rose: true).body, "已生效：本机读数已回升。")
         XCTAssertEqual(zh.detail(rose: true), "本机读数已回升 · 余量以本机读数为准")
@@ -98,11 +99,23 @@ final class D166ResetCreditTests: XCTestCase {
             XCTAssertFalse(text.contains("额外重置") || text.lowercased().contains("banked reset"), "D428: \(text)")
         }
 
-        // Older producers: no kind is a direct reset; no confirmation time falls back to publishedAt.
+        // Older producers: no kind is a direct reset. The post time cannot date it.
         var legacy = base; legacy["kind"] = NSNull(); legacy["confirmedAt"] = NSNull(); legacy["confirmedAtBasis"] = NSNull()
         let old = try decoded(liveShapedRows(legacy))
         XCTAssertFalse(old.isResetCredit); XCTAssertNil(old.confirmedAt)
-        XCTAssertEqual(zh.title(old, now: at("2026-11-12T11:00:00Z")), "11月11日 14:57 收到确认")
+        XCTAssertEqual(zh.title(old, now: now), "收到确认")
+        XCTAssertEqual(zh.confirmedNotice(old, now: now), "额外重置（已确认）")
+    }
+
+    func testConfirmedNoticeAfterWake() throws {
+        let wake = at("2026-11-12T03:46:00Z")
+        let en = EngineResetEventWording(english: true, calendar: shanghai)
+        let zh = EngineResetEventWording(english: false, calendar: shanghai)
+        let reset = try decoded(liveShapedRows(["status": "confirmed", "kind": "direct_reset", "schedule": NSNull(),
+            "confirmedAt": "2026-11-12T01:10:00Z", "confirmedAtBasis": "published", "expiresAt": "2026-11-13T01:10:00Z"]))
+        XCTAssertEqual(en.confirmedNotice(reset, now: wake), "extra reset 09:10 (confirmed)")
+        XCTAssertEqual(zh.confirmedNotice(reset, now: wake), "09:10 额外重置（已确认）")
+        XCTAssertEqual(en.cardTitle(reset, arrivedAt: wake.addingTimeInterval(-158 * 60), now: wake), "Reset on this account since 09:08")
     }
 
     /// b8-owner-73 (D519 §2): the card says the deadline in body words ("明天 16:00 前"), counts down on the next line, and a

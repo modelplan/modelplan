@@ -422,6 +422,45 @@ func freshResetSurfaces(when time.Time, events ...rows.ResetEvent) wire.Surfaces
 	return at(projectAt(when, sub{tool: "codex", windows: []rows.WindowInput{w}}), when, told(events...))
 }
 
+func TestConfirmedResetAfterWake(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 3, 46, 0, 0, time.UTC) // 11:46 in the surface zone
+	confirmed := wake.Add(-156 * time.Minute)
+	restart := confirmed.Add(-2 * time.Minute)
+	const ref = "0000000000000001"
+	event := rows.ResetEvent{ID: "reset", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		PublishedAt: confirmed.Add(-time.Hour), ExpiresAt: wake.Add(day)}
+	for _, tc := range []struct {
+		name    string
+		at      *time.Time
+		basis   string
+		arrival string
+		want    string
+	}{
+		{"feed", &confirmed, "published", "", "extra reset 09:10 (confirmed)"},
+		{"own week", &confirmed, "published", ref, "extra reset 09:08 (confirmed)"},
+		{"other week", &confirmed, "published", "other", "extra reset 09:10 (confirmed)"},
+		{"fresh process", &wake, "firstSeen", "", "extra reset (confirmed)"},
+		{"status changed", &wake, "observed", "", "extra reset (confirmed)"},
+		{"no time", nil, "", "", "extra reset (confirmed)"},
+		{"arrival alone", nil, "", ref, "extra reset 09:08 (confirmed)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := event
+			e.ConfirmedAt, e.ConfirmedAtBasis = tc.at, tc.basis
+			if tc.arrival != "" {
+				e.Arrivals = []rows.ResetArrival{{SubscriptionRef: tc.arrival, State: "arrived", ArrivedAt: &restart}}
+			}
+			got := freshResetSurfaces(wake, e)
+			if card := got.Widget.Rows[0].Card.ResetEvent.EN; card != tc.want {
+				t.Errorf("card %q, want %q", card, tc.want)
+			}
+			if glance := got.Glance.Sentence.EN; glance != "Codex "+tc.want {
+				t.Errorf("Glance %q, want Codex %s", glance, tc.want)
+			}
+		})
+	}
+}
+
 func TestDateResetSurfaces(t *testing.T) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {

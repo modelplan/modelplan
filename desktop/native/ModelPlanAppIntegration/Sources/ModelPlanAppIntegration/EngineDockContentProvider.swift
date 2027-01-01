@@ -512,8 +512,7 @@ public enum EngineDeadlineFacts {
                         : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
                 notice.teResetArrived = arrivedAt != nil
                 if arrivedAt == nil, event.status == "confirmed" {
-                    let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
-                    notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+                    notice.teNotice = wording.confirmedNotice(event, now: context.now)
                 } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
                     // The title already carries the deadline qualifier. Keep it with the clock
                     // when the compact card replaces the separate title and detail fields.
