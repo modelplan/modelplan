@@ -141,7 +141,8 @@ import ModelPlanShellInterface
       ?? display.map { window.contentRect(forFrameRect: $0).height } ?? .greatestFiniteMagnitude
     let wholeHeight = max(minimumContentSize.height, min(requestedBodyHeight + statusRoom, tallest))
     let shown = window.contentRect(forFrameRect: window.frame).height
-    guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 else { return }
+    // The right height in the wrong place is no fit either: the top of the page would stay cut off (#4291).
+    guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 || !startsAtWindowOrigin else { return }
     let content = NSRect(x: 0, y: 0, width: surface.width, height: wholeHeight)
     let size = window.frameRect(forContentRect: content).size
     var frame = NSRect(x: window.frame.minX, y: window.frame.maxY - size.height, width: size.width, height: size.height)
@@ -153,7 +154,11 @@ import ModelPlanShellInterface
     // The content follows the window, whatever the window made of the request.
     let actual = window.contentRect(forFrameRect: window.frame).height
     if abs(bounds.height - actual) > 0.5 { setFrameSize(NSSize(width: surface.width, height: actual)) }
+    if !startsAtWindowOrigin { setFrameOrigin(.zero) }
   }
+
+  /// The content of a titled window lies at the window's lower left corner, under the title bar.
+  private var startsAtWindowOrigin: Bool { abs(frame.minX) <= 0.5 && abs(frame.minY) <= 0.5 }
 
   /// A new page starts at its top.
   public func scrollBodyToTop() {

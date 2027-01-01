@@ -571,6 +571,117 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
+    /// The engine's own rows and permissions of a profile with an older key file (`saved-key-scenes.json`).
+    private static func savedKeyScene(_ name: String) throws -> (WireRowsSnapshot, WireConsentFacts) {
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../..")
+        func object(_ path: String) throws -> [String: Any] {
+            let data = try Data(contentsOf: root.appendingPathComponent(path).standardizedFileURL)
+            return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any], path)
+        }
+        let scenes = try XCTUnwrap(object("desktop/tests/shared/saved-key-scenes.json")["scenes"] as? [String: Any])
+        let scene = try XCTUnwrap(scenes[name] as? [String: Any], name)
+        var snapshot = try object("schema/app-cli/captures/WireRowsSnapshot.json")
+        var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
+        projection["rows"] = try XCTUnwrap(scene["rows"]); snapshot["projection"] = projection
+        return (try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot)),
+                try WireDecoder.decode(WireConsentFacts.self, from: JSONSerialization.data(withJSONObject: XCTUnwrap(scene["consent"]))))
+    }
+
+    @MainActor func testUnusableEntryInTheManagerAndFirstRun() async throws {
+        let (rows, facts) = try Self.savedKeyScene("unusable-entry")
+        for language in [SettingsLanguage.english, .chinese] {
+            let (manager, entry, client) = try await Self.manager(.unset, language: language)
+            entry.readerKeys = AppServerReaderKeyBackend(client: client, store: EngineStore()) { _ in
+                XCTFail("Listing the entry must not ask for a key")
+                return false
+            }
+            entry.acceptedFacts(facts)
+            entry.acceptedRows(rows)
+            var context = manager.editor.context
+            context.subscriptions = rows.projection.rows.map { row in
+                SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), source: .unavailable,
+                                     cause: ReaderCause(row.reason, nextStep: row.nextStep), tool: row.id)
+            }
+            manager.editor.update(context: context)
+            let first = TEManagedSubscriptions(entry: entry, editor: manager.editor, focus: "opencodego", firstRun: true)
+            for page in [manager, first] {
+                let listed = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let row = try XCTUnwrap(listed.first { $0["id"] as? String == "opencodego" })
+                XCTAssertEqual(row["status"] as? String, "failed")
+                XCTAssertEqual(row["reason"] as? String, "saved_key_refused")
+                XCTAssertEqual(row["reasonLabel"] as? String, language == .english ? "Key no longer works" : "密钥已失效")
+                let actions = try XCTUnwrap(row["actions"] as? [String])
+                XCTAssertTrue(actions.contains("key"))
+                XCTAssertFalse(actions.contains("retry"))
+                XCTAssertFalse(actions.contains("allow"))
+                if page === first { XCTAssertEqual(row["quotaConsent"] as? String, "allowed") }
+                let paths = try XCTUnwrap(row["routeFacts"] as? [String])
+                XCTAssertTrue(paths.contains(language == .english
+                    ? "OpenCode Go API key · Unknown · Permission granted · Not admitted · Not verified"
+                    : "OpenCode Go API 密钥 · 未知 · 权限已授予 · 未准入 · 尚未核实"))
+            }
+        }
+    }
+
+    /// #4291: the first run asks for the older key before anyone looked for it. Its place says "if there is one", and
+    /// names what is read otherwise. OpenCode Go's variable is named only when the engine found it set.
+    @MainActor func testTheFirstRunDoesNotSayThatAKeyWasSaved() async throws {
+        let saved = (en: "A key saved earlier in ModelPlan, if there is one", zh: "以前在 ModelPlan 里保存的密钥（如有）")
+        for (name, isSet) in [("waits-no-variable", false), ("waits-variable-set", true)] {
+            let (rows, facts) = try Self.savedKeyScene(name)
+            for language in [SettingsLanguage.english, .chinese] {
+                let english = language == .english
+                let (settings, entry, _) = try await Self.manager(.unset, language: language)
+                entry.acceptedFacts(facts)
+                entry.acceptedRows(rows)
+                let page = TEManagedSubscriptions(entry: entry, editor: settings.editor, focus: "opencodego", firstRun: true)
+                let listed = try XCTUnwrap(page.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let variables: [(ReaderKeyProvider, String?)] = [(.opencodego, isSet ? "OPENCODE_API_KEY" : nil),
+                                                                 (.deepseek, "DEEPSEEK_API_KEY"), (.zai, "Z_AI_API_KEY")]
+                for (provider, variable) in variables {
+                    let row = try XCTUnwrap(listed.first { $0["id"] as? String == provider.rawValue }, provider.rawValue)
+                    XCTAssertEqual(row["status"] as? String, "waiting", provider.rawValue)
+                    XCTAssertTrue((row["actions"] as? [String])?.contains("allow") == true, provider.rawValue)
+                    let place = try XCTUnwrap(row["localLocation"] as? String, provider.rawValue)
+                    XCTAssertTrue(place.hasPrefix(english ? saved.en : saved.zh), place)
+                    if let variable { XCTAssertTrue(place.contains(variable), place) }
+                    else { XCTAssertEqual(place, english ? saved.en : saved.zh) }
+                }
+            }
+        }
+    }
+
+    /// #4291: a possible older saved key of each provider is listed with its own reason and one control, which asks
+    /// before anything is allowed. Another try would change nothing, so none is offered.
+    @MainActor func testAWaitingSavedKeyIsDecidedOnItsRow() async throws {
+        for name in ["waits-no-variable", "waits-variable-set"] {
+            let (rows, facts) = try Self.savedKeyScene(name)
+            for provider in ReaderKeyProvider.allCases {
+                let tool = provider.rawValue
+                let (manager, entry, client) = try await Self.manager(.unset)
+                entry.controller.onRetryTool = { _ in XCTFail("no retry") }
+                entry.acceptedFacts(facts)
+                entry.acceptedRows(rows)
+                let listed = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+                let row = try XCTUnwrap(listed.first { $0["id"] as? String == tool }, tool)
+                XCTAssertEqual(row["status"] as? String, "failed", tool)
+                XCTAssertEqual(row["reason"] as? String, "saved_key_waits", tool)
+                XCTAssertEqual(row["attached"] as? Bool, true, tool)
+                let actions = try XCTUnwrap(row["actions"] as? [String], tool)
+                XCTAssertTrue(actions.contains("key-consent"), "\(tool): \(actions)")
+                XCTAssertFalse(actions.contains("retry"), "\(tool): \(actions)")
+                let page = try SubscriptionPage(manager, entry: entry)
+                defer { page.close() }
+                try page.press("fix." + tool)
+                guard case .confirmation(let asked) = entry.controller.phase else { return XCTFail("\(tool): nothing is asked") }
+                XCTAssertEqual(asked.intent.allowIDs, [tool + ".account_usage.api_key"])
+                XCTAssertNotNil(page.find("subscriptions.confirm." + tool), tool)
+                let grants = await client.grantCount()
+                XCTAssertEqual(grants, 0, "\(tool): nothing is allowed before the answer")
+            }
+        }
+    }
+
     @MainActor func testPageShowsOnlyEligibleRemovalAndSeparateHistory() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let (manager, entry, client) = try await Self.manager(.allowed, language: language)

@@ -200,7 +200,7 @@ import AppKit
         }
         test.title = language == .english ? "Test" : "测试"
         let isRefused = saved && entry.status.refused && !unconfirmed
-        refused.stringValue = isRefused ? ReaderKeyStatus.refusedLine.value(language) : ""
+        refused.stringValue = isRefused ? ReaderKeyStatus.problemLine(unusable: entry.status.unusable).value(language) : ""
         refused.isHidden = !isRefused
         save.title = isRefused ? SettingsWords.text("Replace", "更换", language) : language == .english ? "Save" : "保存"
         useFound.title = language == .english ? "Use this key" : "使用这个密钥"

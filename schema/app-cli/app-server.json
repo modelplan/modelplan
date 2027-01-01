@@ -4565,6 +4565,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6423,6 +6424,9 @@
           "maximum": 1,
           "minimum": 1,
           "type": "integer"
+        },
+        "unusable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -6482,7 +6486,7 @@
           "type": "string"
         },
         "reason": {
-          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted|not_verified)$",
           "type": "string"
         },
         "route": {
@@ -6564,6 +6568,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6635,6 +6640,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -8299,6 +8305,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",

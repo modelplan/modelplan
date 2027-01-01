@@ -234,6 +234,8 @@ const shows = (id, what) => check('the row says it', async d => {
 }, NOT_BUILT);
 /** One thing a state must do. `differs` names the languages where main does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
+// A check that opens several Decks or measures a different viewport needs its own page.
+const separate = (name, run) => ({ ...check(name, run), separate: true });
 
 const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
   check(`the ${kind} window just reset`, async d => {
@@ -845,14 +847,14 @@ const STATES = {
     check('the amount', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.reads(`${ROWS} .te-payg-value b`, words('prepaid-balance', d.locale)[0].split(' ')[0]);
-    }, en(CHANGE)),
+    }),
     check('the opened row shows the balance', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.openRow('Gemini CLI');
       await d.says(words('prepaid-balance', d.locale)[0].split(' ')[0]);
     }),
     // #3289: the engine writes all three; a kept balance says the day it was read.
-    check('the opened row names the balance and when it was read', async d => {
+    separate('the opened row names the balance and when it was read', async d => {
       const label = words('prepaid-balance', d.locale)[0].replace(/^\S+ /, ''), read = d.locale === 'en' ? 'last read' : '上次成功';
       for (const [extra, when] of [[{}, '10:39'], [{ failure: 'network', observed: SEEN_0920 }, '09:20'],
         [{ failure: 'network', observed: SEEN_1218 }, '12/18 09:20'], [{ failure: 'http_401', observed: SEEN_0920 }, '09:20']]) {
@@ -863,7 +865,7 @@ const STATES = {
       }
     }),
     // #3289: a kept balance is a kept number, so a failed sign-in follows the row of a reading that asks the user to act.
-    check('a failed sign-in keeps the grey balance and says what grey means', async d => {
+    separate('a failed sign-in keeps the grey balance and says what grey means', async d => {
       const row = 'failed-reading-user-must-act';
       const colour = () => d.page.locator('[data-role=quota-home-balance] .te-payg-value b').evaluate(node => getComputedStyle(node).color);
       await d.open(opened(sub('gemini', wallet), { history: true }));
@@ -882,7 +884,7 @@ const STATES = {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
     }, both(CHANGE)),
-    check('both spend notes fit beside their Usage links', async d => {
+    separate('both spend notes fit beside their Usage links', async d => {
       await d.page.setViewportSize({ width: 580, height: 528 });
       await d.open(opened(sub('gemini', wallet), { history: true }));
       await d.says(words('prepaid-balance', d.locale)[1]);
@@ -898,7 +900,7 @@ const STATES = {
         expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
       }
     }),
-    check('the spend notes leave room for the share and Usage link', async d => {
+    separate('the spend notes leave room for the share and Usage link', async d => {
       await d.page.setViewportSize({ width: 580, height: 528 });
       await d.open(scene([sub('gemini', wallet), sub('codex'), sub('claude')], { scope: 'gemini', history: true }));
       const rows = '[data-role=quota-home-single-usage]';
@@ -1235,11 +1237,14 @@ test('every state of the table has its checks, and every expected failure its no
 
 for (const row of table) for (const locale of LOCALES) {
   const checks = STATES[row.id] ?? [];
-  const passing = checks.filter(c => !c.differs[locale]);
+  const passing = checks.filter(c => !c.differs[locale] && !c.separate);
   if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
     // The wallet checks reopen the Deck for several readings, sign-in failures and spend layouts.
     if (row.id === 'prepaid-balance') test.slow();
     for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale)));
+  });
+  for (const c of checks.filter(c => c.separate)) test(`state ${row.id} (${locale}), ${c.name}`, async ({ page }) => {
+    await c.run(deck(page, locale));
   });
   for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {
     test.fail(true, `main differs from design v5; changed by ${c.differs[locale]}`);

@@ -186,6 +186,7 @@
         "schema_changed",
         "http_401",
         "saved_key_refused",
+        "saved_key_waits",
         "key_save_unconfirmed",
         "key_removal_unfinished",
         "http_403",

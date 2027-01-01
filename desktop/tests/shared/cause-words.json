@@ -1131,6 +1131,41 @@
   {
    "tools": [
     "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
+   "code": "saved_key_waits",
+   "class": "user_must_act",
+   "action": "open_settings_consent",
+   "text": {
+    "en": "Saved key needs permission",
+    "zh": "保存的密钥需要授权"
+   },
+   "nextStep": {
+    "en": "An older saved key may be here. Allow API key reading to show the quota.",
+    "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+   },
+   "paused": {
+    "en": "Never read successfully; automatic reading is paused. Last try: Saved key needs permission.",
+    "zh": "从未读取成功，已暂停自动读取。上次尝试：保存的密钥需要授权。"
+   }
+  },
+  {
+   "tools": [
+    "claude",
     "cursor",
     "copilot",
     "gemini",

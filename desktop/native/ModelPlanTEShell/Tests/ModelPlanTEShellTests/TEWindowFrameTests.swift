@@ -131,6 +131,30 @@ final class TEWindowFrameTests: XCTestCase {
     XCTAssertEqual(frame.bounds.height, 522, accuracy: 0.5)
   }
 
+  /// #4291: content of the right height that lies outside its window (the navigation and the top of the page cut off, an
+  /// empty strip below) is put back, by the height that is asked for again and by the second look after a layout pass.
+  @MainActor
+  func testContentOutOfPlaceIsPutBackIntoItsWindow() async throws {
+    let frame = TEWindowFrame(surface: try Self.surface("settings"), finish: .silver)
+    let window = frame.makeWindow(title: "Settings")
+    defer { window.close() }
+    frame.maximumContentHeight = 900
+    frame.setBodyHeight(507, reduceMotion: true)
+    XCTAssertEqual(frame.frame.origin, .zero)
+    frame.setFrameOrigin(NSPoint(x: 0, y: 300))
+    XCTAssertEqual(frame.frame.minY, 300, "the window itself puts it back, so this proves nothing")
+    frame.setBodyHeight(507, reduceMotion: true)
+    XCTAssertEqual(frame.frame.origin, .zero)
+    XCTAssertEqual(frame.frame.height, 507, accuracy: 0.5)
+    XCTAssertEqual(window.contentRect(forFrameRect: window.frame).height, 507, accuracy: 0.5)
+
+    frame.setBodyHeight(620, reduceMotion: true)
+    frame.setFrameOrigin(NSPoint(x: 0, y: 113))
+    for _ in 0..<100 where frame.frame.origin != .zero { try await Task.sleep(for: .milliseconds(10)) }
+    XCTAssertEqual(frame.frame.origin, .zero, "the second look also puts it back")
+    XCTAssertEqual(frame.frame.height, 620, accuracy: 0.5)
+  }
+
   /// #3151: a page taller than the display keeps the window at the display's height; the right side scrolls as one, and a
   /// control reached below the fold scrolls into view.
   @MainActor
