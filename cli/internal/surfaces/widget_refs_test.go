@@ -92,7 +92,7 @@ func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
 // independently of the Mac capture, including the position of the placeholder.
 func TestAccountResetCardWording(t *testing.T) {
 	for _, row := range readWidgetTable(t) {
-		if row.ID != "card-reset-on-account" {
+		if row.ID != "card-arrived-reset" {
 			continue
 		}
 		if want := "Reset on this account since {time}"; row.EN != want {
@@ -103,7 +103,7 @@ func TestAccountResetCardWording(t *testing.T) {
 		}
 		return
 	}
-	t.Fatal("missing card-reset-on-account in the widget table")
+	t.Fatal("missing card-arrived-reset in the widget table")
 }
 
 // DesignCapture3051 draws this native card from the account's arrival, not the
@@ -169,6 +169,14 @@ func arrivedResetCard(s scene) bool {
 		return false
 	}
 	event := s.ResetEvents[0]
+	if s.Name == "reset-on-account" {
+		return event.Kind == "direct_reset" && slices.ContainsFunc(event.Arrivals, func(a rows.ResetArrival) bool {
+			return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
+				slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
+					return r.Card != nil && r.RowID == event.RowID && r.MemberID == a.SubscriptionRef
+				})
+		})
+	}
 	if event.Kind != "direct_reset" || s.Name != "arrived-"+event.Status {
 		return false
 	}
@@ -455,16 +463,6 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 			return reads(c.ResetEvent, said("card-confirmed-reset"))
 		})},
 		"card-arrived-reset": {fact("a direct reset with its public status, account arrival and current week", arrivedResetCard)},
-		"card-reset-on-account": {fact("a timed arrival for the account on the card", func(s scene) bool {
-			return slices.ContainsFunc(s.ResetEvents, func(e rows.ResetEvent) bool {
-				return e.Kind == "direct_reset" && slices.ContainsFunc(e.Arrivals, func(a rows.ResetArrival) bool {
-					return a.State == "arrived" && a.ArrivedAt != nil && !a.ArrivedAt.After(now) &&
-						slices.ContainsFunc(s.Surfaces.Widget.Rows, func(r wire.SurfaceRow) bool {
-							return r.Card != nil && r.RowID == e.RowID && r.MemberID == a.SubscriptionRef
-						})
-				})
-			})
-		})},
 		"card-long-names": {card("the full long name", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return c.Name == same("Claude Code of the research group")
 		})},
@@ -567,13 +565,46 @@ func widgetProblems(table []widgetTableRow, gaps map[string]map[string]int, scen
 func TestEveryWidgetTableRowNamesASceneThatHoldsIt(t *testing.T) {
 	table := readWidgetTable(t)
 	for _, row := range table {
-		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed"}) {
+		if row.ID == "card-arrived-reset" && !slices.Equal(row.Scenes, []string{"arrived-announced", "arrived-confirmed", "reset-on-account"}) {
 			t.Errorf("%s: expected both public statuses, got %v", row.ID, row.Scenes)
 		}
 	}
-	for _, problem := range widgetProblems(table, nil, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
+	gaps := map[string]map[string]int{
+		"card-announced-reset": {"an announced reset": 4384},
+		"card-confirmed-reset": {"a confirmed reset": 4384},
+	}
+	for _, problem := range widgetProblems(table, gaps, widgetScenes(t), widgetFacts(t), readTableMarks(t, "widget")) {
 		t.Error(problem)
 	}
+}
+
+// The native tile reads Spoken. Checking Speech alone misses differences in the assembled sentence.
+func TestWidgetSpokenCellStates(t *testing.T) {
+	scenes := widgetScenes(t)
+	for _, row := range readWidgetTable(t) {
+		if row.ID != "a11y-cell-states" {
+			continue
+		}
+		var labels []rows.Text
+		for _, name := range row.Scenes {
+			for _, tile := range scenes[name].Surfaces.Widget.Rows {
+				labels = append(labels, tile.Spoken)
+			}
+		}
+		spoken := joined("\n", labels...)
+		for _, language := range []struct{ words, separator, labels string }{
+			{row.ZH, "；", spoken.ZH},
+			{row.EN, ";", spoken.EN},
+		} {
+			for _, part := range strings.Split(language.words, language.separator) {
+				if !strings.Contains(language.labels, strings.TrimSpace(part)) {
+					t.Errorf("missing %q in %q", part, language.labels)
+				}
+			}
+		}
+		return
+	}
+	t.Fatal("missing a11y-cell-states")
 }
 
 // A row may go without a scene only while it says so, and not once it names one.

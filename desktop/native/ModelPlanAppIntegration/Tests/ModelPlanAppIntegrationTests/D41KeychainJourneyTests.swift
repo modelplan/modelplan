@@ -95,11 +95,11 @@ private actor D41Engine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]),
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = D41Engine(store: target, facts: consent, rows: snapshot); holder.engine = value; return value }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil || (rowState == "fresh" && app.composition.accountMembers.members.isEmpty) { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertNotNil(controller.facts)
-        tearDownOnMain { await app.composition.stop(); app.composition.dock.close() }
         return (app, try XCTUnwrap(holder.engine))
     }
     private func views(_ root: NSView) -> [NSView] { [root] + root.subviews.flatMap(views) }
@@ -119,7 +119,10 @@ private actor D41Engine: EngineClient {
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("allow"))
         let before = await engine.recorded()
         XCTAssertTrue(before.isEmpty, "presenting the page asks nothing of the system")
-        page.perform(tool: "claude", action: "allow", window: NSWindow())
+        let window = NSWindow()
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        page.perform(tool: "claude", action: "allow", window: window)
         var grants: [WireConsentGrantParams] = []
         for _ in 0..<300 where grants.isEmpty { try await Task.sleep(for: .milliseconds(10)); grants = await engine.recorded() }
         XCTAssertEqual(grants.count, 1)

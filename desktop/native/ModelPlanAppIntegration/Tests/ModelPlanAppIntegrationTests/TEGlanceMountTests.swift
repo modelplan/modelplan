@@ -33,6 +33,14 @@ import ModelPlanWire
         }
     }
 
+    private func retireAfterTest(_ app: EngineDockMenuApplication) {
+        tearDownOnMain {
+            app.teGlance?.closeAtOnce()
+            app.removeStatusItem()
+            await app.prepareForTermination()
+        }
+    }
+
     /// The Deck as the entry sees it.
     @MainActor private final class DeckConsole: EngineRowsConsoleSurface {
         var shows = 0
@@ -103,7 +111,7 @@ import ModelPlanWire
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
-        defer { app.removeStatusItem(); app.composition.dock.close() }
+        retireAfterTest(app)
         XCTAssertEqual(app.composition.latestSettings?.effective.skin, .teSystem, "the release does not write a TE skin preference")
         app.installStatusItem(); app.renderMenu()
         app.teEntry.doubleClickMs = { 0 }    // every click below is a press of its own
@@ -226,7 +234,7 @@ import ModelPlanWire
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
-        defer { app.removeStatusItem(); app.composition.dock.close() }
+        retireAfterTest(app)
         app.teEntry.doubleClickMs = { 0 }
         // Two synthetic displays right of every real one; the widget is on B.
         let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
@@ -271,7 +279,7 @@ import ModelPlanWire
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
-        defer { app.removeStatusItem(); app.composition.dock.close() }
+        retireAfterTest(app)
         // Two synthetic displays right of every real one.
         let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100
         let a = StatusItemAnchor.Display(frame: CGRect(x: left, y: 0, width: 1920, height: 1080), visibleFrame: CGRect(x: left, y: 0, width: 1920, height: 1055), id: 1)
@@ -336,7 +344,7 @@ import ModelPlanWire
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeConsole: { _ in console }, activateSettings: {})
         await app.prepare()
-        defer { app.removeStatusItem(); app.composition.dock.close() }
+        retireAfterTest(app)
         app.teEntry.doubleClickMs = { 0 }
         // Two synthetic displays right of every real one.
         let left = (StatusItemAnchor.Display.system().map(\.frame.maxX).max() ?? 0) + 100

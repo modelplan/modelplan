@@ -1505,6 +1505,30 @@ import XCTest
         }
     }
 
+    func testDateOnlyResetAtTheStartOfTheGlanceLane() throws {
+        let (surface, _) = try Self.shows("announced-reset")
+        let lanes = try XCTUnwrap(surface.lanes)
+        let index = try XCTUnwrap(lanes.firstIndex { $0.lane.announced?.isEmpty == false })
+        let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes[index].lane.announced?.first))
+        // A date-only reset for today is at now. Compare the full outline to the same
+        // diamond farther down the lane, clear of the now line.
+        let drawn = try Self.picture(surface, now: at, chinese: false, file: "date-reset-today")
+        let y = 292.5 + CGFloat(index) * 16
+        let rows = try JSONSerialization.jsonObject(with: Self.read("desktop/tests/shared/states/glance.json"))
+        let table = try XCTUnwrap(rows as? [[String: Any]])
+        let row = try XCTUnwrap(table.first { $0["id"] as? String == "date-reset-today" })
+        let marked = (row["code_differs"] as? String)?.hasSuffix("[differs: native]") == true
+        // The now line is at 104. Find the hollow centre and four light points to its right.
+        let complete = (110...118).contains { x in
+            let centre = CGFloat(x)
+            return red(drawn, centre, y) < 60 &&
+                [(-3.5, 0.0), (3.5, 0.0), (0.0, -3.5), (0.0, 3.5)].allSatisfy { dx, dy in
+                    red(drawn, centre + CGFloat(dx), y + CGFloat(dy)) > 180
+                }
+        }
+        XCTAssertEqual(complete, !marked, "date-reset-today: the whole diamond must clear the now line")
+    }
+
     func testAnAnnouncedResetIsAHollowDiamondOnItsLane() throws {
         let (surface, now) = try Self.shows("announced-reset")
         let lanes = try XCTUnwrap(surface.lanes), index = try XCTUnwrap(lanes.firstIndex { $0.lane.announced?.isEmpty == false })

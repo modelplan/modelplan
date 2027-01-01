@@ -22,6 +22,7 @@ planning remains CLI-only. `common.json` contains shared definitions.
 | `plugin install claude-code --json` / `plugin install codex --json` | [plugin-install.json](plugin-install.json) | Explicit foreground host marketplace commands; host output goes to stderr. |
 | Same plugin commands with `--offline` | [plugin-install.json](plugin-install.json) | Plan only; no host lookup, execution or network. |
 | `--help` | [help.json](help.json) | Human text, no collection. |
+| `version` | [version.json](version.json) | About checks the CLI on PATH. One text line, no collection or writes. |
 | `app-reset-files --preview` | [app-reset-preview.json](app-reset-preview.json) | The Mac app lists the paths its helper would clear. |
 | `app-reset-files --confirm` | [app-reset-confirm.json](app-reset-confirm.json) | After confirmation and Keychain deletion, the app replaces itself with the helper. The helper checks for a running app and applies the file reset. |
 | `connections --json` | [connections.json](connections.json) | Cached status/presence only. |

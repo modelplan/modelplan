@@ -324,6 +324,15 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 			return exitUsage
 		}
 	}
+	if cmd == "version" {
+		// Keep the usual base URL validation without opening a store or cleaning up files.
+		if _, err := publication.New(c.base, nil, version); err != nil {
+			fmt.Fprintln(stderr, err)
+			return exitUsage
+		}
+		fmt.Fprintln(stdout, "modelplan", version)
+		return 0
+	}
 	// Offline commands can still record observations. Classify the actual
 	// operation before opening the cache or erasing identity evidence.
 	readOnlyCommand := false
@@ -336,7 +345,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		readOnlyCommand = fs.NArg() == 0
 	case "connect":
 		readOnlyCommand = c.json
-	case "connections", "codexbar", "project-labels":
+	case "connections", "project-labels":
 		readOnlyCommand = fs.NArg() == 0 || fs.Arg(0) == "status" ||
 			cmd == "connections" && fs.Arg(0) == "refresh" && c.offline
 	case "usage":
@@ -498,10 +507,6 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 
 	switch cmd {
-	case "version":
-		fmt.Fprintln(stdout, "modelplan", version)
-		return 0
-
 	case "sync":
 		if *background {
 			if err := startDetached("sync", "--quiet", "--base", c.base); err != nil {

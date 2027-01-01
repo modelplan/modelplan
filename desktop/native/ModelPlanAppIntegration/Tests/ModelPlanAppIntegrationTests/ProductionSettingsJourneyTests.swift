@@ -249,7 +249,7 @@ import ModelPlanDock
             guard !Task.isCancelled else { return }
             commit("fixture", .left, 0.35)
         }
-        defer { delayedSave.cancel() }
+        tearDownOnMain { delayedSave.cancel(); await delayedSave.value }
         let saved = try await waitForPlacement(in: store, after: after.revision, edge: .left) {
             host.edgePresentation?.placement
         }
