@@ -4308,6 +4308,7 @@ public struct WireCockpitLastModel: Codable, Sendable {
         try c.encodeIfPresent(`fast`, forKey: .`fast`)
     }
     private func validate() throws {
+        guard model != nil || modelDisplay != nil else { throw WireDecodeError.invalidIdentity }
     }
 }
 

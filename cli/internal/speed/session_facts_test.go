@@ -167,6 +167,15 @@ func TestLastUseNamesTheNewestRequest(t *testing.T) {
 		{"a request from the future is ignored", days, []SessionRequest{{At: at(5), Model: "big"}}, LastUse{Model: "listed-last"}},
 		{"mode not kept, always fast", []SessionDay{{Day: today, Model: "big", Speed: "fast"}}, []SessionRequest{{At: at(-5), Model: "big"}}, LastUse{Model: "big", Fast: true}},
 		{"mode not kept, sometimes fast", []SessionDay{{Day: today, Model: "big", Speed: "fast"}, {Day: today, Model: "big"}}, []SessionRequest{{At: at(-5), Model: "big"}}, LastUse{Model: "big"}},
+		// An older engine rounded a request's end down to its minute (no Exact), so it may have ended after an exact one of
+		// that minute: what the two disagree on is not known.
+		{"a rounded minute leaves the model open", days, []SessionRequest{{At: at(-5), Model: "big", Effort: "high"}, {At: at(-5).Add(20 * time.Second), Model: "listed-last", Effort: "high", Exact: true}}, LastUse{}},
+		{"it leaves the effort open", days, []SessionRequest{{At: at(-5), Model: "big", Effort: "high"}, {At: at(-5).Add(20 * time.Second), Model: "big", Effort: "low", Exact: true}}, LastUse{Model: "big"}},
+		{"it leaves the mode open", days, []SessionRequest{{At: at(-5).Add(20 * time.Second), Model: "big", Effort: "high", Speed: "fast", Exact: true}, {At: at(-5), Model: "big", Effort: "high"}}, LastUse{Model: "big", Effort: "high"}},
+		{"what the two agree on stays", days, []SessionRequest{{At: at(-5), Model: "big", Effort: "high"}, {At: at(-5).Add(20 * time.Second), Model: "big", Effort: "high", Exact: true}}, LastUse{Model: "big", Effort: "high"}},
+		{"two rounded to one minute", days, []SessionRequest{{At: at(-5), Model: "big"}, {At: at(-5), Model: "listed-last"}}, LastUse{}},
+		{"an exact time past the rounded minute is newer", days, []SessionRequest{{At: at(-5), Model: "big", Effort: "high"}, {At: at(-4), Model: "listed-last", Effort: "max", Exact: true}}, LastUse{Model: "listed-last", Effort: "max"}},
+		{"an exact time before it is older", days, []SessionRequest{{At: at(-5), Model: "big", Effort: "high"}, {At: at(-5).Add(-time.Second), Model: "listed-last", Effort: "max", Exact: true}}, LastUse{Model: "big", Effort: "high"}},
 	} {
 		s := PerfSession{Source: "claude-code", Days: c.days, LastRequests: c.requests}
 		if got := s.LastUse(now); got != c.want {

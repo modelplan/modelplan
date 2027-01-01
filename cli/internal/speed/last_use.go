@@ -14,7 +14,9 @@ type LastUse struct {
 }
 
 // LastUse reads the session's newest dated request. A session without one on its last recorded day (an older ledger)
-// names the model that day lists last, as the recent sessions do, and no effort: a day's sums date nothing.
+// names the model that day lists last, as the recent sessions do, and no effort: a day's sums date nothing. A time an
+// older engine rounded down can be anywhere in its minute, so what the requests that may have ended last disagree on is
+// not reported, and nothing at all when they name different models.
 func (s PerfSession) LastUse(now time.Time) LastUse {
 	var lastDay SessionDay
 	for _, d := range s.Days {
@@ -22,13 +24,38 @@ func (s PerfSession) LastUse(now time.Time) LastUse {
 			lastDay = d
 		}
 	}
-	model, effort, mode := lastDay.Model, "", ""
-	var at time.Time
+	var dated []SessionRequest
+	var last SessionRequest // the one that begins last; of several that begin together, an exact one
 	for _, r := range s.LastRequests {
-		if r.Model == "" || r.At.IsZero() || r.At.After(now) || r.At.Before(at) || day(r.At) < lastDay.Day {
+		if r.Model == "" || r.At.IsZero() || r.At.After(now) || day(r.At) < lastDay.Day {
 			continue
 		}
-		at, model, effort, mode = r.At, r.Model, r.Effort, r.Speed
+		dated = append(dated, r)
+		if r.At.After(last.At) || r.At.Equal(last.At) && !r.MinuteOnly() {
+			last = r
+		}
+	}
+	model, effort, mode := lastDay.Model, last.Effort, last.Speed
+	if len(dated) > 0 {
+		model = last.Model
+	}
+	for _, r := range dated {
+		end := r.At
+		if r.MinuteOnly() {
+			end = end.Add(time.Minute - time.Nanosecond)
+		}
+		if end.Before(last.At) {
+			continue // surely older than the last one
+		}
+		if r.Model != last.Model {
+			return LastUse{}
+		}
+		if r.Effort != last.Effort {
+			effort = ""
+		}
+		if r.Speed != last.Speed {
+			mode = ""
+		}
 	}
 	use := LastUse{Effort: effort, Fast: mode == "fast" || mode == "" && s.onlyFast(model)}
 	use.Model, use.Approx = SessionModel(s.Source, model, lastDay.Day)

@@ -551,6 +551,9 @@ func emitStruct(b *bytes.Buffer, d *declaration) {
 		if d.Swift == "WireRequest" {
 			fmt.Fprintln(b, "        try WireValidation.identity(method)\n        if method == \"credentials/result\" {\n            guard let params = params else { throw WireDecodeError.invalidAuthorization }\n            _ = try WireDecoder.decode(WireCredentialResult.self, from: JSONEncoder().encode(params))\n        }")
 		}
+	case "WireCockpitLastModel":
+		// Every field may be left out, so without this an object of another shape would decode as a model with none.
+		fmt.Fprintln(b, "        guard model != nil || modelDisplay != nil else { throw WireDecodeError.invalidIdentity }")
 	case "WireInitializeParams", "WireInitializeResult":
 		fmt.Fprintln(b, "        try WireValidation.protocolVersion(protocolVersion)")
 	case "RowsProjection", "WireRowsProjection":
