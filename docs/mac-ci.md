@@ -972,15 +972,18 @@ The order is: build, head check, pictures and their upload, put back, head check
 start while the tests run. Files under the runner's home (the SwiftPM and npm caches) are not copied.
 
 Picture code is pull request code, so putting back trusts nothing it could write. Before it runs, the job records in step
-outputs, which later code cannot change, a digest of the copies (names, modes, links and contents) and its own
-environment. The restore runs in a shell that reads no startup file and first compares the environment, so that nothing
-left in the environment or `PATH` file reaches a test; then it compares what came back with the digest. Either difference
-is red. The package tests run the scripts taken from `main` only while their digest, recorded before any pull request
-code ran, still holds.
+outputs, which later code cannot change, a digest of the copies (names, modes, links and contents), its own environment,
+and for each directory on `PATH` what a name looked up there would run (the file behind each link, with its inode, size
+and change time). The restore runs in a shell that reads no startup file and first compares the environment and those
+directories, before it looks up any command by name: a `bash`, `swift` or `node` that the pictures added or changed
+there reaches no test. Then it compares what came back with the digest. Any difference is red. The package tests run the
+scripts taken from `main` only while their digest, recorded before any pull request code ran, still holds, and start the
+runner with `/bin/bash`.
 
-This is a check, not a second machine. It does not see a process that outlives the pictures outside the scratches, a tool
-or a setting it changes under the runner's home or in a writable tool directory, or what it does as administrator, which
-hosted runners allow. Only a runner of its own would, and [one Mac job per head](#pull-request-mac-job-3032) excludes it.
+This is a check, not a second machine. It does not see a process that outlives the pictures outside the scratches, a
+file that a tool loads or reads (a library, a cache or a setting, under the runner's home, in Xcode or elsewhere outside
+`PATH`), or what it does as administrator, which hosted runners allow. Only a runner of its own would, and
+[one Mac job per head](#pull-request-mac-job-3032) excludes it.
 
 **GUI classes in this job (#3053).** Directly after the headless leg, on the same build,
 `desktop/native/tools/ci/pr-gui-classes.sh` runs the window-server classes of the app integration tests that name a type the

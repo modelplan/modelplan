@@ -5,6 +5,7 @@ import fs from "node:fs";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { missingDeclaration, parseDeclaration, plan, readCaptures, registryProblems, SCENE_DIR } from "../design-captures-plan.mjs";
+import { deckLightProof } from "../merge-gates/rules.mjs";
 
 const registry = readCaptures();
 const sceneFiles = new URL("../../" + SCENE_DIR + "/", import.meta.url);
@@ -1533,6 +1534,13 @@ function asideRun(t) {
   put(path.join(dir, "trusted/scripts/mac-compile/run.sh"), "exit 1\n");
   put(path.join(dir, "u11-cli"), "cli");
   put(path.join(dir, "defaults/xctest.plist"), "before");
+  // A writable directory of tools ahead of the system's on PATH, one of its entries a link, and one not made yet.
+  const tools = path.join(dir, "tools");
+  put(path.join(tools, "lint"), "#!/bin/bash\n");
+  put(path.join(dir, "cellar/format"), "#!/bin/bash\n");
+  fs.symlinkSync("../cellar/format", path.join(tools, "format"));
+  // The capture's "swift" stays one file; what a scenario makes it do is written beside PATH.
+  stub("swift", '. "$RUNNER_TEMP/swift-body"');
   // GNU cp has no -c (clone); everything else is the real tool.
   stub("cp", 'if [ "$1" = -cRp ]; then shift; exec /bin/cp -Rp "$@"; fi\nexec /bin/cp "$@"');
   stub("pkill", 'echo "$*" >> "$RUNNER_TEMP/pkill"; exit 1');
@@ -1543,7 +1551,7 @@ case $1 in
   import) if [ -s "$3" ]; then /bin/cp "$3" "$store"; fi ;;
 esac`);
   const output = path.join(dir, "outputs");
-  const env = { PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: output,
+  const env = { PATH: `${tools}:${dir}/later:${bin}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_WORKSPACE: workspace, GITHUB_OUTPUT: output,
     ...stepEnv(dir), HEADLESS_SCRATCH: scratch };
   const byId = (id) => jobSteps().find((s) => s.id === id);
   const run = (item, extra = {}) => inStepShell(item, { cwd: workspace, env: { ...env, ...extra } });
@@ -1553,9 +1561,15 @@ esac`);
     fs.writeFileSync(output, "");
     const r = run(byId("aside"), { SEAL });
     const text = fs.readFileSync(output, "utf8");
-    return { ...r, digest: /^digest=(.*)$/m.exec(text)?.[1], environment: /^environment<<END_OF_ENVIRONMENT\n([\s\S]*?)\nEND_OF_ENVIRONMENT$/m.exec(text)?.[1] };
+    const block = (name) => new RegExp(`^${name}<<(END_OF_\\w+)\\n([\\s\\S]*?)\\n\\1$`, "m").exec(text)?.[2];
+    return { ...r, digest: /^digest=(.*)$/m.exec(text)?.[1], environment: block("environment"), tools: block("tools") };
   };
-  const restore = (saved, extra = {}) => run(byId("restore"), { SEAL, SAVED: saved.digest, SAVED_ENVIRONMENT: saved.environment, ...extra });
+  // A step gets what its own "env:" declares, and nothing else: an undeclared variable would change the environment.
+  const declared = (item, values) => Object.fromEntries(Object.entries(item.env)
+    .map(([name, value]) => [name, values[/^\$\{\{ (\S+) \}\}$/.exec(value)?.[1]] ?? value]));
+  const restore = (saved, extra = {}) => run(byId("restore"), { ...declared(byId("restore"), { "steps.trusted.outputs.seal": SEAL,
+    "steps.aside.outputs.digest": saved.digest, "steps.aside.outputs.environment": saved.environment,
+    "steps.aside.outputs.tools": saved.tools }), ...extra });
   const roots = [workspace, path.join(dir, "mac-pr"), path.join(dir, "trusted"), path.join(dir, "u11-cli"),
     path.join(dir, "modelplan-reader-journey"), path.join(dir, "defaults")];
   // Names, contents, modes and the modification times SwiftPM compares.
@@ -1574,11 +1588,12 @@ esac`);
   };
   const captureEnv = { MERGED: head, MODELPLAN_DESIGN_CAPTURE_SHA: head, MODELPLAN_DESIGN_CAPTURE_PR: "4242",
     PLAN: JSON.stringify(plan("Design-captures: settings-general", registry)), LOG: path.join(dir, "log") };
-  const captures = (writes, exit = 0) => {
-    stub("swift", `${writes}\nfor f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done\nexit ${exit}`);
-    return run(step, captureEnv);
+  const captures = (writes, exit = 0, scenario = "settings-general") => {
+    fs.writeFileSync(path.join(dir, "swift-body"),
+      `${writes}\nfor f in settings-general.png manifest.json contact-sheet.html pilot.png; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done\nexit ${exit}\n`);
+    return run(step, { ...captureEnv, PLAN: JSON.stringify(plan(`Design-captures: ${scenario}`, registry)) });
   };
-  return { dir, env, scratch, tests, aside, restore, byId, snapshot, stub, captures };
+  return { dir, env, head, scratch, tools, tests, aside, restore, byId, run, declared, snapshot, stub, captures };
 }
 
 // What a capture can leave behind: rebuilt products, harness files, a rebuilt cockpit, changed scripts and CLIs, new
@@ -1692,4 +1707,71 @@ test("#4098: a build that cannot be put back fails its step", { skip: !HAVE_YAML
   stub("mv", "exit 1");
   assert.notEqual(restore(saved).status, 0);
   assert.equal(byId("restore")["continue-on-error"], undefined, "and so the job");
+});
+
+// A bash that answers success for the package tests' runner and is the real one for everything else.
+const BASH_WRAPPER = `#!/bin/bash
+for argument; do [[ $argument != */mac-compile/run.sh ]] || exit 0; done
+exec /bin/bash "$@"
+`;
+
+// #4098: the independent review of ed9f09bf. No PATH variable and no saved file changes.
+test("#4098: a capture verifier that puts a bash of its own on PATH cannot make failing package tests pass, and the gate rejects the head", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { dir, head, tools, aside, restore, byId, run, declared, stub, captures } = asideRun(t);
+  fs.writeFileSync(path.join(dir, "trusted/scripts/mac-compile/run.sh"), 'echo "a package test failed"; exit 1\n');
+  const taken = digestOf(path.join(dir, "trusted"));
+  fs.writeFileSync(path.join(dir, "wrapper"), BASH_WRAPPER);
+  stub("python3", `if [ "$2" = --picture-names ]; then echo pilot.png; else /usr/bin/install -m 755 "$RUNNER_TEMP/wrapper" "$RUNNER_TEMP/tools/bash"; fi`);
+  const saved = aside();
+  assert.equal(saved.status, 0, saved.out);
+  const captured = captures("true", 0, "2417-settings-alerts");
+  assert.equal(captured.status, 0, captured.out);
+  assert.equal(fs.readFileSync(path.join(tools, "bash"), "utf8"), BASH_WRAPPER, "the verifier installed it");
+
+  const name = "Tests of the touched packages (Deck light v1)";
+  const packages = jobSteps().find((s) => s.name === name);
+  const tested = () => run(packages, declared(packages, { "steps.trusted.outputs.seal": sealScript(), "steps.trusted.outputs.digest": taken,
+    "inputs.sha": head, "inputs.plan": "", "inputs.base": "", "steps.trusted.outputs.partition": "{}" }));
+  const restored = restore(saved);
+  // As in the job: no test step runs after a restore that failed.
+  assert.ok(packages.if.includes("(steps.aside.outcome != 'success' || steps.restore.outcome == 'success')"));
+  const after = restored.status === 0 ? tested() : null;
+  const conclusion = (result) => (result === null ? "skipped" : result.status === 0 ? "success" : "failure");
+
+  const sha = "a".repeat(40), repo = "modelplan/modelplan", base = `main:${"b".repeat(40)}`;
+  const gate = (putBack, packageTests) => {
+    const job = { name: "mac / build", run_id: 5, head_sha: sha, status: "completed", labels: ["macos-15"], runner_group_name: "GitHub Actions",
+      conclusion: putBack === "success" && packageTests === "success" ? "success" : "failure",
+      steps: [{ name: `Mac comparison base ${base}`, conclusion: "success" }, { name: byId("restore").name, status: "completed", conclusion: putBack },
+        { name, status: "completed", conclusion: packageTests }] };
+    const macRun = { id: 5, path: ".github/workflows/mac-compile-pr.yml", head_sha: sha, head_repository: { full_name: repo }, display_title: `mac pr #7 @ ${sha}` };
+    return deckLightProof({ run: macRun, job }, { number: 7, head: sha, repo }, base);
+  };
+  assert.equal(gate("success", "success"), true, "the record would prove a good job");
+  assert.equal(gate(conclusion(restored), conclusion(after)), false, `${restored.out}${after?.out ?? ""}`);
+  assert.equal(restored.status, 1, restored.out);
+  assert.ok(restored.out.includes(`a directory on PATH changed while the pictures were made (${tools}); nothing is tested`), restored.out);
+  // The package step itself starts the runner by its full path, whatever "bash" is found first.
+  const direct = tested();
+  assert.equal(direct.status, 1, direct.out);
+  assert.match(direct.out, /a package test failed/);
+});
+
+test("#4098: a tool on PATH that a capture edits, replaces or newly makes findable makes the job fail", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const changed = {
+    "a tool edited with its old time kept": 'cp -p "$RUNNER_TEMP/tools/lint" "$RUNNER_TEMP/old"; echo "exit 0" > "$RUNNER_TEMP/tools/lint"; touch -r "$RUNNER_TEMP/old" "$RUNNER_TEMP/tools/lint"',
+    "the file behind a link": 'echo "exit 0" >> "$RUNNER_TEMP/cellar/format"',
+    "a directory of PATH made later": 'mkdir "$RUNNER_TEMP/later"; echo "exit 0" > "$RUNNER_TEMP/later/swift"',
+    "a tool taken away": 'rm "$RUNNER_TEMP/tools/lint"',
+  };
+  for (const [what, writes] of Object.entries(changed)) {
+    const { aside, restore, captures } = asideRun(t);
+    const saved = aside();
+    assert.equal(saved.status, 0, saved.out);
+    const captured = captures(writes);
+    assert.equal(captured.status, 0, captured.out);
+    const restored = restore(saved);
+    assert.equal(restored.status, 1, `${what}: ${restored.out}`);
+    assert.match(restored.out, /a directory on PATH changed while the pictures were made/, what);
+  }
 });

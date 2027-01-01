@@ -190,6 +190,28 @@ jobs:
                   add(content.digest())
 
 
+          def found(directory):
+              # What a name looked up here would run: the file behind every link, by inode, size and times. Only an
+              # administrator can set a change time back.
+              entries = []
+              for name in sorted(os.listdir(directory)) if os.path.isdir(directory) else []:
+                  path = os.path.join(directory, name)
+                  entry = [name, os.readlink(path) if os.path.islink(path) else None]
+                  if os.path.exists(path):
+                      at = os.stat(path)
+                      entry.append(at.st_mode)
+                      if not stat.S_ISDIR(at.st_mode):
+                          entry.extend((at.st_ino, at.st_size, at.st_mtime_ns, at.st_ctime_ns))
+                  entries.append(entry)
+              return hashlib.sha256(repr(entries).encode()).hexdigest()
+
+
+          if sys.argv[1] == "--path":
+              # One line per directory of PATH. A relative entry lies in the checkout, which is put back.
+              for directory in sys.argv[2].split(":"):
+                  if os.path.isabs(directory):
+                      print(found(directory), directory)
+              sys.exit()
           # By position, not by path: a copy and the place it goes back to give the same digest.
           for number, top in enumerate(sys.argv[1:]):
               if os.path.lexists(top):
@@ -319,13 +341,18 @@ jobs:
             defaults export "$domain" "$aside/defaults/$domain.plist"
             sealed+=("$aside/defaults/$domain.plist")
           done
-          # In step outputs before any picture code runs: what has to come back, and the environment of the job.
+          # In step outputs before any picture code runs: what has to come back, the environment of the job, and what
+          # the directories on its PATH run.
           digest=$(/usr/bin/python3 -I -c "$SEAL" "${sealed[@]}")
+          tools=$(/usr/bin/python3 -I -c "$SEAL" --path "$PATH")
           environment=$(/usr/bin/env -u SEAL | /usr/bin/grep -vE '^(GITHUB_|RUNNER_|SHLVL=|PWD=|OLDPWD=|_=)' | LC_ALL=C /usr/bin/sort)
           { echo "digest=$digest"
             echo 'environment<<END_OF_ENVIRONMENT'
             echo "$environment"
-            echo END_OF_ENVIRONMENT; } >> "$GITHUB_OUTPUT"
+            echo END_OF_ENVIRONMENT
+            echo 'tools<<END_OF_TOOLS'
+            echo "$tools"
+            echo END_OF_TOOLS; } >> "$GITHUB_OUTPUT"
       - name: Check that this is still the pull request's head
         id: captures_head
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.captures.outcome == 'success' && steps.aside.outcome == 'success' }}
@@ -510,8 +537,9 @@ jobs:
           overwrite: true
           retention-days: 14
       # #4098: everything the pictures could touch is as the build left it, also after a capture that failed or was stopped.
-      # Picture code is pull request code: it can write the copies, the job's environment file and its PATH file. So the
-      # step checks both against what was recorded before that code ran, and no test runs unless it succeeds.
+      # Picture code is pull request code: it can write the copies, the job's environment file, its PATH file and any
+      # writable directory on PATH. So the step checks them against what was recorded before that code ran, and no test
+      # runs unless it succeeds.
       - name: Put the build back
         id: restore
         if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.aside.outcome == 'success' }}
@@ -522,12 +550,21 @@ jobs:
           SEAL: ${{ steps.trusted.outputs.seal }}
           SAVED: ${{ steps.aside.outputs.digest }}
           SAVED_ENVIRONMENT: ${{ steps.aside.outputs.environment }}
+          SAVED_TOOLS: ${{ steps.aside.outputs.tools }}
         run: |
           # First, and with absolute paths only: every later step would run with a changed environment.
-          environment=$(/usr/bin/env -u SEAL -u SAVED -u SAVED_ENVIRONMENT | /usr/bin/grep -vE '^(GITHUB_|RUNNER_|SHLVL=|PWD=|OLDPWD=|_=)' | LC_ALL=C /usr/bin/sort)
+          environment=$(/usr/bin/env -u SEAL -u SAVED -u SAVED_ENVIRONMENT -u SAVED_TOOLS | /usr/bin/grep -vE '^(GITHUB_|RUNNER_|SHLVL=|PWD=|OLDPWD=|_=)' | LC_ALL=C /usr/bin/sort)
           if [ "$environment" != "$SAVED_ENVIRONMENT" ]; then
             names=$(/usr/bin/diff <(echo "$SAVED_ENVIRONMENT") <(echo "$environment") | /usr/bin/sed -n 's/^[<>] \([A-Za-z_][A-Za-z0-9_]*\)=.*/\1/p' | LC_ALL=C /usr/bin/sort -u | /usr/bin/tr '\n' ' ') || true
             echo "::error::the job's environment changed while the pictures were made (${names% }); nothing is tested"
+            exit 1
+          fi
+          # Before any command is looked up by name, here or in a later step: a bash, swift or node that the pictures put
+          # into a directory on PATH, or changed there, would answer for the real one.
+          tools=$(/usr/bin/python3 -I -c "$SEAL" --path "$PATH")
+          if [ "$tools" != "$SAVED_TOOLS" ]; then
+            directories=$(/usr/bin/diff <(echo "$SAVED_TOOLS") <(echo "$tools") | /usr/bin/sed -n 's/^> [0-9a-f]* //p' | /usr/bin/tr '\n' ' ') || true
+            echo "::error::a directory on PATH changed while the pictures were made (${directories% }); nothing is tested"
             exit 1
           fi
           aside="${RUNNER_TEMP:?}/build-aside"
@@ -651,7 +688,7 @@ jobs:
           [ "$(/usr/bin/python3 -I -c "$SEAL" "$RUNNER_TEMP/trusted")" = "$TAKEN" ] ||
             { echo "::error::the scripts taken from main are no longer what was taken; no package is tested"; exit 1; }
           unset SEAL TAKEN
-          bash -p "$RUNNER_TEMP/trusted/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
+          /bin/bash -p "$RUNNER_TEMP/trusted/scripts/mac-compile/run.sh" "$RUNNER_TEMP/mac-pr-plan.tsv" "$RUNNER_TEMP/mac-pr" "$SHA"
 
   # The compile verdict, right after the build. It starts beside "build" and reads the run's job list until the "Build" step
   # has ended; a conditional request that finds no change costs no API budget. It fails unless the verdict is a success, so
