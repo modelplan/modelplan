@@ -134,6 +134,28 @@ private actor DockStripEngine: EngineClient {
 }
 
 @MainActor final class DockStripJourneyTests: XCTestCase {
+    func testSpokenStripSkipsAnAnswerThatCountsAHiddenAlert() async throws {
+        let fixture = try DockStripFixture(shortRemaining: [51, 50, 0], shortRunsOut: [1])
+        tearDownOnMain { await fixture.close() }
+        try await fixture.open(autoHide: true)
+        let size = try XCTUnwrap(fixture.host.edgePresentation?.placement).sliverFrame.size
+        // An answer asked before a subscription was hidden still counts its alert, in the field and in the sentence.
+        let loading = WireOfflineSurfaces.loading.widget
+        let answered = try WireSurface(unread: 2, state: loading.state, title: loading.title, range: loading.range,
+            sentence: RowsText(en: "2 unread; earlier answer", zh: "2 条未读；之前的回答"), note: loading.note,
+            rows: loading.rows, restRows: loading.restRows, days: loading.days)
+        fixture.host.teSurface = { _ in answered }
+        fixture.host.teUnreadCount = 2
+        let view = try fixture.host.prepareSliver(size: size)
+        XCTAssertEqual(view.accessibilityLabel(), "Widget (tucked away): 2 unread; earlier answer")
+        // The host's count now leaves out the hidden subscription's alert.
+        fixture.host.teUnreadCount = 1
+        XCTAssertEqual(view.teStrip?.unread, 1)
+        let spoken = try XCTUnwrap(view.accessibilityLabel())
+        XCTAssertTrue(spoken.hasPrefix("Widget (tucked away): 1 unread; "), spoken)
+        XCTAssertFalse(spoken.contains("earlier answer"), spoken)
+    }
+
     func testNormalEntryMarksOnlyTheCellsThatNeedIt() async throws {
         // D474 decision 2: the middle account runs out early because its estimate ends before the reset, not because it
         // reads 50 %. The third is used up.
@@ -151,11 +173,11 @@ private actor DockStripEngine: EngineClient {
         XCTAssertTrue(view.quotaSegmentColorRolesForChecks.isEmpty, "no quota colour reaches the strip")
         XCTAssertTrue(view.noticeMarks.isEmpty, "no notice dot reaches the strip")
         let spoken = try XCTUnwrap(view.accessibilityLabel())
-        XCTAssertTrue(spoken.hasPrefix("Quota Bar (tucked away): "), spoken)
+        XCTAssertTrue(spoken.hasPrefix("Widget (tucked away): "), spoken)
         XCTAssertTrue(spoken.contains("runs out early") && spoken.contains("used up"), spoken)
         fixture.host.teUnreadCount = 2
         XCTAssertEqual(view.teStrip?.unread, 2, "a new unread alert reaches the strip that is already shown")
-        XCTAssertTrue(view.accessibilityLabel()?.hasPrefix("Quota Bar (tucked away): 2 unread; ") == true)
+        XCTAssertTrue(view.accessibilityLabel()?.hasPrefix("Widget (tucked away): 2 unread; ") == true)
         fixture.host.teUnreadCount = 0
         _ = try fixture.host.prepareSliver(size: size)
         XCTAssertEqual(view.teStrip?.unread, 0)
@@ -179,7 +201,7 @@ private actor DockStripEngine: EngineClient {
         _ = try fixture.host.prepareSliver(size: size)
         XCTAssertEqual(view.teStrip?.marks, [])
         XCTAssertEqual(view.teStrip?.unread, 0)
-        XCTAssertEqual(view.accessibilityLabel(), "Quota Bar (tucked away)")
+        XCTAssertEqual(view.accessibilityLabel(), "Widget (tucked away)")
         XCTAssertNotEqual(try pixels(), withMarks, "Switching the setting off must remove the painted marks")
     }
 
