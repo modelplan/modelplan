@@ -723,7 +723,7 @@ extension G1SettingsJourneys {
     }
 
     /// Check the 1x reader against the actual Metal ink once per finish, independently of the page.
-    private func checkPageAndModelLampReader(_ mount: NativeDeckMount) throws {
+    fileprivate func checkPageAndModelLampReader(_ mount: NativeDeckMount) throws {
         let scene = mount.metal.scene
         let renderer = try TEShellRenderer()
         let animator = TEShellAnimator(clock: TEManualClock())
@@ -1359,7 +1359,7 @@ extension G1SettingsJourneys {
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: test.edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
             try await waitDOM("!!\(screen)?.querySelector('[data-role=quota-value]')")
-            if locale == "en-US" { try checkPageAndModelLampReader(mount) }
+            if locale == "en-US" { try test.checkPageAndModelLampReader(mount) }
             images.append(try await image("deck-quota-overview"))
             try await press("key-sub-2")
             try await waitDOM("\(screen)?.querySelector('.te-screen-title')?.textContent.includes('\(tools.second)')")
