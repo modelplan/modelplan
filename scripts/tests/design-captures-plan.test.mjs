@@ -219,7 +219,7 @@ test("the 2404 Settings pages run from the head's harness and require their pict
 test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
   const scenes = [
     ["4409-te-deck-no-tool", ["deck-no-tool"]],
-    ["4409-te-where-no-project", ["where-no-project"]],
+    ["4409-te-where-no-project", ["where-no-project", "where-no-project-rest"]],
     ["4409-te-setup-menu-tip", []],
   ];
   for (const [id, stems] of scenes) {
