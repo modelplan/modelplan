@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT
 export const teUsageWords = {
   en: {
-    excludedSessions: (n: number) => `Excluded from this account: ${n} session${n === 1 ? '' : 's'} could not be verified.`,
-    excludedKeySessions: (n: number) => `Not counted under this API key: ${n} ZCode session${n === 1 ? '' : 's'}.`,
     now: "Today",
     toolWide: "all use on this Mac",
     allCount: "All {count}", allTotal: "All {count}",
@@ -15,8 +13,6 @@ export const teUsageWords = {
     waiting: "Waiting for consent", estimateLabel: "Est.", peak: "Hatch = peak", priceStale: "Prices may be out of date",
   },
   "zh-CN": {
-    excludedSessions: (n: number) => `未计入此账号：有 ${n} 个会话无法确认归属。`,
-    excludedKeySessions: (n: number) => `未计入这个 API 密钥：${n} 个 ZCode 会话。`,
     now: "今",
     toolWide: "本机全部用量",
     allCount: "全部 {count} 个", allTotal: "{count} 个订阅合计",

@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "rows.accountQuotaConclusionPreview": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "account quota conclusion preview"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "账户额度结论预览"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {
@@ -14,6 +31,116 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取已关闭"
+          }
+        }
+      }
+    },
+    "usage.excludedKeySessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Not counted under this API key: %#@count@."
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld ZCode session"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld ZCode sessions"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未计入这个 API 密钥：%#@count@。"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld 个 ZCode 会话"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "usage.excludedSessions": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Excluded from this account: %#@count@ could not be verified."
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "one": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld session"
+                    }
+                  },
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld sessions"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未计入此账号：有 %#@count@无法确认归属。"
+          },
+          "substitutions": {
+            "count": {
+              "argNum": 1,
+              "formatSpecifier": "lld",
+              "variations": {
+                "plural": {
+                  "other": {
+                    "stringUnit": {
+                      "state": "translated",
+                      "value": "%1$lld 个会话"
+                    }
+                  }
+                }
+              }
+            }
           }
         }
       }

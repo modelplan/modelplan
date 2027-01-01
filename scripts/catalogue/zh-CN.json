@@ -1,3 +1,6 @@
 {
-  "summary.readersOff": "读取已关闭"
+  "rows.accountQuotaConclusionPreview": "账户额度结论预览",
+  "summary.readersOff": "读取已关闭",
+  "usage.excludedKeySessions": "未计入这个 API 密钥：{count, plural, other {# 个 ZCode 会话}}。",
+  "usage.excludedSessions": "未计入此账号：有 {count, plural, other {# 个会话}}无法确认归属。"
 }

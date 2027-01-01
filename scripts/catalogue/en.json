@@ -1,3 +1,6 @@
 {
-  "summary.readersOff": "Reading is off"
+  "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
+  "summary.readersOff": "Reading is off",
+  "usage.excludedKeySessions": "Not counted under this API key: {count, plural, one {# ZCode session} other {# ZCode sessions}}.",
+  "usage.excludedSessions": "Excluded from this account: {count, plural, one {# session} other {# sessions}} could not be verified."
 }

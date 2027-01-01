@@ -11,7 +11,7 @@ linkCompiledStudy();
 const compiled='../../../cockpit/.tmp/compiled/src/';
 const {quotaRows}=await import(compiled+'skins/te/quota.js');
 const {paintReminderKey,remindersHTML}=await import(compiled+'skins/te/overlays/reminders.js');
-const {quotaRowsHTML,conclusions}=await import(compiled+'skins/te/pages/quota.js');
+const {quotaRowsHTML,conclusions}=await import('../quota-page-fixture.mjs');
 const {teCopy,teCountdown}=await import(compiled+'strings/te/common.js');
 const {USER_MUST_ACT,causeWords}=await import('../quota-display-fixture.mjs');
 const {providerCatalogue}=await import('../../../cockpit/.tmp/compiled/generated/providers.js');

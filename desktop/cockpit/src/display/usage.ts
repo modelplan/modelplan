@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName } from '../../shared/runtime/model-display.js';
+import { usageExcludedKeySessions, usageExcludedSessions } from '../../generated/catalogue.js';
 import type { WireCockpitData } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
@@ -423,7 +424,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   let reason = unboundBySource.size ? unconfirmedReason(locale, excluded) : '';
   if (selected?.account && excludedSessions) {
     reason = selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api'
-      ? words.excludedKeySessions(excludedSessions) : words.excludedSessions(excludedSessions);
+      ? usageExcludedKeySessions(locale, { count: excludedSessions }) : usageExcludedSessions(locale, { count: excludedSessions });
   }
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));

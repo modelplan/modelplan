@@ -4,13 +4,77 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "usage.excludedKeySessions": [
+      "Not counted under this API key: ",
+      {
+        "name": "count",
+        "type": "plural",
+        "forms": {
+          "one": [
+            "# ZCode session"
+          ],
+          "other": [
+            "# ZCode sessions"
+          ]
+        }
+      },
+      "."
+    ],
+    "usage.excludedSessions": [
+      "Excluded from this account: ",
+      {
+        "name": "count",
+        "type": "plural",
+        "forms": {
+          "one": [
+            "# session"
+          ],
+          "other": [
+            "# sessions"
+          ]
+        }
+      },
+      " could not be verified."
     ]
   },
   "zh-CN": {
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
+    ],
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "usage.excludedKeySessions": [
+      "未计入这个 API 密钥：",
+      {
+        "name": "count",
+        "type": "plural",
+        "forms": {
+          "other": [
+            "# 个 ZCode 会话"
+          ]
+        }
+      },
+      "。"
+    ],
+    "usage.excludedSessions": [
+      "未计入此账号：有 ",
+      {
+        "name": "count",
+        "type": "plural",
+        "forms": {
+          "other": [
+            "# 个会话"
+          ]
+        }
+      },
+      "无法确认归属。"
     ]
   }
 };
@@ -21,6 +85,18 @@ export function sentence(locale: string, key: string, params: Record<string, str
   try { return format(patterns, locale, key, params); } catch { return undefined; }
 }
 
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
+}
+
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function usageExcludedKeySessions(locale: string, params: { count: number }): string {
+  return format(patterns, locale, "usage.excludedKeySessions", params);
+}
+
+export function usageExcludedSessions(locale: string, params: { count: number }): string {
+  return format(patterns, locale, "usage.excludedSessions", params);
 }

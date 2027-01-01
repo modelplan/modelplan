@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -52,7 +54,22 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
+}
+
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// UsageExcludedKeySessions is the message "usage.excludedKeySessions".
+func UsageExcludedKeySessions(pCount int64) Message {
+	return Message{Key: "usage.excludedKeySessions", Params: map[string]any{"count": pCount}}
+}
+
+// UsageExcludedSessions is the message "usage.excludedSessions".
+func UsageExcludedSessions(pCount int64) Message {
+	return Message{Key: "usage.excludedSessions", Params: map[string]any{"count": pCount}}
 }
