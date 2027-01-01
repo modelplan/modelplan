@@ -75,7 +75,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        tearDownOnMain { await entry.composition.stop() }
+        tearDownOnMain { await entry.prepareForTermination() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -318,7 +318,7 @@ extension CommunityCockpitEntryTests {
         let previous = NSApp.activationPolicy()
         defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
-        tearDownOnMain { entry.settingsHost.suspend() }
+        tearDownOnMain { await entry.prepareForTermination() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
@@ -337,23 +337,15 @@ extension CommunityCockpitEntryTests {
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        do {
-            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-            if !viaQuotaBarHelp {
-                try await waitUntil("the Deck has arrived with a frame and free input") {
-                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
-                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
-                        page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
-                }
+        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
+        if !viaQuotaBarHelp {
+            try await waitUntil("the Deck has arrived with a frame and free input") {
+                let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
+                    page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
             }
-            try await body(entry, page, settings)
-        } catch {
-            entry.settingsHost.suspend()
-            await entry.composition.stop()
-            throw error
         }
-        entry.settingsHost.suspend()
-        await entry.composition.stop()
+        try await body(entry, page, settings)
     }
 
     private func titles(_ menu: NSMenu) -> [String] { menu.items.map { $0.isSeparatorItem ? "—" : $0.title } }
