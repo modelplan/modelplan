@@ -382,9 +382,10 @@ export function designVerdict(items, head, digest) {
   for (const review of designReviews(items)) {
     if (review.head && review.head !== head) continue;
     if (review.decision !== "pass") return review.decision;
-    if (digest) {
+    // Undefined skips source checking. Null means the selection was checked and is empty.
+    if (digest !== undefined) {
       const sources = review.body.filter((line) => line.trimStart().startsWith("Design-source:"));
-      if (sources.length !== 1 || sources[0] !== digest) {
+      if (digest === null ? sources.length !== 0 : sources.length !== 1 || sources[0] !== digest) {
         stale = true;
         continue;
       }
@@ -409,7 +410,7 @@ const surfaces = {
   alerts: { page: true }, presses: { page: true }, movements: { page: true }, launch: { page: true },
   glance: {},
   widget: { aliases: ["hover-card", "quota-widget", "quota-bar"] },
-  settings: { aliases: ["native-settings", "subscriptions-page"] },
+  settings: { aliases: ["native-settings", "subscriptions-page", "settings-quota-bar"] },
 };
 
 // null means invisible. A visible declaration with no known name still needs a source.
@@ -428,6 +429,12 @@ export function declaredSurfaces(body, looks = []) {
     // A comma separates two declarations, even when their words could form an alias.
     const words = value.match(/[\w-]+|[^\s\w-]+/g) ?? [];
     for (let i = 0; i < words.length; i++) {
+      const triple = names.get(`${words[i]}-${words[i + 1]}-${words[i + 2]}`);
+      if (triple) {
+        required.add(triple);
+        i += 2;
+        continue;
+      }
       const pair = names.get(`${words[i]}-${words[i + 1]}`);
       if (pair) {
         required.add(pair);
@@ -486,6 +493,11 @@ function designMaterial(number, body, main, repo, read, looks) {
 
 export function designDigest(material) {
   if (material.length) return "Design-source: " + createHash("sha256").update(JSON.stringify(material)).digest("hex");
+  return null;
+}
+
+export function passRenewal(digest) {
+  return digest === null ? "without a Design-source line" : `with ${digest}`;
 }
 
 export function targetOnly(paths, body) {
@@ -819,7 +831,7 @@ async function checkPass({ number, head }, digest, env, repo) {
     if (env.DESIGN_SOURCE_CHECK === "on") return annotate("design source", text);
     return console.log(`Design report: would refuse. ${text}`);
   }
-  const text = `Pull request #${number}: renew the design pass for this head with ${digest}. Then rerun checks with gh run rerun ${env.GITHUB_RUN_ID || "<run-id>"} --failed.`;
+  const text = `Pull request #${number}: renew the design pass for this head ${passRenewal(digest)}. Then rerun checks with gh run rerun ${env.GITHUB_RUN_ID || "<run-id>"} --failed.`;
   if (env.DESIGN_SOURCE_CHECK === "on") annotate("design source", text);
   else console.log(`Design report: would refuse. ${text}`);
 }
@@ -845,7 +857,7 @@ async function judgeEvent(env, repo) {
     judgeTarget(verdict?.pull ? { ...member, pr: headOf(verdict.pull) } : member, verdict?.exempt);
     const routeMain = group || (own.base && own.base.ref !== "main") ? main : member.base;
     await judgeRoutes(member, verdict?.pull, routeMain, env);
-    if (verdict?.digest) await checkPass(member, verdict.digest, env, repo);
+    if (verdict?.digest !== undefined && !verdict.error) await checkPass(member, verdict.digest, env, repo);
   }
   if (off) return;
   if (failure) unreadable(failure, group && mode !== "on");
@@ -887,7 +899,7 @@ function dryRun(repo, main, milestone) {
     const named = ownIssues(pull.body, repo);
     const linked = named.map((n) => issues.find((issue) => issue.number === n) ?? api(`issues/${n}`)[0]);
     const { problems, digest } = designSource(linked, main, repo, pull.body);
-    if (digest) {
+    if (!registration) {
       const comments = api(`issues/${pull.number}/comments?per_page=100`).map(item => ({ ...item, kind: "comment" }));
       if (designVerdict(comments, api(`pulls/${pull.number}`)[0].head.sha, digest) === "stale") {
         problems.push("stale pass");

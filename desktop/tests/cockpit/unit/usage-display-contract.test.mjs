@@ -254,7 +254,8 @@ test('Usage and Where project full and short labels, amounts, dates and hover te
     assert.equal(usage.entries[0].shareLabel, en ? 'Share 1%' : '占 1%');
     assert.equal(usage.unboundAmount, en ? 'Records without an account · 300 tokens' : '没对上账号的记录 · 300 token');
     assert.equal(usage.unboundKey, en ? 'Records without an account · 300 tokens · not in total' : '没对上账号的记录 · 300 token · 未计入合计');
-    assert.equal(usage.unboundNotice, en ? 'Records without an account · No account was verified when read.' : '没对上账号的记录 · 读取时没有已验证的账号。');
+    assert.equal(usage.unboundNotice, en ? 'Records without an account · Excluded from this account: 1 session could not be verified.'
+      : '没对上账号的记录 · 未计入此账号：有 1 个会话无法确认归属。');
     assert.equal(usage.chartSlots[0].description, en ? '00:00 · No recorded usage' : '00:00 · 没有用量记录');
     assert.equal(usage.chartSlots[0].unconfirmedTitle, en ? '00:00 · Records without an account · 0 tokens' : '00:00 · 没对上账号的记录 · 0 token');
     assert.equal(where.shownProjects[0].sessionLabel, en ? '1 session' : '1 个会话');
