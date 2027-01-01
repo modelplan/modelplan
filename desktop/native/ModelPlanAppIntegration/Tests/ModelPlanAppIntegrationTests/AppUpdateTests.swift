@@ -187,6 +187,18 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(g.selected, .stable)
     }
 
+    func testFeedLookupAtLaunchIsNoRunningCheck() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.validatingFeed = true
+        g.sessionBegan()
+        g.validatingFeed = false
+        XCTAssertNil(g.started, "no session ends after Sparkle validated its configuration")
+        g.requestManualCheck()
+        XCTAssertNotNil(g.takeOwedCheck(automatic: true, busy: false), "the first check after launch runs")
+        g.sessionBegan()
+        XCTAssertEqual(g.started, .stable)
+    }
+
     func testManualRequestDuringProbeRunsOnceAfterTheQuietAnswer() {
         var g = AppUpdateChannelGuard(selected: .stable)
         g.sessionBegan()

@@ -348,7 +348,10 @@ public struct AppUpdateChannelGuard: Equatable, Sendable {
     }
 
     /// A check began (Sparkle reads the feed for the channel selected at that moment).
-    public mutating func sessionBegan() { started = selected }
+    public mutating func sessionBegan() { if !validatingFeed { started = selected } }
+
+    /// Sparkle also asks for the feed while it validates its configuration at launch. No check runs then, and no end follows.
+    public var validatingFeed = false
 
     /// Whether the result of the session in progress answers the channel now selected.
     public var acceptsResult: Bool { started == nil || started == selected }
@@ -424,7 +427,9 @@ public enum AppUpdateServiceFactory {
         // checks finish at the answer, so the app can ask again even with an outstanding reminder.
         updater.automaticallyChecksForUpdates = false
         self.automaticChecks = automaticChecks
+        channels.validatingFeed = true
         controller.startUpdater()
+        channels.validatingFeed = false
         report(.notChecked, offer: nil)
         NSWorkspace.shared.notificationCenter.addObserver(relay, selector: #selector(SparkleUpdaterRelay.didWake(_:)),
                                                           name: NSWorkspace.didWakeNotification, object: nil)
@@ -511,6 +516,7 @@ public enum AppUpdateServiceFactory {
     fileprivate func sessionBegan() {
         guard channels.started == nil else { return }
         channels.sessionBegan()
+        guard channels.started != nil else { return }
         stateBeforeCheck = lastState
         report(.checking, offer: nil)
     }
