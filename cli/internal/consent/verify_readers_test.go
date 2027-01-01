@@ -66,7 +66,7 @@ func TestVerifyReadersNarrowsSavedAndDefaultConsent(t *testing.T) {
 			}
 		}
 		for _, tool := range []string{"claude", "cursor", "gemini", "amp"} {
-			if s.Allows(tool, Local, Automatic) || s.Allows(tool, Credential, Automatic) || s.Allows(tool, Bridge, Automatic) {
+			if s.Allows(tool, Local, Automatic) || s.Allows(tool, Credential, Automatic) {
 				t.Fatalf("%s: unlisted tool %s allowed", name, tool)
 			}
 			if r, ok := s.Tools[tool]; ok && r.Allowed {

@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: MIT
+import { consentWaiting } from '../../generated/catalogue.js';
 import { teTourWords } from '../strings/te/tour.js';
 import { teCommonWords } from '../strings/te/common.js';
 import { teConsentWords } from '../strings/te/consent.js';
 import type { QuotaLocation } from '../first-run-detection.js';
 import { consentScopesOf } from '../provider-facts.js';
-import { PAGE_SIZE } from './quota.js';
+import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import type { QuotaContext } from './quota-context.js';
 
 export function pendingTools(c: QuotaContext) {
@@ -52,13 +53,17 @@ function sourceLabel(c: QuotaContext, tool: string, source: QuotaLocation, compa
 }
 
 export function consentLocations(c: QuotaContext, tool: string) {
-  const labels = detectedLocations(c, tool).flatMap(location => {
+  return detectedLocations(c, tool).flatMap(location => {
     const label = sourceLabel(c, tool, location, true);
     return label ? [{ title: sourceLabel(c, tool, location, false) ?? label, label }] : [];
   });
-  const words = teConsentWords[c.appearance.locale];
-  // The short form fits a row (one 11 pt line, no ellipsis); the full sentence stays in the tooltip and the consent panel.
-  return labels.length ? labels : [{ title: words.unknownSource, label: words.unknownSourceShort }];
+}
+
+/** A managed Deck omits consent rows from its list. The unfiltered delivery still carries the verdict. */
+export function consentStatus(c: QuotaContext, tool: string, deliveryRows: readonly QuotaRow[] = []) {
+  const locations = consentLocations(c, tool);
+  const pending = (row: QuotaRow) => row.consent && row.row.id === tool;
+  return { locations, waits: locations.length > 0 || c.rows.some(pending) || deliveryRows.some(pending) };
 }
 
 export function consentPanel(c: QuotaContext) {
@@ -88,13 +93,17 @@ export function focusedConsent(c: QuotaContext, covered: boolean) {
   return covered ? c.text('consentHint') : c.managedSubscriptions ? teConsentWords[c.appearance.locale].consentInSettings : '';
 }
 
-export function firstRunRows(c: QuotaContext, tools: ReturnType<typeof pendingTools>) {
+export function firstRunRows(c: QuotaContext, tools: ReturnType<typeof pendingTools>, deliveryRows: readonly QuotaRow[] = []) {
   const locale = c.appearance.locale, words = teConsentWords[locale];
   // The tour hides the pending plan, but still shows where each tool reads its quota.
   const tour = c.appearance.teTour;
   return {
-    rows: tools.map(tool => ({ id: tool.id, name: tool.name, status: words.signInFound + (tour ? '' : ' · ' + words.planUnread),
-      locations: consentLocations(c, tool.id) })),
+    rows: tools.map(({ id, name }) => {
+      const { locations, waits } = consentStatus(c, id, deliveryRows);
+      if (locations.length) return { id, name, locations, status: words.signInFound + (tour ? '' : ' · ' + words.planUnread) };
+      if (waits) return { id, name, locations, status: consentWaiting(locale) };
+      return { id, name, locations, status: words.unknownSourceShort, title: words.unknownSource };
+    }),
     hint: tour && tools.length < PAGE_SIZE ? teTourWords[locale].addHint : '',
   };
 }

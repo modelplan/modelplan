@@ -6003,8 +6003,19 @@
     "QuotaConclusion": {
       "additionalProperties": false,
       "properties": {
+        "modelCount": {
+          "minimum": 1,
+          "type": "integer"
+        },
         "payAsYouGo": {
           "type": "boolean"
+        },
+        "reason": {
+          "enum": [
+            "just_reset",
+            "too_few_readings"
+          ],
+          "type": "string"
         },
         "returnsAt": {
           "format": "date-time",
@@ -6190,6 +6201,9 @@
     "QuotaWindowDisplay": {
       "additionalProperties": false,
       "properties": {
+        "conclusion": {
+          "$ref": "#/$defs/QuotaConclusion"
+        },
         "id": {
           "type": "string"
         },

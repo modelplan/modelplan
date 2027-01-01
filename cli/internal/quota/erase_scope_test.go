@@ -31,7 +31,7 @@ func TestAccountScopeCleanupKeepsIndependentKeyValuesAndBudget(t *testing.T) {
 			if err := saveReaderState(cache, state); err != nil {
 				t.Fatal(err)
 			}
-			native, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "kimi", Status: "ok", SubscriptionRef: keyRef}}})
+			native, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{{Provider: "kimi", Status: "ok", SubscriptionRef: keyRef}}})
 			path := filepath.Join(cache, "observed", "native.json")
 			if err := writeAtomic(path, native); err != nil {
 				t.Fatal(err)
@@ -74,7 +74,7 @@ func TestRetiredScopeErasesCachesWithoutCompiledReader(t *testing.T) {
 			if err := saveReaderState(cache, s); err != nil {
 				t.Fatal(err)
 			}
-			native, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []codexbarEntry{{Provider: "retired-tool", SubscriptionRef: ref}, {Provider: "copilot", Status: "ok"}}})
+			native, _ := json.Marshal(nativeSnap{SchemaVersion: 1, Providers: []nativeCacheEntry{{Provider: "retired-tool", SubscriptionRef: ref}, {Provider: "copilot", Status: "ok"}}})
 			if err := writeAtomic(nativePath(cache), native); err != nil {
 				t.Fatal(err)
 			}

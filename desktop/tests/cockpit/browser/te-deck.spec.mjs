@@ -1533,6 +1533,7 @@ test('D692: a consent state shows no quota and clear erases the previous deliver
   expect(await receive('display', { data: withEffortComparisons(data) })).toBe(true);
   const row = page.getByRole('row').filter({ hasText: 'Pending Test' });
   await expect(row).toContainText(/waiting for consent|等你同意/i);
+  await expect(row.locator('.te-consent-link small')).toHaveCount(0);
   await expect(row.locator('[data-role=quota-value]')).toHaveCount(0);
   // #3329: this consent row, where the user decides, names the reading place.
   expect(await receive('detected', { tools: [{ id: 'test-consent', name: 'Pending Test', detected: true, quotaLocations: ['runtime'] }] })).toBe(true);
@@ -1612,7 +1613,8 @@ test('Build 15: first-run LCD rows share the number-key centres and open only di
 test('TE-03: detection alone offers a keyboard handoff to Subscriptions without a read', async ({ page }, testInfo) => {
   const { receive } = await open(page);
   expect(await receive('detected', { tools: [{ id: 'codex', name: 'Codex', detected: true }] })).toBe(true);
-  await expect(page.getByRole('row')).toContainText(/Codex\s*Sign-in found · waiting for consent/);
+  await expect(page.getByRole('row')).toContainText('Source not identified');
+  await expect(page.getByRole('row')).not.toContainText(/Sign-in found|waiting for consent/i);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
   await page.screenshot({ path: testInfo.outputPath('te-detection-1x.png'), scale: 'css' });
   await page.getByRole('row').getByRole('button', { name: 'Codex', exact: true }).press('Enter');
@@ -1624,6 +1626,66 @@ test('TE-03: detection alone offers a keyboard handoff to Subscriptions without 
   expect(await page.evaluate(start => window.sent.slice(start).map(({ action, key }) => ({ action, key })), before))
     .toEqual([{ action: 'openSettingsRow', key: 'codex' }]);
   await expect(page.locator('[data-role=quota-value]')).toHaveCount(0);
+});
+
+test('#4486: the first-run row distinguishes detection alone from pending consent', async ({ page }) => {
+  const { receive } = await open(page);
+  const data = readings();
+  const pending = { ...data.projection.rows[0], consent: 'unset', state: 'needs_consent', accounts: [] };
+  const tool = { id: pending.id, name: pending.name.en, detected: true };
+  expect(await receive('detected', { tools: [tool] })).toBe(true);
+  const banner = page.locator('.te-first-row > span');
+  await expect(banner).toHaveText('Source not identified');
+  expect(await receive('display', { data: { ...data, projection: { ...data.projection, rows: [pending] } } })).toBe(true);
+  await expect(banner).toHaveText('Waiting for consent');
+  expect(await receive('appearance', { ...appearance, locale: 'zh-CN', reduceMotion: true })).toBe(true);
+  await expect(banner).toHaveText('等你同意');
+  expect(await receive('detected', { tools: [{ ...tool, quotaLocations: ['runtime'] }] })).toBe(true);
+  await expect(banner).toContainText('等你同意');
+  await expect(banner.locator('small')).toHaveText('该工具的本机运行时接口');
+});
+
+test('CR-4503a: a lone phrase keeps the row text, and the title follows the row after the number key', async ({ page }) => {
+  const { receive } = await open(page);
+  // The app's Deck manages its subscriptions, which keeps the engine's consent row out of the Deck's list.
+  expect(await receive('seen', { ids: [] })).toBe(true);
+  const data = readings();
+  data.projection.rows = [{ ...data.projection.rows[0], id: 'zai', vendorKey: 'zai', name: { en: 'ZCode', zh: 'ZCode' },
+    consent: 'unset', state: 'needs_consent', accounts: [] }];
+  data.subscriptions = [];
+  expect(await receive('display', { data })).toBe(true);
+  expect(await receive('detected', { tools: [{ id: 'zai', name: 'ZCode', detected: true },
+    { id: 'gemini', name: 'Gemini CLI', detected: true }] })).toBe(true);
+  const rows = page.locator('.te-first-row');
+  const style = node => {
+    const { color, fontFamily, fontSize, fontWeight, letterSpacing, lineHeight } = getComputedStyle(node);
+    return { color, fontFamily, fontSize, fontWeight, letterSpacing, lineHeight };
+  };
+  for (const [locale, waiting, unknown] of [['en', 'Waiting for consent', 'Source not identified'],
+    ['zh-CN', '等你同意', '尚未识别本机额度读取位置']]) {
+    for (const teTour of [false, true]) {
+      expect(await receive('appearance', { ...appearance, locale, reduceMotion: true, teTour })).toBe(true);
+      await expect(page.locator('.te-tour')).toHaveCount(teTour ? 1 : 0);
+      await expect(rows.locator('> span')).toHaveText([waiting, unknown]);
+      await expect(rows.locator('small')).toHaveCount(0);
+      expect(await rows.nth(1).locator('> span > span').evaluate(style))
+        .toEqual(await rows.nth(0).locator('> span').evaluate(style));
+    }
+  }
+  expect(await receive('appearance', { ...appearance, reduceMotion: true })).toBe(true);
+  await expect(page.locator('.te-tour')).toHaveCount(0);
+  const title = page.locator('.te-screen-title');
+  const review = page.locator('[data-role=consent-title]');
+  await page.locator('[data-role=te-page-key]').nth(1).click();
+  await page.keyboard.press('2');
+  await expect(review).toContainText('Gemini CLI · We ask before reading');
+  await expect(title).toContainText('Usage · Gemini CLI');
+  await expect(title).not.toContainText(/waiting for consent/i);
+  await page.keyboard.press('Escape');
+  await expect(review).toHaveCount(0);
+  await page.keyboard.press('1');
+  await expect(review).toContainText('ZCode · We ask before reading');
+  await expect(title).toContainText('Usage · ZCode waiting for consent');
 });
 
 test('TE-04: an app-owned Quota Gauges selection supersedes a local consent selection', async ({ page }) => {

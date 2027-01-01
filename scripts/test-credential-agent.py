@@ -89,7 +89,7 @@ class Agent:
         self.env = {
             'HOME': str(home), 'PATH': '/usr/bin:/bin', 'LANG': 'C',
             'MODELPLAN_CACHE': str(home / 'cache'), 'MODELPLAN_HISTORY': 'off',
-            'MODELPLAN_CODEX_ACCOUNT': 'off', 'MODELPLAN_CODEXBAR': 'off',
+            'MODELPLAN_CODEX_ACCOUNT': 'off',
             'MODELPLAN_TASK_BRIEF': 'off', 'MODELPLAN_BASE': 'http://127.0.0.1:1',
             'HTTPS_PROXY': proxy, 'HTTP_PROXY': proxy, 'NO_PROXY': '127.0.0.1,localhost',
             'SSL_CERT_FILE': str(ca),

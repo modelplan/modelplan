@@ -550,9 +550,9 @@ func erasesReadingOf(scope, read string) bool {
 	if !known {
 		return from.Class != consent.Local // a retired scope: forgetTool drops every account reading
 	}
-	// These two classes also drop the tool's native and bridge caches (forgetTool).
+	// These two classes also drop the tool's native cache (forgetTool).
 	return (erased.Class == consent.Runtime || erased.Class == consent.ExplicitKey) &&
-		(from.Class == consent.Bridge || read == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore)
+		read == consent.ScopeOpenCodeGoAccountUsageOpenCodeStore
 }
 
 // forgetReminderReads erases the acknowledgements of readings that a cleanup of scope erases, for the

@@ -85,8 +85,9 @@ import ModelPlanTEShell
         if entry.state == "reset_passed" {
             XCTAssertEqual(figures, [], "Glance: \(place): \(all)")
             XCTAssertTrue(lines.contains("—"), "Glance: \(place): \(all)")
-        } else if entry.state == "used_up", basis == .remaining {
-            // Nothing left is written as a word.
+        } else if entry.state == "used_up" {
+            // Both modes say the window is exhausted.
+            XCTAssertEqual(entry.figure(basis), basis == .used ? "100%" : "0%", "Glance: \(place)")
             XCTAssertEqual(figures, [], "Glance: \(place): \(all)")
             XCTAssertTrue(lines.contains(chinese ? "用完" : "Used"), "Glance: \(place): \(all)")
         } else {
