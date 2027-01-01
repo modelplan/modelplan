@@ -329,7 +329,8 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
       showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder,
       hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast,
       teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff,
-      teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
+      teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp,
+      teKnobLearned: appearance.teKnobLearned, te3DLearned: appearance.te3DLearned)
     self.bridge = CockpitBridgeState(context: context)
     super.init(window: nil)
   }

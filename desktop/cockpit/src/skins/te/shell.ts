@@ -126,6 +126,9 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
     });
   }
   const configure: CockpitView['configure'] = (value, threshold, used, allModels, order = [], hidden = [], caution) => {
+    // Reset Hints clears learning in the live Deck as well as on the next launch.
+    if (c.appearance?.teKnobLearned && value.teKnobLearned === false) c.knobLearned = false;
+    if (c.appearance?.te3DLearned && value.te3DLearned === false) c.threeDLearned = false;
     c.appearance = value; c.redBelow = threshold; c.yellowBelow = caution; c.showUsed = used === true; c.showAllModels = allModels === true; setMemberOrder(order); setHiddenMembers(hidden); c.refresh();
   };
   const view: Omit<CockpitView, 'render'> = {

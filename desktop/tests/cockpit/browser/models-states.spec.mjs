@@ -26,7 +26,12 @@ const notAllowed = () => {
 
 const HINT = '[data-role=te-entry-hint]';
 const VIEW = '[data-role=te-effort-map]';
-const turnKnob = d => d.page.locator('[data-role=te-dial]').press('ArrowRight');
+async function turnKnob(d) {
+  await d.page.locator('[data-act=model0]').click();
+  await d.page.locator('[data-role=te-dial]').press('ArrowLeft');
+  await expect(d.page.locator('[data-role=te-effort-map] [data-level]').first()).toBeVisible();
+  await d.page.keyboard.press('Escape');
+}
 const modelsKey = d => d.page.locator('[data-role=te-page-key]').nth(PAGES.models).press('Enter');
 /** The Models key again opens the 3D view, and once more returns. */
 async function lookAt3D(d) {
@@ -45,8 +50,6 @@ async function teaches(d, form) {
 
 /* ---------- the states ---------- */
 
-const CHANGE = '#4222';
-const both = change => ({ en: change, 'zh-CN': change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -70,12 +73,12 @@ const STATES = {
     check('it stays when only the knob was turned', async d => {
       await open(d, two());
       await turnKnob(d);
-      await teaches(d, 1);
+      await expect(d.page.locator(HINT)).toHaveText(words('models-teaching', d.locale)[1].split(' · ')[1]);
     }),
     check('it stays when only the 3D view was opened', async d => {
       await open(d, two());
       await lookAt3D(d);
-      await teaches(d, 1);
+      await expect(d.page.locator(HINT)).toHaveText(words('models-teaching', d.locale)[1].split(' · ')[0]);
     }),
   ],
   'models-learned': [
@@ -91,7 +94,15 @@ const STATES = {
       await lookAt3D(d);
       // Without its 3D part, so that a shorter form counts too.
       for (const line of words('models-teaching', d.locale)) await d.never(line.split(' · ')[0]);
-    }, both(CHANGE)),
+      await d.count(HINT, 0);
+      const learned = await d.page.evaluate(() => window.sent.map(message => message.action));
+      expect(learned).toContain('teLearnKnob');
+      expect(learned).toContain('teLearn3D');
+      // A fresh page gets the two persisted preferences from the host.
+      await open(d, three(), { appearance: { teKnobLearned: true, te3DLearned: true } });
+      await d.count(HINT, 0);
+      await expect(d.page.locator('[data-role=te-answer]').first()).toBeVisible();
+    }),
   ],
   'models-empty': without('models-empty'),
   'models-missing-data': without('models-missing-data'),
@@ -113,6 +124,7 @@ for (const row of table) for (const locale of LOCALES) {
   const checks = STATES[row.id] ?? [];
   const passing = checks.filter(c => !c.differs[locale]);
   if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
+    test.slow(passing.length > 1, "Each check opens a fresh Deck");
     for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale, { expect })));
   });
   for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {

@@ -2,7 +2,7 @@
 import { comparableAcrossModels, shortModelName } from '../../../shared/runtime/model-display.js';
 import { fitName } from './label.js';
 import { comparisonOf, pointEffort, tiers, type ModelFacts } from '../../display/model-facts.js';
-import { comparisonPoints, ladderPlan, modelPoints, referenceEffort, type Point } from '../../display/models-page.js';
+import { comparisonPoints, ladderPlan, modelLevelTarget, modelPoints, referenceEffort, type Point } from '../../display/models-page.js';
 export { comparisonPoints };
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
@@ -465,10 +465,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     return { rocket, body: `<g class="${focus ? 'focus' : 'secondary'}"${key.unused && !focus ? ' data-catalogue=""' : ''}${button}>${pole}${lines}${nodes}${name}</g>` };
   });
   const levels = comparison.mode === 'levels';
-  // The point of the model on the lit key is read, not pressed.
+  // Keep the chart's first stop on the cheapest other model. A lone model can be the only stop.
   const keyed = (key: ModelKey) => key === chosen && !facts?.chartOnly;
   const firstTarget = flatPoints.filter(({ key }) => !keyed(key) && !(levels && key === chosen))
-    .reduce<typeof flatPoints[number] | undefined>((first, entry) => !first || entry.point.cost < first.point.cost ? entry : first, undefined);
+    .reduce<typeof flatPoints[number] | undefined>((first, entry) => !first || entry.point.cost < first.point.cost ? entry : first, undefined) ?? (!levels ? lit : undefined);
   const tierCaption = ({ key, point }: typeof flatPoints[number]) =>
     (point.effort === key.model.recommended ? '★' : '') + effortMark(point.effort);
   // An answer is marked while the lower half names it: on the folded view. A turned knob compares levels instead.
@@ -545,9 +545,10 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
     // A level of the lit model is pressable only where the knob can choose it.
     const role = (isLit || key === chosen && !levels) && !used ? 'te-selected-model-ring' : isLit ? 'te-lit-model' : 'te-level-point';
     const press = level ? levelPress(point.effort, detail, point.cost) : '';
-    const litCost = isLit ? ` data-cost="${point.cost}"` : '';
-    const interaction = press ? `data-role="${role}" ${press}` : keyed(key) || level ? `data-role="${role}"${litCost} role="img" aria-label="${html(detail)}"` :
-      `data-role="te-model-point" data-model-id="${html(key.model.id)}" data-act="chart-model:${models.indexOf(key)}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail)}"`;
+    const { index, destination } = modelLevelTarget(models, key.model.id, locale);
+    const pointRole = keyed(key) ? role : 'te-model-point';
+    const interaction = level ? `data-role="${role}" ${press || `role="img" aria-label="${html(detail)}"`}` :
+      `data-role="${pointRole}" data-model-id="${html(key.model.id)}" data-act="chart-model:${index}" data-cost="${point.cost}" tabindex="${marker === firstTarget ? 0 : -1}" role="button" aria-label="${html(detail + ' · ' + destination)}"`;
     return `<g class="${isLit ? 'lit' : 'secondary'}${answered(marker) ? ' answer' : ''}" ${interaction}><g><title>${html(detail)}</title><circle class="${used ? 'used-model' : key.useUnknown ? 'unknown-model' : 'unused-model'}${isLit ? ' lit-model' : ''}" cx="${number(x)}" cy="${number(y)}" r="${isLit ? used ? '4.5' : '4.6' : '2.5'}"${isLit && used ? ' data-role="te-selected-used-point"' : ''}/></g>${name}</g>`;
   }).join('');
   const cross = crossPoint ? `<g data-role="te-selected-cross">${crossLines.map(line => path([...line], 'class="axis"')).join('')}</g>` : '';

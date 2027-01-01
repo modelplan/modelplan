@@ -85,12 +85,16 @@ public struct CockpitAppearance: Equatable, Sendable {
   public let hiddenMembers: [String]
   public let skin: Skin
   public let teContrast: Bool, teKeySounds: Bool, teSelfTest: Bool, teMotionOff: Bool, teTour: Bool, teCanUpdate: Bool, teSteadyLamp: Bool
+  public let teKnobLearned: Bool, te3DLearned: Bool
   fileprivate var teFields: [String: Bool] {
     guard skin.usesTE else { return [:] }
-    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour, "teCanUpdate": teCanUpdate, "teSteadyLamp": teSteadyLamp]
+    return ["teContrast": teContrast, "teKeySounds": teKeySounds, "teSelfTest": teSelfTest, "teMotionOff": teMotionOff, "teTour": teTour, "teCanUpdate": teCanUpdate, "teSteadyLamp": teSteadyLamp,
+            "teKnobLearned": teKnobLearned, "te3DLearned": te3DLearned]
   }
-  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false, teCanUpdate: Bool = false, teSteadyLamp: Bool = false) {
+  public init(theme: Theme, locale: Locale, profile: Profile, reduceMotion: Bool = false, reduceTransparency: Bool = false, shutterClosed: Bool = false, detached: Bool = false, redBelow: Int? = nil, yellowBelow: Int? = nil, showProjectNames: Bool = true, showUsedPercent: Bool = false, showAllModels: Bool = false, size: CockpitSize = .standard, memberOrder: [String] = [], hiddenMembers: [String] = [], skin: Skin = .graphite, teContrast: Bool = false, teKeySounds: Bool = false, teSelfTest: Bool = false, teMotionOff: Bool = false, teTour: Bool = false, teCanUpdate: Bool = false, teSteadyLamp: Bool = false,
+              teKnobLearned: Bool = false, te3DLearned: Bool = false) {
     self.skin = skin
+    self.teKnobLearned = teKnobLearned; self.te3DLearned = te3DLearned
     self.teContrast = teContrast; self.teKeySounds = teKeySounds; self.teSelfTest = teSelfTest; self.teMotionOff = teMotionOff; self.teTour = teTour; self.teCanUpdate = teCanUpdate; self.teSteadyLamp = teSteadyLamp
     self.showProjectNames = showProjectNames; self.showUsedPercent = showUsedPercent; self.showAllModels = showAllModels; self.size = size
     var seen = Set<String>()
@@ -178,7 +182,7 @@ public struct TEUpdateAlert: Equatable, Sendable {
 
 public enum CockpitIntent: Equatable, Sendable {
   case historyConsent(String)
-  case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teCheckUpdates, openReaderPermissions
+  case deckConsent(tool: String, sources: Set<String>), deckDetent, deckTape(Date?), teTourDone, teLearnKnob, teLearn3D, teCheckUpdates, openReaderPermissions
   case chooseSetup, openSettings, openSettingsSubscriptions, openSettingsUpdate, close, detach, putBack
   case openHistory(String)
   case scopeSelect(String)
@@ -1018,6 +1022,8 @@ public final class CockpitBridgeState {
           intent = .deckTape(Date(timeIntervalSince1970: Double(millis) / 1000))
         }
       case "teTourDone": intent = .teTourDone
+      case "teLearnKnob": intent = .teLearnKnob
+      case "teLearn3D": intent = .teLearn3D
       case "teCheckUpdates": intent = .teCheckUpdates
       case "teAcknowledgeUpdate":
         guard let key = m["key"] as? String, let id = UUID(uuidString: key), id == teUpdateAlert?.id

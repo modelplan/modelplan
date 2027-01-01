@@ -73,6 +73,25 @@ test('the ninth model selection renders nine points, the selected one lit under 
 });
 
 
+test('#4222: every folded model dot, including the lit point and ring, opens its levels', async () => {
+  const { modelMap } = await import('../../../cockpit/.tmp/compiled/src/skins/te/models.js');
+  globalThis.document = { createElement: () => ({ getContext: () => null }) };
+  const models = fixture(2, 1);
+  for (const [locale, destination] of [['en', 'Effort ladder'], ['zh-CN', '档位对比图']]) {
+    for (const selected of [0, 2]) {
+      const chart = modelMap(models, models[selected], null, false, locale).html;
+      const controls = [...chart.matchAll(/<g [^>]*data-model-id="(\d+)" data-act="chart-model:(\d+)"[^>]*role="button" aria-label="([^"]+)"/g)];
+      assert.equal(controls.length, models.length);
+      for (const [, id, index, label] of controls) {
+        assert.equal(id, index);
+        assert.ok(label.startsWith(models[index].model.name + ' · '));
+        assert.ok(label.endsWith(' · ' + destination));
+      }
+      assert.equal(chart.match(/tabindex="0"/g).length, 1);
+    }
+  }
+});
+
 test('a used model excluded by a verified roster does not take a chart place', () => {
   const models = fixture(5, 6);
   models[4].chartExcluded = true;

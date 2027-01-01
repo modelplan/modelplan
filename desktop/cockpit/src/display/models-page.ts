@@ -2,6 +2,13 @@
 import { comparisonOf, hasPlotValues, plottable, pointEffort, tiers, type ModelFacts, type projectModelChart } from './model-facts.js';
 import { unusedEffort, type ModelKey } from './models.js';
 import type { historyWaiting } from './usage-data.js';
+import { teModelWords } from '../strings/te/models.js';
+
+/** Actions address the full chart roster, even when the plot or the answers show only a subset. */
+export function modelLevelTarget(models: readonly ModelKey[], id: string, locale: keyof typeof teModelWords) {
+  const index = models.findIndex(key => key.model.id === id);
+  return { index, destination: teModelWords[locale].ladder };
+}
 
 export interface ChartOptions {
   readonly showAll?: boolean;

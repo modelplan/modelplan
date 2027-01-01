@@ -194,6 +194,21 @@ test('declared plan rows remain visible but cannot request tool history',()=>{
   assert.equal(f.bridge.action('openHistory','declared:synthetic'),false);
 });
 
+test('Models teaching accepts only boolean flags and sends only active, payload-free actions', () => {
+  const { bridge, send, events } = fixture();
+  const update = flags => bridge.receive(send('appearance', { ...appearance, ...flags }), source);
+  assert.equal(update({ teKnobLearned: true, te3DLearned: false }), true);
+  for (const key of ['teKnobLearned', 'te3DLearned']) assert.equal(update({ [key]: 1 }), false);
+  for (const action of ['teLearnKnob', 'teLearn3D']) {
+    assert.equal(bridge.action(action, 'extra'), false);
+    assert.equal(bridge.action(action), true);
+    assert.equal(events.at(-1).action, action);
+  }
+  bridge.documentHidden(true);
+  assert.equal(bridge.action('teLearnKnob'), false);
+  assert.equal(bridge.action('teLearn3D'), false);
+});
+
 test('v2 readiness, strict live appearance and native shell state',()=>{
   const f=fixture(), ready=f.events.find(e=>e.type==='ready');
   assert.equal(ready.appearanceVersion,2);

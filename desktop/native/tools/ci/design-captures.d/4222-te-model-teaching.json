@@ -1,0 +1,31 @@
+{
+  "id": "4222-te-model-teaching",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4222ModelTeaching",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4222.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "models-teaching-silver-en-US.png",
+    "models-teaching-silver-zh-CN.png",
+    "models-teaching-black-en-US.png",
+    "models-teaching-black-zh-CN.png",
+    "models-learned-silver-en-US.png",
+    "models-learned-silver-zh-CN.png",
+    "models-learned-black-en-US.png",
+    "models-learned-black-zh-CN.png"
+  ],
+  "verifier": null
+}

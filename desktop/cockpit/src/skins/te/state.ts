@@ -30,11 +30,14 @@ export interface RowOrigin {
   top: number;
   lower: number;
   listOffset: number;
+  previous?: RowOrigin;
   preview?: string | null;
 }
 
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
 export interface TE extends TapeState {
+  knobLearned?: boolean;
+  threeDLearned?: boolean;
   readonly root: HTMLElement;
   readonly actions: CockpitActions;
   readonly abort: AbortController;
@@ -156,7 +159,7 @@ export interface TE extends TapeState {
   hardware?: TEHardware;
   /** Set by the shell, so modules can ask for a repaint or an action without importing each other. */
   refresh: () => void;
-  act: (action: string, button?: HTMLElement) => void;
+  act: (action: string, button?: HTMLElement | SVGElement) => void;
   readonly text: (key: keyof typeof teCopy.en) => string;
   readonly local: (value: { en: string; zh: string }) => string;
   readonly shortTime: (at: number) => string;

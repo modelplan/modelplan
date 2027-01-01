@@ -307,14 +307,18 @@ import ModelPlanTEWindowLayout
                 _ = try? await application?.settingsHost.application.editor.commit(TESurfaceEdit.tourSeen(true))
             }
         }
-        owner.rememberModels3D = { [weak application] in
+        owner.rememberModelsStep = { [weak application] step in
             Task { @MainActor in
                 guard let editor = application?.settingsHost.application.editor else { return }
                 while editor.isSaving {
                     do { try await Task.sleep(for: .milliseconds(50)) } catch { return }
                 }
-                guard editor.snapshot?.preferences.te.models3DSeen != true else { return }
-                _ = try? await editor.commit(TESurfaceEdit.models3DSeen)
+                guard let te = editor.snapshot?.preferences.te else { return }
+                switch step {
+                case .models3DSeen where te.models3DSeen != true, .modelsKnobSeen where te.modelsKnobSeen != true:
+                    _ = try? await editor.commit(step)
+                default: break
+                }
             }
         }
         owner.retryReadings = { [weak application] in application?.refreshRows() }
@@ -481,7 +485,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     let shell = CockpitShellSession()
     var appearance: CockpitAppearance
     private let ownerDeckSkin: CockpitAppearance.Skin?
-    var rememberModels3D: (() -> Void)?
+    var rememberModelsStep: ((TESurfaceEdit) -> Void)?
     private weak var modelsLampView: TEShellView?
     private(set) var teFeel = TESurfacePreferences() {
         didSet {
@@ -613,7 +617,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             redBelow:snapshot.preferences.redBelow,yellowBelow:snapshot.preferences.effectiveYellowBelow,showProjectNames:snapshot.preferences.showProjectNames,showUsedPercent:snapshot.preferences.percentageMode == .used,showAllModels:snapshot.preferences.showAllModels,
             size:CockpitSize(snapshot.preferences.cockpitSize),memberOrder:snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(snapshot.preferences),skin:deckSkin(snapshot.preferences),
             teContrast:teFeel.contrast || NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast,
-            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:snapshot.preferences.motion == .off,teTour:usesTE && snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady,
+            teKnobLearned:teFeel.modelsKnobSeen == true,te3DLearned:teFeel.models3DSeen == true)
         if let applied { appearance=cockpitAppearance(applied) }
     }
     func applySettingsAppearance(_ value: SettingsApplication) {
@@ -627,7 +632,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             reduceMotion:e.reduceMotion,reduceTransparency:e.reduceTransparency,redBelow:e.redBelow,yellowBelow:e.yellowBelow,showProjectNames:e.showProjectNames,showUsedPercent:e.showUsedPercent,showAllModels:e.showAllModels,
             size:CockpitSize(e.cockpitSize),memberOrder:value.snapshot.preferences.subscriptions.order,hiddenMembers:hiddenEntries(value.snapshot.preferences),skin:deckSkin(value.snapshot.preferences),
             teContrast:teFeel.contrast || e.increaseContrast,
-            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady)
+            teKeySounds:teFeel.keySounds,teSelfTest:teStartupWindow,teMotionOff:value.snapshot.preferences.motion == .off,teTour:usesTE && value.snapshot.preferences.onboarding.completed && teFeel.tourSeen != true,teCanUpdate:canCheckTEUpdates?() == true,teSteadyLamp:teFeel.runLamp == .steady,
+            teKnobLearned:teFeel.modelsKnobSeen == true,te3DLearned:teFeel.models3DSeen == true)
     }
     func makePage(context: CockpitEngineContext, executable: URL) throws -> CockpitWindowController {
         guard executable.standardizedFileURL == bundle.appendingPathComponent("Contents/Helpers/modelplan").standardizedFileURL
@@ -647,7 +653,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             deck.input.hapticsEnabled = { [weak self] in self?.teFeel.haptics == true }
             modelsLampView = deck.metal
             deck.metal.models3DSeen = teFeel.models3DSeen == true
-            deck.metal.onFirstModels3D = { [weak self] in self?.rememberModels3D?() }
+            deck.metal.onFirstModels3D = { [weak self] in self?.rememberModelsStep?(.models3DSeen) }
             return deck
         } catch {
             let reason = CockpitFailureLog.errorName(error)
@@ -886,6 +892,10 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
             if [.teSystem, .teSilver, .teBlack].contains(owner.appearance.skin) { owner.deckTape?(date) }
         case .teCheckUpdates:
             if owner.usesTE, owner.canCheckTEUpdates?() == true { owner.checkTEUpdates?() }
+        case .teLearnKnob:
+            if owner.usesTE { owner.rememberModelsStep?(.modelsKnobSeen) }
+        case .teLearn3D:
+            if owner.usesTE { owner.rememberModelsStep?(.models3DSeen) }
         case .teTourDone:
             if owner.usesTE, owner.appearance.teTour { owner.finishTETour?() }
         case .openReaderPermissions:

@@ -19,7 +19,7 @@ export function keepChartFocus(c: TE) {
   const focused = document.activeElement instanceof SVGElement && c.top.contains(document.activeElement)
     ? document.activeElement.dataset : undefined;
   const focusedLevel = focused?.level;
-  const focusedChartModel = focused?.role === 'te-model-point' ? focused.modelId : undefined;
+  const focusedChartModel = focused?.act?.startsWith('chart-model:') ? focused.modelId : undefined;
   return {
     restoreLevel() {
       if (focusedLevel) {
@@ -51,7 +51,8 @@ export function createModelsPage(): ModelsPage {
       }
       // The knob unfolds the lit model. Held or dragged, it stays unfolded also at the current level: to compare by
       // holding, or to turn past it. Let go there, the view folds back (the 4 s delay is #2098 slice 3).
-      unfolded = c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
+      const origin = c.navigation?.back?.row;
+      unfolded = origin === 'model-comparison' || !!origin?.startsWith('chart-model:') || c.preview !== null || unfolded && (c.holdingDial || c.draggingDial);
       const chart = pagesFor(v.model).chart(v, c.tapeHome ?? v.range, c.detected, {
         wireframe, unfolded, showAll: c.showAllModels, comparisonID: c.modelComparison,
       });
@@ -71,7 +72,9 @@ export function createModelsPage(): ModelsPage {
       if (offer && !map.legend) return { top: '', lower: offer, labels: '', heading: pageHeading(c, v), showsFailed: true, offersHistory: true };
       const comparison = key && chart.other && !map.wireframe && !unscored ? compareModels(c, key, chart.other, facts.read) : undefined;
       const entry = key && !map.wireframe && !facts.unfolded ?
-        entryLower(keys, key, c.showAllModels, { ...facts, threeD: map.threeD }, v.appearance.locale, chart.comparison) : undefined;
+        entryLower(keys, key, c.showAllModels, { ...facts, threeD: map.threeD,
+          knobLearned: c.knobLearned || v.appearance.teKnobLearned,
+          threeDLearned: c.threeDLearned || v.appearance.te3DLearned }, v.appearance.locale, chart.comparison) : undefined;
       const legend = modelLegend(chart, map.wireframe, map.hasCatalogue, entry !== undefined);
       const history = legend.history && map.legend ? notice ?? words.noHistory : undefined;
       const note = map.speedless ? '○ ' + words.noSpeed :

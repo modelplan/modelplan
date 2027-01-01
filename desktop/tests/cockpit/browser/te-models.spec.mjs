@@ -3156,13 +3156,14 @@ test('model comparison: five used and six unused fill three rings and keep the s
   const before = await places();
   const [picked] = (await rings.first().evaluate(node => node.parentElement.querySelector('title').textContent)).split(' · ');
   await rings.first().click();
-  await expect(chart.locator('g.lit')).toHaveCount(1);
-  await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
-  await expect(chart.locator('[data-role=te-selected-model-ring][tabindex]')).toHaveCount(0);
-  expect((await places()).map(place => place.split(' ').slice(0, 2).join(' ')))
-    .toEqual(before.map(place => place.split(' ').slice(0, 2).join(' ')));
+  await expect(page.locator('.te-compare-name')).toHaveText(picked);
+  await expect(chart.locator('[data-level]')).not.toHaveCount(0);
   await page.locator('[data-act=page1]').press('Enter');
   await models.press('Enter');
+  await expect(chart.locator('g.lit')).toHaveCount(1);
+  await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveAttribute('role', 'button');
+  expect((await places()).map(place => place.split(' ').slice(0, 2).join(' ')))
+    .toEqual(before.map(place => place.split(' ').slice(0, 2).join(' ')));
   await expect(chart.locator('g.lit .model-name')).toContainText(picked);
 });
 
@@ -3202,6 +3203,9 @@ test('model comparison: a selected unused ring reads like a used model and its k
   };
   // The fixture lists no ladder for Model 11 in a scope, as for any model nobody used: only the engine's fallback ladder.
   await chart.locator('.unused-model').first().click();
+  await expect(chart.locator('[data-level]')).not.toHaveCount(0);
+  await page.locator('[data-act=page1]').press('Enter');
+  await models.press('Enter');
   await expect(chart.locator('[data-role=te-selected-model-ring]')).toHaveCount(1);
   await settled();
   // Turning the knob previews the next tier with the engine's own step.
@@ -3227,6 +3231,12 @@ test('model comparison: Enter on a ring and More select an unused model the same
   const ring = page.getByRole('button', { name: /^Model 11 · Unused/ });
   await ring.focus();
   await page.keyboard.press('Enter');
+  await expect(page.locator('[data-role=te-effort-map] [data-level]')).not.toHaveCount(0);
+  await expect(page.locator('.te-compare-name')).toHaveText('Model 11');
+  await page.keyboard.press('Escape');
+  await ring.press('Enter');
+  await page.locator('[data-act=page1]').press('Enter');
+  await page.locator('[data-act=page3]').press('Enter');
   await expect(page.locator('[data-role=te-effort-map] [data-role=te-selected-model-ring]')).toHaveAttribute('aria-label', /^Model 11 · Unused/);
   await expect(page.locator('[data-role=te-verdict]')).toBeVisible();
   await holdCurrentLevel(page);
@@ -3426,7 +3436,8 @@ test('#3295 glass keys reach and select a Models chart point', async ({ page }) 
   await page.keyboard.press('ArrowRight');
   const name = (await point.getAttribute('aria-label')).split(' · ')[0];
   await page.keyboard.press('Enter');
-  await expect(page.locator('[data-role=te-lit-model]')).toHaveAccessibleName(new RegExp('^' + name + ' ·'));
+  await expect(page.locator('[data-role=te-effort-map] [data-level]')).not.toHaveCount(0);
+  await expect(page.locator('.te-compare-name')).toHaveText(name);
 });
 
 test('model comparison: one Tab stop walks every point in cost order and reverses', async ({ page }) => {
@@ -3566,6 +3577,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await expect(temporary.locator('.te-compare-unused')).toBeVisible();
       await capture('models-compare-ring-focus');
       await ring.locator('circle').click();
+      await expect(chart.locator('[data-level]')).not.toHaveCount(0);
+      await page.locator('[data-act=page1]').press('Enter');
+      await models.press('Enter');
       await expect(chart.locator('[data-role=te-selected-model-ring]')).toBeVisible();
       await capture('models-ring-selected');
       await deck.locator('[data-act=model0]').press('Enter');
@@ -3670,7 +3684,8 @@ test('#3998 the outside-tier capture waits for the selected High point, without 
     const selected = page.locator('[data-role=te-effort-map] [data-role=te-lit-model]');
     await expect(selected).toHaveAttribute('data-cost', '3');
     await expect(selected).toHaveAccessibleName(/^Model 1 ·/);
-    await expect(page.locator('[data-role=te-model-point][data-model-id=comparison-0]')).toHaveCount(0);
+    await expect(selected).toHaveAttribute('data-model-id', 'comparison-0');
+    await expect(selected).toHaveAttribute('role', 'button');
   }
 });
 
@@ -3767,6 +3782,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await ring.focus();
       await expect(temporary.locator('.te-compare-unused')).toBeVisible();
       await ring.press('Enter');
+      await expect(chart.locator('[data-level]')).not.toHaveCount(0);
+      await page.locator('[data-act=page1]').press('Enter');
+      await models.press('Enter');
       await expect(chart.locator('[data-role=te-selected-model-ring]')).toBeVisible();
       await page.locator('[data-act=model0]').press('Enter');
       await models.press('Enter');
@@ -3949,7 +3967,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
           // #2600: the conclusion and the named model are 14/700, the figures 14 as the table of the reference.
           const font = node => [getComputedStyle(node).fontSize, getComputedStyle(node).fontWeight];
           expect(await verdict.evaluate(font), entry.name).toEqual(['14px', '700']);
-          for (const name of await page.locator('[data-role=te-answer] .te-entry-name').all()) {
+          for (const name of await page.locator('.te-entry-row .te-entry-name').all()) {
             expect(await name.evaluate(font)).toEqual(['14px', '700']);
           }
           for (const gain of await page.locator('[data-role=te-answer-gain]').all()) {
@@ -4500,8 +4518,12 @@ for (const locale of ['en', 'zh-CN']) {
 }
 
 // #2855, the second design review: its five required changes.
-const chooseModel = (page, id) => page.locator(`[data-role=te-effort-map] [data-role=te-model-point][data-model-id="comparison-${id}"] circle`)
-  .click({ force: true });
+// These checks read the folded comparison. The dot opens levels, and a page round trip keeps the pick.
+async function chooseModel(page, id) {
+  await page.locator(`[data-role=te-effort-map] [data-role=te-model-point][data-model-id="comparison-${id}"] circle`).click({ force: true });
+  await page.locator('[data-act=page1]').press('Enter');
+  await page.locator('[data-act=page3]').press('Enter');
+}
 const answerMark = (page, id) => page.locator(`[data-role=te-effort-map] g.answer[data-model-id="comparison-${id}"]`);
 const white = 'rgb(240, 240, 236)';
 
@@ -4571,8 +4593,10 @@ test('#2855 second review 2: "not used" is said only where the local history was
     await chart.locator('g.lit circle').click();
     await expect(page.locator('[data-role=te-model-key][aria-pressed="true"]')).toHaveCount(1);
     await silent('the lit point chosen');
+    await page.keyboard.press('Escape');
     await chart.locator('[data-role=te-model-point] circle').first().click({ force: true });
     await silent('another chosen');
+    await page.keyboard.press('Escape');
     await chart.locator('[data-role=te-model-point]').last().focus();
     await expect(page.locator('[data-role=te-model-comparison]')).toBeVisible();
     await silent('a third pointed at');
@@ -4976,7 +5000,10 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const noHistory = locale === 'en' ? 'no local history' : '没有本机历史';
       await open('quota-only');
       await chart.locator('g.lit circle').click();
+      await page.keyboard.press('Escape');
       await chart.locator('[data-role=te-model-point] circle').first().click({ force: true });
+      await page.locator('[data-act=page1]').press('Enter');
+      await page.locator('[data-act=page3]').press('Enter');
       await expect(note).toHaveText(noHistory);
       await capture('quota-only-chosen');
       await chart.locator('[data-role=te-model-point]').last().focus();

@@ -88,9 +88,13 @@ export function select(c: TE, index: number) {
 }
 export const dialModel = (c: TE) => c.models.find(entry => entry.model.id === c.modelID);
 
-function previewEffort(c: TE, key: ModelKey | undefined, effort: string) {
+function previewEffort(c: TE, key: ModelKey | undefined, effort: string, knob = true) {
   if (!key?.ladder?.efforts.includes(effort) || effort === (c.preview ?? key.base)) return;
   if (c.tapeDrag) return;
+  if (knob && c.active && !c.knobLearned && !c.appearance.teKnobLearned && !c.root.hasAttribute('data-tour-step')) {
+    c.knobLearned = true;
+    c.actions.action('teLearnKnob');
+  }
   c.entryUntil = 0;
   c.clearModelComparison?.();
   if (c.tapeOffset) resetTape(c, true);
@@ -119,7 +123,7 @@ export function inputOwner(c: TE) {
   if (c.alerts) return 'alerts';
 }
 
-export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement) {
+export function allowsAction(c: TE, action: string | undefined, button?: HTMLElement | SVGElement) {
   const owner = inputOwner(c);
   // The native Close key accepts first mouse even while another app is active.
   if (!c.active) return !!c.hardware && action === 'close' && !owner;
@@ -222,19 +226,23 @@ export function returnToRow(c: TE) {
     c.actions.action('scopeSelect', scope);
   }
   Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, keyComparison: saved.keyComparison, preview: saved.preview ?? null, more: false });
-  c.navigation = { row: saved.row };
+  c.navigation = { row: saved.row, back: saved.previous };
   keepTape(c);
   c.refresh();
   restoreRowPosition(c, saved);
   c.root.dispatchEvent(new Event('cockpit-deadline'));
 }
 
-export function act(c: TE, action: string, button?: HTMLElement) {
+export function act(c: TE, action: string, button?: HTMLElement | SVGElement) {
   if (!allowsAction(c, action, button)) return;
-  if (button?.dataset.lead) {
+  const levels = action.startsWith('chart-model:') && !c.alerts && !c.pages.models.wireframe &&
+    button?.closest('svg, [data-role=te-answer]');
+  if (levels && button) {
+    if (!c.navigation?.back?.row.startsWith('chart-model:')) followRow(c, button);
+  } else if (button?.dataset.lead) {
     followRow(c, button);
     if (button.dataset.model) c.modelID = c.pickedModelID = button.dataset.model;
-  } else if (!button || button.classList.contains('te-key')) clearNavigation(c);
+  } else if (!action.startsWith('effort:') && (!button || button.classList.contains('te-key'))) clearNavigation(c);
   c.entryUntil = 0;
   const disabledKey = (action === 'next' ? c.get<HTMLButtonElement>('te-next') :
     /^[0-3]$/.test(action) ? c.subKeys[Number(action)] :
@@ -242,7 +250,7 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   if (disabledKey && disabledKey.disabled) { showLockedKeyHint(c, disabledKey); return; }
   c.clearModelComparison?.();
   if (action.startsWith('effort:')) {
-    previewEffort(c, dialModel(c), action.slice('effort:'.length));
+    previewEffort(c, dialModel(c), action.slice('effort:'.length), !button?.closest('svg'));
     return;
   }
   // Every other action may change the range, scope or model the knob gesture started in: end it where the change is made.
@@ -289,7 +297,9 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (c.screenPage === 3 && action === 'page3') c.pages.models.onReselect();
     else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
-    resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
+    resetTape(c);
+    if (button?.dataset.lead !== 'model-comparison') c.preview = null;
+    c.more = false; closeAlerts(c);
     if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
       const range = button.dataset.range;
       if (range === 'today' || range === '7d') {
@@ -417,6 +427,11 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   keepTape(c);
   const before = snapshotGlass(c, turnPage);
   c.refresh();
+  if (action === 'page3' && c.pages.models.wireframe && !c.threeDLearned && !c.appearance.te3DLearned &&
+      c.top.querySelector('svg[data-view=wireframe]') && !c.root.hasAttribute('data-tour-step')) {
+    c.threeDLearned = true;
+    c.actions.action('teLearn3D');
+  }
   if ((previousPage === 1 || c.screenPage === 1) && (c.screenPage !== previousPage || c.range !== previousRange)) {
     c.root.dispatchEvent(new Event('cockpit-deadline'));
   }
@@ -654,7 +669,7 @@ export function wireInput(c: TE) {
     c.root.addEventListener(type, event => event.preventDefault(), { signal });
   }
   const chartPoint = (target: EventTarget | null) => target instanceof Element ?
-    target.closest<SVGElement>('[data-role=te-model-point]') : null;
+    target.closest<SVGElement>('svg [data-act^="chart-model:"]') : null;
   let hovered: SVGElement | null = null;
   let focused: SVGElement | null = null;
   let settledHover: SVGElement | null = null;
@@ -703,7 +718,7 @@ export function wireInput(c: TE) {
     if (focused && !focused.isConnected) focused = null;
     if (focusedModel !== undefined) {
       // In 3D the focused model can leave the chart with the press that lets it go. The arrows then go on from the chart's own Tab stop.
-      const point = c.top.querySelector<SVGElement>(`[data-role=te-model-point][data-model-id="${CSS.escape(focusedModel)}"]`) ??
+      const point = c.top.querySelector<SVGElement>(`svg [data-act^="chart-model:"][data-model-id="${CSS.escape(focusedModel)}"]`) ??
         c.top.querySelector<SVGElement>('svg[data-view=wireframe] [data-role=te-model-point][tabindex="0"]');
       point?.focus({ preventScroll: true });
     }
@@ -773,7 +788,7 @@ export function wireInput(c: TE) {
     const action = event.isTrusted ? levelNear(event) : undefined;
     if (action) {
       event.stopPropagation();
-      c.act(action);
+      c.act(action, c.top.querySelector<SVGElement>(`svg [data-act="${CSS.escape(action)}"]`) ?? undefined);
     }
   }, { signal });
   c.top.addEventListener('pointermove', event => {
@@ -820,9 +835,17 @@ export function wireInput(c: TE) {
   c.top.addEventListener('keydown', event => {
     const control = chartStop(event.target);
     if (!control) return;
+    // Focusing another dot temporarily replaces the answers. Restore their Tab stops before leaving the plot.
+    if (event.key === 'Tab' && !event.shiftKey && c.modelComparison) {
+      c.clearModelComparison?.();
+      c.refresh();
+      const answer = c.lower.querySelector<HTMLButtonElement>('[data-role=te-answer] button[data-glass-stop]');
+      if (answer) { event.preventDefault(); answer.focus(); }
+      return;
+    }
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault();
-      c.act(control.dataset.act!);
+      c.act(control.dataset.act!, control);
     } else if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'].includes(event.key)) {
       event.preventDefault();
       c.root.dataset.kbdNav = '';

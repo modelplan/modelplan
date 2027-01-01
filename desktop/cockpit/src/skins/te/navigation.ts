@@ -4,7 +4,7 @@ import { openRow, returnToRow, rowDestination, type TEKey } from './input.js';
 import { tePageNames } from '../../strings/te/common.js';
 
 /** What of the chart takes the keys: a model's point, or a level of the lit model that the knob can choose. */
-export const chartControl = ':is([data-role=te-model-point], [data-level][data-act])';
+export const chartControl = ':is(svg [data-act^="chart-model:"], [data-level][data-act])';
 
 const scrollingList = (c: TE) => c.top.querySelector<HTMLElement>('.te-where-sessions, [data-role=quota-home-window-scroll]');
 const rowID = (row: HTMLElement) => row.dataset.lead ?? row.dataset.session ?? row.dataset.readingRow;
@@ -31,15 +31,15 @@ function focusPick(c: TE, list: HTMLButtonElement[], next: HTMLButtonElement) {
 }
 
 /** Page actions that need a Tab stop of their own mark it in the glass markup. */
-const settingsOffer = (c: TE) => c.alerts ? null :
-  c.screen.querySelector<HTMLButtonElement>('button[data-glass-stop]:not(:disabled)');
+const glassButtons = (c: TE) => c.alerts ? [] :
+  [...c.screen.querySelectorAll<HTMLButtonElement>('button[data-glass-stop]:not(:disabled)')];
 
 /** Inside the native shell Tab steps through the chart, the permission key and the open "More models" list before it leaves the glass. */
 export function glassTab(c: TE, target: Element | null, reverse: boolean) {
   const list = picks(c), pick = list.find(item => item === target) ?? list.find(item => item.tabIndex === 0) ?? list[0];
   const point = c.top.querySelector<SVGElement>(`${chartControl}[tabindex="0"]`);
-  const offer = settingsOffer(c);
-  const stops = [point, offer, pick].filter(stop => !!stop);
+  const offers = glassButtons(c);
+  const stops = [point, ...offers, pick].filter(stop => !!stop);
   const at = stops.findIndex(stop => stop === target);
   // From the glass itself the arrows lead into the chart, and Tab to what stands beside it.
   const next = at >= 0 ? stops[at + (reverse ? -1 : 1)] :
@@ -59,11 +59,12 @@ export function clearNavigation(c: TE) {
   c.top.querySelector('[data-back]')?.remove();
 }
 
-export function followRow(c: TE, row: HTMLElement) {
+export function followRow(c: TE, row: HTMLElement | SVGElement) {
   const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
-    row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
+    row: row.dataset.lead ?? row.dataset.act!, previous: row.dataset.lead ? undefined : c.navigation?.back,
+    screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     keyComparison: c.keyComparison, preview: row.dataset.lead === 'model-comparison' ? c.preview : null,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
@@ -74,7 +75,8 @@ export function restoreRowPosition(c: TE, saved: RowOrigin) {
   c.lower.scrollTop = saved.lower;
   const list = scrollingList(c);
   if (list) list.scrollTop = saved.listOffset;
-  const row = visibleRows(c).find(item => rowID(item) === saved.row);
+  const row = visibleRows(c).find(item => rowID(item) === saved.row) ??
+    c.lower.querySelector<HTMLElement>(`[data-role=te-answer] [data-act="${CSS.escape(saved.row)}"]`);
   focusElement(c, row ?? c.screen);
 }
 
@@ -184,12 +186,12 @@ export function paintNavigation(c: TE, focused: boolean) {
   const chart = c.alerts ? null : point;
   chart?.setAttribute('tabindex', '0');
   const list = picks(c), pick = list.find(item => item === document.activeElement) ?? list[0];
-  const offer = settingsOffer(c);
+  const offers = glassButtons(c);
   c.screen.tabIndex = chart || pick ? -1 : 0;
   for (const control of c.screen.querySelectorAll('button:not([tabindex="-1"]), [tabindex="0"]')) {
-    if (control !== chart && control !== offer) control.setAttribute('tabindex', '-1');
+    if (control !== chart && !offers.includes(control as HTMLButtonElement)) control.setAttribute('tabindex', '-1');
   }
-  if (offer) offer.tabIndex = 0;
+  for (const offer of offers) offer.tabIndex = 0;
   if (pick) pick.tabIndex = 0;
   if (!focused) return;
   const row = visibleRows(c).find(item => rowID(item) === c.navigation?.row);

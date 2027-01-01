@@ -747,7 +747,7 @@ extension NativeDeckMountTests {
     /// What a click asks of the app, as the list writes it. Bookkeeping that shows nothing is left out.
     private func hostAction(_ intent: CockpitIntent) -> String? {
         switch intent {
-        case .scopeSelect, .rangeSelect, .deckTape, .deckDetent, .unreadAck: return nil
+        case .scopeSelect, .rangeSelect, .deckTape, .deckDetent, .teLearnKnob, .teLearn3D, .unreadAck: return nil
         case .openSettingsSubscriptions: return "openSettingsSubscriptions"
         case .openSettingsRow(let row): return "openSettingsRow " + row
         case .openReaderPermissions: return "openReaderPermissions"
@@ -1243,10 +1243,16 @@ extension NativeDeckMountTests {
         XCTAssertFalse(first.models3DSeen)
         first.setLamps(lamps, models3D: true)
         XCTAssertTrue(first.models3DSeen)
-        _ = try await editor.commit(TESurfaceEdit.models3DSeen)
+        let after3D = try await editor.commit(TESurfaceEdit.models3DSeen)
+        XCTAssertNil(after3D.preferences.te.modelsKnobSeen)
+        _ = try await editor.commit(TESurfaceEdit.modelsKnobSeen)
 
         let reopened = SettingsEditor(store: try SettingsStore(url: url))
         await reopened.reload()
+        let owner = CockpitConsoleOwner(bundle: directory, settingsStore: try SettingsStore(url: url))
+        owner.adoptAppearance(try XCTUnwrap(reopened.snapshot), applied: nil)
+        XCTAssertTrue(owner.appearance.teKnobLearned)
+        XCTAssertTrue(owner.appearance.te3DLearned)
         let clock = TEManualClock()
         let rebuilt = TEShellAnimator(clock: clock)
         rebuilt.models3DSeen = reopened.snapshot?.preferences.te.models3DSeen == true
@@ -1261,6 +1267,7 @@ extension NativeDeckMountTests {
         let reset = try SettingsStore(url: url)
         let restored = await reset.snapshot()
         XCTAssertEqual(restored.preferences.te.models3DSeen, false)
+        XCTAssertEqual(restored.preferences.te.modelsKnobSeen, false)
         let fresh = TEShellAnimator(clock: clock)
         fresh.models3DSeen = restored.preferences.te.models3DSeen == true
         fresh.setLamps(lamps)

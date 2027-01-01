@@ -224,6 +224,37 @@ final class V2BridgeContractTests: XCTestCase {
         XCTAssertFalse(value.stillDisclosesDeckQuota(forTool: "claude", sources: ["status"]))
     }
 
+    func testModelsTeachingUsesTwoIndependentFlagsAndActivePageActions() throws {
+        let value = try state()
+        let load = try value.load(.init(theme: .night, locale: .en, profile: .full, skin: .teBlack, teKnobLearned: true),
+                                  shell: .init(closed: false, attached: true, forcedClosed: false, tier: .tall))
+        let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(load.utf8)) as? [String: Any])
+        let appearance = try XCTUnwrap(body["appearance"] as? [String: Any])
+        XCTAssertEqual(appearance["teKnobLearned"] as? Bool, true)
+        XCTAssertEqual(appearance["te3DLearned"] as? Bool, false)
+        _ = try value.accept(encode(receipt(load)), source: source)
+        let update = try value.setAppearance(.init(theme: .night, locale: .en, profile: .full, skin: .teBlack, te3DLearned: true))
+        let message = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(update.utf8)) as? [String: Any])
+        XCTAssertEqual(message["teKnobLearned"] as? Bool, false)
+        XCTAssertEqual(message["te3DLearned"] as? Bool, true)
+
+        var action = try receipt(load, version: nil, capabilities: nil)
+        action["type"] = "action"
+        action["action"] = "teLearnKnob"
+        action["sequence"] = "2"
+        action["requestId"] = UUID().uuidString
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        _ = try value.setVisibility(.init(visible: true, occluded: false, key: true))
+        XCTAssertEqual(try value.accept(encode(action), source: source), .action(.teLearnKnob))
+        action["action"] = "teLearn3D"
+        action["sequence"] = "3"
+        action["requestId"] = UUID().uuidString
+        action["key"] = "extra"
+        XCTAssertThrowsError(try value.accept(encode(action), source: source))
+        action["key"] = nil
+        XCTAssertEqual(try value.accept(encode(action), source: source), .action(.teLearn3D))
+    }
+
     func testD678TapePreviewRequiresAnActivePageAndResetsOnDeactivation() throws {
         let value = try state()
         let load = try value.load(.init(theme: .night, locale: .en, profile: .full),

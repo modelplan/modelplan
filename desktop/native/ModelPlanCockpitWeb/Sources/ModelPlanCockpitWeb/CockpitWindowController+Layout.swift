@@ -114,7 +114,8 @@ extension CockpitWindowController {
     standsOn = windowLayout.display(holding: frame)
     (window as? CockpitPanel)?.reachHandle = fit.scaledTitleDragFrame
     appearance = .init(theme: displayTheme(appearance), locale: appearance.locale, profile: .full,
-      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp)
+      reduceMotion: appearance.reduceMotion, reduceTransparency: appearance.reduceTransparency, detached: shellSession.detached, redBelow: appearance.redBelow, yellowBelow: appearance.yellowBelow, showProjectNames: appearance.showProjectNames, showUsedPercent: appearance.showUsedPercent, showAllModels: appearance.showAllModels, size: appearance.size, memberOrder: appearance.memberOrder, hiddenMembers: appearance.hiddenMembers, skin: appearance.skin, teContrast: appearance.teContrast, teKeySounds: appearance.teKeySounds, teSelfTest: appearance.teSelfTest, teMotionOff: appearance.teMotionOff, teTour: appearance.teTour, teCanUpdate: appearance.teCanUpdate, teSteadyLamp: appearance.teSteadyLamp,
+      teKnobLearned: appearance.teKnobLearned, te3DLearned: appearance.te3DLearned)
     if animated {
       NSAnimationContext.runAnimationGroup({ context in
         context.duration = 0.25; context.timingFunction = CAMediaTimingFunction(name: .easeOut)

@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
 import { shortModelName } from '../../../shared/runtime/model-display.js';
-import { comparisonOf, type DisplayModel, type ModelFacts } from '../../display/model-facts.js';
+import { modelTeaching, comparisonOf, type DisplayModel, type ModelFacts } from '../../display/model-facts.js';
 export * from '../../display/model-facts.js';
+import { modelLevelTarget } from '../../display/models-page.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import { fitName, nameHTML, unlistedNameHTML, escapeHTML as html } from './label.js';
@@ -97,15 +98,14 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     html(base.name)}" data-role="te-base">${html(words.vs + shortModelName(base.name, peers) + ' ')}<span>${tier(base.modelId, base.effort)}</span></b>`;
   // The hint says what the knob does, in the longest of its forms that has room. With no knob only 3D is left to say,
   // and where Models would give no 3D view nothing names it.
-  const hint = (all: readonly string[]) => {
-    const forms = facts.threeD ? all : all.filter(form => !form.includes(words.threeDHint));
+  const hint = (pair: boolean) => {
+    const forms = modelTeaching(facts, locale, pair);
     return forms.length ? `<small data-role="te-entry-hint" data-forms="${html(JSON.stringify(forms))}">${html(forms[0]!)}</small>` : '';
   };
-  const hints: readonly string[] = facts.chartOnly ? [words.threeDHint] : words.entryHints;
   // The qualifier stands on its own line under the head, which has no room for it beside a verdict.
   const note = provisionalStronger ? `<span data-role="te-verdict-note">${html(words.provisionalNote)}</span>` : '';
-  const head = (said: string, forms = hints) => `<h2 class="te-compare-head">${plate}<span data-role="te-verdict"${verdict ? ` data-verdict="${verdict}"` : ''}>${
-    said}</span>${note}${hint(forms)}</h2>`;
+  const head = (said: string, pair = false) => `<h2 class="te-compare-head">${plate}<span data-role="te-verdict"${verdict ? ` data-verdict="${verdict}"` : ''}>${
+    said}</span>${note}${hint(pair)}</h2>`;
   // A tentative ability is not compared with another model, so there is no answer to give, and none to invent.
   if (!verdict) return head(html(words.notCompared));
   // Without a published time on both sides there is no speed column and no "fastest" row at all (#2098 slice 1).
@@ -117,6 +117,11 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   ].slice(0, timed ? 3 : 2);
   const columns = [words.columns.ability, words.columns.cost, words.columns.speed].slice(0, timed ? 3 : 2);
   const titles = `<div class="te-entry-columns" aria-hidden="true">${columns.map(column => `<span>${column}</span>`).join('')}</div>`;
+  const nameButton = (point: typeof base, content: string, title: string) => {
+    const { index, destination } = modelLevelTarget(keys, point.modelId, locale);
+    return `<button type="button" class="te-entry-name" data-glass-stop data-act="chart-model:${index}" aria-label="${html(
+      point.name + ' · ' + destination)}" title="${html(title)}">${content}</button>`;
+  };
   // Two models and no more: the pair itself, each figure with its two bars.
   const others = points.filter(point => !(point.modelId === base.modelId && point.effort === base.effort));
   if (!levels && others.length === 1 && rows.cheapestStronger) {
@@ -124,8 +129,10 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     const speed = (time: number | null) => time === null ? 0 : 1 / time;
     const pair = [[other.ability, base.ability], [other.cost, base.cost], [speed(other.time), speed(base.time)]];
     const name = shortModelName(other.name, peers);
-    const pairName = (tag: 'b' | 'small', full: string, short: string) =>
-      `<${tag} data-name="${html(short)}" title="${html(full)}">${html(short)}</${tag}>`;
+    const pairName = (tag: 'b' | 'small', point: typeof base) => {
+      const short = html(shortModelName(point.name, peers));
+      return nameButton(point, `<${tag} data-name="${short}" title="${html(point.name)}">${short}</${tag}>`, point.name);
+    };
     const cells = figures(row).map((figure, index) => {
       const [mine, theirs] = pair[index]!, most = Math.max(mine!, theirs!) || 1;
       const bar = (value: number, kind: string) => `<i class="${kind}" data-width="${Math.max(2, 80 * value / most).toFixed(1)}"></i>`;
@@ -133,9 +140,9 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
         bar(mine!, 'other')}${bar(theirs!, 'base')}<small>${words.captions[index]}</small></div>`;
     }).join('');
     const headName = `<span data-name="${html(name)}" title="${html(other.name)}">${html(name)}</span> `;
-    return `${head(headName + tier(other.modelId, other.effort), words.pairHints)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
+    return `${head(headName + tier(other.modelId, other.effort), true)}<div class="te-entry-pair" data-role="te-answer" data-answer="pair" data-model-id="${
       html(other.modelId)}" role="group" aria-label="${html(reference)}">${titles}<span class="te-entry-names">${
-      pairName('b', other.name, name)}${pairName('small', base.name, shortModelName(base.name, peers))}</span>${cells}</div>`;
+      pairName('b', other)}${pairName('small', base)}</span>${cells}</div>`;
   }
   // Each answer refers to the same point for a given model or level. Keep its first place in the table,
   // and use the first nearest answer only when the point won no category.
@@ -159,7 +166,7 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
     const spoken = [...reasons.map(answer => words.answers[answer.index]), full, ...values.map((value, column) => columns[column] + ' ' + value),
       ...used ? [words.used] : facts.read === false || keys.find(key => key.model.id === modelId)!.useUnknown ? [] : [words.unused]].join(' · ');
     return `<div class="te-entry-row" data-role="te-answer" data-answer="${id}" data-model-id="${html(modelId)}"${row.nearest ? ' data-nearest="true"' : ''} role="group" aria-label="${html(spoken)}">
-      <b class="te-entry-name" title="${html(full)}">${who}</b>${values.map((value, column) => {
+      ${levels ? `<b class="te-entry-name" title="${html(full)}">${who}</b>` : nameButton(row.point, who, full)}${values.map((value, column) => {
         const reason = reasons.find(answer => answer.index === column);
         if (!reason) return `<span class="te-entry-figure"><strong>${value}</strong></span>`;
         const why = row.nearest ? words.nearest : words.reasons[column]!;

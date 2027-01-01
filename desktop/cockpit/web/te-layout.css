@@ -309,6 +309,29 @@
 .te-entry-columns { grid-column: 1 / -1; display: grid; grid-template-columns: 96px repeat(2, minmax(0, 1fr)); column-gap: 12px; color: var(--te-muted); }
 .te-entry-columns > :first-child { grid-column-start: 2; }
 .te-entry-names > * { display: block; }
+.te-deck .te-screen button.te-entry-name {
+  color: inherit;
+  background: transparent;
+  border: 0;
+  padding: 0;
+  margin: 0;
+  min-height: 0;
+  text-align: left;
+}
+.te-deck .te-entry-names button {
+  position: absolute;
+  left: 30px;
+  width: 112px;
+  font: 700 11px/12px var(--te-font);
+}
+.te-deck .te-entry-names button:first-child { top: 67px; }
+.te-deck .te-entry-names button:last-child { top: 80px; }
+.te-deck .te-entry-names button > :is(b, small) { position: static; display: block; }
+.te-effort-map [data-act^="chart-model:"] { cursor: pointer; }
+#cockpit.te-deck[data-kbd-nav] .te-effort-map [data-act^="chart-model:"]:focus circle {
+  stroke: var(--te-ink);
+  stroke-width: 2;
+}
 .te-entry-pair b { font-size: 14px; }
 .te-entry-pair div > i { display: block; height: 4px; margin: 2px 0; background: var(--te-ink); }
 .te-entry-pair div > .base { background: var(--te-muted); }

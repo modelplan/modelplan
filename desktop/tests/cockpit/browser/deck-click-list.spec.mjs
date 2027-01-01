@@ -70,7 +70,7 @@ async function openDeck(page, state) {
   async function read() {
     const { targets, hidden, shown, leads, back, focus, offsets } = JSON.parse(await page.evaluate(probe));
     const { frame, host } = await page.evaluate(() => {
-      const quiet = ['scopeSelect', 'rangeSelect', 'deckTape', 'deckDetent', 'unreadAck'];
+      const quiet = ['scopeSelect', 'rangeSelect', 'deckTape', 'deckDetent', 'teLearnKnob', 'teLearn3D', 'unreadAck'];
       const actions = window.posted.filter(message => message.type === 'action' && !quiet.includes(message.action));
       return { frame: window.posted.filter(message => message.type === 'hardwareFrame').at(-1).frame,
         host: actions.map(({ action, key, sources }) => [action, key, ...sources ?? []].filter(Boolean).join(' ')).join(', ') };

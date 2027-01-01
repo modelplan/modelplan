@@ -9,7 +9,7 @@ import { capture } from '../fixture.mjs';
 
 linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
-const { modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount, projectModels, projectModelChart } = await import(src + 'skins/te/models-entry.js');
+const { modelTeaching, modelUsage, comparisonOf, entryLower, historyRead, unreadUnknown, unscoredCount, projectModels, projectModelChart } = await import(src + 'skins/te/models-entry.js');
 const { modelKeys, selectedModelID, quotaRows } = await import(src + 'skins/te/quota.js');
 const { compare } = await import(src + 'skins/te/overlays/comparison.js');
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
@@ -345,6 +345,17 @@ test('the verdict, its base and the table read in both languages; a qualified an
     assert.match(lower, /data-answer="cheapestStronger" data-model-id="Beta"/);
     assert.match(lower, /data-answer="strongestCheaper" data-model-id="Gamma"/);
     assert.doesNotMatch(lower, /价钱/);
+  }
+});
+
+test('#4222: table and pair names open the corresponding model’s effort ladder', () => {
+  for (const [locale, destination] of [['en', 'Effort ladder'], ['zh-CN', '档位对比图']]) {
+    const models = keys();
+    const targets = list => [...entryLower(list, list[0], false, {}, locale)
+      .matchAll(/<button [^>]*data-glass-stop[^>]*data-act="chart-model:(\d+)"[^>]*aria-label="([^"]+)"/g)]
+      .map(match => [Number(match[1]), match[2]]);
+    assert.deepEqual(targets(models), [[1, 'Beta · ' + destination], [2, 'Gamma · ' + destination]]);
+    assert.deepEqual(targets(models.slice(0, 2)), [[1, 'Beta · ' + destination], [0, 'Alpha · ' + destination]]);
   }
 });
 
@@ -690,7 +701,7 @@ test('#3217: a lit model of an unread tool opens 3D when the used models have no
 });
 
 // What the Mac capture waits for before its outside-tier pictures, on its own fixtures. Model 1 is lit there, so no
-// point of it can be pressed: the lit point itself carries its cost.
+// the lit point carries its cost and opens that model’s levels.
 test('#3217: at the capture\'s outside-tier entry the lit point and Model 3 read the same High cost', () => {
   const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture2487.swift', import.meta.url), 'utf8');
   const reviewScene = Function(harness.split('private static let reviewScenes = """')[1].split('"""')[0] + '\nreturn reviewScene')();
@@ -704,7 +715,7 @@ test('#3217: at the capture\'s outside-tier entry the lit point and Model 3 read
       const tag = top.match(point)[0];
       assert.ok(tag.includes('data-cost="3"') && tag.includes('×1.0'), tag);
     }
-    assert.doesNotMatch(top, /data-model-id="comparison-0"/);
+    assert.match(top, /data-role="te-lit-model" data-model-id="comparison-0" data-act="chart-model:0"/);
   }
 });
 
@@ -867,4 +878,17 @@ test('#3217: the release note names the knob hint and the level keys, and no fla
   assert.match(note, /the knob hint stays inside the screen when the entry hint is hidden, and Tab, Enter and Space work on the chart’s level buttons\./);
   // With quota only, a second press on Models opens 3D (#4059), so the note must not say the flat chart stays.
   assert.doesNotMatch(note, /keeps the comparison chart and verdict/);
+});
+
+
+test('#4222: without a lit key the standalone 3D instruction retires independently', () => {
+  for (const locale of ['en', 'zh-CN']) for (const pair of [false, true]) {
+    const chart = { chartOnly: true, threeD: true };
+    const full = modelTeaching({ threeD: true }, locale, pair);
+    const standalone = modelTeaching(chart, locale, pair);
+    assert.deepEqual(standalone, [full[0].split(' · ')[1]]);
+    assert.deepEqual(modelTeaching({ ...chart, knobLearned: true }, locale, pair), standalone);
+    assert.deepEqual(modelTeaching({ ...chart, threeDLearned: true }, locale, pair), []);
+    assert.deepEqual(modelTeaching({ threeD: true, knobLearned: true, threeDLearned: true }, locale, pair), []);
+  }
 });

@@ -4,6 +4,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deck, LOCALES, modelsData, NOW, PAGES, readTable, refs, session, whereData } from '../page-states-fixture.mjs';
 import { shell } from '../fixture.mjs';
+import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
 
@@ -201,24 +202,38 @@ async function compare(d, row, from) {
 }
 
 async function levels(d, row) {
+  test.slow();
   const data = modelsData(3);
   const [alpha, , charlie] = data.details.publication.models;
   charlie.efforts.unshift(alpha.efforts[0]);
-  await d.open({ data, page: 'models' });
-  await key(d, 'model1').click();
+  await d.open({ data: withEffortComparisons(data), page: 'models' });
   const point = d.page.locator('[data-role=te-model-point][data-model-id="model-c"]');
   const name = lower(d).locator('[data-role=te-answer][data-model-id="model-c"] .te-entry-name');
-  const target = row.press === 'Dot' ? point.locator('circle').first() : name;
-  await expect(target).toBeVisible();
-  await target.click();
-  if (row.press === 'Dot') await expect(selected(d)).toHaveAttribute('title', 'Charlie');
-  differs(row);
-  await expect(selected(d)).toHaveAttribute('title', 'Charlie', { timeout: 1000 });
+  const dot = row.press === 'Dot';
+  const target = dot ? point : name;
   const ladder = d.page.locator('[data-role=te-effort-map] [data-level]');
-  await expect(ladder).toHaveCount(2, { timeout: 1000 });
-  await back(d, row.back[0]);
-  await expect(ladder).toHaveCount(0);
-  await pressed(pageKey(d, 'models'));
+  for (const way of ['Esc', '‹']) {
+    await key(d, 'model1').click();
+    await expect(target).toBeVisible();
+    await expect(target.and(d.page.getByRole('button'))).toHaveCount(1);
+    await expect(target).toHaveAccessibleName(d.locale === 'en' ? /Charlie · .*effort ladder/i : /Charlie · .*档位/);
+    await expect(ladder).toHaveCount(0);
+    if (way === 'Esc') {
+      await (dot ? point.locator('circle').first() : name).click();
+    } else {
+      await d.page.locator('[data-role=te-screen]').press('Tab');
+      if (!dot) await d.page.keyboard.press('Tab');
+      await expect(target).toBeFocused();
+      await d.page.keyboard.press('Enter');
+    }
+    await expect(selected(d)).toHaveAttribute('title', 'Charlie', { timeout: 1000 });
+    await expect(ladder).toHaveCount(2, { timeout: 1000 });
+    await back(d, way);
+    await expect(ladder).toHaveCount(0);
+    await pressed(pageKey(d, 'models'));
+    await expect(selected(d)).toHaveAttribute('title', 'Bravo');
+    await expect(name).toBeVisible();
+  }
 }
 
 const alerts = d => d.page.locator('[data-role=te-reminder-list]');

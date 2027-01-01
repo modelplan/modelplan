@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { teModelWords } from '../strings/te/models.js';
 import type { WireCockpitData } from '../../generated/wire.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import { displayEffort, shortModelName } from '../../shared/runtime/model-display.js';
@@ -21,7 +22,18 @@ export type ModelFacts = {
   pressable?: readonly string[];
   read?: boolean;
   threeD?: boolean;
+  knobLearned?: boolean;
+  threeDLearned?: boolean;
 };
+
+/** Each instruction lasts until its own control has been used. Keep the existing short forms for fitting. */
+export function modelTeaching(facts: ModelFacts, locale: keyof typeof teModelWords, pair: boolean): readonly string[] {
+  const words = teModelWords[locale];
+  const teach3D = facts.threeD && !facts.threeDLearned;
+  if (facts.chartOnly || facts.knobLearned) return teach3D ? [words.threeDHint] : [];
+  const forms = pair ? words.pairHints : words.entryHints;
+  return teach3D ? forms : forms.slice(1);
+}
 
 /** History is read only for subscriptions with a binding in the scope. */
 export function historyRead(data: WireCockpitData | undefined, rows: readonly QuotaRow[]) {
