@@ -137,8 +137,14 @@ protocol ReaderKeyItems: Sendable {
 
     /// Whether the provider has an item under either name. No key is read.
     nonisolated func holdsItem(_ provider: String) async -> Bool { await run { $0.exists(provider) || $0.exists(Self.spare(provider)) } }
-    /// Whether exactly one of the two names has an item.
-    nonisolated func holdsOneItem(_ provider: String) async -> Bool { await run { $0.exists(provider) != $0.exists(Self.spare(provider)) } }
+    /// A survivor is still withheld even if a fresh paste retired it and then failed.
+    nonisolated func removalStopped(_ provider: String) async -> Bool {
+        await run { items in
+            let first = items.marker(provider), second = items.marker(Self.spare(provider))
+            if first == .removing || second == .removing { return true }
+            return (first == .retired && second == .plain) || (second == .retired && first == .plain)
+        }
+    }
 
     /// The second item name of a provider. A replacement is written under the free name, so the old item
     /// stays until the new one was read back.
@@ -338,15 +344,26 @@ protocol ReaderKeyItems: Sendable {
         default: firstToDelete = provider
         }
         let last = other(firstToDelete, of: provider)
-        if items.marker(last) != .removing {
+        let previous = last == provider ? first : second
+        var marked = last
+        if previous != .removing {
             let status = items.mark(last, as: .removing)
             if status == errSecItemNotFound {
+                marked = firstToDelete
                 guard gone(items.mark(firstToDelete, as: .removing)) else { return false }
             } else if status != errSecSuccess {
                 return false
             }
         }
-        return gone(items.delete(firstToDelete)) && gone(items.delete(last))
+        let deleted = items.delete(firstToDelete)
+        if gone(deleted), gone(items.delete(last)) { return true }
+        // A refusal before any deletion leaves the original choice intact. A retry
+        // must preserve a mark already in place, including after a restart.
+        if deleted != errSecSuccess {
+            let original = marked == provider ? first : second
+            if original != .removing { _ = items.mark(marked, as: original) }
+        }
+        return false
     }
 
     nonisolated func forget(_ provider: String) async -> Bool {

@@ -528,6 +528,26 @@ import XCTest
         }
     }
 
+    /// Use the GLM row without a reading, with the engine's actual failure words for the withheld key.
+    static func drawRemovalStopped(_ reason: (en: String, zh: String), into file: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try glance("saved_key_lost")
+        let changed = try edited(surface) { rows in
+            let index = try XCTUnwrap(rows.firstIndex { $0["rowId"] as? String == "zai" })
+            let old = try XCTUnwrap(rows[index]["value"] as? [String: String])
+            let words = ["en": reason.en, "zh": reason.zh]
+            rows[index]["value"] = words
+            for field in ["spoken", "tooltip"] {
+                var text = try XCTUnwrap(rows[index][field] as? [String: String])
+                for (language, word) in words {
+                    text[language] = try XCTUnwrap(text[language]).replacingOccurrences(of: try XCTUnwrap(old[language]), with: word)
+                }
+                rows[index][field] = text
+            }
+        }
+        let drawn = try picture(changed, now: now, chinese: locale == "zh-CN", dark: dark, file: "removal-stopped")
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
     /// #3313: the engine's sentence for a refused saved key is whole, in the plan line of a kept reading and in the cells
     /// of a row without one. The rows are the engine's own.
     func testARefusedSavedKeyIsSaidWhole() throws {

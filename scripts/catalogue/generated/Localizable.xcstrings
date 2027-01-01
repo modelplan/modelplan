@@ -239,6 +239,23 @@
         }
       }
     },
+    "readerKey.removalStopped": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "This key is not used: a removal did not finish. Paste it again, or remove it."
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "此密钥未被使用：上次移除未完成。请重新粘贴，或将它移除。"
+          }
+        }
+      }
+    },
     "reading.cantRead": {
       "extractionState": "manual",
       "localizations": {

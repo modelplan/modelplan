@@ -87,6 +87,9 @@ const patterns = {
     "glance.waitingForConsent": [
       "waiting for consent · open Full panel to see what is read"
     ],
+    "readerKey.removalStopped": [
+      "This key is not used: a removal did not finish. Paste it again, or remove it."
+    ],
     "reading.cantRead": [
       "can't read"
     ],
@@ -216,6 +219,9 @@ const patterns = {
     "glance.waitingForConsent": [
       "等你同意 · 在完整面板里看要读什么"
     ],
+    "readerKey.removalStopped": [
+      "此密钥未被使用：上次移除未完成。请重新粘贴，或将它移除。"
+    ],
     "reading.cantRead": [
       "读不到"
     ],
@@ -322,6 +328,10 @@ export function glanceOneLasts(locale: string, params: { all: string; some: stri
 
 export function glanceWaitingForConsent(locale: string): string {
   return format(patterns, locale, "glance.waitingForConsent", {});
+}
+
+export function readerKeyRemovalStopped(locale: string): string {
+  return format(patterns, locale, "readerKey.removalStopped", {});
 }
 
 export function readingCantRead(locale: string): string {

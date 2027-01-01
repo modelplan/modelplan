@@ -13,6 +13,7 @@
   "glance.failedReadingDate": "读不到 · 上次 {date}",
   "glance.oneLasts": "其余 {all} 个里，{some} 个够用到下次重置",
   "glance.waitingForConsent": "等你同意 · 在完整面板里看要读什么",
+  "readerKey.removalStopped": "此密钥未被使用：上次移除未完成。请重新粘贴，或将它移除。",
   "reading.cantRead": "读不到",
   "rows.accountQuotaConclusionPreview": "账户额度结论预览",
   "subscriptions.savedSignInPermission": "本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。",

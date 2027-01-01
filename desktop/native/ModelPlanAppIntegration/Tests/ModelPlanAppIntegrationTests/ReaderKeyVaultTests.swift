@@ -270,6 +270,24 @@ private actor VaultEngine: EngineClient {
     return backend
 }
 
+/// The two launches share the items and the recorded region, but each starts with its own backend and vault.
+@MainActor func removalCaptureBackends() async -> (before: AppServerReaderKeyBackend, reopened: AppServerReaderKeyBackend) {
+    let journal = Journal(), items = MemoryItems(journal, [ReaderKeyProvider.zai.rawValue: keyB])
+    let store = EngineStore(), engine = VaultEngine(store, journal, inKeychain: true)
+    let before = AppServerReaderKeyBackend(client: engine, store: store, vault: ReaderKeyVault(items: items, keepsKeys: true),
+                                           allow: { _ in false })
+    await engine.setRecordedRegion(.china)
+    await engine.refuse(.lostWithoutACount)
+    _ = await before.set(.zai, key: keyA, region: .global)
+    items.failDeletes()
+    let nextStore = EngineStore()
+    let next = VaultEngine(nextStore, journal, inKeychain: true, generation: await engine.generation)
+    await next.setRecordedRegion(.global)
+    let reopened = AppServerReaderKeyBackend(client: next, store: nextStore, vault: ReaderKeyVault(items: items, keepsKeys: true),
+                                             allow: { _ in false })
+    return (before, reopened)
+}
+
 /// #4269: no key is saved. The next Save writes the item, then gets no answer, and the engine records nothing.
 @MainActor func lostFirstSaveBackend() async -> AppServerReaderKeyBackend {
     let journal = Journal(), store = EngineStore()
@@ -357,6 +375,9 @@ private actor VaultEngine: EngineClient {
         XCTAssertNil(s.items.key(spare))
         XCTAssertEqual(s.items.key("zai"), keyB)
         let next = await relaunch(s)
+        let status = await next.backend.status(.zai)
+        XCTAssertTrue(status.removalStopped)
+        XCTAssertNil(status.region)
         let result = await agent(next).handle(try operation())
         XCTAssertNil(result.accessToken)
         s.items.allowDeletes()
@@ -423,6 +444,8 @@ private actor VaultEngine: EngineClient {
         let success = await signed.resetKeys()
         XCTAssertFalse(success)
         XCTAssertNotNil(items.key(spare))
+        let held = await signed.read("zai")
+        XCTAssertEqual(held, .key(keyA))
     }
 
     private struct Setup { let backend: AppServerReaderKeyBackend; let engine: VaultEngine; let items: MemoryItems; let vault: ReaderKeyVault; let journal: Journal }
@@ -1289,12 +1312,11 @@ private actor VaultEngine: EngineClient {
             let none = await s.backend.remove(.zai)
             XCTAssertEqual(none.outcome, .keychainUnavailable); XCTAssertTrue(none.status.saveUnconfirmed, "answers \(answers)")
             XCTAssertTrue(s.backend.leavesSaveUnconfirmed(.zai))
-            await s.engine.leaveOutTheCount(false)
+            XCTAssertEqual(s.items.marker("zai"), .plain)
             let stillWaiting = await s.backend.status(.zai)
-            if answers { XCTAssertTrue(stillWaiting.saveUnconfirmed) }
+            XCTAssertTrue(stillWaiting.saveUnconfirmed)
             let blocked = await agent(s).handle(try operation())
             XCTAssertNil(blocked.accessToken)
-            await s.engine.leaveOutTheCount(true)
             s.items.failDeletes() // the replacement can be deleted now, the earlier key cannot
             let one = await s.backend.remove(.zai)
             XCTAssertEqual(one.outcome, .oneKeyRemoved)
@@ -1310,7 +1332,11 @@ private actor VaultEngine: EngineClient {
                 XCTAssertNil(result.accessToken)
             }
             let status = await next.backend.status(.zai)
-            XCTAssertEqual(status.region, .global)
+            XCTAssertNil(status.region)
+            XCTAssertTrue(status.removalStopped)
+            let tested = await next.backend.test(.zai, key: nil, region: .global)
+            XCTAssertEqual(tested.outcome, .removalStopped)
+            XCTAssertNil(tested.status.region)
             let afterStatus = await agent(next).handle(try operation())
             XCTAssertNil(afterStatus.accessToken)
             s.items.allowDeletes()
@@ -1319,6 +1345,23 @@ private actor VaultEngine: EngineClient {
             XCTAssertFalse(retry.status.hasKey)
             XCTAssertNil(s.items.key("zai"))
         }
+    }
+
+    func testARefusedRemoveStillLetsTheEngineSettleThePair() async throws {
+        let s = setup(item: keyB, inKeychain: true)
+        await s.engine.setRecordedRegion(.china)
+        await s.engine.refuse(.lostWithoutACount)
+        _ = await s.backend.set(.zai, key: keyA, region: .global)
+        s.items.failDeletes(ofSpare: true)
+        let refused = await s.backend.remove(.zai)
+        XCTAssertTrue(refused.status.saveUnconfirmed)
+        await s.engine.leaveOutTheCount(false)
+        let next = await relaunch(s)
+        let status = await next.backend.status(.zai)
+        XCTAssertEqual(status.region, .global)
+        XCTAssertFalse(status.saveUnconfirmed)
+        let result = await agent(next).handle(try operation())
+        XCTAssertEqual(result.accessToken, keyA)
     }
 
     func testARefusedPasteKeepsTheRemovalBlockedUntilANewSaveIsAccepted() async throws {
@@ -1364,17 +1407,24 @@ private actor VaultEngine: EngineClient {
             for answers in [true, false] {
                 let name = "answers \(answers), \(language)"
                 let s = setup(item: keyB, inKeychain: true)
+                await s.engine.setRecordedRegion(.china)
                 await s.engine.refuse(.lostWithoutACount)
                 _ = await s.backend.set(.zai, key: keyA, region: .global)
                 await s.engine.answerStatus(answers)
-                let view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: s.backend), language: language, inline: true)
+                var view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: s.backend), language: language, inline: true)
                 await view.entry.load()
                 checkUnconfirmed(view, language, name)
                 func remove() -> NSButton? { view.buttons.first { $0.accessibilityIdentifier() == "readerkey.zai.remove" } }
+                let standing = language == .english ? "This key is not used: a removal did not finish. Paste it again, or remove it."
+                    : "此密钥未被使用：上次移除未完成。请重新粘贴，或将它移除。"
                 func checkSaved(_ when: String) {
                     let seen = shown(view), step = name + ", " + when
                     XCTAssertTrue(seen.texts.contains(language == .english ? "A key is saved" : "已保存密钥"), step + ": the heading")
                     XCTAssertFalse(seen.texts.contains(ReaderKeyStatus.unconfirmedLine.value(language)), step)
+                    XCTAssertTrue(seen.texts.contains(standing), step)
+                    XCTAssertTrue(view.entry.status.removalStopped, step)
+                    XCTAssertNil(view.entry.status.region, step)
+                    XCTAssertFalse(view.entry.canUseFound, step)
                     XCTAssertTrue(view.entry.status.present, step); XCTAssertEqual(remove()?.isEnabled, true, step + ": Remove")
                     XCTAssertFalse(s.backend.leavesSaveUnconfirmed(.zai), step)
                 }
@@ -1390,10 +1440,21 @@ private actor VaultEngine: EngineClient {
 
                 await view.entry.load()
                 checkSaved("asked again")
-                // Without Keychain access the next Remove changes nothing, and says that.
+                let next = await relaunch(s)
+                view = ReaderKeyEntryView(entry: ReaderKeyEntry(provider: .zai, backend: next.backend), language: language, inline: true)
+                await view.entry.load()
+                checkSaved("after restart")
+                XCTAssertTrue(view.entry.canTest)
+                await view.entry.test()
+                checkSaved("after Test")
+                XCTAssertEqual(view.entry.message?.value(language), standing)
+                XCTAssertFalse(shown(view).texts.contains(ReaderKeyOutcome.keychainUnavailable.message.value(language)))
+                XCTAssertFalse(next.journal.take().contains("readerkey/test"))
                 await view.entry.remove()
                 checkSaved("refused again")
-                XCTAssertEqual(view.entry.message, ReaderKeyOutcome.keychainUnavailable.message, name)
+                XCTAssertEqual(view.entry.message?.value(language), standing, name)
+                let stillBlocked = await next.vault.read("zai")
+                XCTAssertEqual(stillBlocked, .unreadable(.interactionRequired))
                 s.items.allowDeletes()
                 await view.entry.remove()
                 XCTAssertEqual(view.entry.message, ReaderKeyOutcome.removed.message, name)
@@ -1795,7 +1856,7 @@ private actor VaultEngine: EngineClient {
         let again = await s.backend.remove(.zai)
         XCTAssertEqual(again.outcome, .removed, "removing from an empty set is not a failure")
     }
-    func testAnItemThatCannotBeDeletedKeepsItsRecord() async {
+    func testAnItemThatCannotBeDeletedKeepsItsRecord() async throws {
         let s = setup()
         _ = await s.backend.set(.zai, key: keyA, region: .global); _ = s.journal.take()
         s.items.failDeletes()
@@ -1803,6 +1864,26 @@ private actor VaultEngine: EngineClient {
         XCTAssertEqual(reply.outcome, .keychainUnavailable)
         XCTAssertTrue(reply.status.inKeychain)
         XCTAssertEqual(s.journal.take(), ["exists", "delete"])
+        let result = await agent(s).handle(try operation())
+        XCTAssertEqual(result.accessToken, keyA)
+        let next = await relaunch(s)
+        let restarted = await agent(next).handle(try operation())
+        XCTAssertEqual(restarted.accessToken, keyA)
+    }
+
+    func testARefusedRemoveLeavesTheFoundKeyUsable() async {
+        let s = setup(item: keyA)
+        let entry = ReaderKeyEntry(provider: .zai, backend: s.backend)
+        await entry.load()
+        s.items.failDeletes()
+        await entry.remove()
+        XCTAssertTrue(entry.canUseFound)
+        s.items.allowDeletes()
+        await s.engine.testsSavedKeys(through: agent(s), scope: s.engine.live)
+        await entry.useFound()
+        XCTAssertEqual(entry.message, ReaderKeyOutcome.saved.message)
+        XCTAssertTrue(entry.status.inKeychain)
+        XCTAssertTrue(s.journal.take().contains("sent"))
     }
 
     // MARK: the engine's background read

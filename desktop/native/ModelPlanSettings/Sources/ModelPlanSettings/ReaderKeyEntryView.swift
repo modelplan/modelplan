@@ -212,7 +212,7 @@ import AppKit
         field.isEnabled = !entry.isBusy; picker.isEnabled = !entry.isBusy
         help.stringValue = entry.provider.help.value(language)
         result.stringValue = entry.isBusy ? (language == .english ? "Checking…" : "检查中…") : (entry.message?.value(language) ?? "")
-        result.isHidden = result.stringValue.isEmpty
+        result.isHidden = result.stringValue.isEmpty || result.stringValue == keychain.stringValue
         // Save can replace the one-line progress label with a wrapped result at the same width.
         for label in wrapping { label.invalidateIntrinsicContentSize() }
         otherKey.stringValue = saved && entry.status.otherKeyFound && !isRefused && !unconfirmed ? ReaderKeyStatus.otherKeyLine.value(language) : ""

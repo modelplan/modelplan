@@ -21,6 +21,7 @@ public enum WireCatalogue {
             "glance.failedReadingDate": ["Can't read · last ", "{date}"],
             "glance.oneLasts": ["{some}", " of the other ", "{all}", " lasts to its reset"],
             "glance.waitingForConsent": ["waiting for consent · open Full panel to see what is read"],
+            "readerKey.removalStopped": ["This key is not used: a removal did not finish. Paste it again, or remove it."],
             "reading.cantRead": ["can't read"],
             "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
@@ -44,6 +45,7 @@ public enum WireCatalogue {
             "glance.failedReadingDate": ["读不到 · 上次 ", "{date}"],
             "glance.oneLasts": ["其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"],
             "glance.waitingForConsent": ["等你同意 · 在完整面板里看要读什么"],
+            "readerKey.removalStopped": ["此密钥未被使用：上次移除未完成。请重新粘贴，或将它移除。"],
             "reading.cantRead": ["读不到"],
             "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
@@ -103,6 +105,10 @@ public enum WireCatalogue {
 
     public static func glanceWaitingForConsent(locale: String) -> String {
         sentence("glance.waitingForConsent", locale: locale)!
+    }
+
+    public static func readerKeyRemovalStopped(locale: String) -> String {
+        sentence("readerKey.removalStopped", locale: locale)!
     }
 
     public static func readingCantRead(locale: String) -> String {
