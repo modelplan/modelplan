@@ -21,11 +21,13 @@ var patterns = []struct {
 	{"en", map[string][]string{
 		"calendar.today": {"today"},
 		"recovery.manualUpdateSuffix": {" · Update ModelPlan"},
+		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
 		"calendar.today": {"今天"},
 		"recovery.manualUpdateSuffix": {" · 更新 ModelPlan"},
+		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -64,6 +66,11 @@ func CalendarToday() Message {
 // RecoveryManualUpdateSuffix is the message "recovery.manualUpdateSuffix".
 func RecoveryManualUpdateSuffix() Message {
 	return Message{Key: "recovery.manualUpdateSuffix", Params: map[string]any{}}
+}
+
+// RowsAccountQuotaConclusionPreview is the message "rows.accountQuotaConclusionPreview".
+func RowsAccountQuotaConclusionPreview() Message {
+	return Message{Key: "rows.accountQuotaConclusionPreview", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".

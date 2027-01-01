@@ -373,7 +373,7 @@ for (const [scenario, fixture, variant, model] of [
 test('GLM five-hour period has the compact duration label', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-  const { windowRow } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const { windowRow } = await import('../quota-page-fixture.mjs');
   const now = Date.parse('2026-11-04T12:00:00Z');
   const [row] = quotaRows(engineProviders()['zcode-quota-only'].display, now);
   const c = { appearance: { locale: 'zh-CN' }, local: value => value.zh, tapeOffset: 0, since: () => '', text: () => '', glance: false };
@@ -468,7 +468,7 @@ for (const [scenario, fixture] of [['provider-codex-bound', 'codex-bound'], ['pr
 test('mixed Codex accounts preserve current and retained quota independently', async () => {
   const { engineProviders } = await import('../fidelity/fixtures.mjs');
   const { quotaRows, readingCurrent } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-  const { quotaRowsHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+  const { quotaRowsHTML } = await import('../quota-page-fixture.mjs');
   const data = engineProviders()['codex-mixed-accounts'].display;
   const now = Date.parse('2026-11-04T12:00:00Z');
   const rows = quotaRows(data, now);

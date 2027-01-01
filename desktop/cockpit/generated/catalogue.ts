@@ -10,6 +10,9 @@ const patterns = {
     "recovery.manualUpdateSuffix": [
       " · Update ModelPlan"
     ],
+    "rows.accountQuotaConclusionPreview": [
+      "account quota conclusion preview"
+    ],
     "summary.readersOff": [
       "Reading is off"
     ]
@@ -20,6 +23,9 @@ const patterns = {
     ],
     "recovery.manualUpdateSuffix": [
       " · 更新 ModelPlan"
+    ],
+    "rows.accountQuotaConclusionPreview": [
+      "账户额度结论预览"
     ],
     "summary.readersOff": [
       "读取已关闭"
@@ -39,6 +45,10 @@ export function calendarToday(locale: string): string {
 
 export function recoveryManualUpdateSuffix(locale: string): string {
   return format(patterns, locale, "recovery.manualUpdateSuffix", {});
+}
+
+export function rowsAccountQuotaConclusionPreview(locale: string): string {
+  return format(patterns, locale, "rows.accountQuotaConclusionPreview", {});
 }
 
 export function summaryReadersOff(locale: string): string {

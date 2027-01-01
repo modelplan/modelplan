@@ -9,11 +9,13 @@ public enum WireCatalogue {
         "en": [
             "calendar.today": ["today"],
             "recovery.manualUpdateSuffix": [" · Update ModelPlan"],
+            "rows.accountQuotaConclusionPreview": ["account quota conclusion preview"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
             "calendar.today": ["今天"],
             "recovery.manualUpdateSuffix": [" · 更新 ModelPlan"],
+            "rows.accountQuotaConclusionPreview": ["账户额度结论预览"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -39,6 +41,10 @@ public enum WireCatalogue {
 
     public static func recoveryManualUpdateSuffix(locale: String) -> String {
         sentence("recovery.manualUpdateSuffix", locale: locale)!
+    }
+
+    public static func rowsAccountQuotaConclusionPreview(locale: String) -> String {
+        sentence("rows.accountQuotaConclusionPreview", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {
