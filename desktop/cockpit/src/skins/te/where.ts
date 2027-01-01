@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { lastColumnHTML, leadName, leadRow, modelNameHTML, nameHTML } from './label.js';
-import { teUsageWords } from '../../strings/te/usage.js';
 import { teWhereWords } from '../../strings/te/where.js';
 import { effortMark } from './dot.js';
 import type { QuotaRow } from './quota.js';
@@ -44,17 +43,16 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
 export const whereHTML = standaloneWhere(renderWhere);
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
-  const { range, deliveredAt, selected, modelNames, listedRows, permission,
+  const { range, selected, listedRows, permission,
     shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine, emptyProjects,
     overflow, fixedNotice, listText, activity, showsDate, conclusion, listedSubtotal, scrollScope,
     scopeLabel, noticeOnly } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
   const words = teWhereWords[appearance.locale];
-  const count = (n: number) => (n === 1 ? words.oneSession : words.count).replace('{n}', String(n));
   const renderSession = (session: WherePageModel['listedRows'][number]) => {
     const { observed, row, title, tool, elapsed, running, recommended, member, modelID } = session;
     const mark = effortMark(session.effort);
-    const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, modelNames), !!modelID) :
+    const model = (observed.kind === 'published' ? leadName(modelNameHTML(observed.name, session.shortName), !!modelID) :
       observed.kind === 'unlisted' ? nameHTML(observed.name) + `<span>${html(words.unlistedModel)}</span>` :
       nameHTML(words.unknownModel, 'span', 'te-muted')) + (!session.effort ? '' :
       ` <span>${recommended ? '<i class="star">★</i>' : ''}${html(mark)}</span>`);
@@ -63,7 +61,7 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     return `<div class="te-where-session" role="row"${attributes}><span role="rowheader">${selected || !row ? '' : brand(row)}${nameHTML(title, 'b')}
       <small class="te-where-tool">${leadName(nameHTML(tool), !!member)}</small></span>
       <small class="te-where-status${running ? ' te-where-running' : ''}" role="cell">${running ? words.running + '<i aria-hidden="true"></i>' +
-        (elapsed ? `<span>${html(elapsed)}</span>` : '') : elapsed ? html(words.last.replace('{at}', elapsed)) : ''}</small>
+        (elapsed ? `<span>${html(elapsed)}</span>` : '') : html(session.last)}</small>
       <small class="te-where-model" role="cell">${model}</small><strong class="te-reading-clip" role="cell"
         data-reading="${html('where:' + range + ':' + session.sessionRef)}" data-reading-owner="${html(row?.id ?? 'unbound')}"
         ${session.current ? `data-reading-value="${session.tokens}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens)}</span></strong></div>`;
@@ -75,17 +73,13 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   // The waiting tools come first in a notice and keep their own markup.
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
   const projects = shownProjects.map(project =>
-    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(count(project.sessions))}</small>
+    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(project.sessionLabel)}</small>
       <strong>${tokenHTML(project.tokens)}</strong></li>`);
-  if (remainder) projects.push(`<li class="te-where-rest">${nameHTML((remainder.count === 1 ? words.oneOtherProject : words.otherProjects).replace('{n}', String(remainder.count)), 'b')}${
-    remainder.totals ? `<small>${html(count(remainder.totals.sessions))}</small>
+  if (remainder) projects.push(`<li class="te-where-rest">${nameHTML(remainder.label, 'b')}${
+    remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
       <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
-  // The date leads the grey part, so a long line cuts the activity, never the day of the figures; the hover keeps the year.
-  const asOf = (options: Intl.DateTimeFormatOptions) => html(teUsageWords[appearance.locale].asOf.replace('{date}',
-    new Date(deliveredAt).toLocaleDateString(appearance.locale, options)));
-  const retainedLabel = showsDate ? `<span data-role="te-where-retained" title="${asOf({ year: 'numeric', month: 'short', day: 'numeric' })}">${
-    asOf({ month: 'short', day: 'numeric' })}</span>${activity ? ' · ' : ''}` : '';
+  const retainedLabel = appearance.date ? `<span data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</span>${activity ? ' · ' : ''}` : '';
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
@@ -106,6 +100,6 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
       ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
         `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
-    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, overflow ? undefined : selected, appearance.locale)}</div>`,
+    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, appearance.plan)}</div>`,
   };
 }

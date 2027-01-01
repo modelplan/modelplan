@@ -4,7 +4,7 @@ import { fitName } from './label.js';
 import { comparisonOf, pointEffort, tiers, type ModelFacts } from '../../display/model-facts.js';
 import { comparisonPoints, ladderPlan, modelPoints, referenceEffort, type Point } from '../../display/models-page.js';
 export { comparisonPoints };
-import { chartNames, chartLabel, pointText } from '../../display/model-text.js';
+import { chartNames, chartLabel, chartTitle, pointText } from '../../display/model-text.js';
 import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import type { ModelKey } from '../../display/models.js';
@@ -442,7 +442,7 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
         ${recommended ? '<g data-role="te-recommended-point">' : ''}${annotation}${recommended ? '</g>' : ''}</g>`;
     }).join('');
     const printed = !wireframe && focus ? selectedLabel : labels.get(key)!;
-    const full = key.model.name + suffix(key, tip);
+    const full = chartLabel(key, suffix(key, tip).trimStart());
     const position = wireframe ? names.get(key) : focus ? selectedName : place(printed, shown.find(point => point.effort === referenceEffort(key)) ?? shown[shown.length - 1], key, true);
     const name = position ? leaderHTML(position) + label(position.x, position.y, html(printed) +
       (printed === full ? '' : `<title>${html(full)}</title>`),
@@ -557,11 +557,12 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       label(layout.x, layout.y, words.frontier, anchorHTML(layout) + ' data-role="te-frontier-label"') : ''}</g>`;
   }
 
+  const title = chartTitle(locale, wireframe ? 'wireframe' : !entry ? 'ladder' : levels ? 'levelComparison' : 'modelComparison',
+    chosen, entry ? '' : preview ?? chosen?.current ?? referenceEffort(chosen) ?? '',
+    wireframe || facts?.read === false && comparison.rings.length ? undefined : {
+      used: levels ? comparison.used.length : comparison.count,
+      unused: comparison.rings.filter(ring => !ring.key.useUnknown).length,
+    });
   return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" height="${height}" viewBox="0 0 413 ${height}"${wireframe && chosen ? ' data-act="chart-all"' : ''}
-    role="${!wireframe && !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(words.chartName(
-      wireframe ? words.wireframe : !entry ? words.ladder : levels ? words.levelComparison : words.modelComparison,
-      chosen?.model.name ?? '', entry ? '' : preview ?? chosen?.current ?? referenceEffort(chosen) ?? '', chosen?.model.recommended ?? '') +
-      (wireframe || facts?.read === false && comparison.rings.length ? '' :
-        ' · ' + words.pointSummary(levels ? comparison.used.length : comparison.count,
-          comparison.rings.filter(ring => !ring.key.useUnknown).length)))}">${grid}${axes}${corner}${cross}${frontier}${markers}${series.map(model => model.rocket).join('')}${series.map(model => model.body).join('')}</svg>` };
+    role="${!wireframe && !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(title)}">${grid}${axes}${corner}${cross}${frontier}${markers}${series.map(model => model.rocket).join('')}${series.map(model => model.body).join('')}</svg>` };
 }

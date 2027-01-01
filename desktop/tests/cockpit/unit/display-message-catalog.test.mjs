@@ -10,7 +10,9 @@ import { resolveMessage, summarySentence, summaryText } from '../../../cockpit/.
 import { conforms } from '../../../cockpit/.tmp/compiled/src/schema.js';
 
 linkCompiledStudy();
-const { readersOffMessage } = await import('../../../cockpit/.tmp/compiled/src/skins/te/pages/quota.js');
+const { conclusions } = await import('../quota-page-fixture.mjs');
+const { readersOffMessage } = await import('../../../cockpit/.tmp/compiled/src/display/quota-conclusion.js');
+const { pagesFor } = await import('../../../cockpit/.tmp/compiled/src/display/pages.js');
 
 const capture = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/captures/WireDisplayMessage.json', import.meta.url)));
 
@@ -44,10 +46,10 @@ test('Go label arguments stay literal and a missing or mismatched domain message
 
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { deckModel } = await import(src + 'deck-model.js');
-const { pageTitle, waitingTitle, backTitle, subscriptionKey, consentTitle, consentReview } = await import(src + 'display/messages.js');
-const { projectReminders } = await import(src + 'display/reminders.js');
-const { tapeLanes, tapeNoteText, peakTimes } = await import(src + 'display/tape-text.js');
-const { dotText, modelKeyLabel, pointText, chartNames, chartLabel, comparisonReference, comparisonAnswer } = await import(src + 'display/model-text.js');
+const { pageTitle, waitingTitle, backTitle, subscriptionKey } = await import(src + 'display/messages.js');
+const { projectReminders, pendingReminder } = await import(src + 'display/reminders.js');
+const { projectTape, tapeNoteText } = await import(src + 'display/tape.js');
+const { dotText, modelKeyLabel, pointText, chartNames, chartLabel, comparisonReference, comparisonAnswer, chartTitle, comparisonCaptions, entryReference } = await import(src + 'display/model-text.js');
 const now = new Date(2026, 10, 11, 11, 20).getTime();
 const name = { en: 'Tool', zh: '工具' };
 
@@ -69,8 +71,6 @@ for (const locale of ['en', 'zh-CN']) {
     assert.deepEqual(subscriptionKey(locale, 0, row), { name: local(name), number: 1, label: '1 · ' + local(name) });
     assert.deepEqual(subscriptionKey(locale, 1), { name: '', number: 2, label: '2' });
     assert.equal(subscriptionKey(locale, 4, row).label, '1 · ' + local(name));
-    assert.equal(consentTitle(locale, local(name)), en ? 'Tool · We ask before reading' : '工具 · 读之前先问你');
-    assert.equal(consentReview(locale, local(name)), en ? 'See what Tool reads ⏎' : '先看 工具 要读什么 ⏎');
   });
 
   test(locale + ' reminders keep the stale cause, last successful read, tooltip and link boundary', () => {
@@ -92,6 +92,7 @@ for (const locale of ['en', 'zh-CN']) {
     const [reset] = projectReminders([{ ...item, text: resetName, resetName }], [row], now, locale);
     assert.equal(reset.explicitLink, true);
     assert.equal(reset.sentence.slice(reset.linkStart, reset.linkEnd), local(resetName));
+    assert.equal(pendingReminder(locale, local(name)), en ? 'Tool · Waiting for consent' : '工具 · 等你同意');
     assert.equal(alerts[0].last, en ? 'Last successful read 11:20' : '上次成功 11:20');
     assert.equal(alerts[0].date.label, '11:20');
     assert.equal(alerts[0].tip, local(name));
@@ -104,26 +105,15 @@ for (const locale of ['en', 'zh-CN']) {
 
   test(locale + ' tape labels distinguish retained and unread lanes and preserve the held reset note', () => {
     const stale = { ...row, stale: true, failed: true };
-    const { lanes: [lane] } = tapeLanes(deck.tape, [stale], undefined, now, '7d', locale, local);
     const twin = { ...stale, id: 'other' };
-    const [first] = tapeLanes(deck.tape, [stale], undefined, now, '7d', locale, local, [stale, twin]).lanes;
-    assert.equal(first.label, local(name) + ' 1');
-    assert.equal(lane.failedRead, true);
-    assert.equal(lane.spoken, local(name));
-    assert.equal(lane.retained, en ? 'Tool · No current reading' : '工具 · 没有当前读数');
-    assert.equal(lane.unread, en ? "Tool · Can't read" : '工具 · 读不到');
-    assert.equal(lane.bandTip('available'), en ? 'Tool · Available' : '工具 · 额度内可用');
-    assert.equal(lane.gap, en ? 'Tool · Gap' : '工具 · 空档');
-    assert.equal(lane.resetTip(now), en ? 'Tool · Reset (read from vendor) 11:20' : '工具 · 重置（读到的时间） 11:20');
-    assert.equal(lane.peak(false, ''), en ? 'Tool · Official peak, counts faster' : '工具 · 官方高峰，扣得快');
-    const { detail, note } = lane.notice({ at: now, observed: false, dateOnly: false });
-    assert.equal(detail, en ? 'Tool · 11:20 · Reset · publication' : '工具 · 11:20 · 重置 · 公告汇总');
-    assert.equal(tapeNoteText(locale, note, local), en ? 'Tool · Reset · publication' : '工具 · 重置 · 公告汇总');
-    assert.deepEqual(tapeLanes(deck.tape, [], undefined, now, '7d', locale, local).lanes, []);
-    const peak = { rowId: row.row.id, startsAt: new Date(now).toISOString(), endsAt: new Date(now + 3600000).toISOString() };
-    const hours = peakTimes({ peaks: [peak] }, row, now, now + 86400000, locale);
-    assert.equal(hours.peakHours(peak), '11:20–12:20');
-    assert.equal(hours.onePeakHours(peak), '11:20–12:20');
+    const show = (member, members = [member]) =>
+      projectTape(deck.tape, [member], undefined, now, '7d', locale, local, undefined, { span: 604800000, members }).tracks[0];
+    assert.equal(show(stale, [stale, twin]).label, local(name) + ' 1');
+    assert.equal(show(stale).spoken, local(name));
+    assert.equal(show({ ...stale, windows: [], account: undefined }).failure.tip, en ? "Tool · Can't read" : '工具 · 读不到');
+    assert.equal(tapeNoteText(locale, { label: name, source: 'tapePublication' }, local),
+      en ? 'Tool · Reset · publication' : '工具 · 重置 · 公告汇总');
+    assert.deepEqual(projectTape(deck.tape, [], undefined, now, '7d', locale, local).tracks, []);
   });
 
   test(locale + ' model captions and chart accessibility text keep the preview and missing speed distinct', () => {
@@ -138,6 +128,13 @@ for (const locale of ['en', 'zh-CN']) {
     assert.deepEqual(comparisonAnswer(locale, 'Model A', '★H', [0], ['+2%'], true, false), {
       full: 'Model A ★H', spoken: en ? 'Cheapest stronger · Model A ★H · Ability +2% · Used' : '更强里最便宜 · Model A ★H · 能力 +2% · 用过',
     });
+    assert.equal(chartTitle(locale, 'ladder', key, 'low', { used: 1, unused: 2 }), en ?
+      'Effort ladder · Model A · showing low · recommended high · 1 used · 2 unused shown' :
+      '档位对比图 · Model A · 显示 low · 推荐 high · 用过 1 个 · 图上另有 2 个没用过的');
+    assert.equal(entryReference(locale, 'Model A', '★H').spoken, en ? 'vs Model A ★H' : '比 Model A ★H');
+    assert.deepEqual(comparisonCaptions(locale, 'high', true, false), en ?
+      ['vs ★H · coding score', 'vs ★H · API $/task', 'vs ★H · by time/task'] :
+      ['比 ★H · 编程任务得分', '比 ★H · 每任务 API 价', '比 ★H · 每个任务耗时']);
     const point = pointText(locale, key, { ability: 80, cost: 2, label: 'High', speed: null }, 1);
     assert.equal(point.detail, 'Model A · High · 80 · ×2.0');
     assert.equal(point.open, en ? 'Model A · High · 80 · ×2.0 · no speed' : 'Model A · High · 80 · ×2.0 · 无速度');
@@ -147,7 +144,16 @@ for (const locale of ['en', 'zh-CN']) {
 }
 
 const delivered = { en: 'Reader access is off', zh: '读取功能已关闭' };
-const readersOff = (summaryMessage, locale) => readersOffMessage({
+function projectedMessage(page) {
+  const text = readersOffMessage(page, pagesFor(page.model));
+  // The catalogue accepts regional and unknown locales. The Deck itself ships two locales.
+  if (!['en', 'zh-CN'].includes(page.appearance.locale)) return text;
+  const html = conclusions({ ...page, models: [], scope: 'all', detected: [] }, undefined, [], 0, false);
+  if (text) assert.ok(html.startsWith('<h2>' + text + '</h2>'), html);
+  else assert.equal(html, '');
+  return text;
+}
+const readersOff = (summaryMessage, locale) => projectedMessage({
   rows: [], appearance: { locale }, local: text => text[locale === 'zh-CN' ? 'zh' : 'en'],
   model: { data: { projection: { rows: [], rowsSummary: { state: 'readers_off', text: delivered } }, subscriptions: [],
     ...(summaryMessage && { summaryMessage }) } },
@@ -170,6 +176,6 @@ test('an engine without the key, or with a key newer than the page, still puts i
 
 test('when only the host knows that reading is off, the Deck says the same sentence', () => {
   const page = { rows: [], appearance: { locale: 'zh-CN' }, model: undefined, readersOff: true };
-  assert.equal(readersOffMessage(page), '读取已关闭');
-  assert.equal(readersOffMessage({ ...page, readersOff: false }), undefined);
+  assert.equal(projectedMessage(page), '读取已关闭');
+  assert.equal(projectedMessage({ ...page, readersOff: false }), undefined);
 });

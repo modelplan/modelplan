@@ -10,7 +10,7 @@ import { teEventMonthDay, teQuotaNoun, teQuotaWords } from '../strings/te/quota.
 import { teReminderWords } from '../strings/te/reminders.js';
 import { readTime } from './observation.js';
 import { HOUR } from './events.js';
-import { tapePlateTime } from './tape-text.js';
+import { tapePlateTime } from './tape.js';
 import type { QuotaRow } from './quota.js';
 
 export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[], now: number,
@@ -123,3 +123,7 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
 }
 
 export type DisplayReminder = ReturnType<typeof projectReminders>[number];
+
+export function pendingReminder(locale: keyof typeof teCopy, name: string) {
+  return name + ' · ' + teCopy[locale].waiting;
+}

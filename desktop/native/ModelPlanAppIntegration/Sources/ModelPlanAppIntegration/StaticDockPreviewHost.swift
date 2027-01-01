@@ -654,7 +654,7 @@ struct DockHelpInteraction: Equatable {
     /// The Quota Gauges settings this host applies live from the committed preferences:
     /// `apply(_:)` repaints from them and re-binds the panels, so none needs a relaunch.
     public static let consumedSettingKeys: Set<SettingKey> = [.magnification, .showPercentages, .sliverAlert, .fullscreen, .redBelow, .yellowBelow]
-    private var preferences = SettingsPreferences()
+    private(set) var preferences = SettingsPreferences()
     private var panelCollectionBehavior: NSWindow.CollectionBehavior {
         preferences.showOverFullscreen || spotlightHold ? [.canJoinAllSpaces, .fullScreenAuxiliary] : [.canJoinAllSpaces]
     }
@@ -699,7 +699,7 @@ struct DockHelpInteraction: Equatable {
     /// end-of-tracking notice, so a missed close callback never keeps the widget from collapsing.
     var menuOpenForChecks: Bool { menuOpen }
     private var menuEndObserver: NSObjectProtocol?
-    private var lifecycleSuspended = false
+    private(set) var lifecycleSuspended = false
     private var sliverPrepared = false
     private var preparedSliverGeometrySize: CGSize?
     private var rebuildPending = false
@@ -1696,7 +1696,7 @@ struct DockHelpInteraction: Equatable {
     var teStatedRowsForChecks: (@MainActor (WireSurface, [DockInstrumentReading], CommunityDockSnapshot) -> WireSurface?)? =
         TEWidgetRowsForChecks.standIn
     #endif
-    private var teTapePreview: Date?
+    private(set) var teTapePreview: Date?
     func setTETapePreview(_ date: Date?) {
         let now = currentDate()
         let checked = date.flatMap { value in (-60...30 * 86_400).contains(value.timeIntervalSince(now)) ? value : nil }
@@ -2689,8 +2689,7 @@ struct DockHelpInteraction: Equatable {
                 ?? topology(of: sampleEnvironment()).display(edge.presentation?.placement?.displayID)?.backingScale
                 ?? geometry.sliverScale
             try sliver.apply(image: geometry.sliverImage, logicalSize: size, scale: min(nativeScale, geometry.sliverScale),
-                             accessibilityLabel: EngineRowsText.showQuotaWidget.value(preferences.language),
-                             quotaReadings: quotaReadingsForSliver(), teChinese: preferences.language != .english)
+                             accessibilityLabel: stripAccessibilityLabel(sliver.teStrip), quotaReadings: quotaReadingsForSliver())
             sliverPrepared = true; preparedSliverGeometrySize = sliverLogicalSize
             return sliver
         } catch { sliverPrepared = false; preparedSliverGeometrySize = nil; throw error }

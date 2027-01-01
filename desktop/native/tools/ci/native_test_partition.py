@@ -47,7 +47,8 @@ MANIFEST_PATH = "desktop/native/tools/ci/native-test-partition.json"
 LEGS = ("gui", "headless", "hosted-gui", "owner-gui")
 # D62: the GUI share splits further into "hosted-gui" (a hosted Mac's real WindowServer session) and
 # "owner-gui" (the manifest's ownerGui classes, which need the owner's GUI Mac). gui = hosted-gui + owner-gui.
-CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*XCTestCase\b")
+XCTEST_CASE = r"(?:XCTest\s*\.\s*)?XCTestCase\b"
+CLASS_RE = re.compile(r"\bclass\s+(\w+)\s*:\s*" + XCTEST_CASE)
 CASE_RE = re.compile(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|failed|skipped)")
 
 
@@ -629,7 +630,8 @@ def static_ids(root: Path, pkg: dict) -> list[str]:
     codes = [_strip_code(f.read_text()) for f in sorted((root / pkg["testSources"]).rglob("*.swift"))]
     ids: list[str] = []
     for name in pkg["headless"]:
-        header = re.compile(r"\b(?:class\s+" + re.escape(name) + r"\s*:\s*XCTestCase|extension\s+" + re.escape(name) + r")\b[^{;]*\{")
+        header = re.compile(r"\b(?:class\s+" + re.escape(name) + r"\s*:\s*" + XCTEST_CASE
+                            + r"|extension\s+" + re.escape(name) + r"\b)[^{;]*\{")
         found = []
         for code in codes:
             for body in _bodies(code, header):
@@ -876,10 +878,12 @@ def main(argv: list[str] | None = None) -> int:
             args, expected, summary = plan(pkg, listed, ns.leg, parse_only(ns.only))
         if ns.command == "plan":
             only = parse_only(ns.only)
-            if ns.require_selected and only is not None:
-                absent = sorted(set(unlisted_classes(repo, pkg, expected, ns.leg)) & set(only))
+            if ns.require_selected:
+                absent = set(unlisted_classes(repo, pkg, expected, ns.leg))
+                if only is not None:
+                    absent.intersection_update(only)
                 if absent:
-                    raise PartitionError("selected GUI classes absent from the built suite: " + ", ".join(absent))
+                    raise PartitionError("selected GUI classes absent from the built suite: " + ", ".join(sorted(absent)))
             ns.args.write_text("".join(a + "\n" for a in args))
             print(json.dumps({"leg": ns.leg, **summary}))
             return 0

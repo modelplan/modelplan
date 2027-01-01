@@ -55,18 +55,19 @@ public struct EngineContentAndDeadline: Sendable {
 /// AUD-10: the producer's published peaks as the card's windows. A peak whose status is not "confirmed" (unverified plan
 /// applicability or extra conditions) is tentative, the cockpit calendar's rule, so the card never presents it as definite.
 enum EngineDockPeaks {
-    /// The tool a row or peak id names: the producer's `zai` row is ZCode / GLM, which other ids spell `zcode` or `glm` (the
-    /// engine's CanonicalTool), with or without a source prefix. Every other id is itself.
+    /// Peak rows use provider aliases, including aliases that are not history sources.
     static func key(_ id: String) -> String {
         var value = id
         for prefix in ["native:", "codexbar:"] where value.hasPrefix(prefix) { value = String(value.dropFirst(prefix.count)) }
-        return value == "zcode" || value == "glm" ? "zai" : value
+        return GeneratedProviders.catalogue.providers.first { $0.aliases.contains(value) }?.id ?? value
     }
     /// One member's published peak windows and whether its plan has peak rules at all (a declared plan, or ZCode / GLM, whose
     /// provider-wide windows apply to a subscription the tool read itself, D328): such a card says "Off-peak" / "In peak".
     static func forMember(rowID: String, wire: [WireCockpitPeak]) -> (windows: [DockPeakWindow], hasRules: Bool) {
-        let mine = wire.filter { key($0.rowId) == key(rowID) }
-        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || key(rowID) == "zai")
+        let id = key(rowID)
+        let mine = wire.filter { key($0.rowId) == id }
+        let scheduled = GeneratedProviders.catalogue.provider(id: id)?.native?.peakSchedule == true
+        return (windows(mine), !mine.isEmpty || rowID.hasPrefix("declared:") || scheduled)
     }
     static func windows(_ peaks: [WireCockpitPeak]) -> [DockPeakWindow] {
         peaks.compactMap { peak in
@@ -623,7 +624,8 @@ public enum EngineDeadlineFacts {
                 : nil
             // The engine words the cause and its one step (ADR 0002). A kept reading says its age with it.
             let language: SettingsLanguage = english ? .english : .chinese
-            let needsKeychain = row.id == "claude" && row.state == .needsKeychain
+            let needsKeychain = row.state == .needsKeychain &&
+                GeneratedProviders.catalogue.keychainScope(for: row.id)?.defaultCheck == true
             var reasonText = cause.reason.value(language)
             let keptAfterFailure = !needsKeychain && (row.state == .stale || account.valueState == .retained) &&
                 account.lastFailure.map { $0.code != .ok } ?? false
@@ -982,7 +984,7 @@ public enum EngineDeadlineFacts {
     /// program, "agy", as Pulse does (UsageRoute.swift: `antigravityCLI` -> "agy"), in both languages.
     static func sourceName(_ account: RowsAccount, tool: String, english: Bool) -> String {
         if account.sourceDetail == .cli {
-            return tool == "antigravity" ? "agy CLI" : (english ? "Tool CLI" : "工具命令行")
+            return GeneratedProviders.catalogue.provider(id: tool)?.native?.cliName ?? (english ? "Tool CLI" : "工具命令行")
         }
         return sourceName(account.route, english: english)
     }
@@ -1152,6 +1154,12 @@ public enum EngineDeadlineFacts {
                 guard activity.bindingVerified, activity.subscriptionRef == ref,
                       let recorded=date(activity.recordAt), let expiry=date(activity.expiresAt),
                       recorded <= now, now < expiry else { return nil }
+                if let childTime = activity.subagentAt {
+                    guard row.id == SettingsConnectionTool.claude.rawValue, activity.phase == .model || activity.phase == .tool,
+                          let child = date(childTime), recorded < child, child <= now,
+                          abs(expiry.timeIntervalSince(child) - 600) < 0.001 else { return nil }
+                    return expiry
+                }
                 let grace:TimeInterval
                 switch activity.phase {
                 case .model: grace=90

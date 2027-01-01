@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT
 import { sentence } from '../../generated/catalogue.js';
 import { displayMessages, type WireCockpitData, type WireDisplayMessage, type WireText } from '../../generated/wire.js';
-
+import { teUsageWords } from '../strings/te/usage.js';
 import { teCopy, tePageNames } from '../strings/te/common.js';
 import { teConsentWords } from '../strings/te/consent.js';
 import { providerMarkFile } from '../provider-marks.js';
-import { subscriptionKeyNumber } from './member-labels.js';
+import { subscriptionKeyNumber } from './quota-events.js';
 import type { QuotaRow } from './quota.js';
 
 export type MessageRef = WireDisplayMessage;
@@ -63,16 +63,18 @@ export function backTitle(locale: Locale, page: number, alerts: boolean, member?
   return teCopy[locale].back.replace('{place}', () => place);
 }
 
-export function consentTitle(locale: Locale, name: string) {
-  return name + ' · ' + teCopy[locale].consentTitle;
-}
-
-export function consentReview(locale: Locale, name: string) {
-  return teConsentWords[locale].reviewFirst(name);
-}
-
 /** The summary by its key, in the requested locale. Undefined when the text catalogue does not hold that key: an older
  *  engine sent none, or a newer one sent a key this build does not know. The caller then shows `summaryText`. */
 export function summarySentence(data: WireCockpitData, locale: string): string | undefined {
   return data.summaryMessage && sentence(locale, data.summaryMessage.key);
+}
+
+export function planLabel(locale: Locale, selected?: QuotaRow) {
+  return selected?.account?.plan?.name?.[locale === 'en' ? 'en' : 'zh'];
+}
+
+/** The line omits the year. The hover keeps it. */
+export function retainedDate(locale: Locale, date: Date) {
+  const asOf = (options: Intl.DateTimeFormatOptions) => teUsageWords[locale].asOf.replace('{date}', date.toLocaleDateString(locale, options));
+  return { full: asOf({ year: 'numeric', month: 'short', day: 'numeric' }), short: asOf({ month: 'short', day: 'numeric' }) };
 }

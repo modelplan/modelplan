@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // #2098: what the entry view of the Models page compares, and the verdict block under its chart.
-import { chartNames, comparisonAnswer } from '../../display/model-text.js';
+import { chartNames, comparisonAnswer, entryReference } from '../../display/model-text.js';
 import { comparisonOf, type DisplayModel, type ModelFacts } from '../../display/model-facts.js';
 export * from '../../display/model-facts.js';
 import { teModelWords } from '../../strings/te/models.js';
@@ -92,9 +92,9 @@ export function entryLower(keys: readonly ModelKey[], lit: ModelKey, showAll: bo
   const tier = (modelId: string, effort: string) => (star(modelId, effort) ? '<i class="star">★</i>' : '') + effortMark(effort);
   const spokenTier = (modelId: string, effort: string) => (star(modelId, effort) ? '★' : '') + effortMark(effort);
   // The base is on a plate: every figure below is relative to it.
-  const reference = words.vs + shortName(base.name) + ' ' + spokenTier(base.modelId, base.effort);
-  const plate = `<b class="te-entry-plate" data-name="${html(shortName(base.name))}" data-before="${html(words.vs)}" title="${
-    html(base.name)}" data-role="te-base">${html(words.vs + shortName(base.name) + ' ')}<span>${tier(base.modelId, base.effort)}</span></b>`;
+  const { prefix, plate: plateText, spoken: reference } = entryReference(locale, shortName(base.name), spokenTier(base.modelId, base.effort));
+  const plate = `<b class="te-entry-plate" data-name="${html(shortName(base.name))}" data-before="${html(prefix)}" title="${
+    html(base.name)}" data-role="te-base">${html(plateText)}<span>${tier(base.modelId, base.effort)}</span></b>`;
   // The hint says what the knob does, in the longest of its forms that has room. With no knob only 3D is left to say,
   // and where Models would give no 3D view nothing names it.
   const hint = (all: readonly string[]) => {

@@ -4,17 +4,10 @@ import { teCommonWords } from '../strings/te/common.js';
 import { teModelWords } from '../strings/te/models.js';
 import { teWhereWords } from '../strings/te/where.js';
 import type { ModelKey } from './models.js';
+import { effortMark } from './effort-mark.js';
 import type { Point } from './models-page.js';
 
 type Locale = keyof typeof teModelWords;
-
-const knownMarks: ReadonlyMap<string, string> = new Map([['low', 'L'], ['medium', 'M'], ['high', 'H'], ['xhigh', 'XH'], ['max', 'MAX']]);
-// #2119: tiers without a knob detent have fixed short forms of at most four characters, so none reads as a cut-off id.
-export const hasEffortGlyph = (effort: string) => knownMarks.has(effort);
-const shortMarks: ReadonlyMap<string, string> = new Map([['minimal', 'MIN'], ['none', 'NONE'], ['non-reasoning', 'NR'],
-  ['non-reasoning-high', 'NR'], ['reasoning', 'R'], ['observed', 'OBS'], ['ultra', 'ULT']]);
-export const effortMark = (effort?: string | null) => !effort ? '—' :
-  knownMarks.get(effort) ?? shortMarks.get(effort) ?? [...effort.split(/[-_]/)[0].toUpperCase()].slice(0, 4).join('');
 
 export function modelKeyName(key: ModelKey, peers: readonly string[]) {
   return key.unlisted ? key.model.name : shortModelName(key.model.name, peers);
@@ -87,4 +80,23 @@ export function comparisonAnswer(locale: Locale, name: string, tier: string, rea
   const spoken = [...reasons.map(index => words.answers[index]), full, ...values.map((value, column) => columns[column] + ' ' + value),
     ...used ? [words.used] : unknown ? [] : [words.unused]].join(' · ');
   return { full, spoken };
+}
+
+export function chartTitle(locale: Locale, view: 'wireframe' | 'ladder' | 'levelComparison' | 'modelComparison',
+    chosen: ModelKey | undefined, effort: string, counts?: { used: number; unused: number }) {
+  const words = teModelWords[locale];
+  const title = words.chartName(words[view], chosen?.model.name ?? '', effort, chosen?.model.recommended ?? '');
+  return counts ? title + ' · ' + words.pointSummary(counts.used, counts.unused) : title;
+}
+
+export function comparisonCaptions(locale: Locale, effort: string | null, recommended: boolean, provisional: boolean) {
+  const words = teModelWords[locale];
+  const basis = effort ? words.vs + (recommended ? '★' : '') + effortMark(effort) + (provisional ? words.provisional : '') + ' · ' : '';
+  return words.captions.map(caption => basis + caption);
+}
+
+export function entryReference(locale: Locale, name: string, tier: string) {
+  const prefix = teModelWords[locale].vs;
+  const plate = prefix + name + ' ';
+  return { prefix, plate, spoken: plate + tier };
 }

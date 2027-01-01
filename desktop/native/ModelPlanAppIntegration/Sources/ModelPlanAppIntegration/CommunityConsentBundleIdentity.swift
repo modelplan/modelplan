@@ -2,7 +2,7 @@
 import Foundation
 import CryptoKit
 
-/// Consistency with a reviewed release declaration, not standalone source provenance or reader consent.
+/// Match the compiled engine identity and the sealed helper bytes.
 /// The packager separately verifies upstream acquisition before assembling/signing the containing bundle.
 public enum CommunityConsentBundleIdentity {
     public static func isConsistent(helperVersion: String, sourceHelperSHA256: String,
@@ -20,6 +20,7 @@ public enum CommunityConsentBundleIdentity {
             let infoBytes = try read(root.appendingPathComponent("Contents/Info.plist"), limit: 65536)
             guard let info = try PropertyListSerialization.propertyList(from: infoBytes, format: nil) as? [String: Any],
                   let publicSource = info["ModelPlanPublicSource"] as? String, hex(publicSource, count: 40),
+                  sourceCommit == nil || publicSource == sourceCommit,
                   let release = info["ModelPlanHelperVersion"] as? String, release == version,
                   let bundled = info["ModelPlanBundledHelperSHA256"] as? String else { return false }
             guard info["ModelPlanSourceHelperSHA256"] == nil,

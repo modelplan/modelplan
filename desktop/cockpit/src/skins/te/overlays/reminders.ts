@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { pagesFor } from '../../../display/pages.js';
-import type { DisplayReminder } from '../../../display/reminders.js';
+import { pendingReminder, type DisplayReminder } from '../../../display/reminders.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
 import { teCommonWords, teFixedKeys } from '../../../strings/te/common.js';
 import { teReminderWords } from '../../../strings/te/reminders.js';
@@ -69,7 +69,7 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   _now: number, pending: readonly { name: string }[]) {
   const reminderWords = teReminderWords[c.appearance.locale];
   const pendingRows = pending.map(tool =>
-    `<li data-level="grey"><i aria-hidden="true"></i><span>${html(tool.name)} · ${c.text('waiting')}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
+    `<li data-level="grey"><i aria-hidden="true"></i><span>${html(pendingReminder(c.appearance.locale, tool.name))}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
   const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
     ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
   return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?

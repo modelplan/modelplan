@@ -10,18 +10,17 @@ import {edgeClock, teEdgeFixture} from '../te-edge-fixture.mjs';
 linkCompiledStudy();
 const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
 const {tapeHTML,tapeSpan}=await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
-const {resetAlertName}=await import('../../../cockpit/.tmp/compiled/src/display/member-labels.js');
-const {quotaEvents}=await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
+const {quotaEvents,resetAlertName}=await import('../../../cockpit/.tmp/compiled/src/display/quota-events.js');
 
 test('#3956 reset alerts distinguish the same key on different pages in both languages',()=>{
  const rows=Array.from({length:5},(_,index)=>({
   id:String(index),row:{id:'codex',name:{en:'Codex',zh:'Codex'}},
   account:{plan:{name:{en:'Pro 200',zh:'Pro 200'}}}
  }));
- const names=language=>['0','4'].map(id=>resetAlertName(rows,id,language));
+ const names=language=>['0','4'].map(id=>resetAlertName({rows},id,language));
  assert.deepEqual(names('en'),['Codex Pro 200 1 (page 1)','Codex Pro 200 1 (page 2)']);
  assert.deepEqual(names('zh-CN'),['Codex Pro 200 1（第 1 页）','Codex Pro 200 1（第 2 页）']);
- assert.equal(resetAlertName(rows,'1','en'),'Codex Pro 200 2');
+ assert.equal(resetAlertName({rows},'1','en'),'Codex Pro 200 2');
 });
 
 const now=Date.parse('2026-11-04T12:00:00Z');

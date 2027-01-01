@@ -96,6 +96,36 @@ test('Where gives the bilingual lower bound for capped unassigned sessions on ol
   assert.equal(notice('zh-CN'), '没对上账号 · 至少 2 个会话');
 });
 
+test('Where names a hidden No project row separately from the other project count in both languages', () => {
+  const { data, member, day, window } = sample();
+  const [scope] = window.subscriptionProjects;
+  scope.otherProjects = 0;
+  scope.sessionCount = 6;
+  scope.projects = ['A', 'B', 'C', 'D', 'E', null].map((label, index) => ({
+    kind: label ? 'repo' : 'none', label, sessions: 1, tokens: 6 - index,
+  }));
+  const page = locale => projectWhere(data, [member], [member], member, 'today',
+    { locale, showProjectNames: true }, day, day);
+  for (const [locale, heading, label] of [
+    ['en', '5 projects', '1 other project · No project'],
+    ['zh-CN', '5 个项目', '其余 1 个项目 · 没有项目'],
+  ]) {
+    const where = page(locale);
+    assert.ok(where.conclusion.includes(heading));
+    assert.deepEqual(where.shownProjects.map(project => project.name), ['A', 'B', 'C', 'D']);
+    assert.equal(where.remainder.count, 1);
+    assert.deepEqual(where.remainder.totals, { sessions: 2, tokens: 3 });
+    assert.ok(renderWhere(where, blank).lower.includes(label));
+  }
+
+  // The engine can report additional projects beyond the ranked rows.
+  scope.otherProjects = 1;
+  const capped = page('en');
+  assert.equal(capped.projectTotal, 6);
+  assert.equal(capped.remainder.label, '2 other projects · No project');
+  assert.equal(capped.remainder.totals, undefined);
+});
+
 test('Where retains omitted counts and strips hidden project titles before rendering', () => {
   const { data, member, day, window } = sample();
   const project = now => projectWhere(data, [member], [member], member, 'today',
@@ -177,4 +207,36 @@ test('A stale reading keeps its figures but loses current markers, then midnight
   const kept = { ...after, range: '7d' };
   assert.equal(next.usage(kept, []).showDate, true);
   assert.equal(next.where(kept, []).showsDate, true);
+});
+
+test('Usage and Where project full and short labels, amounts, dates and hover text in both languages', () => {
+  for (const locale of ['en', 'zh-CN']) {
+    const en = locale === 'en';
+    const { data, member, day, window } = sample();
+    member.account = { ...member.account, plan: { name: { en: 'Pro', zh: '专业' } } };
+    window.sessions[0].lastObservedAt = new Date(day - 60000).toISOString();
+    const v = { now: day, range: 'today', rows: [member], visible: [member], selected: member, models: [],
+      appearance: { locale, showProjectNames: true } };
+    const model = deckModel(data, day);
+    const usage = model.usage(v, []), where = model.where(v, []);
+    assert.equal(usage.plan, en ? 'Pro' : '专业');
+    assert.equal(where.plan, usage.plan);
+    assert.equal(usage.estimate, en ? '≈$0.12 est.' : '≈$0.12 估算');
+    assert.equal(usage.entries[0].shareLabel, en ? 'Share 1%' : '占 1%');
+    assert.equal(usage.unboundAmount, en ? 'Records without an account · 300 tokens' : '没对上账号的记录 · 300 token');
+    assert.equal(usage.unboundKey, en ? 'Records without an account · 300 tokens · not in total' : '没对上账号的记录 · 300 token · 未计入合计');
+    assert.equal(usage.unboundNotice, en ? 'Records without an account · No account was verified when read.' : '没对上账号的记录 · 读取时没有已验证的账号。');
+    assert.equal(usage.chartSlots[0].description, en ? '00:00 · No recorded usage' : '00:00 · 没有用量记录');
+    assert.equal(usage.chartSlots[0].unconfirmedTitle, en ? '00:00 · Records without an account · 0 tokens' : '00:00 · 没对上账号的记录 · 0 token');
+    assert.equal(where.shownProjects[0].sessionLabel, en ? '1 session' : '1 个会话');
+    assert.equal(where.listedRows[0].last, en ? '1m ago' : '1 分钟前');
+    const retained = { ...v, now: day + 86400000, range: '7d' };
+    const date = { short: en ? 'As of Dec 15' : '截至 12月15日', full: en ? 'As of Dec 15, 2026' : '截至 2026年12月15日' };
+    assert.deepEqual(model.usage(retained, []).date, date);
+    assert.deepEqual(model.where(retained, []).date, date);
+    assert.equal(usage.date, undefined);
+    assert.equal(where.date, undefined);
+    assert.ok(renderUsage(usage, blank, blank).labels.includes(usage.plan));
+    assert.ok(renderWhere(where, blank).labels.includes(where.plan));
+  }
 });
