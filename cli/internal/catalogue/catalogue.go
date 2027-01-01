@@ -20,9 +20,13 @@ var patterns = []struct {
 }{
 	{"en", map[string][]string{
 		"calendar.today": {"today"},
+		"common.unknown": {"unknown"},
 		"glance.announcedReset": {" announced reset "},
 		"glance.conditionalResetSeparator": {", announced reset by "},
 		"glance.extraReset": {" extra reset "},
+		"glance.failedReadingDate": {"Can't read · last ", "{date}"},
+		"glance.oneLasts": {"{some}", " of the other ", "{all}", " lasts to its reset"},
+		"glance.waitingForConsent": {"waiting for consent · open Full panel to see what is read"},
 		"recovery.manualUpdateSuffix": {" · Update ModelPlan"},
 		"rows.accountQuotaConclusionPreview": {"account quota conclusion preview"},
 		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
@@ -30,9 +34,13 @@ var patterns = []struct {
 	}},
 	{"zh-CN", map[string][]string{
 		"calendar.today": {"今天"},
+		"common.unknown": {"未知"},
 		"glance.announcedReset": {" 官方公告 "},
 		"glance.conditionalResetSeparator": {"，官方预告 "},
 		"glance.extraReset": {" 额外重置"},
+		"glance.failedReadingDate": {"读不到 · 上次 ", "{date}"},
+		"glance.oneLasts": {"其余 ", "{all}", " 个里，", "{some}", " 个够用到下次重置"},
+		"glance.waitingForConsent": {"等你同意 · 在完整面板里看要读什么"},
 		"recovery.manualUpdateSuffix": {" · 更新 ModelPlan"},
 		"rows.accountQuotaConclusionPreview": {"账户额度结论预览"},
 		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
@@ -71,6 +79,11 @@ func CalendarToday() Message {
 	return Message{Key: "calendar.today", Params: map[string]any{}}
 }
 
+// CommonUnknown is the message "common.unknown".
+func CommonUnknown() Message {
+	return Message{Key: "common.unknown", Params: map[string]any{}}
+}
+
 // GlanceAnnouncedReset is the message "glance.announcedReset".
 func GlanceAnnouncedReset() Message {
 	return Message{Key: "glance.announcedReset", Params: map[string]any{}}
@@ -84,6 +97,21 @@ func GlanceConditionalResetSeparator() Message {
 // GlanceExtraReset is the message "glance.extraReset".
 func GlanceExtraReset() Message {
 	return Message{Key: "glance.extraReset", Params: map[string]any{}}
+}
+
+// GlanceFailedReadingDate is the message "glance.failedReadingDate".
+func GlanceFailedReadingDate(pDate string) Message {
+	return Message{Key: "glance.failedReadingDate", Params: map[string]any{"date": pDate}}
+}
+
+// GlanceOneLasts is the message "glance.oneLasts".
+func GlanceOneLasts(pAll string, pSome string) Message {
+	return Message{Key: "glance.oneLasts", Params: map[string]any{"all": pAll, "some": pSome}}
+}
+
+// GlanceWaitingForConsent is the message "glance.waitingForConsent".
+func GlanceWaitingForConsent() Message {
+	return Message{Key: "glance.waitingForConsent", Params: map[string]any{}}
 }
 
 // RecoveryManualUpdateSuffix is the message "recovery.manualUpdateSuffix".

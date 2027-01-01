@@ -16,12 +16,13 @@ import (
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
 
-var todayText = func() rows.Text {
-	message := catalogue.CalendarToday()
+var todayText = catalogueText(catalogue.CalendarToday())
+
+func catalogueText(message catalogue.Message) rows.Text {
 	en, _ := message.Text("en")
 	zh, _ := message.Text("zh-CN")
 	return text(zh, en)
-}()
+}
 
 // wordf fills both languages of a pattern. Every argument is a Text; %s takes its own language.
 func wordf(zh, en string, args ...rows.Text) rows.Text {
@@ -44,6 +45,9 @@ var unknownTime = text("时间未知", "time unknown")
 
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
 var unknownReturn = text("恢复时间未知", "unknown")
+
+// With a window name, the cell only needs the last two Chinese characters.
+var briefUnknownReturn = catalogueText(catalogue.CommonUnknown())
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {

@@ -69,7 +69,7 @@ func TestG3147ManagedReaderSourcesHaveOneOrder(t *testing.T) {
 	t.Setenv("MODELPLAN_NATIVE", "")
 	cache := t.TempDir()
 	dir := t.TempDir()
-	p := Paths{Cache: cache, ConnectionsFile: filepath.Join(dir, "connections.json"), CodexBarFile: filepath.Join(dir, "codexbar.json"),
+	p := Paths{Cache: cache, ConnectionsFile: filepath.Join(dir, "connections.json"),
 		ReaderAccess: &ReaderAccess{Grants: map[string]ReaderGrant{}}}
 	var managed []string
 	for _, provider := range nativeProviderIDs() {

@@ -70,56 +70,6 @@ func TestReaderReasonWriterConformance(t *testing.T) {
 			e := parseZai(zaiResponse{Msg: text}, acctNow)
 			return []reasonArtifact{{writer: "Z.ai returned entry", value: e}}
 		},
-		"vendor-codexbar": func(t *testing.T, text string) []reasonArtifact {
-			raw, _ := json.Marshal([]any{map[string]any{"provider": "kiro", "error": map[string]any{"message": text}}})
-			e := parseCodexBar(raw, "kiro", os.Getenv("HOME"), acctNow)
-			cache := t.TempDir()
-			s := &codexbarSnap{SchemaVersion: 1, ObservedAt: acctNow, Status: "ok", Providers: []codexbarEntry{e}}
-			if err := saveCodexBar(cache, s); err != nil {
-				t.Fatal(err)
-			}
-			b, err := os.ReadFile(codexbarPath(cache))
-			if err != nil {
-				t.Fatal(err)
-			}
-			return []reasonArtifact{{writer: "CodexBar returned entry", value: e}, {writer: "CodexBar retained errors", value: b}}
-		},
-		"retained-codexbar": func(t *testing.T, text string) []reasonArtifact {
-			p := cbPaths(t, "kiro")
-			var artifacts []reasonArtifact
-			for _, status := range []string{"ok", "error"} {
-				snapshot := &codexbarSnap{SchemaVersion: 1, ObservedAt: acctNow, Status: status, Error: text, Providers: []codexbarEntry{{Provider: "kiro", Status: "error", ObservedAt: acctNow, Error: text, ErrorCode: text}}}
-				if err := saveCodexBar(p.Cache, snapshot); err != nil {
-					t.Fatal(err)
-				}
-				report := Report{}
-				applyCodexBar(&report, p, acctNow)
-				if len(report.Sources) != 1 {
-					t.Fatal("retained CodexBar error was not projected")
-				}
-				artifacts = append(artifacts, reasonArtifact{writer: "CodexBar retained " + status + " JSON", value: report})
-			}
-			return artifacts
-		},
-		"retained-fetch": func(t *testing.T, text string) []reasonArtifact {
-			cache := t.TempDir()
-			path := codexbarFetchMark(cache)
-			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-				t.Fatal(err)
-			}
-			if err := os.WriteFile(path, []byte(CodexBarVersion+" failed: download failed: "+text+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
-			return []reasonArtifact{{writer: "retained fetch result", value: testenv.FetchReason(CodexBarFetchResult(cache))}}
-		},
-		"download-codexbar": func(t *testing.T, text string) []reasonArtifact {
-			cache := t.TempDir()
-			_, err := FetchCodexBar(context.Background(), cache, "https://"+text+"/%zz")
-			if err == nil {
-				t.Fatal("invalid URL unexpectedly fetched")
-			}
-			return []reasonArtifact{{writer: "fetch returned error", value: err}, {writer: "fetch retained mark", value: testenv.FetchReason(CodexBarFetchResult(cache))}, {writer: "fetch log", value: fmt.Sprint(err)}}
-		},
 		"connections-read": func(t *testing.T, text string) []reasonArtifact {
 			p := nativePaths(t)
 			p.ConnectionsFile = filepath.Join(t.TempDir(), text, "connections.json")
@@ -206,46 +156,6 @@ func TestReaderReasonZaiBodyConformance(t *testing.T) {
 			}
 			if err := readerReasonViolation(reasonArtifact{writer: "Z.ai retained errors", value: retained}); err != nil {
 				t.Error(err)
-			}
-		})
-	}
-}
-
-func TestReaderReasonCodexBarExitConformance(t *testing.T) {
-	for _, tc := range []struct {
-		code int
-		want string
-	}{
-		{0, "other"}, {1, "other"}, {2, "runtime_missing"}, {3, "parse_error"},
-		{4, "timeout"}, {64, "other"}, {401, "other"}, {403, "other"}, {429, "other"}, {987654, "other"},
-	} {
-		t.Run(fmt.Sprint(tc.code), func(t *testing.T) {
-			isolateHome(t)
-			defer captureReaderReasonLogs(t)()
-			p := cbPaths(t, "zai")
-			raw, _ := json.Marshal([]any{map[string]any{"provider": "zai", "error": map[string]any{
-				"code": tc.code, "kind": "provider", "message": strings.Join(runtimeErrorCanaries, " | "),
-			}}})
-			e := parseCodexBar(raw, "zai", os.Getenv("HOME"), cbNow)
-			if e.Status != "error" || e.ErrorCode != tc.want || e.Error != tc.want {
-				t.Fatalf("entry reason = %q, code = %q; want %q", e.Error, e.ErrorCode, tc.want)
-			}
-			if err := saveCodexBar(p.Cache, &codexbarSnap{SchemaVersion: 1, Status: "ok", ObservedAt: cbNow, Providers: []codexbarEntry{e}}); err != nil {
-				t.Fatal(err)
-			}
-			report := Report{}
-			applyCodexBar(&report, p, cbNow)
-			if len(report.Sources) != 1 || report.Sources[0].Reason != tc.want || report.Sources[0].ErrorCode != tc.want {
-				t.Fatal("CodexBar projection lost error category")
-			}
-			retained, err := os.ReadFile(codexbarPath(p.Cache))
-			if err != nil {
-				t.Fatal(err)
-			}
-			for _, artifact := range []reasonArtifact{{writer: "CodexBar entry", value: e}, {writer: "CodexBar report", value: report}, {writer: "CodexBar retained errors", value: retained}} {
-				if err := readerReasonViolation(artifact); err != nil {
-					t.Error(err)
-				}
 			}
 		})
 	}

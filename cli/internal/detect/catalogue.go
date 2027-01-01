@@ -31,22 +31,6 @@ type Entry struct {
 	Signals         []json.RawMessage `json:"signals"`
 }
 
-// HelperStatus is independent per provider. A checksum/audit flag alone cannot
-// opt an older client into an unknown access class.
-func (e Entry) HelperStatus() string {
-	if !e.CodexBar.Audited {
-		return "codexbar-not-audited"
-	}
-	switch e.CodexBar.AccessClass {
-	case "standard", "browser-session":
-		return ""
-	case "not-read":
-		return "codexbar-not-read"
-	default:
-		return "codexbar-access-unknown"
-	}
-}
-
 type Signal struct {
 	Type  string `json:"type"`
 	Value string `json:"value"`
@@ -82,7 +66,7 @@ func ParseData(data []byte) (*Catalogue, error) {
 		return nil, errors.New("unsupported detector catalogue")
 	}
 	seen := map[string]bool{}
-	for _, e := range c.Detectors {
+	for index, e := range c.Detectors {
 		if !id.MatchString(e.ProviderID) || seen[e.ProviderID] || len(e.DisplayName) == 0 || len(e.DisplayName) > 96 || strings.ContainsAny(e.DisplayName, "\r\n\t\x1b") || !semver.MatchString(e.MinCLI) || len(e.Signals) > 16 {
 			return nil, errors.New("invalid detector entry")
 		}
@@ -90,6 +74,12 @@ func ParseData(data []byte) (*Catalogue, error) {
 		parts := strings.Split(e.ReaderID, ":")
 		if len(parts) != 2 || (parts[0] != "native" && parts[0] != "codexbar") || !id.MatchString(parts[1]) || (e.Preferred != "native" && e.Preferred != "codexbar" && e.Preferred != "off") {
 			return nil, errors.New("invalid detector routing")
+		}
+		// A published legacy route must never select a helper or grant
+		// access to a different reader. Retain its presence signals only.
+		if parts[0] == "codexbar" || e.Preferred == "codexbar" {
+			c.Detectors[index].ReaderID = "native:" + e.ProviderID
+			c.Detectors[index].Preferred = "off"
 		}
 		if e.DetectionStatus != "signals" && e.DetectionStatus != "no-safe-signal" {
 			return nil, errors.New("invalid detection status")

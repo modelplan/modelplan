@@ -597,7 +597,7 @@ func invalidateManualKeyReadings(dir, provider string) error {
 	return nil
 }
 
-func glmReferenceOnly(e codexbarEntry) codexbarEntry {
+func glmReferenceOnly(e nativeCacheEntry) nativeCacheEntry {
 	next := e.NativeNextAttemptAt
 	if next == nil && !e.ObservedAt.IsZero() {
 		wait := NativeEvery
@@ -612,7 +612,7 @@ func glmReferenceOnly(e codexbarEntry) codexbarEntry {
 		now := time.Now().UTC()
 		erased = &now
 	}
-	return codexbarEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next, ReadingErasedAt: erased}
+	return nativeCacheEntry{Provider: "zai", DetectedKeyRef: e.DetectedKeyRef, NativeNextAttemptAt: next, ReadingErasedAt: erased}
 }
 
 // writeGLMNativeCache allows the cache-write error path to be exercised without changing other writes.
@@ -668,7 +668,7 @@ const (
 
 // fetchManualKey reads quota with a stored key, through the same official-host fetchers the
 // other sources use. The host comes from the compiled region table alone.
-func fetchManualKey(ctx context.Context, c *http.Client, provider string, k ManualKey, now time.Time) codexbarEntry {
+func fetchManualKey(ctx context.Context, c *http.Client, provider string, k ManualKey, now time.Time) nativeCacheEntry {
 	switch provider {
 	case "zai":
 		return fetchZai(ctx, c, manualKeyRegions[k.Region], k.Key, now)
@@ -678,7 +678,7 @@ func fetchManualKey(ctx context.Context, c *http.Client, provider string, k Manu
 		e, _ := fetchDeepSeek(ctx, c, "global", k.Key, now) // the key test needs the outcome, not the money
 		return e
 	}
-	return codexbarEntry{Status: "error", ErrorCode: "other", ObservedAt: now.UTC()}
+	return nativeCacheEntry{Status: "error", ErrorCode: "other", ObservedAt: now.UTC()}
 }
 
 // detectedZaiKey: the key the detected GLM source would use (the consented configuration file, else
@@ -732,7 +732,7 @@ func ManualKeyOtherKeyFound(dir, provider string) bool {
 }
 
 // manualKeyOutcome turns a reader entry into one outcome word.
-func manualKeyOutcome(provider string, e codexbarEntry) string {
+func manualKeyOutcome(provider string, e nativeCacheEntry) string {
 	if e.Status == "ok" {
 		return ManualKeyOK
 	}
