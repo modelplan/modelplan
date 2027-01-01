@@ -444,6 +444,41 @@ func TestIdentityOffReadOnlyCommandsKeepCodexHolds(t *testing.T) {
 	}
 }
 
+// A preview with the publication due must not start the sync, which would erase the holds.
+func TestPreviewIdentityOffKeepsCodexHolds(t *testing.T) {
+	j := newBindingJourney(t)
+	ref := j.holdTwo()
+	started := []string{}
+	old := startDetached
+	t.Cleanup(func() { startDetached = old })
+	startDetached = func(args ...string) error { started = append(started, strings.Join(args, " ")); return nil }
+	line := func(args ...string) {
+		t.Helper()
+		var out, stderr bytes.Buffer
+		if code := run(append([]string{"statusline"}, args...), strings.NewReader("{}"), &out, &stderr); code != 0 {
+			t.Fatalf("statusline %v exit %d: %s", args, code, stderr.String())
+		}
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	before := tree(t, j.st.Dir)
+	line("--preview")
+	if len(started) != 0 || !maps.Equal(before, tree(t, j.st.Dir)) {
+		t.Fatalf("the preview started %q or changed the cache", started)
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	line()
+	if len(started) == 0 {
+		t.Fatal("the publication was not due: the preview proved nothing")
+	}
+	if j.verify(10, accountA) != ref {
+		t.Fatal("the returning account changed its reference")
+	}
+	j.last = j.at(10)
+	if got := j.usage(ref); got.accounts[ref] != got.total {
+		t.Fatalf("the retry assigned %d of %d tokens", got.accounts[ref], got.total)
+	}
+}
+
 func TestDesktopReadOnlyIdentityOffKeepsCodexHolds(t *testing.T) {
 	j := newBindingJourney(t)
 	ref := j.holdTwo()

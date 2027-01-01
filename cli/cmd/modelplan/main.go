@@ -949,7 +949,7 @@ func statuslineInput(in quota.StatuslineInput, stdout io.Writer, style render.St
 		acct = &a
 	}
 	d, s, err := publication.Load(st)
-	if harness != "codex" && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
+	if harness != "codex" && !preview && !c.offline && scheduledPublicationSyncDue(st, d, s, c.base, now) {
 		_ = startDetached("sync", "--quiet", "--scheduled", "--base", c.base)
 	}
 	tail := ""
