@@ -58,6 +58,8 @@ type LiveLog struct {
 	Idle bool
 	// Endpoint: where the caller saw this Claude Code session run; used when its log does not say.
 	Endpoint ClaudeEndpoint
+	// A recent child can bring an older parent into the activity sample alone.
+	activityChild bool
 }
 type liveProbe struct {
 	idle        bool // read from an Idle log: recency is LiveIdleKeep and the session never reads as running
@@ -359,13 +361,12 @@ func activityRoots(claudeHome, codexHome, zcodeHome string) []liveRoot {
 	return roots
 }
 
-// recentLogs: the newest (at most 64) logs under the enabled roots changed in the last five
-// minutes, from the inventory's metadata.
+// recentLogs uses the activity selection even for a one-shot sample.
 func recentLogs(inv *logindex.Inventory, fence consent.Fence, roots []liveRoot, now, elapsed time.Time) []LiveLog {
-	return recentLogsCached(inv, fence, roots, now, elapsed, nil, logindex.Ticket{})
+	return recentLogsCached(inv, fence, roots, now, elapsed, &liveSelection{}, logindex.Ticket{})
 }
 
-// liveCandidate is a log changed within LiveWithin of when its selection was made.
+// liveCandidate is ordered by the end of its discovery window.
 type liveCandidate struct {
 	log LiveLog
 	at  time.Time
@@ -413,11 +414,36 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 	}
 	var cands []liveCandidate
 	if changed {
+		// Only activity needs a parent beyond the ordinary live window. Keep the
+		// newest direct child per parent and use its deadline for cached selection.
+		parents := map[string]liveCandidate{}
 		for _, f := range files {
+			parent := claudeSubagentOf(f.Source, f.Path)
+			if c != nil && parent != "" && filepath.Base(filepath.Dir(f.Path)) == "subagents" && recentClaudeSubagent(f.Mod, now) {
+				until := f.Mod.Add(claudeSubagentWindow)
+				if until.After(parents[parent].at) {
+					parents[parent] = liveCandidate{LiveLog{Path: parent, Source: f.Source, activityChild: true}, until}
+				}
+			}
 			if f.Mod.Before(now.Add(-LiveWithin)) {
 				continue
 			}
-			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: claudeSubagentOf(f.Source, f.Path) != ""}, f.Mod})
+			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: parent != ""}, f.Mod.Add(LiveWithin)})
+		}
+		if len(parents) > 0 {
+			ordinary := cands[:0]
+			for _, cand := range cands {
+				// A resumed parent can outlast its child's discovery window.
+				if child, ok := parents[cand.log.Path]; ok && child.at.After(cand.at) {
+					continue
+				}
+				delete(parents, cand.log.Path)
+				ordinary = append(ordinary, cand)
+			}
+			cands = ordinary
+			for _, parent := range parents {
+				cands = append(cands, parent)
+			}
 		}
 		sort.Slice(cands, func(i, j int) bool {
 			if cands[i].at.Equal(cands[j].at) {
@@ -442,7 +468,7 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 	out := []LiveLog{}
 	for _, cand := range cands {
 		liveCandidateVisits.Add(1)
-		if len(out) == maxLive || cand.at.Before(now.Add(-LiveWithin)) {
+		if len(out) == maxLive || cand.at.Before(now) {
 			break
 		}
 		out = append(out, cand.log)
@@ -506,6 +532,9 @@ func ObserveLive(cache string, logs []LiveLog, labels bool, subscriptions map[st
 				for j := range l.Live {
 					if l.Live[j].Key == fileKey(log.Path) && l.Live[j].Source == log.Source && sameEpoch(l.Live[j].GrantEpoch, currentEpoch(l.admission, log.Source)) {
 						v := verdicts[0].TurnActivity
+						if !now.Before(v.ExpiresAt) {
+							v.Phase = "finished"
+						}
 						l.Live[j].Activity = &v
 					}
 				}

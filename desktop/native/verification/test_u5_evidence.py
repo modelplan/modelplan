@@ -6,16 +6,18 @@ class U5EvidenceTests(unittest.TestCase):
     def receipt(self):
         observation=dict(running=True,disk=True,lease=True,visible=True,onScreen=True,nonActivating=True,key=False,postEvents=True,
                          timestamp='2026-01-01T00:00:00Z',activationCall='not-invoked')
-        r=dict(profile='synthetic',headSHA='a'*40,binarySHA256='b'*64,packageSHA256='c'*64,profileSHA256='d'*64,helperSHA256='e'*64,cliVersion=u5.SPEC['requiredNativeCLIVersion'],durationSeconds=60)
+        r=dict(profile='synthetic',headSHA='a'*40,binarySHA256='b'*64,packageSHA256='c'*64,profileSHA256='d'*64,helperSHA256='e'*64,cliVersion=u5.SPEC['requiredNativeCLIVersion']+'+app.'+'a'*12,durationSeconds=60)
         r.update({k:True for k in u5.COMMON})
         r['scenarios']={name:dict(attempted=True,inputMethod='computer-use',inputDelivered=True,resultObserved=True,nativeObservation=copy.deepcopy(observation),actionEvidenceFiles=['input.json','state.json'],assertions={k:True for k in s['assertions']}) for name,s in u5.CASES.items()}
         return r
     def test_native_cli_requirement_matches_the_bundled_pin(self):
         root=Path(__file__).resolve().parents[3]
-        pin=json.loads((root/'desktop/native/consent-cli-pin.json').read_text())
-        self.assertEqual(u5.SPEC['requiredNativeCLIVersion'],pin['version'])
-        r=self.receipt();r['cliVersion']='0.5.48'
-        self.assertEqual(set(u5.qualify(r).values()),{'not-run'})
+        source=(root/'desktop/native/tools/distribution/source_cli.py').read_text()
+        base=u5.SPEC['requiredNativeCLIVersion']
+        self.assertIn(f'COMPATIBILITY = "{base}"',source)
+        for version in ('0.5.48',base,base+'+owner.'+'a'*12,base+'+app.'+'b'*12):
+            r=self.receipt();r['cliVersion']=version
+            self.assertEqual(set(u5.qualify(r).values()),{'not-run'})
     def test_complete_mock_contract_is_pass_but_not_actual_l2_evidence(self):
         self.assertEqual(set(u5.qualify(self.receipt()).values()),{'pass'})
     def test_each_runtime_assertion_can_fail_without_being_relabelled_not_run(self):

@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
-import { hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { blob, designSource, designVerdict, orderedIssue, issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -67,7 +67,9 @@ const { createServer } = require("node:http"), fs = require("node:fs"), [, state
 createServer((req, res) => {
   let body = "";
   req.on("data", (part) => { body += part; }).on("end", () => {
-    const { query } = JSON.parse(body), world = JSON.parse(fs.readFileSync(state, "utf8"));
+    const world = JSON.parse(fs.readFileSync(state, "utf8"));
+    if (req.method === "GET") return res.end(JSON.stringify(world.comments ?? []));
+    const { query } = JSON.parse(body);
     const nth = fs.readFileSync(log, "utf8").split("\\n").length - 1, status = world.statuses?.[nth] ?? world.status ?? 200;
     fs.appendFileSync(log, JSON.stringify({ query, token: req.headers.authorization }) + "\\n");
     const repository = {}, errors = [...(world.errors ?? [])];
@@ -156,7 +158,7 @@ function fixture(t, { files = {}, rule = RULE } = {}) {
     writeFileSync(path, JSON.stringify(event));
     const run = spawnSync("bash", ["--noprofile", "--norc", "-eo", "pipefail", "-c", stepRun], { cwd: dir, encoding: "utf8", env: {
       PATH: process.env.PATH, HOME: temp, RUNNER_TEMP: temp, GITHUB_EVENT_NAME: event.merge_group ? "merge_group" : "pull_request", GITHUB_EVENT_PATH: path,
-      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
+      GITHUB_REPOSITORY: REPO, GITHUB_TOKEN: "t", GITHUB_API_URL: `http://127.0.0.1:${github.port}`, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql`, ...env } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
   };
   const judge = (changes, renames) => {
@@ -1098,17 +1100,25 @@ test("#3052: an error on the issue a body names is a failed read of that issue",
   for (const error of [{ type: "FORBIDDEN", path: ["repository", "p7", "author"] }, { type: "FORBIDDEN" }]) red(JSON.stringify(error), world({ errors: [error] }), REFUSED);
 });
 
-test("#3052: the start of work asks the same questions of an issue", (t) => {
+test("#3052: the start of work asks the same questions of an issue, including #4554 B3", (t) => {
   const dir = mkdtempSync(join(tmpdir(), "approved-target-start-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "rule.mjs"), RULE);
+  const gh = join(dir, "gh");
   const start = (state, ...args) => {
     serve(state);
     const run = spawnSync(process.execPath, [join(dir, "rule.mjs"), ...args], { encoding: "utf8",
-      env: { PATH: process.env.PATH, GH_TOKEN: "t", GITHUB_REPOSITORY: REPO, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql` } });
+      env: { PATH: dir + ":" + process.env.PATH, GH_TOKEN: "t", GITHUB_REPOSITORY: REPO, GITHUB_GRAPHQL_URL: `http://127.0.0.1:${github.port}/graphql` } });
     return { status: run.status, log: `${run.stdout}${run.stderr}` };
   };
+  writeFileSync(gh, '#!/bin/sh\nexit 1\n', { mode: 0o755 });
   const good = start(world(), "--issue", "5");
+  assert.match(good.log, /Cannot read DESIGN_SOURCE_CHECK.*report mode/);
+  writeFileSync(gh, '#!/bin/sh\ntest "$2" = repos/modelplan/modelplan/actions/variables/DESIGN_SOURCE_CHECK && echo on\n');
+  const enforced = start(world(), "--issue", "5");
+  assert.equal(enforced.status, 1, enforced.log);
+  assert.match(enforced.log, /expected one Design:/);
+  writeFileSync(gh, '#!/bin/sh\necho report\n');
   assert.equal(good.status, 0, good.log);
   assert.match(good.log, /Issue #5: work may start/);
   const bad = start(world({ issues: [issue(5, { state: "CLOSED", body: "", milestone: null, blockers: [{ number: 6, state: "OPEN" }] })] }), "--issue", "5");
@@ -1219,4 +1229,139 @@ test("#3052: a pull request of targets alone starts no Mac job, capture or desig
   assert.equal(needsCompile([TABLE, "desktop/official-visuals/theme.css"]), true);
   const design = parseDesignConf(read("scripts/merge-gates/design-paths.conf"));
   assert.deepEqual(designTouch(TARGETS.map((filename) => ({ filename, status: "modified" })), design), { touching: false, surfaces: [] });
+});
+
+test("#4554: issueProblems resolves only registered material on the supplied revision", (t) => {
+  const f = fixture(t, { files: { [DESIGN]: read(DESIGN) } });
+  const revision = f.git("rev-parse", "main");
+  const check = (line, prBody, mode = "on") => issueProblems(5, issue(5, {
+    body: `## Done when\nIt works.\n${line}`,
+  }), REPO, revision, { prBody, mode, read: (ref, path) => f.git("show", `${ref}:${path}`) });
+  for (const line of ["", "Design: ", "Design: approved by the owner", "Design: none, ",
+    "Design: docs/adr/0001-engine.md", `Design: ${TABLE}`, `Design: ${TABLE}#missing`,
+    `Design: ${PICTURE}`, "Design: none, internal\nDesign: none, tests",
+    "<!-- Design: none, internal -->", "```\nDesign: none, internal\n```"]) {
+    assert.match(check(line)[0], /Name registered state rows or pictures/, line);
+  }
+  assert.deepEqual(check("Design: none, internal", "Visual-change: none"), []);
+  assert.match(check("Design: none, internal", "**Visual-change:** deck")[0], /Replace Design: none/);
+  assert.deepEqual(check("Design: target only"), []);
+  assert.ok(check("Design: target only", "Visual-change: deck").length);
+  assert.deepEqual(check(`Design: ${TABLE}#calm,used`), []);
+  assert.deepEqual(check("", "", "off"), []);
+  assert.deepEqual(check("", "", "report"), []);
+});
+
+test("#4554: a target-only pull request can register the source before product work starts", (t) => {
+  const f = fixture(t);
+  serve(GOOD);
+  f.merge({ [DESIGN]: read(DESIGN) });
+  assert.equal(f.step(pullEvent(), { DESIGN_SOURCE_CHECK: "on" }).status, 0);
+  f.merge(code());
+  const report = f.step(pullEvent());
+  assert.equal(report.status, 0);
+  assert.match(report.log, /would refuse.*expected one Design:/);
+  assert.equal(f.step(pullEvent(), { DESIGN_SOURCE_CHECK: "on" }).status, 1);
+});
+
+test("#4554: #4126 flight replay uses the registered still, and a new still voids the old pass", (t) => {
+  const flight = "desktop/official-visuals/cockpit-baselines/launch/ignition.png";
+  const registered = read(DESIGN).replace(/(?<=^\| Look \| )[^|]*/m, `models / ignition / silver \`${flight}\``);
+  const f = fixture(t, { files: { [DESIGN]: read(DESIGN), [flight]: "flight at ignition" } });
+  const body = "Closes #4126\nVisual-change: Models";
+  const order = issue(4126, { body: `## Done when\nThe App plays the launch flight module.\nDesign: ${flight}` });
+  const run = (comments = [], mode = "on", event = pullEvent(body)) => {
+    serve(world({ issues: [order], pulls: [pull(7, body)], comments }));
+    return f.step(event, { DESIGN_SOURCE_CHECK: mode, GITHUB_RUN_ID: "4560" });
+  };
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  const merged = f.merge(code());
+  assert.match(run().log, /unregistered or ambiguous reference/);
+  const registration = f.merge({ [DESIGN]: registered });
+  f.git("checkout", "-q", "merge");
+  f.git("reset", "--hard", merged);
+  assert.equal(run().status, 1, "an unmerged registration cannot authorise the flight");
+  f.git("update-ref", "refs/remotes/origin/main", registration);
+  const good = run();
+  assert.equal(good.status, 0, good.log);
+  const digest = good.log.match(/^Design-source: [a-f0-9]{64}$/m)[0];
+  const head = f.git("rev-parse", "HEAD^2");
+  const verdict = (decision, evidence) => ({ user: TRUSTED, body:
+    `Design-conformance review\nDESIGN: ${decision} @ ${head}\nEVIDENCE: ${evidence}\n${digest}` });
+  const pass = verdict("pass", "the launch module matches ignition");
+  assert.equal(run([pass]).status, 0);
+  const changed = f.merge({ [flight]: "revised ignition" }, {}, { onto: registration });
+  f.git("reset", "--hard", merged);
+  f.git("update-ref", "refs/remotes/origin/main", changed);
+  assert.equal(run([pass], "report").status, 0);
+  const stale = run([pass], "on", { merge_group: { base_sha: main } });
+  assert.equal(stale.status, 1, stale.log);
+  assert.match(stale.log, /renew the design pass/);
+  assert.ok(!stale.log.includes(digest));
+  assert.match(stale.log, /gh run rerun 4560 --failed/);
+  const renewed = stale.log.match(/^Design-source: [a-f0-9]{64}$/m)[0];
+  assert.equal(run([pass, { ...pass, body: pass.body.replace(digest, renewed) }]).status, 0);
+  assert.equal(f.git("rev-parse", "HEAD^2"), head);
+  const widget = "desktop/tests/shared/states/widget.json";
+  const source = (line, ...others) => designSource([{ number: 4126, body: `Design: ${line}` }, ...others],
+    registration, REPO, body, (rev, path) => path === widget ? read(widget) : blob(rev, path, f.dir));
+  assert.match(source(`${widget}#tile-prepaid`).problems[0], /sources cover widget/);
+  assert.deepEqual(source("ignition.png", { number: 6, body: "Design: none, tests" }).problems, []);
+  assert.match(source("none, tests").problems[0], /no visible surface/);
+  const duplicate = registered.replace(`\`${flight}\``, `\`${flight}\`; models / landing / black \`${flight.replace("/launch/", "/other/")}\``);
+  const ambiguous = designSource([{ number: 4126, body: "Design: ignition.png" }], registration, REPO, body, () => duplicate);
+  assert.match(ambiguous.problems[0], /ambiguous reference/);
+  assert.equal(source("ignition").digest, digest);
+  assert.equal(source("widget#tile-prepaid").digest, source(`${widget}#tile-prepaid`).digest);
+});
+
+test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {
+  const quota = { number: 5, body: "Design: quota#current-all" };
+  const models = { number: 6, body: "Design: models#models-teaching" };
+  const invisible = { number: 7, body: "Design: none, internal tests" };
+  const resolve = (issues, reader = (_, path) => read(path)) =>
+    designSource(issues, "main", REPO, "Visual-change: Models, Quota", reader);
+  assert.match(resolve([quota]).problems[0], /missing.*models/i);
+  const { problems, digest } = resolve([quota, models]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(resolve([quota, models, invisible]), { problems, digest });
+
+  const head = "a".repeat(40);
+  const pass = { kind: "comment", user: TRUSTED, body:
+    `Design-conformance review\nDESIGN: pass @ ${head}\nEVIDENCE: both pages\n${digest}` };
+  assert.equal(designVerdict([pass], head, digest), "pass");
+  for (const id of ["current-all", "models-teaching"]) {
+    const changed = resolve([quota, models], (_, path) => read(path).replace(`"id":"${id}"`, `"id":"${id}","revision":2`));
+    assert.deepEqual(changed.problems, []);
+    assert.equal(designVerdict([pass], head, changed.digest), "stale", id);
+  }
+});
+
+test("#4554 B1: only a selected picture replacement in the first entry holds the second", t => {
+  const index = read(DESIGN).replace(/(?<=^\| Look \| )[^|]*/m, `quota / calm / silver \`${PICTURE}\``);
+  const f = fixture(t, { files: { [DESIGN]: index } });
+  const main = f.git("rev-parse", "main");
+  f.git("update-ref", "refs/remotes/origin/main", main);
+  const body = "Closes #6\nVisual-change: quota";
+  const queue = replacement => {
+    const first = f.merge(replacement);
+    f.merge(code(), {}, { onto: first, number: 8 });
+    serve(world({ issues: [issue(5), issue(6, { body: `## Done when\nIt works.\nDesign: ${PICTURE}` })],
+      pulls: [pull(7, "Closes #5"), pull(8, body)] }));
+    return f.step({ merge_group: { base_sha: main } }, { DESIGN_SOURCE_CHECK: "on" });
+  };
+  const selected = queue({ [PICTURE]: "new picture" });
+  assert.equal(selected.status, 1, selected.log);
+  assert.match(selected.log, /Pull request #8: The queued parent changes the selected design/);
+  const unrelated = queue({ [TABLE]: table(edit(ROWS, "old", { en: "new text" })) });
+  assert.equal(unrelated.status, 0, unrelated.log);
+});
+
+test("#4554: inventory counts orders, not unlabelled umbrellas", () => {
+  for (const name of ["cloud:codex", "cloud:auto", "needs-order"]) {
+    assert.ok(orderedIssue({ labels: [{ name }] }));
+    assert.ok(!orderedIssue({ labels: [{ name }], body: "No order: waiting" }));
+  }
+  assert.ok(!orderedIssue({ labels: [{ name: "priority:P1" }] }));
 });
