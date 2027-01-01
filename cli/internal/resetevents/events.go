@@ -418,9 +418,14 @@ func projectRoutes(d *digest.Digest, projection rows.Projection, now time.Time, 
 		e.Confirms = e.ID
 		e.PublishedAt = r.PublishedAt
 		e.Schedule = nil
-		at := r.PublishedAt
-		e.ConfirmedAt, e.ConfirmedAtBasis = &at, BasisPublished
 		e.ExpiresAt = r.PublishedAt.Add(confirmedLifetime)
+		// A linked post can report a confirmation earlier than its publication.
+		// The post alone establishes the lifetime, not the time of the reset.
+		if r.ConfirmedAt != nil && !r.ConfirmedAt.Before(known[r.Confirms].PublishedAt) && !r.ConfirmedAt.After(now) {
+			at := r.ConfirmedAt.UTC()
+			e.ConfirmedAt, e.ConfirmedAtBasis = &at, BasisPublished
+			e.ExpiresAt = at.Add(confirmedLifetime)
+		}
 		// A confirmation's own admitted links supersede the announcement's;
 		// a confirmation without links keeps the original citations.
 		if links := sourceLinks(r); len(links) > 0 {
