@@ -1,6 +1,4 @@
 // SPDX-License-Identifier: MIT
-import { shortModelName } from '../../../shared/runtime/model-display.js';
-import type { QuotaRow } from './quota.js';
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
@@ -23,14 +21,13 @@ export function nameHTML(name: string, tag: 'b' | 'small' | 'span' = 'span', cla
 }
 
 /** The last column's name. A selected subscription's plan stands at the right edge when both fit in the column, and is left out when not. */
-export function lastColumnHTML(label: string, selected: QuotaRow | undefined, locale: 'en' | 'zh-CN') {
-  const plan = selected?.account?.plan?.name?.[locale === 'en' ? 'en' : 'zh'];
+export function lastColumnHTML(label: string, plan?: string) {
   return `<span class="te-last-column"><small>${escapeHTML(label)}</small>${plan ? nameHTML(plan, 'small', 'te-column-plan') : ''}</span>`;
 }
 
-export function modelNameHTML(name: string, peers: readonly string[], tag: 'b' | 'small' | 'span' = 'span', className = '') {
+export function modelNameHTML(name: string, short: string, tag: 'b' | 'small' | 'span' = 'span', className = '') {
   const full = escapeHTML(name);
-  return `<${tag} class="te-name${className ? ' ' + className : ''}" title="${full}" aria-label="${full}">${escapeHTML(shortModelName(name, peers))}</${tag}>`;
+  return `<${tag} class="te-name${className ? ' ' + className : ''}" title="${full}" aria-label="${full}">${escapeHTML(short)}</${tag}>`;
 }
 
 /** #2118: the Unlisted marker is its own 11/500 muted element, so only the name beside or above it may truncate. */
