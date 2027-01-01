@@ -378,7 +378,7 @@ public final class CockpitWindowController: NSWindowController, NSWindowDelegate
   var pluginScreenWanted: String?
   var pluginScreenInFlight: String?
   var updateAvailable = false
-  var readersOffText: [String: String]?
+  var readersOff = false
   /// b8-owner-63: the engine has not answered this page's read for a while (a busy Mac); the waiting line says so.
   public internal(set) var engineBusy = false
   /// F05: the visibility last sent to the restart waiting state (reset by each clear receipt).

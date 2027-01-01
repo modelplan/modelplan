@@ -21,6 +21,8 @@ Track the quota of all your AI coding tools in one Mac panel.<br>See when you'll
 <img src="desktop/official-visuals/readme/hero-en.webp" alt="The Deck, Glance and Quota Bar, showing the remaining quota of four subscriptions" width="100%">
 </picture>
 
+<sub>App pictures use demo data and show the look of the next version.</sub>
+
 [Features](#what-it-watches-for-you) · [Website](#no-app-needed) · [Install](#install) · [Privacy](#privacy) · [FAQ](#faq) · [简体中文](README.zh-CN.md)
 
 </div>
@@ -57,7 +59,7 @@ The recommended effort balances ability, cost and time. Turn the knob to compare
 
 When a vendor announces an early reset for your plan, the time tape marks it with the time and "unconfirmed". If it covers your account, you can use what's left today.
 
-<sub>The post in the picture is Tibo's [public announcement](https://x.com/thsottiaux/status/2134162240869916889) on X. The quota and dates are demo data.</sub>
+<sub>The post in the picture is a [public announcement](https://x.com/thsottiaux/status/2134162240869916889) on X by Tibo from OpenAI's Codex team. The quota and dates are demo data.</sub>
 
 </td>
 <td width="50%" valign="top">
@@ -71,8 +73,6 @@ Switch between today, 7 days and 30 days. See usage by day, model, project and s
 </td>
 </tr>
 </table>
-
-<!-- The 27 s film goes here with beta.8 -->
 
 ### Three views
 
@@ -132,8 +132,8 @@ Questions are welcome in [Discussions](https://github.com/modelplan/modelplan/di
 
 ## Privacy
 
-- **We never receive your usage.** Quota, usage and settings are stored on your Mac. There are two exceptions, both your choice: the GitHub feedback form includes versions, enabled tools and error codes, and the agent plugins tell your coding agent how much quota is left.
-- **You decide what it reads.** On a new Mac, ModelPlan reads nothing until you allow it, one tool at a time. Credentials go only to that tool's own vendor.
+- **We never receive your usage.** Quota, usage and settings are stored on your Mac. Some of it leaves your Mac only in two cases, both your choice: the GitHub feedback form includes versions, enabled tools and error codes, and the agent plugins tell your coding agent how much quota is left.
+- **You decide what it reads.** After a new install, ModelPlan reads nothing until you allow it, one tool at a time. Credentials go only to that tool's own vendor.
 - **No account, no telemetry.**
 - **Advice only.** It never switches your model or effort.
 
