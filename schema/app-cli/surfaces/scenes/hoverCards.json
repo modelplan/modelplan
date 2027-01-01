@@ -33056,6 +33056,270 @@
       "zh": ""
     }
   },
+  "date-reset-today": {
+    "headerAge": {
+      "en": "Updated 1 min ago",
+      "zh": "1 分钟前更新"
+    },
+    "heldNote": {
+      "en": "",
+      "zh": ""
+    },
+    "readingState": "ok",
+    "reason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "guidance": {
+      "en": "",
+      "zh": ""
+    },
+    "actionLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "keptReason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "legendQuota": {
+      "en": "quota left 80%",
+      "zh": "额度剩 80%"
+    },
+    "legendTime": {
+      "en": "time left 60%",
+      "zh": "本周期时间剩 60%"
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": false,
+    "dimmedHeadline": false,
+    "wrapBasis": true,
+    "heldMenuLine": {
+      "en": "Codex · Last reading · Remaining 80%",
+      "zh": "Codex · 上次读数 · 剩余 80%"
+    },
+    "usedMenuLine": {
+      "en": "Codex · Used 20% · Reading available",
+      "zh": "Codex · 已用 20% · 已读到用量"
+    },
+    "heldUsedMenuLine": {
+      "en": "Codex · Last reading · Used 20%",
+      "zh": "Codex · 上次读数 · 已用 20%"
+    },
+    "conclusion": {
+      "en": "Can't tell yet if it will last",
+      "zh": "暂时无法估算"
+    },
+    "basis": {
+      "en": "resets in 4d 4h · Sat 14:30",
+      "zh": "4天4时后恢复 · 六 14:30"
+    },
+    "menuLine": {
+      "en": "Codex · Remaining 80% · Reading available",
+      "zh": "Codex · 剩余 80% · 已读到用量"
+    },
+    "mainWindowId": "weekly:604800:main:main",
+    "name": {
+      "en": "Codex",
+      "zh": "Codex"
+    },
+    "plan": {
+      "en": "Pro 100",
+      "zh": "Pro 100"
+    },
+    "windows": [
+      {
+        "hover": {
+          "name": {
+            "en": "Week",
+            "zh": "周额"
+          },
+          "value": {
+            "en": "80%",
+            "zh": "80%"
+          },
+          "detail": {
+            "en": "in 4d 4h",
+            "zh": "4天4时后"
+          }
+        },
+        "remainingFraction": 0.8,
+        "windowId": "weekly:604800:main:main",
+        "name": {
+          "en": "Week",
+          "zh": "周"
+        },
+        "value": {
+          "en": "80",
+          "zh": "80"
+        },
+        "unit": {
+          "en": "%",
+          "zh": "%"
+        },
+        "detail": {
+          "en": "in 4d 4h",
+          "zh": "4天4时后"
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "under pace",
+          "zh": "用得比时间慢"
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "value",
+        "bar": {
+          "lit": 10,
+          "needle": 0.5952
+        },
+        "tooltip": {
+          "en": "last ok 10:29",
+          "zh": "上次成功 10:29"
+        }
+      }
+    ],
+    "lastOk": {
+      "en": "last ok 10:29",
+      "zh": "上次成功 10:29"
+    },
+    "cause": {
+      "en": "",
+      "zh": ""
+    },
+    "nextStep": {
+      "en": "",
+      "zh": ""
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "announced reset today (unconfirmed)",
+      "zh": "官宣 今天 重置（待确认）"
+    }
+  },
+  "date-reset-today-badge": {
+    "headerAge": {
+      "en": "",
+      "zh": ""
+    },
+    "heldNote": {
+      "en": "Last known reading",
+      "zh": "上次读数"
+    },
+    "readingState": "error",
+    "reason": {
+      "en": "Sign-in expired",
+      "zh": "登录过期"
+    },
+    "guidance": {
+      "en": "Sign in to Codex again",
+      "zh": "重新登录 Codex 后再读"
+    },
+    "actionLabel": {
+      "en": "Read again",
+      "zh": "重新读取"
+    },
+    "keptReason": {
+      "en": "Sign-in expired",
+      "zh": "登录过期"
+    },
+    "legendQuota": {
+      "en": "",
+      "zh": ""
+    },
+    "legendTime": {
+      "en": "",
+      "zh": ""
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": true,
+    "dimmedHeadline": false,
+    "wrapBasis": true,
+    "heldMenuLine": {
+      "en": "Codex · Last reading",
+      "zh": "Codex · 上次读数"
+    },
+    "usedMenuLine": {
+      "en": "Codex · Sign-in expired · Sign in to Codex again",
+      "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+    },
+    "heldUsedMenuLine": {
+      "en": "Codex · Last reading",
+      "zh": "Codex · 上次读数"
+    },
+    "conclusion": {
+      "en": "? Sign-in expired · last ok 10:29",
+      "zh": "? 登录过期 · 上次成功 10:29"
+    },
+    "basis": {
+      "en": "",
+      "zh": ""
+    },
+    "menuLine": {
+      "en": "Codex · Sign-in expired · Sign in to Codex again",
+      "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+    },
+    "name": {
+      "en": "Codex",
+      "zh": "Codex"
+    },
+    "plan": {
+      "en": "",
+      "zh": ""
+    },
+    "windows": [],
+    "lastOk": {
+      "en": "last ok 10:29",
+      "zh": "上次成功 10:29"
+    },
+    "cause": {
+      "en": "Sign-in expired",
+      "zh": "登录过期"
+    },
+    "nextStep": {
+      "en": "Sign in to Codex again",
+      "zh": "重新登录 Codex 后再读"
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "announced reset today (unconfirmed)",
+      "zh": "官宣 今天 重置（待确认）"
+    }
+  },
   "daysEarly": {
     "headerAge": {
       "en": "Updated 1 min ago",

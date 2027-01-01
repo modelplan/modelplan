@@ -160,6 +160,16 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	for _, scene := range scenes() {
 		switch scene.Name {
+		case "glance_date_reset_today":
+			account := scene.input[0]
+			account.running, account.reserve = false, 0
+			account.windows = []rows.WindowInput{week(80, 100*hour)}
+			cards["date-reset-today"] = provedAt(project(account), now, told(scene.ResetEvents...)).Widget.Rows[0].Card
+			account.windows, account.failed, account.before = nil, "login_expired", true
+			badge := provedAt(project(account), now, told(scene.ResetEvents...)).Widget.Rows[0].Card
+			// The host keeps the public notice independently of the failed reading, which has no quota lane.
+			badge.ResetEvent = scene.Surfaces.Widget.Rows[0].Card.ResetEvent
+			cards["date-reset-today-badge"] = badge
 		case "system_permission", "causes":
 			// #3820: the reader has lost the observation. Only the saved date
 			// supplied for this member in the query can restore it.

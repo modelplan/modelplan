@@ -11,7 +11,7 @@ linkCompiledStudy();
 const src = '../../../cockpit/.tmp/compiled/src/';
 const { effectiveReset, isTapeEstimate, noticesFor, quotaEvents, tapeConclusion, tapeInputs, tapeNeighbours } = await import(src + 'display/events.js');
 const { quotaDeadline, quotaRows } = await import(src + 'skins/te/quota.js');
-const { tapeHTML } = await import(src + 'skins/te/tape.js');
+const { tapeEventTime, tapeHTML } = await import(src + 'skins/te/tape.js');
 const { conclusions } = await import('../quota-page-fixture.mjs');
 const golden = loadScenes();
 const sceneAt = Date.parse(golden.now);
@@ -114,6 +114,19 @@ test('#4142 a day at the left edge stays on the strip while later quota changes 
   row.display = { ...row.display, headline: undefined, available: false, availabilityNotice: { priority: 1 } };
   assert.equal(conclusion([today, forecast]).event, forecast);
   assert.equal(conclusion([today]).event, undefined);
+});
+
+test('#4288 a date-only reset of today is named today, not by the weekday that the strip ends on', () => {
+  const clock = +new Date(2026, 11, 30, 10), week = +new Date(2027, 0, 6, 9);
+  const day = (locale, at, dateOnly) => tapeEventTime(locale, at, clock, false, dateOnly).text;
+  // The seventh day ahead bears today's weekday.
+  assert.equal(new Date(week).getDay(), new Date(clock).getDay());
+  for (const [locale, today, tomorrow] of [['en', 'today', 'Thu'], ['zh-CN', '今天', '周四']]) {
+    assert.equal(day(locale, clock, true), today);
+    assert.equal(day(locale, +new Date(2026, 11, 30), true), today);
+    assert.equal(day(locale, +new Date(2026, 11, 31), true), tomorrow);
+    assert.equal(day(locale, clock, false), '10:00');
+  }
 });
 
 test('#4142 the capture fixtures keep both lanes and the exact day marker on the seven-day strip', () => {

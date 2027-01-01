@@ -1580,6 +1580,29 @@ import XCTest
         XCTAssertGreaterThan(red(drawn, x - 8, y), 200, "the lane goes on beside it")
     }
 
+    /// #4288: a day-only reset of today began before now. Its mark stands whole beside the now line, not half under it.
+    func testTodaysResetMarkStandsWholeBesideTheNowLine() throws {
+        let (surface, now) = try Self.glance("glance_date_reset_today")
+        let lanes = try XCTUnwrap(surface.lanes)
+        XCTAssertEqual(lanes.first?.lane.announced?.count, 1)
+        let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes.first?.lane.announced?.first))
+        XCTAssertLessThan(at, now, "the mark is the day, which has begun")
+        let drawn = try Self.picture(surface, now: now, chinese: false, file: "announced-today")
+        let x = TEGlanceFace.laneLeft + 8, y = TEGlanceFace.laneMiddle(0)
+        // At 2x the pixel centres are a quarter point past the sample coordinates. Stay inside the
+        // hollow centre and outside the dark gap that #3337 added around the outline.
+        for offset: CGFloat in [-1.5, 0, 1.5] {
+            XCTAssertLessThan(red(drawn, x + offset, y), 60, "inside the diamond at \(x + offset)")
+        }
+        for offset: CGFloat in [-3.5, 3] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "horizontal tip at \(x + offset)")
+            XCTAssertGreaterThan(red(drawn, x, y + offset), 200, "vertical tip at \(y + offset)")
+        }
+        for offset: CGFloat in [-6.5, 6.5] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "the lane beside it at \(x + offset)")
+        }
+    }
+
     func testTheNeedleOfADenseRowStaysClearOfTheTime() throws {
         for (name, pitch, needle) in [("prepaid-balance", CGFloat(24), CGFloat(17)), ("rows-5-8", 32, 23)] {
             let (surface, now) = try Self.shows(name)

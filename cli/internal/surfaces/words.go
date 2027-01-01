@@ -27,6 +27,8 @@ func localized(zh, en catalogue.Message) rows.Text {
 func text(zh, en string) rows.Text { return rows.Text{EN: en, ZH: zh} }
 func same(s string) rows.Text      { return rows.Text{EN: s, ZH: s} }
 
+var todayText = catalogueText(catalogue.Message{Key: "calendar.today"})
+
 func catalogueText(message catalogue.Message) rows.Text {
 	en, _ := message.Text("en")
 	zh, _ := message.Text("zh-CN")

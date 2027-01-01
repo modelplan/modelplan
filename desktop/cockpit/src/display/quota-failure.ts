@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { readWithKey } from '../provider-facts.js';
+import { teFirstRunWords } from '../strings/te/first-run.js';
 import { teCommonWords } from '../strings/te/common.js';
 import { teSubscriptionWords } from '../strings/te/subscriptions.js';
 import { unreadableCause } from '../../shared/runtime/alert-sentence.js';
@@ -79,9 +80,12 @@ export function projectFailure(c: QuotaContext, selected: QuotaRow, now: number)
   const showNotice = !quiet && notice && !selected.display.balance && onlyMcpCount(selected);
   // D943 specifies the explanation for expired numbers even when the engine supplies a provider step.
   const expired = !kept && signIn;
-  const hint = expired ? words.expiredUntilSignIn : stepHint;
+  // #4288: keep the instruction when the app cannot offer its own update button.
+  const checkUpdates = c.text('checkUpdates');
+  const manualUpdate = !c.appearance.teCanUpdate && stepHint === checkUpdates;
+  const hint = expired ? words.expiredUntilSignIn : manualUpdate ? teFirstRunWords[c.appearance.locale].update : stepHint;
   const button = action === 'subscriptions' ? subscriptions : action === 'permission' ? words.openSystemSettings :
-    action === 'update' ? c.text('checkUpdates') : quiet ? c.text('retry') : words.retry;
+    action === 'update' ? checkUpdates : quiet ? c.text('retry') : words.retry;
   return { label, asks, last, note, hint, action, button, subscriptions, update: !!(format && reason),
     cause: asks || format || code === 'unsupported_client', enter: !quiet && action !== 'subscriptions',
     details: !quiet && kept && action && action !== 'subscriptions',
