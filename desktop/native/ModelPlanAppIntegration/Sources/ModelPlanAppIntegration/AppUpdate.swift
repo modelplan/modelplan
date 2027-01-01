@@ -15,8 +15,10 @@ import Sparkle
 /// (menu-bar) app the same way: the standard updater controller, EdDSA-signed archives, scheduled checks
 /// that offer and never install silently, and a Settings toggle instead of Sparkle's first-launch prompt.
 @MainActor public protocol AppUpdateServing: AnyObject {
-    /// Called on the main actor whenever the observed state changes; the offer is set only for `.available`.
+    /// An offer accompanies a find or a skip. A failed attempt leaves the remembered version alone.
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)? { get set }
+    /// True while reporting the result of a check the person started.
+    var isManualCheck: Bool { get }
     /// The updater owns this timestamp. Never substitute the time the UI received its callback.
     var lastUpdateCheckDate: Date? { get }
     /// Starts the scheduler with the saved choices. Called once, after Settings has a snapshot.
@@ -28,6 +30,7 @@ import Sparkle
 }
 
 public extension AppUpdateServing {
+    var isManualCheck: Bool { false }
     var lastUpdateCheckDate: Date? { nil }
 }
 
@@ -110,14 +113,9 @@ public struct AppUpdateOffer: Equatable, Sendable {
 public enum AppUpdateOutcome: Equatable, Sendable {
     case found(AppUpdateOffer), skipped(AppUpdateOffer), noUpdate, unreachable, dismissed
     public var settingsState: (SettingsUpdateState, AppUpdateOffer?)? {
-        settingsState(previous: nil)
-    }
-
-    func settingsState(previous: (SettingsUpdateState, AppUpdateOffer?)?) -> (SettingsUpdateState, AppUpdateOffer?)? {
         switch self {
         case .found(let offer): return (.available, offer)
-        // Background checks filter skipped builds. An empty result alone cannot establish that the app is current.
-        case .noUpdate: return previous?.0 == .skipped ? previous : (.current, nil)
+        case .noUpdate: return (.current, nil)
         case .skipped(let offer): return (.skipped, offer)
         case .unreachable: return (.failed, nil)
         // Closing Sparkle's window, cancelling or postponing is not a failed check: leave the row as it was.
@@ -126,26 +124,40 @@ public enum AppUpdateOutcome: Equatable, Sendable {
     }
 }
 
+/// The last known version is independent of the most recent attempt. Only an available build has a reminder.
+enum AppUpdateRecord: Equatable {
+    case available(AppUpdateOffer), skipped(AppUpdateOffer)
+}
+
 /// One logical offer, identified by its build (releases may share a display version), independent of whether its
 /// reminder has been read. D831: the reminder stays listed while the update is offered; reading only marks it.
 struct AppUpdateReminder {
     var automaticChecks = false
     /// The build whose reminder was last read; kept across restarts, so the same offer does not light again.
     var acknowledgedBuild: String?
-    private(set) var offer: AppUpdateOffer?
+    private(set) var record: AppUpdateRecord?
+    var offer: AppUpdateOffer? {
+        guard case .available(let offer) = record else { return nil }
+        return offer
+    }
+    var skipped: AppUpdateOffer? {
+        guard case .skipped(let offer) = record else { return nil }
+        return offer
+    }
     private var offerID: UUID?
 
-    /// True while the offer comes from the last launch and the updater has not answered in this one.
+    /// True while the version comes from the last launch and the updater has not answered in this one.
     private var restored = false
 
-    /// D831: a pending offer appears again after a restart, before the next scheduled check.
-    mutating func restore(_ offer: AppUpdateOffer) {
-        guard self.offer == nil else { return }
-        offerID = UUID(); self.offer = offer; restored = true
+    /// D831: restore the version before the updater can answer, even on an overdue launch.
+    mutating func restore(_ record: AppUpdateRecord) {
+        self.record = record
+        offerID = offer == nil ? nil : UUID()
+        restored = true
     }
 
-    /// The offer belonged to another feed.
-    mutating func forget() { offerID = nil; offer = nil; restored = false }
+    /// The remembered version belonged to another feed.
+    mutating func forget() { offerID = nil; record = nil; restored = false }
 
     func alert(language: SettingsLanguage) -> TEUpdateAlert? {
         guard automaticChecks, let offer, let offerID else { return nil }
@@ -155,18 +167,32 @@ struct AppUpdateReminder {
     }
     var unreadID: UUID? { automaticChecks && offer?.buildVersion != acknowledgedBuild ? offerID : nil }
 
-    mutating func observe(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
+    @discardableResult mutating func observe(_ state: SettingsUpdateState, offer: AppUpdateOffer?,
+                                             manual: Bool = false) -> SettingsUpdateState {
         switch state {
         case .available:
-            guard let offer, !offer.buildVersion.isEmpty, !offer.displayVersion.isEmpty else { return }
+            guard let offer, !offer.buildVersion.isEmpty, !offer.displayVersion.isEmpty else { return state }
+            if let skipped, !manual,
+               offer.buildVersion.compare(skipped.buildVersion, options: .numeric) != .orderedDescending {
+                return .skipped
+            }
             if self.offer?.buildVersion != offer.buildVersion { offerID = UUID() }
-            self.offer = offer
+            record = .available(offer)
             restored = false
+        case .skipped:
+            forget()
+            if let offer { record = .skipped(offer) }
         case .checking, .failed: break
-        case .notChecked where restored: break // the updater starting up is not an answer
-        case .current, .notChecked, .unavailable, .skipped:
+        case .notChecked where restored:
+            // The updater starting up is not an answer.
+            return skipped == nil ? .notChecked : .skipped
+        case .current where skipped != nil && !manual:
+            // Sparkle filters skipped builds from quiet probes, including after a failed attempt.
+            return .skipped
+        case .current, .notChecked, .unavailable:
             forget()
         }
+        return state
     }
 
     @discardableResult mutating func acknowledge(_ id: UUID) -> Bool {
@@ -177,13 +203,13 @@ struct AppUpdateReminder {
 }
 
 extension SettingsPageContext {
-    mutating func applyUpdate(_ state: SettingsUpdateState, offer: AppUpdateOffer?, available: AppUpdateOffer?,
-                              checked: Date?) -> Bool {
-        let skipped = state == .skipped ? offer?.displayVersion : nil
-        guard updateState != state || availableUpdateVersion != available?.displayVersion
+    mutating func applyUpdate(_ state: SettingsUpdateState, reminder: AppUpdateReminder, checked: Date?) -> Bool {
+        let available = reminder.offer?.displayVersion
+        let skipped = reminder.skipped?.displayVersion
+        guard updateState != state || availableUpdateVersion != available
             || skippedUpdateVersion != skipped || lastUpdateCheckDate != checked else { return false }
         updateState = state
-        availableUpdateVersion = available?.displayVersion
+        availableUpdateVersion = available
         skippedUpdateVersion = skipped
         lastUpdateCheckDate = checked
         return true
@@ -224,7 +250,7 @@ struct AppUpdateReadMemory {
     }
 }
 
-/// The pending offer in one small file beside the settings: public version numbers only. It is read back only by the
+/// The offered or skipped version beside the settings. It is read back only by the
 /// installed build that saw it, on the feed that made it.
 struct AppUpdateOfferMemory {
     private struct Stored: Codable {
@@ -233,23 +259,31 @@ struct AppUpdateOfferMemory {
         let build: String
         let version: String
         let summaries: [String: String]?
+        let skipped: Bool? // absent in older files and for pending offers
     }
     let url: URL
     let installed: String
 
-    func load(channel: UpdateChannel) -> AppUpdateOffer? {
+    func load(channel: UpdateChannel) -> AppUpdateRecord? {
         guard let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
               ((attributes[.size] as? NSNumber)?.intValue ?? Int.max) <= 1024,
               let data = try? Data(contentsOf: url),
               let value = try? JSONDecoder().decode(Stored.self, from: data),
               value.installed == installed, value.channel == channel, !value.build.isEmpty, value.build.utf8.count <= 32,
               SettingsAbout(appVersion: value.version).version == value.version, value.version != "unknown" else { return nil }
-        return AppUpdateOffer(buildVersion: value.build, displayVersion: value.version, summaries: value.summaries ?? [:])
+        let offer = AppUpdateOffer(buildVersion: value.build, displayVersion: value.version, summaries: value.summaries ?? [:])
+        return value.skipped == true ? .skipped(offer) : .available(offer)
     }
-    func save(_ offer: AppUpdateOffer?, channel: UpdateChannel) {
-        guard let offer else { try? FileManager.default.removeItem(at: url); return }
+    func save(_ record: AppUpdateRecord?, channel: UpdateChannel) {
+        guard let record else { try? FileManager.default.removeItem(at: url); return }
+        let offer: AppUpdateOffer
+        let skipped: Bool?
+        switch record {
+        case .available(let value): offer = value; skipped = nil
+        case .skipped(let value): offer = value; skipped = true
+        }
         let value = Stored(installed: installed, channel: channel, build: offer.buildVersion,
-                           version: offer.displayVersion, summaries: offer.summaries)
+                           version: offer.displayVersion, summaries: skipped == true ? nil : offer.summaries, skipped: skipped)
         guard let data = try? JSONEncoder().encode(value) else { return }
         try? data.write(to: url, options: .atomic)
     }
@@ -333,6 +367,7 @@ public enum AppUpdateServiceFactory {
 /// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
 @MainActor final class SparkleAppUpdateService: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
+    private(set) var isManualCheck = false
     var lastUpdateCheckDate: Date? { controller.updater.lastUpdateCheckDate }
     private let relay = SparkleUpdaterRelay()
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
@@ -446,6 +481,7 @@ public enum AppUpdateServiceFactory {
             stateBeforeCheck = nil
             if channels.acceptsResult { report(previous.0, offer: previous.1) }
         }
+        isManualCheck = false
         let owed = channels.sessionEnded()
         guard automaticChecks else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
@@ -458,13 +494,15 @@ public enum AppUpdateServiceFactory {
 
     func checkNow() {
         guard started else { return }
+        // A press during a running probe must not reclassify its answer.
+        if !controller.updater.sessionInProgress && controller.updater.canCheckForUpdates { isManualCheck = true }
         controller.checkForUpdates(nil)
     }
 
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
         // A07: an answer from the previous channel's feed is not this channel's.
         guard channels.acceptsResult,
-              let (state, offer) = outcome.settingsState(previous: stateBeforeCheck ?? lastState) else { return }
+              let (state, offer) = outcome.settingsState else { return }
         stateBeforeCheck = nil
         report(state, offer: offer)
     }

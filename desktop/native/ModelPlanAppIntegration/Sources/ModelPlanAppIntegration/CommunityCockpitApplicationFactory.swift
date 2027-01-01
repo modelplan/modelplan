@@ -624,7 +624,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     func applySettingsAppearance(_ value: SettingsApplication) {
         appearance = cockpitAppearance(value)
-        coordinator?.updateAppearance(appearance)
+        // The version and summary are localized by the app. Send them with the new Deck locale.
+        publishTEUpdateReminder()
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective

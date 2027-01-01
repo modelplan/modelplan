@@ -1238,8 +1238,8 @@ struct StatusNoticePresentation {
             if let preferences = settings.editor.snapshot?.preferences {
                 updateReminder.automaticChecks = preferences.automaticUpdates
                 updateOfferChannel = preferences.updateChannel
-                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
                 restorePendingUpdate(channel: preferences.updateChannel)
+                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
             }
@@ -1537,12 +1537,12 @@ struct StatusNoticePresentation {
         guard !terminating else { return }
         var context = settings.editor.context
         let previousAlert = teUpdateAlert
-        let previousOffer = updateReminder.offer
-        updateReminder.observe(state, offer: offer)
-        if let channel = updateOfferChannel, updateReminder.offer != previousOffer {
-            updateOfferMemory?.save(updateReminder.offer, channel: channel)
+        let previousRecord = updateReminder.record
+        let result = updateReminder.observe(state, offer: offer, manual: updateService?.isManualCheck == true)
+        if let channel = updateOfferChannel, updateReminder.record != previousRecord {
+            updateOfferMemory?.save(updateReminder.record, channel: channel)
         }
-        let settingsChanged = context.applyUpdate(state, offer: offer, available: updateReminder.offer,
+        let settingsChanged = context.applyUpdate(result, reminder: updateReminder,
                                                   checked: updateService?.lastUpdateCheckDate)
         if settingsChanged { settings.update(context: context) }
         let reminderChanged = previousAlert != teUpdateAlert
@@ -1551,10 +1551,11 @@ struct StatusNoticePresentation {
         if usesTEMenuBar { renderMenu() }
     }
     private func restorePendingUpdate(channel: UpdateChannel) {
-        guard let offer = updateOfferMemory?.load(channel: channel) else { return }
-        updateReminder.restore(offer)
+        guard let record = updateOfferMemory?.load(channel: channel) else { return }
+        updateReminder.restore(record)
         var context = settings.editor.context
-        context.availableUpdateVersion = updateReminder.offer?.displayVersion
+        let state: SettingsUpdateState = updateReminder.skipped == nil ? .notChecked : .skipped
+        _ = context.applyUpdate(state, reminder: updateReminder, checked: context.lastUpdateCheckDate)
         settings.update(context: context)
         publishUpdateReminder()
         if usesTEMenuBar { renderMenu() }

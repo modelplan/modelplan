@@ -13,6 +13,7 @@ import ModelPlanCockpitWeb
 @MainActor private final class RecordingUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var lastUpdateCheckDate: Date?
+    var isManualCheck = false
     var starts: [(Bool, UpdateChannel)] = []
     var applies: [(Bool, UpdateChannel)] = []
     var checks = 0
@@ -31,6 +32,8 @@ import ModelPlanCockpitWeb
     }
     func checkNow() {
         checks += 1
+        isManualCheck = true
+        defer { isManualCheck = false }
         onCheck?()
     }
 }
@@ -137,7 +140,7 @@ private actor IdleEngineClient: EngineClient {
         XCTAssertNil(app.settingsHost.application.editor.context.availableUpdateVersion)
         XCTAssertEqual(app.settingsHost.application.editor.context.skippedUpdateVersion, "1.2.0")
 
-        // Restart: the same build is found again and stays read.
+        // Restart: a manual check can offer the skipped build again and it stays read.
         let relaunched = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: try SettingsStore(url: profile.appendingPathComponent("settings.json")), createsNativePanels: false,
             makeClient: { _, store in IdleEngineClient(store: store) },
@@ -146,6 +149,9 @@ private actor IdleEngineClient: EngineClient {
         relaunched.updateService = again
         await relaunched.prepare()
         again.onStateChange?(.available, newer)
+        XCTAssertNil(relaunched.teUpdateAlert, "An automatic check cannot offer the skipped build again")
+        again.onCheck = { [weak again] in again?.onStateChange?(.available, newer) }
+        try relaunched.settingsHost.application.editor.request(.checkForUpdates)
         XCTAssertEqual(relaunched.teUpdateAlert?.read, true)
         XCTAssertFalse(relaunched.appUpdateAvailable)
         XCTAssertNil(relaunched.teUpdateReminder)
@@ -167,6 +173,76 @@ private actor IdleEngineClient: EngineClient {
         later.onStateChange?(.current, nil)
         XCTAssertNil(third.teUpdateAlert)
         XCTAssertEqual(third.settingsHost.application.editor.context.lastUpdateCheckDate, moment)
+    }
+
+    func testSkippedVersionSurvivesRelaunchAndFailedHourlyChecksInBothLanguages() async throws {
+        _ = NSApplication.shared
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("update-skip-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: profile) }
+        let url = profile.appendingPathComponent("settings.json")
+        let store = try SettingsStore(url: url)
+        try await store.update { $0.automaticUpdates = true; $0.updateChannel = .beta }
+        func launch(_ updater: RecordingUpdater) async throws -> EngineDockMenuApplication {
+            let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
+                applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+                settingsStore: try SettingsStore(url: url), createsNativePanels: false, edition: .official,
+                makeClient: { _, target in IdleEngineClient(store: target) },
+                makeSettingsSurface: { _ in SilentSettingsSurface() }, activateSettings: {})
+            app.updateService = updater
+            await app.prepare()
+            return app
+        }
+        let offer = AppUpdateOffer(buildVersion: "9", displayVersion: "1.0.0-beta.9")
+        let first = RecordingUpdater()
+        let original = try await launch(first)
+        first.onStateChange?(.available, offer)
+        first.onStateChange?(.skipped, offer)
+        XCTAssertNil(original.teUpdateAlert)
+
+        let updater = RecordingUpdater()
+        let app = try await launch(updater)
+        let editor = app.settingsHost.application.editor
+        XCTAssertEqual(editor.context.skippedUpdateVersion, offer.displayVersion)
+        updater.onStateChange?(.notChecked, nil)
+        func hourly(_ result: SettingsUpdateState) {
+            updater.onStateChange?(.checking, nil)
+            updater.onStateChange?(result, nil)
+        }
+        func verifySkipped() async throws {
+            XCTAssertEqual(editor.context.updateState, .skipped)
+            XCTAssertNil(app.teUpdateAlert)
+            XCTAssertFalse(app.appUpdateAvailable)
+            for language in [SettingsLanguage.english, .chinese] {
+                try await editor.commit(SettingsB21Edit.language(language))
+                let section = TEAboutSection(editor: editor, finish: .silver)
+                section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+                section.page.layoutSubtreeIfNeeded()
+                let notes = section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
+                let english = language == .english
+                XCTAssertTrue(notes.contains(english ? "Skipped 1.0 Beta 9" : "已跳过 1.0 测试版 9"))
+                XCTAssertFalse(notes.contains(english ? "Up to date" : "已是最新"))
+                let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+                XCTAssertEqual(key.title, english ? "Check for Updates" : "检查更新")
+                XCTAssertTrue(key.isEnabled)
+            }
+        }
+        hourly(.current)
+        try await verifySkipped()
+        updater.onStateChange?(.skipped, offer)
+        hourly(.failed)
+        XCTAssertEqual(editor.context.updateState, .failed)
+        XCTAssertEqual(editor.context.skippedUpdateVersion, offer.displayVersion)
+        hourly(.current)
+        try await verifySkipped()
+
+        updater.onCheck = { [weak updater] in updater?.onStateChange?(.current, nil) }
+        try editor.request(.checkForUpdates)
+        XCTAssertEqual(editor.context.updateState, .current)
+        XCTAssertNil(editor.context.skippedUpdateVersion)
+        updater.onStateChange?(.skipped, offer)
+        try await editor.commit(SettingsB21Edit.updateChannel(.stable))
+        XCTAssertNil(editor.context.skippedUpdateVersion)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: profile.appendingPathComponent("app-update-offer.json").path))
     }
 
     func testGlanceIsGoneBeforeTheUpdaterOpensForUnreadAndReadOffers() async throws {

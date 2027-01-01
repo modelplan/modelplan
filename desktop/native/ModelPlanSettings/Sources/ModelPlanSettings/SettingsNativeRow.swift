@@ -9,6 +9,19 @@ public enum SettingsLoginGuidance {
 }
 
 public extension SettingsPageContext {
+    /// The attempt and the version remembered from an earlier check are independent.
+    func failedUpdateNote(language: SettingsLanguage, checked: String) -> String {
+        let locale = language.rawValue
+        var parts = [WireCatalogue.sentence("about.updateFailed", locale: locale)!]
+        if !checked.isEmpty { parts.append(checked) }
+        if let version = availableUpdateVersion ?? skippedUpdateVersion {
+            let key = availableUpdateVersion == nil ? "about.updateSkipped" : "about.updateAvailable"
+            let shown = SettingsAbout.releaseVersion(version, language: language)
+            parts.append(WireCatalogue.sentence(key, locale: locale, params: ["version": shown]) ?? shown)
+        }
+        return parts.joined(separator: " · ")
+    }
+
     /// Both About views use the updater's date and the same local calendar. Sparkle stamps that date when a check
     /// starts and again when it ends, whether or not it failed, so after a failed check it is the time of an attempt.
     func updateCheckDateText(language: SettingsLanguage, automatic: Bool) -> String {
@@ -259,7 +272,10 @@ public extension SettingsPageContext {
                     let version = SettingsAbout.releaseVersion(context.skippedUpdateVersion ?? "", language: language)
                     let skipped = WireCatalogue.sentence("about.updateSkipped", locale: language.rawValue, params: ["version": version]) ?? version
                     words = (skipped, skipped)
-                case .failed: words = ("Could not check for updates", "无法检查更新")
+                case .failed:
+                    let checked = context.updateCheckDateText(language: language, automatic: p.automaticUpdates)
+                    let failure = context.failedUpdateNote(language: language, checked: checked)
+                    words = (failure, failure)
                 }
                 if !context.capabilities.updateServiceAvailable {
                     subtitle.stringValue = SettingsWords.text("Cannot check for updates", "暂时无法检查更新", language)
@@ -267,7 +283,7 @@ public extension SettingsPageContext {
                     subtitle.stringValue = SettingsWords.text("Automatic checks off", "自动检查已关闭", language)
                 } else {
                     subtitle.stringValue = SettingsWords.text(words.0, words.1, language)
-                    if !p.automaticUpdates && [.current, .failed, .available].contains(context.updateState) {
+                    if !p.automaticUpdates && [.current, .available].contains(context.updateState) {
                         let checked = context.updateCheckDateText(language: language, automatic: false)
                         if !checked.isEmpty { subtitle.stringValue += " · " + checked }
                     }

@@ -64,13 +64,14 @@ import ModelPlanWire
 
     /// The four update states of the prototype, plus the ones that cannot ask.
     enum UpdateRow: Equatable {
-        case latest, notChecked, checking, off, available(String), skipped(String), failed, unavailable
+        case latest, notChecked, checking, off, available(String), skipped(String), unavailable
+        case failed(available: String?, skipped: String?)
         static func make(state: SettingsUpdateState, version: String?, skipped: String? = nil, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
             guard serviceAvailable else { return .unavailable }
             switch state {
             case .available: return .available(version ?? "")
             case .checking: return version.map { .available($0) } ?? .checking
-            case .failed: return version.map { .available($0) } ?? .failed
+            case .failed: return .failed(available: version, skipped: skipped)
             case .skipped: return .skipped(skipped ?? "")
             case .current: return .latest
             // A version with no check yet is the offer kept from the last launch.
@@ -188,15 +189,21 @@ import ModelPlanWire
             summary: t("一台看得见额度、能比较档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
+        func versionNote(_ message: String, _ version: String) -> String {
+            let shown = release(version)
+            return WireCatalogue.sentence(message, locale: p.language.rawValue, params: ["version": shown]) ?? shown
+        }
+        func installKey() -> NSButton {
+            key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))
+        }
         switch update {
         case .available(let v):
-            let shown = release(v)
-            updateNote = shown == "unknown" ? t("新版本可安装", "An update is available")
-                : t("新版本 \(shown) 可安装", "Version \(shown) is available")
-            updateKeys = [key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))]
+            updateNote = release(v) == "unknown" ? t("新版本可安装", "An update is available")
+                : versionNote("about.updateAvailable", v)
+            if !p.automaticUpdates && !checked.isEmpty { updateNote += " · " + checked }
+            updateKeys = [installKey()]
         case .skipped(let v):
-            let shown = release(v)
-            updateNote = WireCatalogue.sentence("about.updateSkipped", locale: p.language.rawValue, params: ["version": shown]) ?? shown
+            updateNote = versionNote("about.updateSkipped", v)
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         case .checking:
             updateNote = t("正在检查…", "Checking…")
@@ -204,9 +211,13 @@ import ModelPlanWire
         case .off:
             updateNote = t("自动检查已关", "Automatic checks are off")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
-        case .failed:
-            updateNote = t("没能检查更新", "Could not check for updates")
-            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+        case .failed(let available, _):
+            updateNote = c.failedUpdateNote(language: p.language, checked: checked)
+            if available != nil {
+                updateKeys = [installKey()]
+            } else {
+                updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+            }
         case .unavailable:
             updateNote = t("此版本不能自动更新", "This build cannot update itself")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
@@ -215,9 +226,7 @@ import ModelPlanWire
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
-        let offered: Bool
-        if case .available = update { offered = true } else { offered = false }
-        if !checked.isEmpty && (update == .latest || update == .off || (!p.automaticUpdates && (offered || update == .failed))) {
+        if !checked.isEmpty && (update == .latest || update == .off) {
             updateNote += " · " + checked
         }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)

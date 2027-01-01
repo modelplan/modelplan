@@ -15,6 +15,7 @@ import ModelPlanTEShell
 @MainActor
 private final class CaptureUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
+    var lastUpdateCheckDate: Date?
     func start(automaticChecks: Bool, channel: UpdateChannel) {}
     func apply(automaticChecks: Bool, channel: UpdateChannel) {}
     func checkNow() {}
@@ -55,6 +56,11 @@ extension G1SettingsJourneys {
                 application.appearance = NSAppearance(named: variant.appearanceName)
                 let updater = CaptureUpdater()
                 let app = try await alertApplication(updater, locale: locale)
+                let general = try await teSettings(app, pane: "general", variant)
+                let note = try XCTUnwrap(WireCatalogue.sentence("general.updateNote", locale: locale))
+                XCTAssertTrue(try visibleText(general).contains(note))
+                images.append(try await captureSettled(capture, general, scenario: "general-update-note-\(variant.suffix)", locale: locale))
+                general.orderOut(nil)
                 let offer = AppUpdateOffer(buildVersion: "981", displayVersion: "1.0.0-beta.9")
                 updater.onStateChange?(.available, offer)
                 for state in ["unread", "focus", "read"] {
@@ -138,7 +144,7 @@ extension G1SettingsJourneys {
         let window = try await settings(app, pane: pane)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.finish, variant.dark ? .black : .silver)
-        XCTAssertEqual(frame.selectedSection, pane == "about" ? "section-about" : "section-diag")
+        XCTAssertEqual(frame.selectedSection, pane == "diagnostics" ? "section-diag" : "section-\(pane)")
         window.appearance = NSAppearance(named: variant.appearanceName)
         window.center()
         return window
@@ -328,6 +334,12 @@ extension G1SettingsJourneys {
         let about = try await teSettings(app, pane: "about", variant)
         XCTAssertTrue(try visibleText(about).contains(variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装")))
         images.append(try await captureSettled(capture, about, scenario: "about-after-read-\(variant.suffix)", locale: variant.locale))
+        updater.lastUpdateCheckDate = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        updater.onStateChange?(.failed, nil)
+        let failure = variant.words("Could not check for updates · Tried today at 10:12 · Version 9.8.7 is available",
+                                    "没能检查更新 · 今天 10:12 试过 · 新版本 9.8.7 可安装")
+        XCTAssertTrue(try visibleText(about).contains(failure))
+        images.append(try await captureSettled(capture, about, scenario: "about-failed-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()
         try await g1Wait("the Deck to close") { !deckWindow.isVisible }
@@ -364,6 +376,15 @@ extension G1SettingsJourneys {
         try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.querySelector('li[data-update-offer][data-unread=true]')?.textContent.includes('\(label)')")
         try await waitForAlertDOM(web, details + " && getComputedStyle(\(offer).querySelector('i'), '::before').backgroundColor === 'rgb(223, 96, 76)'")
         images.append(try await frame("alerts-unread"))
+        let summary = variant.words("One change", "一项改动")
+        let beta = AppUpdateOffer(buildVersion: captureOffer.buildVersion, displayVersion: "1.0.0-beta.9",
+                                  summaries: ["en": "One change", "zh": "一项改动"])
+        app.updateService?.onStateChange?(.available, beta)
+        let detail = variant.words("1.0 Beta 9", "1.0 测试版 9") + " · " + summary
+        try await waitForAlertDOM(web, "\(offer)?.querySelector('small')?.textContent === '\(detail)'")
+        images.append(try await frame("alerts-summary"))
+        app.updateService?.onStateChange?(.available, captureOffer)
+        try await waitForAlertDOM(web, details)
 
         try await toggle()
         try await g1Wait("the Deck to acknowledge the offer") { app.teUpdateReminder == nil }
