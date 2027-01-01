@@ -63,7 +63,6 @@ func productionPaths(cache, version string, admission consent.Admission, diagnos
 	p := ProductionWatchPaths(cache)
 	p.diagnosticsOnly = diagnosticsOnly
 	p.Admission, p.CLIVersion = &admission, version
-	p.CodexBarFile = profile.ConfigFile(home, "codexbar.json")
 	p.ConnectionsFile = profile.ConfigFile(home, "connections.json")
 	p.ClaudeSession = os.Getenv("CLAUDE_CODE_SESSION_ID")
 	p.ReaderAccess = &ReaderAccess{Grants: map[string]ReaderGrant{}}
@@ -80,7 +79,7 @@ func productionPaths(cache, version string, admission consent.Admission, diagnos
 	}
 	// Local session state is admitted independently of borrowed-login imports,
 	// including in Passive mode. Construction remains read-only: no key creation.
-	if record, exists := state.Tools["claude"]; exists && record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == BackendNative && !record.BrowserSession && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code") {
+	if record, exists := state.Tools["claude"]; exists && record.Allowed && record.ConsentTextVersion == consent.TextVersion && record.Backend == BackendNative && (record.ReaderID == "native:claude" || record.ReaderID == "native:claude-code") {
 		route, known := routes["claude"]
 		if !known || (route.Preferred == "native" && strings.HasPrefix(route.ReaderID, "native:") && detect.Compatible(version, route.MinCLI)) {
 			root, access := localusage.ProductionHistoryAccessWithAdmission(home, "claude", false, admission)
@@ -103,7 +102,7 @@ func productionPaths(cache, version string, admission consent.Admission, diagnos
 	p.ClaudeKeychainPending = claudeKeychainPending(state, mode, version, routes)
 	for id, record := range state.Tools {
 		n := nativeFor(id)
-		if n == nil || !record.Allowed || record.ConsentTextVersion != consent.TextVersion || record.Backend != BackendNative || record.BrowserSession ||
+		if n == nil || !record.Allowed || record.ConsentTextVersion != consent.TextVersion || record.Backend != BackendNative ||
 			(record.ReaderID != "native:"+id && !(id == "claude" && record.ReaderID == "native:claude-code")) || !state.Allows(id, consent.Credential, mode) {
 			continue
 		}
@@ -505,8 +504,7 @@ func zaiStaleDefaultKeyEnv(r consent.Record) bool {
 		os.Getenv(name) == ""
 }
 
-// glmSourceConfigured: a GLM (Z.ai) source the user already chose in connections.json or
-// the legacy CodexBar file. It always wins over ZCode's default key; an unreadable
+// glmSourceConfigured: a GLM (Z.ai) source the user already chose in connections.json. It always wins over ZCode's default key; an unreadable
 // connections file counts as configured (fail closed).
 func glmSourceConfigured(p Paths) bool {
 	entries, err := LoadConnections(p.ConnectionsFile)
@@ -515,11 +513,6 @@ func glmSourceConfigured(p Paths) bool {
 	}
 	for _, e := range entries {
 		if e.Provider == "zai" {
-			return true
-		}
-	}
-	for _, provider := range legacyCodexBar(p.CodexBarFile) {
-		if provider == "zai" {
 			return true
 		}
 	}
@@ -550,12 +543,12 @@ func productionReaderContext(ctx context.Context, p Paths, provider string) cont
 	generation := readerGenerationID(g.Generation)
 	switch provider {
 	case "copilot":
-		return WithCopilotAccess(ctx, CopilotAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
+		return WithCopilotAccess(ctx, CopilotAccess{Admission: captureFor(p, provider), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
 	case "antigravity":
-		return WithAntigravityAccess(ctx, AntigravityAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
+		return WithAntigravityAccess(ctx, AntigravityAccess{Admission: captureFor(p, provider), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish})
 	case "zai":
 		zcodeRoute := g.ConfigSource != nil && (g.ConfigSource.Tool == "zcode" || g.ConfigSource.Tool == zcodeLoginTool)
-		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider, false), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish, RereadOnMove: zcodeRoute,
+		ctx = WithZaiConfigAccess(ctx, ZaiConfigAccess{Admission: captureFor(p, provider), CaptureAllowed: g.CaptureAllowed, Allowed: valid, LoginGeneration: generation, StillValid: g.StillValid, Publish: g.Publish, RereadOnMove: zcodeRoute,
 			SignedInAgain: zcodeSignedInAgain(p, loadZaiConfigState(p.Cache))})
 		if g.ConfigSource != nil {
 			ctx = context.WithValue(ctx, zaiConfigSourceKey{}, *g.ConfigSource)
@@ -625,7 +618,7 @@ func forgetProductionReaderState(cache, tool, scope string) error {
 		return errors.New("reader cache unavailable")
 	}
 	if zaiAccountScope(scope) && len(state["lastGood"]) > 0 {
-		var good codexbarEntry
+		var good nativeCacheEntry
 		if json.Unmarshal(state["lastGood"], &good) != nil {
 			return errors.New("reader cache unavailable")
 		}

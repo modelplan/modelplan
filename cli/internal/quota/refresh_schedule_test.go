@@ -133,7 +133,7 @@ func TestSelectedNativeRefreshKeepsOtherProviderAndMakesNoOtherCall(t *testing.T
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	old := &nativeSnap{SchemaVersion: 1, ObservedAt: acctNow.Add(-time.Hour), Providers: []codexbarEntry{{Provider: "opencodego", Admission: consent.Capture().State().CaptureStamp(consent.ScopeOpenCodeGoAccountUsageAPIKey), Status: "ok", ObservedAt: acctNow.Add(-time.Hour), Plan: "unknown"}}}
+	old := &nativeSnap{SchemaVersion: 1, ObservedAt: acctNow.Add(-time.Hour), Providers: []nativeCacheEntry{{Provider: "opencodego", Admission: consent.Capture().State().CaptureStamp(consent.ScopeOpenCodeGoAccountUsageAPIKey), Status: "ok", ObservedAt: acctNow.Add(-time.Hour), Plan: "unknown"}}}
 	body, _ := json.Marshal(old)
 	if err := os.WriteFile(path, body, 0600); err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestD702V1RuntimeDeadlineRetainsUpstreamHold(t *testing.T) {
 	if err := finishReaderAttempt(ctx, p.Cache, "kiro", "network", at.Add(nativeRetryAfter)); err != nil {
 		t.Fatal(err)
 	}
-	due, err := legacyRefreshDeadlines(p, "kiro", codexbarEntry{}, at)
+	due, err := legacyRefreshDeadlines(p, "kiro", nativeCacheEntry{}, at)
 	auto, manual := due.auto, due.manual
 	if err != nil || !auto.Equal(hold) || !manual.Equal(hold) {
 		t.Fatalf("upstream hold %v projected as automatic %v, manual %v (%v)", hold, auto, manual, err)
@@ -279,7 +279,7 @@ func TestIssue3345RuntimeDeadlines(t *testing.T) {
 		t.Run(provider, func(t *testing.T) {
 			p := Paths{Cache: t.TempDir()}
 			at := now
-			read := codexbarEntry{Provider: provider, Status: "ok", ObservedAt: at}
+			read := nativeCacheEntry{Provider: provider, Status: "ok", ObservedAt: at}
 			budget := readerAttempt{SchemaVersion: 1, AttemptAt: &at, NextAttemptAt: at.Add(NativeEvery)}
 			check := func(step string, want time.Duration) {
 				t.Helper()

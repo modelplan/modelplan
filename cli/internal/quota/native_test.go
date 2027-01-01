@@ -15,7 +15,7 @@ import (
 
 var zaiNow = time.Date(2026, 10, 22, 2, 0, 0, 0, time.UTC)
 
-func zaiParse(t *testing.T, body string) codexbarEntry {
+func zaiParse(t *testing.T, body string) nativeCacheEntry {
 	t.Helper()
 	var r zaiResponse
 	if err := json.Unmarshal([]byte(body), &r); err != nil {
@@ -120,8 +120,7 @@ func zaiServer(t *testing.T) (*[]string, func()) {
 
 func nativePaths(t *testing.T) Paths {
 	dir := t.TempDir()
-	p := Paths{Cache: filepath.Join(dir, "cache"), CodexBarFile: filepath.Join(dir, "codexbar.json"), ConnectionsFile: filepath.Join(dir, "connections.json")}
-	auditFixtureHelpers(t, &p)
+	p := Paths{Cache: filepath.Join(dir, "cache"), ConnectionsFile: filepath.Join(dir, "connections.json")}
 	return p
 }
 
@@ -227,9 +226,6 @@ func TestSelections(t *testing.T) {
 	isolateHome(t)
 	p := nativePaths(t)
 	t.Setenv("Z_AI_API_KEY", "")
-	if err := SetCodexBarEnabled(p.CodexBarFile, []string{"cursor", "zai", "kiro"}); err != nil {
-		t.Fatal(err)
-	}
 	sel := func() map[string]Selection {
 		ss, err := Selections(p)
 		if err != nil {
@@ -241,8 +237,8 @@ func TestSelections(t *testing.T) {
 		}
 		return m
 	}
-	if m := sel(); m["zai"].Backend != BackendCodexBar || m["zai"].Origin != "codexbar.json" || strings.Join(CodexBarActive(p), ",") != "cursor,kiro,zai" {
-		t.Fatalf("legacy = %+v", m)
+	if len(sel()) != 0 {
+		t.Fatal("unexpected initial selection")
 	}
 	// An explicit entry decides: native for zai (blocked until its key is set), off for kiro.
 	SetConnection(p.ConnectionsFile, QuotaSource{Provider: "zai", Backend: BackendNative, Enabled: true, Region: "bigmodel-cn"})
@@ -251,37 +247,33 @@ func TestSelections(t *testing.T) {
 	if z := m["zai"]; z.Backend != BackendNative || z.Region != "bigmodel-cn" || z.KeyEnv != "Z_AI_API_KEY" || z.KeySet || z.Blocked != "no-key" {
 		t.Fatalf("zai = %+v", z)
 	}
-	if m["kiro"].Backend != BackendOff || strings.Join(CodexBarActive(p), ",") != "cursor" {
-		t.Fatalf("kiro = %+v, codexbar = %v", m["kiro"], CodexBarActive(p))
+	if m["kiro"].Backend != BackendOff {
+		t.Fatalf("kiro = %+v", m["kiro"])
 	}
 	t.Setenv("Z_AI_API_KEY", "test-key")
 	if z := sel()["zai"]; !z.KeySet || z.Blocked != "" {
 		t.Fatalf("with the key: %+v", z)
 	}
-	// The off-switches stop their own backend only; nothing falls back to the other one.
+	// The off switch stops all native readers.
 	t.Setenv("MODELPLAN_NATIVE", "off")
-	if z := sel()["zai"]; z.Blocked != "native-off" || len(active(p, BackendNative)) != 0 || strings.Join(CodexBarActive(p), ",") != "cursor" {
+	if z := sel()["zai"]; z.Blocked != "native-off" || len(active(p, BackendNative)) != 0 {
 		t.Fatalf("native off: %+v", z)
 	}
 	t.Setenv("MODELPLAN_NATIVE", "")
-	t.Setenv("MODELPLAN_CODEXBAR", "off")
-	if c := sel()["cursor"]; c.Blocked != "codexbar-off" || len(CodexBarActive(p)) != 0 || len(active(p, BackendNative)) != 1 {
-		t.Fatalf("codexbar off: %+v", c)
+	if len(active(p, BackendNative)) != 1 {
+		t.Fatal("native reader did not resume")
 	}
-	t.Setenv("MODELPLAN_CODEXBAR", "")
-
-	// Selecting Cursor native explicitly supersedes the legacy bridge.
 	os.WriteFile(p.ConnectionsFile, []byte(`{"schemaVersion":1,"quotaSources":[{"provider":"cursor","backend":"native","enabled":true}]}`), 0o600)
-	if c := sel()["cursor"]; c.Blocked != "" || strings.Join(CodexBarActive(p), ",") != "kiro,zai" {
-		t.Fatalf("cursor = %+v, codexbar = %v", c, CodexBarActive(p))
+	if c := sel()["cursor"]; c.Blocked != "" || len(sel()) != 1 {
+		t.Fatalf("cursor = %+v", c)
 	}
-	// An unusable file stops every provider it might decide, legacy ones included.
+	// An unusable file stops every provider it might decide.
 	for _, bad := range []string{`{"schemaVersion":2}`, `{"schemaVersion":1,"quotaSources":[{"provider":"nope","backend":"native"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native","keyEnv":"A B"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native","region":"mars"}]}`,
 		`{"schemaVersion":1,"quotaSources":[{"provider":"zai","backend":"native"},{"provider":"zai","backend":"codexbar-compat"}]}`} {
 		os.WriteFile(p.ConnectionsFile, []byte(bad), 0o600)
-		if _, err := Selections(p); err == nil || len(CodexBarActive(p)) != 0 {
+		if _, err := Selections(p); err == nil || len(active(p, BackendNative)) != 0 {
 			t.Errorf("%s: accepted", bad)
 		}
 	}
@@ -293,7 +285,7 @@ func TestSelections(t *testing.T) {
 
 func TestParseOpenCodeGo(t *testing.T) {
 	isolateHome(t)
-	parse := func(body string) codexbarEntry {
+	parse := func(body string) nativeCacheEntry {
 		t.Helper()
 		var r map[string]any
 		if err := json.Unmarshal([]byte(body), &r); err != nil {
@@ -400,4 +392,12 @@ func TestNativeOpenCodeGoWithoutKeySettlesAsNoKey(t *testing.T) {
 		}
 	}
 	t.Fatalf("no opencodego status: %+v", r.Sources)
+}
+
+func TestCleanDropsPathsAddressesAndTokens(t *testing.T) {
+	isolateHome(t)
+	got := clean("open /Users/jane/Library/x and /home/bob/.config failed for jane@corp.io with abcd0123efgh4567ijkl8901mnop2345", "/Users/jane")
+	if strings.Contains(got, "jane") || strings.Contains(got, "bob") || strings.Contains(got, "abcd0123") {
+		t.Fatalf("clean = %q", got)
+	}
 }

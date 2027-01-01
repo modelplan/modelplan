@@ -175,13 +175,6 @@ func TestCopilotRuntimeOptInAndCache(t *testing.T) {
 	if NativeDue(p, now.Add(time.Hour)) {
 		t.Fatal("off switch ignored")
 	}
-	t.Setenv("MODELPLAN_NATIVE", "")
-	if err := SetConnection(p.ConnectionsFile, QuotaSource{Provider: "copilot", Backend: BackendCodexBar, Enabled: true}); err != nil {
-		t.Fatal(err)
-	}
-	if got := CodexBarActive(p); len(got) != 1 || got[0] != "copilot" {
-		t.Fatal(got)
-	}
 }
 
 func TestCopilotPartialQuota(t *testing.T) {

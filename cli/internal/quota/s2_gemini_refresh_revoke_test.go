@@ -39,7 +39,7 @@ func TestS2RevokingGeminiRefreshKeepsTheSavedLoginReading(t *testing.T) {
 		if !ok || !g.SavedLogin {
 			t.Fatal("production admission has no Gemini saved-login grant", p.ReaderAccess.Grants)
 		}
-		p.CodexBarFile, p.ConnectionsFile = base.CodexBarFile, base.ConnectionsFile
+		p.ConnectionsFile = base.ConnectionsFile
 		return p
 	}
 	p := production()

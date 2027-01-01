@@ -74,14 +74,14 @@ func TestConsentAPIRejectsKeychainChoicesForUnusedRoutesAtomically(t *testing.T)
 				if err := os.MkdirAll(filepath.Join(home, ".gemini", "tmp"), 0700); err != nil {
 					t.Fatal(err)
 				}
+				// Establish another record and receipt to prove the failed request
+				// neither changes permissions nor creates a replay receipt.
+				grantConsentAPI(t, apiRequest(t, 1, 0, []string{"claude"}, nil, nil))
 				id := provider
 				if provider == "helper-claude" {
 					cacheConsentCatalogue(t, "codexbar", "standard", "codexbar:claude")
 					id = "claude"
 				}
-				// Establish another record and receipt to prove the failed request
-				// neither changes permissions nor creates a replay receipt.
-				grantConsentAPI(t, apiRequest(t, 1, 0, []string{"claude"}, nil, nil))
 				before, err := os.ReadFile(consent.Path())
 				if err != nil {
 					t.Fatal(err)

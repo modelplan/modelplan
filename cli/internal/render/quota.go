@@ -491,20 +491,14 @@ func Thousands(v float64) string {
 	return b.String()
 }
 
-// sourceName: the harness, "manual", or another provider: "Cursor · CodexBar" when CodexBar read it,
-// its plain name when a native reader did.
+// sourceName returns the display name for the harness or native provider.
 func sourceName(q quotaText, source string) string {
 	if n, ok := q.Source[source]; ok {
 		return n
 	}
-	if p, ok := strings.CutPrefix(source, "codexbar:"); ok {
-		if x, ok := quota.CodexBarProviders[p]; ok {
-			return x.Name + " · CodexBar"
-		}
-	}
 	if p, ok := strings.CutPrefix(source, "native:"); ok {
-		if x, ok := quota.CodexBarProviders[p]; ok {
-			return x.Name
+		if name := quota.ProviderName(p); name != "" {
+			return name
 		}
 	}
 	return source

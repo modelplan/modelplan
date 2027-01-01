@@ -83,7 +83,7 @@ func TestAccountUsageProductionTransportRejectsOffHost(t *testing.T) {
 	for _, tc := range []struct {
 		name, region string
 		hosts        *map[string]string
-		fetch        func(context.Context, *http.Client, string, string, time.Time) codexbarEntry
+		fetch        func(context.Context, *http.Client, string, string, time.Time) nativeCacheEntry
 	}{
 		{"kimi", "china", &kimiHosts, fetchKimi}, {"zai", "global", &zaiHosts, fetchZai}, {"opencodego", "global", &opencodegoHosts, fetchOpenCodeGo},
 	} {

@@ -188,7 +188,7 @@ func TestNativeRuntimeReaderErrorCodes(t *testing.T) {
 	}
 	for _, id := range []string{"kiro", "copilot", "antigravity"} {
 		t.Run(id+"/parse_error", func(t *testing.T) {
-			var e codexbarEntry
+			var e nativeCacheEntry
 			switch id {
 			case "kiro":
 				e = parseKiro(json.RawMessage("invalid synthetic JSON"), time.Now())
