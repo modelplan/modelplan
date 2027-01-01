@@ -11,21 +11,28 @@ public enum WireCatalogue {
         } else {
             root = Bundle.module.bundleURL
         }
+        return loadMessages(in: root)
+    }()
+
+    // SwiftPM can put the copied directory at the bundle root or inside Contents/Resources.
+    // A directory enumerator can be empty even when its starting directory does not exist.
+    static func loadMessages(in root: URL) -> [String: [String: String]] {
+        let manager = FileManager.default
         for path in ["Contents/Resources/messages", "messages"] {
-            let directory = root.appendingPathComponent(path)
-            guard let files = FileManager.default.enumerator(
-                at: directory, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]
-            ) else { continue }
+            let directory = root.appendingPathComponent(path, isDirectory: true)
+            guard let files = try? manager.subpathsOfDirectory(atPath: directory.path) else { continue }
             var result: [String: [String: String]] = [:]
-            for case let file as URL in files where file.pathExtension == "json" {
-                guard let data = try? Data(contentsOf: file),
+            for relative in files {
+                let file = directory.appendingPathComponent(relative)
+                guard file.pathExtension == "json",
+                      let data = try? Data(contentsOf: file),
                       let table = try? JSONDecoder().decode([String: String].self, from: data) else { continue }
                 result[file.deletingPathExtension().lastPathComponent] = table
             }
-            return result
+            if !result.isEmpty { return result }
         }
         return [:]
-    }()
+    }
 
     #if DEBUG && MODELPLAN_E2E_JOURNEY
     /// The signed test app reports the exact bytes decoded by the production lookup.

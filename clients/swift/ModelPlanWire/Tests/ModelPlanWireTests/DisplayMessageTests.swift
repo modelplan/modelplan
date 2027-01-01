@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import ModelPlanWire
+@testable import ModelPlanWire
 import XCTest
 
 final class DisplayMessageTests: XCTestCase {
@@ -13,6 +13,20 @@ final class DisplayMessageTests: XCTestCase {
         XCTAssertNil(missing.resolvedText)
         let newer = try WireDisplayMessage(key: .unknown("summary.new"), args: .init())
         XCTAssertNil(newer.resolvedText)
+    }
+
+    func testNestedCatalogueInBothSwiftPMBundleLayouts() throws {
+        let manager = FileManager.default
+        let root = manager.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
+        defer { try? manager.removeItem(at: root) }
+        let pair = ["en": "Ready", "zh-CN": "就绪"]
+        for folder in ["messages", "Contents/Resources/messages"] {
+            let bundle = root.appendingPathComponent(UUID().uuidString, isDirectory: true)
+            let page = bundle.appendingPathComponent(folder + "/page/nested", isDirectory: true)
+            try manager.createDirectory(at: page, withIntermediateDirectories: true)
+            try JSONEncoder().encode(pair).write(to: page.appendingPathComponent("page.ready.json"))
+            XCTAssertEqual(WireCatalogue.loadMessages(in: bundle), ["page.ready": pair], folder)
+        }
     }
 
     func testReadersOffComesFromTheCatalogueWithItsFallback() throws {
