@@ -1,3 +1,19 @@
 {
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "launch.seeFlat": "Models again = flat",
+  "launch.preparing": "Preparing",
+  "launch.waiting": "Launch",
+  "launch.counting": "Cancel",
+  "launch.skip": "Skip",
+  "launch.back": "Return",
+  "launch.preparingLabel": "Preparing the launch",
+  "launch.waitingLabel": "Press to launch",
+  "launch.countingLabel": "{seconds, number}, press again to cancel",
+  "launch.skipLabel": "Press to skip the flight",
+  "launch.backLabel": "Press to return to the Deck",
+  "launch.control": "Launch",
+  "launch.ready": "Ready",
+  "launch.skipFlight": "Skip flight",
+  "launch.returnToDeck": "Return to Deck",
+  "launch.cancel": "Press again to cancel"
 }

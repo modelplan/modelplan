@@ -7,9 +7,39 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "launch.back": ["Return"],
+            "launch.backLabel": ["Press to return to the Deck"],
+            "launch.cancel": ["Press again to cancel"],
+            "launch.control": ["Launch"],
+            "launch.counting": ["Cancel"],
+            "launch.preparing": ["Preparing"],
+            "launch.preparingLabel": ["Preparing the launch"],
+            "launch.ready": ["Ready"],
+            "launch.returnToDeck": ["Return to Deck"],
+            "launch.seeFlat": ["Models again = flat"],
+            "launch.skip": ["Skip"],
+            "launch.skipFlight": ["Skip flight"],
+            "launch.skipLabel": ["Press to skip the flight"],
+            "launch.waiting": ["Launch"],
+            "launch.waitingLabel": ["Press to launch"],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "launch.back": ["返回"],
+            "launch.backLabel": ["按下返回面板"],
+            "launch.cancel": ["再按取消"],
+            "launch.control": ["发射"],
+            "launch.counting": ["再按取消"],
+            "launch.preparing": ["准备中"],
+            "launch.preparingLabel": ["发射准备中"],
+            "launch.ready": ["可以发射"],
+            "launch.returnToDeck": ["返回面板"],
+            "launch.seeFlat": ["再按「模型」看平面"],
+            "launch.skip": ["跳过"],
+            "launch.skipFlight": ["跳过飞行"],
+            "launch.skipLabel": ["按下跳过飞行"],
+            "launch.waiting": ["按下 发射"],
+            "launch.waitingLabel": ["按下发射"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +57,66 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func launchBack(locale: String) -> String {
+        sentence("launch.back", locale: locale)!
+    }
+
+    public static func launchBackLabel(locale: String) -> String {
+        sentence("launch.backLabel", locale: locale)!
+    }
+
+    public static func launchCancel(locale: String) -> String {
+        sentence("launch.cancel", locale: locale)!
+    }
+
+    public static func launchControl(locale: String) -> String {
+        sentence("launch.control", locale: locale)!
+    }
+
+    public static func launchCounting(locale: String) -> String {
+        sentence("launch.counting", locale: locale)!
+    }
+
+    public static func launchPreparing(locale: String) -> String {
+        sentence("launch.preparing", locale: locale)!
+    }
+
+    public static func launchPreparingLabel(locale: String) -> String {
+        sentence("launch.preparingLabel", locale: locale)!
+    }
+
+    public static func launchReady(locale: String) -> String {
+        sentence("launch.ready", locale: locale)!
+    }
+
+    public static func launchReturnToDeck(locale: String) -> String {
+        sentence("launch.returnToDeck", locale: locale)!
+    }
+
+    public static func launchSeeFlat(locale: String) -> String {
+        sentence("launch.seeFlat", locale: locale)!
+    }
+
+    public static func launchSkip(locale: String) -> String {
+        sentence("launch.skip", locale: locale)!
+    }
+
+    public static func launchSkipFlight(locale: String) -> String {
+        sentence("launch.skipFlight", locale: locale)!
+    }
+
+    public static func launchSkipLabel(locale: String) -> String {
+        sentence("launch.skipLabel", locale: locale)!
+    }
+
+    public static func launchWaiting(locale: String) -> String {
+        sentence("launch.waiting", locale: locale)!
+    }
+
+    public static func launchWaitingLabel(locale: String) -> String {
+        sentence("launch.waitingLabel", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

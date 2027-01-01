@@ -3,8 +3,8 @@
 // time (with two plans of one provider), a kept reading, the empty widget and the card, in both finishes and both
 // languages. Table pictures use the engine's projection and finished tiles from the same scene.
 // states.json names the rows of desktop/tests/shared/states/widget.json that each scene is for, with their words.
-// Headless: no window. The capture is skipped unless the design-captures workflow sets the output directory; a second test
-// runs everywhere and checks the list of pictures and the synthetic rows. It lives with the tests so that the hosted
+// Headless: no window. The captures need the design-captures output directory; a separate test
+// runs everywhere and checks both picture lists and the synthetic rows. It lives with the tests so that the hosted
 // compile of a pull request type-checks it.
 import AppKit
 import ImageIO
@@ -78,6 +78,14 @@ struct WidgetTableRow: Decodable {
         "tile-failed-must-act-no-reading", "",
     ]
 
+    // Each size, finish and language starts a fresh app. Parse the immutable catalog once per test process.
+    private static let catalog = Result<[String: Any], Error> {
+        var root = URL(fileURLWithPath: #filePath)
+        for _ in 0..<6 { root.deleteLastPathComponent() }
+        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        return try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+    }
+
     /// Move the scene's readings and finished rows by the same interval. The capture supplies the envelope only.
     /// `later`: the next delivery of the same rows.
     static func live(_ name: String, at now: Date = Date(), later: Bool = false,
@@ -89,7 +97,7 @@ struct WidgetTableRow: Decodable {
         }
         let whole = ISO8601DateFormatter(), fraction = ISO8601DateFormatter()
         fraction.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-        let all = try object("schema/app-cli/surfaces/scenes.json")
+        let all = try catalog.get()
         let then = try XCTUnwrap((all["now"] as? String).flatMap { whole.date(from: $0) })
         let seconds = floor(now.timeIntervalSince(then))
         func moved(_ value: Any) -> Any {
@@ -151,15 +159,23 @@ struct WidgetTableRow: Decodable {
         guard let path = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"] else {
             throw XCTSkip("Design captures require an explicit output directory")
         }
-        let out = URL(fileURLWithPath: path, isDirectory: true)
-        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-
-        for shot in try shots() { try await shot.take(out) }
-        try writeStates(to: out.appendingPathComponent("states.json"))
+        try await capture(try widgetShots(), at: path)
     }
 
-    /// The five cards of an MCP count, in a scene of their own: #3051's pictures fill the whole capture step. Without an
-    /// output directory it checks the list and does not skip, because the Mac job takes its allowed skips from main.
+    func testHostedDesignCapture3051CardStates() async throws {
+        guard let path = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"] else { return }
+        try await capture(try cardStateShots(), at: path)
+    }
+
+    private func capture(_ shots: [Shot], at path: String) async throws {
+        let out = URL(fileURLWithPath: path, isDirectory: true)
+        try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        for shot in shots { try await shot.take(out) }
+        try writeStates(for: shots, to: out.appendingPathComponent("states.json"))
+    }
+
+    /// The five cards of an MCP count have their own scene. Without an output directory it checks the list
+    /// and does not skip, because the Mac job takes its allowed skips from main.
     func testHostedDesignCapture4164CountCards() async throws {
         let shots = try cardShots(countCardScenes())
         let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/4164-te-count-cards.json") as? [String: Any])
@@ -181,8 +197,9 @@ struct WidgetTableRow: Decodable {
             try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
         }
         let name = "spend-no-balance"
-        let scene = WidgetScene(name: name, rows: .engine("spent_today"))
-        let member = try XCTUnwrap(teWidgetScene("spent_today").rows.first { $0.tile == .nothing }).memberId
+        let engineScene = try WidgetTableRow.scene("card-spend-no-balance")
+        let scene = WidgetScene(name: name, rows: .engine(engineScene))
+        let member = try XCTUnwrap(teWidgetScene(engineScene).rows.first { $0.tile == .nothing }).memberId
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 for peak in [false, true] {
@@ -262,23 +279,11 @@ struct WidgetTableRow: Decodable {
     /// Needs no output directory: the capture's pictures are exactly the registry's outputs, every scene states.json names
     /// is pictured, and the engine rows of every scene decode with nothing refused or dropped. It draws nothing.
     func testCaptureListMatchesTheRegistryAndEveryEngineScene() throws {
-        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/3051-te-widget-states.json") as? [String: Any])
-        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
-        let pictures = try shots().map(\.file)
-        let written = pictures + ["states.json"]
-        XCTAssertEqual(Set(written).subtracting(outputs).sorted(), [], "written by the capture, not in the registry")
-        XCTAssertEqual(Set(outputs).subtracting(written).sorted(), [], "in the registry, never written by the capture")
-        XCTAssertEqual(Set(written).count, written.count, "the capture writes a file twice")
-        XCTAssertEqual(Set(outputs).count, outputs.count, "the registry names a file twice")
-
-        let states = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-\(UUID().uuidString).json")
-        defer { try? FileManager.default.removeItem(at: states) }
-        try writeStates(to: states)
-        let named = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: states)) as? [String: Any])
-        for scene in named.keys {
-            XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
-        }
-
+        let widgets = try widgetShots()
+        let cards = try cardStateShots()
+        try checkInventory("3051-te-widget-states", shots: widgets)
+        try checkInventory("3051-te-card-states", shots: cards)
+        XCTAssertTrue(Set(widgets.map(\.file)).isDisjoint(with: cards.map(\.file)))
         let captures = try widgetScenes() + cardScenes() + countCardScenes()
         var pictured = Set(WidgetTableRow.captureRows.filter { !$0.isEmpty })
         for scene in captures {
@@ -326,8 +331,28 @@ struct WidgetTableRow: Decodable {
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed",
         ]
+        pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
         XCTAssertEqual(Set(try WidgetTableRow.table().map(\.id)).subtracting(pictured), withoutPicture)
+    }
+
+    private func checkInventory(_ id: String, shots: [Shot]) throws {
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/\(id).json") as? [String: Any])
+        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
+        let pictures = shots.map(\.file)
+        let written = pictures + ["states.json"]
+        XCTAssertEqual(Set(written).subtracting(outputs).sorted(), [], "written by the capture, not in the registry")
+        XCTAssertEqual(Set(outputs).subtracting(written).sorted(), [], "in the registry, never written by the capture")
+        XCTAssertEqual(Set(written).count, written.count, "the capture writes a file twice")
+        XCTAssertEqual(Set(outputs).count, outputs.count, "the registry names a file twice")
+
+        let states = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-\(UUID().uuidString).json")
+        defer { try? FileManager.default.removeItem(at: states) }
+        try writeStates(for: shots, to: states)
+        let named = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: states)) as? [String: Any])
+        for scene in named.keys {
+            XCTAssertTrue(pictures.contains { $0.hasPrefix(scene + "-silver-") }, "states.json names no picture: \(scene)")
+        }
     }
 
     // The wallet uses the same failed account and finished tile as the hover card.
@@ -377,9 +402,8 @@ struct WidgetTableRow: Decodable {
         let take: @MainActor (URL) async throws -> Void
     }
 
-    /// Every picture of the capture, in the order it is taken: its file name and how to take it. The capture and the check
-    /// above share this list.
-    private func shots() throws -> [Shot] {
+    /// Each capture and the inventory check share the same ordered picture list.
+    private func widgetShots() throws -> [Shot] {
         var shots: [Shot] = []
         let widgets = try widgetScenes()
         for scene in widgets {
@@ -397,7 +421,12 @@ struct WidgetTableRow: Decodable {
             }
         }
 
-        shots += try cardShots(cardScenes())
+        return shots
+    }
+
+    private func cardStateShots() throws -> [Shot] {
+        let widgets = try widgetScenes()
+        var shots = try cardShots(cardScenes())
 
         // The saved date after a longer cause than a lost sign-in (#3820).
         for lost in Self.lostCards {
@@ -1373,10 +1402,13 @@ struct WidgetTableRow: Decodable {
     }
 
     private func assertPaidSpend(_ card: DockCardView, language: SettingsLanguage) throws {
-        let english = language == .english
+        let row = try WidgetTableRow.row("card-spend-no-balance")
+        let words = language == .english ? row.en : row.zh
+        let lines = words.components(separatedBy: CharacterSet(charactersIn: ";；"))
+        guard lines.count == 2 else { return XCTFail("Expected two spend lines") }
         try assertOneLineEach(card, [
-            ("te.conclusion", english ? "Today ≈$3.4" : "今天 ≈$3.4"),
-            ("te.basis", english ? "7 days ≈$1.2k · pay as you go" : "7天 ≈$1.2k · 按量付费，没有额度"),
+            ("te.conclusion", lines[0].replacingOccurrences(of: "$3.40", with: "$3.4")),
+            ("te.basis", lines[1].trimmingCharacters(in: .whitespaces)),
         ])
     }
 
@@ -1634,7 +1666,7 @@ struct WidgetTableRow: Decodable {
     // MARK: - states.json
 
     /// Which rows of the shared state table each scene is for, with the table's own words to read the picture against.
-    private func writeStates(to file: URL) throws {
+    private func writeStates(for shots: [Shot], to file: URL) throws {
         var result: [String: [[String: String]]] = [:]
         for scene in try widgetScenes() + cardScenes() {
             let id: String
@@ -1645,8 +1677,9 @@ struct WidgetTableRow: Decodable {
             } else {
                 continue
             }
-            let row = try WidgetTableRow.row(id)
             let prefix = id.hasPrefix("card-") ? "card-states" : "widget-states"
+            guard shots.contains(where: { $0.file.hasPrefix("\(prefix)-\(scene.name)-silver-") }) else { continue }
+            let row = try WidgetTableRow.row(id)
             result["\(prefix)-\(scene.name)"] = [["id": row.id, "en": row.en, "zh": row.zh]]
         }
         try JSONSerialization.data(withJSONObject: result, options: [.prettyPrinted, .sortedKeys]).write(to: file)

@@ -505,6 +505,22 @@ import XCTest
         XCTAssertTrue(entry.deckBecameVisible(display: left), "a Deck that comes up by itself")
         XCTAssertEqual(world.log, ["follows", "closeGlance"])
     }
+    func testGlanceRejectsEmptyClickAndReportedFramesInTheMenuBar() {
+        let screen = StatusItemAnchor.Display(frame: left, visibleFrame: left)
+        let real = CGRect(x: 1200, y: 958, width: 28, height: 24)
+        func anchor(_ click: CGRect?, _ reported: CGRect) -> CGRect? {
+            EngineDockMenuApplication.glanceMarkAnchor(click: click, reported: reported, display: left,
+                                                       displays: [screen], menuHeight: 24)
+        }
+        for empty in [CGRect.zero, CGRect(x: 900, y: 970, width: 28, height: 0),
+                      CGRect(x: 900, y: 958, width: 0, height: 24)] {
+            XCTAssertNil(anchor(nil, empty))
+            XCTAssertNil(anchor(empty, empty))
+            XCTAssertEqual(anchor(empty, real), real)
+            XCTAssertEqual(anchor(real, empty), real)
+        }
+    }
+
     /// G3: only the click that opens Glance anchors it; any other entry uses the mark where AppKit reports it now.
     func testD696GlanceAnchorsToTheRelocatedMarkOutsideTheClick() {
         let old = CGRect(x: 1200, y: 958, width: 28, height: 24), moved = CGRect(x: 1100, y: 958, width: 28, height: 24)

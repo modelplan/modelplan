@@ -111,6 +111,30 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         try XCTUnwrap((panel.snapshot()["subscriptionTools"] as? [[String: Any]])?.first)
     }
 
+    @MainActor func testSubscriptionTitlesForEveryProvider() {
+        let titles = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot",
+                      "gemini": "Gemini CLI", "grok": "Grok", "kimi": "Kimi", "zai": "ZCode", "qwen": "Qwen",
+                      "opencodego": "OpenCode Go", "kiro": "Kiro", "amp": "amp", "droid": "droid",
+                      "antigravity": "Antigravity", "minimax": "MiniMax", "deepseek": "DeepSeek"]
+        for provider in GeneratedProviders.catalogue.providers {
+            XCTAssertEqual(TEManagedSubscriptions.toolTitle(provider.id), titles[provider.id], provider.id)
+            for alias in provider.aliases {
+                XCTAssertEqual(TEManagedSubscriptions.toolTitle(alias), alias)
+            }
+        }
+    }
+
+    @MainActor func testHistoryLocationRequiresTheExactScope() throws {
+        for provider in GeneratedProviders.catalogue.providers {
+            let tool = provider.id
+            let scope = try WireConsentScope(scope: tool + ".local_history", tool: tool, route: .localLog,
+                detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+            XCTAssertNil(TEManagedSubscriptions.historyPath(for: tool, scopes: []))
+            XCTAssertEqual(TEManagedSubscriptions.historyPath(for: tool, scopes: [scope]),
+                           tool == "zai" ? "~/.zcode/cli/db/db.sqlite" : nil, tool)
+        }
+    }
+
     private static func historyRows() throws -> WireRowsSnapshot {
         var snapshot = try Self.capture("WireRowsSnapshot.json")
         var projection = try XCTUnwrap(snapshot["projection"] as? [String: Any])
