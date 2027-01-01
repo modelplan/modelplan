@@ -263,7 +263,7 @@ func IdleLogsIn(inv *logindex.Inventory, fence consent.Fence, ticket logindex.Ti
 		if f.Mod.Before(now.Add(-LiveIdleKeep)) || !f.Mod.Before(now.Add(-LiveWithin)) {
 			continue
 		}
-		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents", Idle: true}, f.Mod})
+		cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: claudeSubagentOf(f.Source, f.Path) != "", Idle: true}, f.Mod})
 	}
 	sort.Slice(cands, func(i, j int) bool {
 		if cands[i].at.Equal(cands[j].at) {
@@ -365,7 +365,7 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 			if f.Mod.Before(now.Add(-LiveWithin)) {
 				continue
 			}
-			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents"}, f.Mod})
+			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: claudeSubagentOf(f.Source, f.Path) != ""}, f.Mod})
 		}
 		sort.Slice(cands, func(i, j int) bool {
 			if cands[i].at.Equal(cands[j].at) {
