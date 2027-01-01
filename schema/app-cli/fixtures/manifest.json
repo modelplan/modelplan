@@ -1295,6 +1295,17 @@
       "stderr": "no verified publication in the local cache; run `modelplan sync`\n"
     },
     {
+      "file": "fresh-version.json",
+      "state": "fresh",
+      "schema": "version",
+      "arguments": [
+        "version"
+      ],
+      "encoding": "text",
+      "exitCode": 0,
+      "stderr": ""
+    },
+    {
       "file": "fresh-plugin-install-claude-code-installed.json",
       "state": "fresh",
       "schema": "plugin-install",

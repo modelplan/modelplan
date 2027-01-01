@@ -1952,9 +1952,6 @@ class Steps(unittest.TestCase):
 class RocketReportOnly(unittest.TestCase):
     """D681 (owner 2026-12-10; D674, D670): steps that only exercise the rocket cockpit keep walking and reporting but
     never make the walkthrough fail. A step is marked by "reportOnly" in steps.json."""
-    ROCKET = json.loads((ROOT.parents[2] / "tests/cockpit/rocket-frozen.json").read_text(
-        encoding="utf-8"))["walkthroughSteps"]
-
     def setUp(self):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)

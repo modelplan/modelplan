@@ -371,7 +371,7 @@ test("#2933: repo checks runs the whole cockpit unit suite, once, and preflight 
   for (const f of ["desktop/native/Sources/A/b.swift", "desktop/shared/te/params/params.json", "schema/app-cli/x.json", "testdata/x/y.json"]) {
     const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false, base: "abc123" });
     assert.deepEqual(names(c).filter((n) => n.startsWith("cockpit")),
-      ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
+      ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit catalogue", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
     assert.deepEqual(c.find((x) => x.name === "cockpit unit tests (whole suite)").args, ["--test", cockpitTests[2], cockpitTests[1]], f);
     assert.equal(c.find((x) => x.name === "cockpit unit tests (whole suite)").env.PROVIDER_LITERAL_BASE, "abc123");
   }
@@ -929,7 +929,8 @@ function cockpitRepo(t) {
   writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const file of ["generate-wire.mjs", "sync-livery.mjs", "node_modules/typescript/bin/tsc"]) write("desktop/cockpit/" + file, "");
   write("desktop/tests/cockpit/unit/host-strings.test.mjs", "import test from 'node:test'; test('audit', () => {});");
-  git("add", "-f", "desktop");
+  write("scripts/catalogue/generate.mjs", "");
+  git("add", "-f", "desktop", "scripts/catalogue/generate.mjs");
   git("commit", "-qm", "cockpit fixture");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { ...repo, write };

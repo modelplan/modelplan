@@ -80,7 +80,7 @@ func cleanupScopeGuarded(st *store.Store, scope string, forget bool, guard conse
 		if err := forgetConsentToolGuarded(st, scope, false, guard); err != nil {
 			return err
 		}
-		if state.Tools[scope].BrowserCookieCache {
+		if state.CookieCleanupOwed(scope) {
 			return errors.New("cookie cleanup requires explicit action")
 		}
 		return nil

@@ -833,7 +833,9 @@ export type WireQuotaCell = {
 };
 
 export type WireQuotaConclusion = {
+  readonly "modelCount"?: number;
   readonly "payAsYouGo"?: boolean;
+  readonly "reason"?: "just_reset" | "too_few_readings";
   readonly "returnsAt"?: string;
   readonly "runsOutAt"?: string;
   readonly "span"?: WireQuotaSpan;
@@ -876,6 +878,7 @@ export type WireQuotaSpan = {
 };
 
 export type WireQuotaWindowDisplay = {
+  readonly "conclusion"?: WireQuotaConclusion;
   readonly "id": string;
   readonly "runsOutAt"?: string;
   readonly "state": "consent" | "failed" | "stale" | "used_up" | "runs_out" | "normal" | "none";
@@ -5341,8 +5344,19 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaConclusion": {
     "additionalProperties": false,
     "properties": {
+      "modelCount": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "payAsYouGo": {
         "type": "boolean"
+      },
+      "reason": {
+        "enum": [
+          "just_reset",
+          "too_few_readings"
+        ],
+        "type": "string"
       },
       "returnsAt": {
         "format": "date-time",
@@ -5528,6 +5542,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaWindowDisplay": {
     "additionalProperties": false,
     "properties": {
+      "conclusion": {
+        "$ref": "#/$defs/QuotaConclusion"
+      },
       "id": {
         "type": "string"
       },
