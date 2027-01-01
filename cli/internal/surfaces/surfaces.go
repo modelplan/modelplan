@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/appserver/wire"
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
@@ -639,6 +640,13 @@ func runningWords(m member) rows.Text {
 	return text("，运行中", ", running")
 }
 
+// spokenText formats each message with the speech fields in its own language.
+func spokenText(en, zh catalogue.Message) rows.Text {
+	english, _ := en.Text("en")
+	chinese, _ := zh.Text("zh-CN")
+	return text(chinese, english)
+}
+
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
 func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech) rows.Text {
 	running, out := runningWords(m), m.name
@@ -653,7 +661,11 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 		if speech != nil && speech.NextStep != (rows.Text{}) {
 			// Keep the widget's remedy beside the unreadable state and still name the failure.
 			step := text(strings.TrimSuffix(speech.NextStep.ZH, "。"), strings.TrimSuffix(speech.NextStep.EN, "."))
-			return plus(out, wordf("，%s。%s。%s", ", %s. %s. %s", speech.State, step, cause(m)))
+			failure := cause(m)
+			return plus(out, spokenText(
+				catalogue.WidgetSpokenFailure(failure.EN, speech.State.EN, step.EN),
+				catalogue.WidgetSpokenFailure(failure.ZH, speech.State.ZH, step.ZH),
+			))
 		}
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:
@@ -685,7 +697,10 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 			out = plus(out, wordf("，%s", ", %s", said))
 			switch {
 			case speech != nil && m.risk():
-				out = plus(out, wordf("，%s", ", %s", speech.Timing))
+				out = plus(out, spokenText(
+					catalogue.WidgetSpokenForecast(speech.Timing.EN),
+					catalogue.WidgetSpokenForecast(speech.Timing.ZH),
+				))
 			case m.risk() && m.forecast != m.window:
 				_, forecast := m.words(*m.forecast)
 				out = plus(out, wordf("，按当前速度，%s额度约 %s后用完", ", at this pace %s runs out in %s", forecast, b.span(m.runsOutAt)))
@@ -703,7 +718,10 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 	}
 	if m.old() {
 		if speech != nil {
-			return plus(out, wordf("。%s", ". %s", speech.LastRead))
+			return plus(out, spokenText(
+				catalogue.WidgetSpokenLastRead(speech.LastRead.EN),
+				catalogue.WidgetSpokenLastRead(speech.LastRead.ZH),
+			))
 		}
 		_, long := b.readAt(m)
 		out = plus(out, wordf("。%s", ". %s", long))

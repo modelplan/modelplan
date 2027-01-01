@@ -1,3 +1,7 @@
 {
-  "summary.readersOff": "Reading is off"
+  "summary.readersOff": "Reading is off",
+  "reading.cantRead": "can't read",
+  "widget.spokenFailure": ", {state}. {step}. {cause}",
+  "widget.spokenForecast": ", {timing}",
+  "widget.spokenLastRead": ". {lastRead}"
 }

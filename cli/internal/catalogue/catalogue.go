@@ -19,10 +19,18 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"reading.cantRead": {"can't read"},
 		"summary.readersOff": {"Reading is off"},
+		"widget.spokenFailure": {", ", "{state}", ". ", "{step}", ". ", "{cause}"},
+		"widget.spokenForecast": {", ", "{timing}"},
+		"widget.spokenLastRead": {". ", "{lastRead}"},
 	}},
 	{"zh-CN", map[string][]string{
+		"reading.cantRead": {"读不到"},
 		"summary.readersOff": {"读取已关闭"},
+		"widget.spokenFailure": {"，", "{state}", "。", "{step}", "。", "{cause}"},
+		"widget.spokenForecast": {"，", "{timing}"},
+		"widget.spokenLastRead": {"。", "{lastRead}"},
 	}},
 }
 
@@ -52,7 +60,27 @@ func (m Message) Text(locale string) (string, bool) {
 	return "", false
 }
 
+// ReadingCantRead is the message "reading.cantRead".
+func ReadingCantRead() Message {
+	return Message{Key: "reading.cantRead", Params: map[string]any{}}
+}
+
 // SummaryReadersOff is the message "summary.readersOff".
 func SummaryReadersOff() Message {
 	return Message{Key: "summary.readersOff", Params: map[string]any{}}
+}
+
+// WidgetSpokenFailure is the message "widget.spokenFailure".
+func WidgetSpokenFailure(pCause string, pState string, pStep string) Message {
+	return Message{Key: "widget.spokenFailure", Params: map[string]any{"cause": pCause, "state": pState, "step": pStep}}
+}
+
+// WidgetSpokenForecast is the message "widget.spokenForecast".
+func WidgetSpokenForecast(pTiming string) Message {
+	return Message{Key: "widget.spokenForecast", Params: map[string]any{"timing": pTiming}}
+}
+
+// WidgetSpokenLastRead is the message "widget.spokenLastRead".
+func WidgetSpokenLastRead(pLastRead string) Message {
+	return Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": pLastRead}}
 }

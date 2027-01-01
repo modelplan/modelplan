@@ -1,3 +1,7 @@
 {
-  "summary.readersOff": "读取已关闭"
+  "summary.readersOff": "读取已关闭",
+  "reading.cantRead": "读不到",
+  "widget.spokenFailure": "，{state}。{step}。{cause}",
+  "widget.spokenForecast": "，{timing}",
+  "widget.spokenLastRead": "。{lastRead}"
 }

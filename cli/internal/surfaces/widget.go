@@ -378,7 +378,7 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 		if c.Cause != (rows.Text{}) {
 			// The card can shorten an earlier read to its date. VoiceOver also has room for the time.
 			_, lastOK := b.lastOK(m)
-			s.LastRead = joined(" · ", text("读不到", "can't read"), lastOK)
+			s.LastRead = joined(" · ", cantRead, lastOK)
 		}
 	}
 	switch {

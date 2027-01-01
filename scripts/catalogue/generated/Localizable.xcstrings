@@ -1,6 +1,23 @@
 {
   "sourceLanguage": "en",
   "strings": {
+    "reading.cantRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "can't read"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "读不到"
+          }
+        }
+      }
+    },
     "summary.readersOff": {
       "extractionState": "manual",
       "localizations": {
@@ -14,6 +31,57 @@
           "stringUnit": {
             "state": "translated",
             "value": "读取已关闭"
+          }
+        }
+      }
+    },
+    "widget.spokenFailure": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %2$@. %3$@. %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "，%2$@。%3$@。%1$@"
+          }
+        }
+      }
+    },
+    "widget.spokenForecast": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ", %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "，%1$@"
+          }
+        }
+      }
+    },
+    "widget.spokenLastRead": {
+      "extractionState": "manual",
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": ". %1$@"
+          }
+        },
+        "zh-CN": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "。%1$@"
           }
         }
       }

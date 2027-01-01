@@ -7,10 +7,18 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "reading.cantRead": ["can't read"],
             "summary.readersOff": ["Reading is off"],
+            "widget.spokenFailure": [", ", "{state}", ". ", "{step}", ". ", "{cause}"],
+            "widget.spokenForecast": [", ", "{timing}"],
+            "widget.spokenLastRead": [". ", "{lastRead}"],
         ],
         "zh-cn": [
+            "reading.cantRead": ["读不到"],
             "summary.readersOff": ["读取已关闭"],
+            "widget.spokenFailure": ["，", "{state}", "。", "{step}", "。", "{cause}"],
+            "widget.spokenForecast": ["，", "{timing}"],
+            "widget.spokenLastRead": ["。", "{lastRead}"],
         ],
     ]
 
@@ -27,6 +35,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func readingCantRead(locale: String) -> String {
+        sentence("reading.cantRead", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

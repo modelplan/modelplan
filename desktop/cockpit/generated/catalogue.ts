@@ -4,13 +4,81 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "reading.cantRead": [
+      "can't read"
+    ],
     "summary.readersOff": [
       "Reading is off"
+    ],
+    "widget.spokenFailure": [
+      ", ",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      ". ",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      ", ",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      ". ",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   },
   "zh-CN": {
+    "reading.cantRead": [
+      "读不到"
+    ],
     "summary.readersOff": [
       "读取已关闭"
+    ],
+    "widget.spokenFailure": [
+      "，",
+      {
+        "name": "state",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "step",
+        "type": "text"
+      },
+      "。",
+      {
+        "name": "cause",
+        "type": "text"
+      }
+    ],
+    "widget.spokenForecast": [
+      "，",
+      {
+        "name": "timing",
+        "type": "text"
+      }
+    ],
+    "widget.spokenLastRead": [
+      "。",
+      {
+        "name": "lastRead",
+        "type": "text"
+      }
     ]
   }
 };
@@ -21,6 +89,22 @@ export function sentence(locale: string, key: string, params: Record<string, str
   try { return format(patterns, locale, key, params); } catch { return undefined; }
 }
 
+export function readingCantRead(locale: string): string {
+  return format(patterns, locale, "reading.cantRead", {});
+}
+
 export function summaryReadersOff(locale: string): string {
   return format(patterns, locale, "summary.readersOff", {});
+}
+
+export function widgetSpokenFailure(locale: string, params: { cause: string; state: string; step: string }): string {
+  return format(patterns, locale, "widget.spokenFailure", params);
+}
+
+export function widgetSpokenForecast(locale: string, params: { timing: string }): string {
+  return format(patterns, locale, "widget.spokenForecast", params);
+}
+
+export function widgetSpokenLastRead(locale: string, params: { lastRead: string }): string {
+  return format(patterns, locale, "widget.spokenLastRead", params);
 }
