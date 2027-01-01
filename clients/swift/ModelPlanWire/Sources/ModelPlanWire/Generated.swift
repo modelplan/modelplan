@@ -345,6 +345,7 @@ public struct RowsAccountActivity: Codable, Sendable {
     public let `phase`: RowsActivityPhase
     public let `recordAt`: WireTimestamp
     public let `expiresAt`: WireTimestamp
+    public let `subagentAt`: WireTimestamp?
     private enum CodingKeys: String, CodingKey {
         case `sessionRef`
         case `subscriptionRef`
@@ -352,14 +353,16 @@ public struct RowsAccountActivity: Codable, Sendable {
         case `phase`
         case `recordAt`
         case `expiresAt`
+        case `subagentAt`
     }
-    public init(`sessionRef`: String, `subscriptionRef`: String, `bindingVerified`: Bool, `phase`: RowsActivityPhase, `recordAt`: WireTimestamp, `expiresAt`: WireTimestamp) throws {
+    public init(`sessionRef`: String, `subscriptionRef`: String, `bindingVerified`: Bool, `phase`: RowsActivityPhase, `recordAt`: WireTimestamp, `expiresAt`: WireTimestamp, `subagentAt`: WireTimestamp? = nil) throws {
         self.`sessionRef` = `sessionRef`
         self.`subscriptionRef` = `subscriptionRef`
         self.`bindingVerified` = `bindingVerified`
         self.`phase` = `phase`
         self.`recordAt` = `recordAt`
         self.`expiresAt` = `expiresAt`
+        self.`subagentAt` = `subagentAt`
         try validate()
     }
     public init(from decoder: Decoder) throws {
@@ -370,6 +373,8 @@ public struct RowsAccountActivity: Codable, Sendable {
         self.`phase` = try c.decode(RowsActivityPhase.self, forKey: .`phase`)
         self.`recordAt` = try c.decode(WireTimestamp.self, forKey: .`recordAt`)
         self.`expiresAt` = try c.decode(WireTimestamp.self, forKey: .`expiresAt`)
+        if c.contains(.`subagentAt`), try c.decodeNil(forKey: .`subagentAt`) { throw WireDecodeError.invalidIdentity }
+        self.`subagentAt` = try? c.decodeIfPresent(WireTimestamp.self, forKey: .`subagentAt`)
         try validate()
     }
     public func encode(to encoder: Encoder) throws {
@@ -381,6 +386,7 @@ public struct RowsAccountActivity: Codable, Sendable {
         try c.encode(`phase`, forKey: .`phase`)
         try c.encode(`recordAt`, forKey: .`recordAt`)
         try c.encode(`expiresAt`, forKey: .`expiresAt`)
+        try c.encodeIfPresent(`subagentAt`, forKey: .`subagentAt`)
     }
     private func validate() throws {
         try WireValidation.reference(`sessionRef`)

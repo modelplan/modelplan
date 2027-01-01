@@ -1173,9 +1173,10 @@ test("#2459: train native-headless selects idle owner capacity and falls back on
   const workflow = read(".github/workflows/train.yml");
   const picker = job_(workflow, "nongui-pool");
   const headless = job_(workflow, "native-headless");
+  assert.match(picker, /^    needs: \[plan, release-inputs\]$/m);
   assert.match(picker, /uses: \.\/.github\/workflows\/nongui-pool\.yml/);
-  assert.match(headless, /needs: \[plan, nongui-pool\]/);
-  assert.match(headless, /!cancelled\(\) && needs\.plan\.result == 'success'/);
+  assert.match(headless, /^    needs: \[plan, release-inputs, nongui-pool\]$/m);
+  assert.match(headless, /^    if: \$\{\{ !cancelled\(\) && needs\.plan\.result == 'success' && needs\.release-inputs\.result == 'success' \}\}$/m);
   assert.match(headless, /fallback_attempt: .*needs\.nongui-pool\.result == 'success' && needs\.nongui-pool\.outputs\.pool == 'owner' && needs\.nongui-pool\.outputs\.attempt/);
   assert.match(headless, /fallback_attempt: .*github.run_attempt == 1/);
 });

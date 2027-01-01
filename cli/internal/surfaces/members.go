@@ -439,7 +439,11 @@ func (b *builder) running(m member) *time.Time {
 		if !a.BindingVerified || a.SubscriptionRef != *m.account.SubscriptionRef || a.RecordAt.After(b.in.Now) {
 			continue
 		}
-		end := earliest(a.ExpiresAt, a.RecordAt.Add(activityLimit))
+		record := a.RecordAt
+		if a.SubagentAt != nil {
+			record = *a.SubagentAt
+		}
+		end := earliest(a.ExpiresAt, record.Add(activityLimit))
 		if a.Phase == rows.ActivityPhaseFinished {
 			end = earliest(end, a.RecordAt.Add(finishedHold))
 		}

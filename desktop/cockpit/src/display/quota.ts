@@ -168,13 +168,13 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
   const workingUntil = !account || consent || stale || display.state === 'none' ? null : accountWorkingUntil({
     ...account,
     activity: account.activity?.filter(activity => {
-      const record = time(activity.recordAt);
+      const record = time(activity.subagentAt ?? activity.recordAt);
       return record <= now && now < record + STALE_MS;
     }),
   }, now, row);
   const signalDeadline = Math.max(...(account?.activity ?? []).filter(activity => activity.bindingVerified &&
-    activity.subscriptionRef === account?.subscriptionRef && time(activity.recordAt) <= now)
-    .map(activity => time(activity.recordAt) + STALE_MS));
+    activity.subscriptionRef === account?.subscriptionRef && time(activity.subagentAt ?? activity.recordAt) <= now)
+    .map(activity => time(activity.subagentAt ?? activity.recordAt) + STALE_MS));
   const admitted = consent || !account ? undefined : withoutExpiredCredits(account, now);
   const reserve = admitted && data.details?.subscriptions?.length ? cardFacts(data, { key: id, row, account: admitted, unstable: false }, now) : null;
   const tool = { id: row.id, name: row.name, state: row.state, vendorKey: row.vendorKey,

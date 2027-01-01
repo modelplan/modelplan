@@ -32,6 +32,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   };
   // D466: the Deck counts presence for eligible news, but only the open Alerts list draws its lines.
   let visible = false;
+  // Activity also changes on occlusion, focus and document visibility.
+  let openingPending = true;
   function lookAtAlerts() {
     if (!visible || !c.model || !c.alerts) return false;
     const marks = renderedMarks(c.lower);
@@ -147,6 +149,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       c.refresh();
     },
     reopened() {
+      openingPending = true;
       c.entryUntil = performance.now() + ENTRY_MS;
       if (c.alertsLeaving) closeAlerts(c);
       c.refresh();
@@ -163,7 +166,10 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         // The Deck is back from a close that did not finish.
         if (c.alertsLeaving) closeAlerts(c);
         c.refresh();
-        moveForm(c, true);
+        if (openingPending) {
+          openingPending = false;
+          moveForm(c, true);
+        }
         if (c.appearance?.teSelfTest && !c.selfTestDone && c.root.dataset.reduceMotion !== 'true') {
           c.selfTestDone = true;
           c.root.dataset.selfTest = 'true';
@@ -171,6 +177,8 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
         }
       }
       else {
+        // Only the closing motion holds its final pose until the host closes the Deck.
+        if (c.formMotion?.effect?.getTiming().fill === 'forwards') openingPending = true;
         c.formMotion?.cancel(); c.screenMotion?.cancel(); c.lockHintTimer?.cancel(); c.lockHint = '';
         c.clearModelComparison?.();
         resetHeldInput(); c.refresh();

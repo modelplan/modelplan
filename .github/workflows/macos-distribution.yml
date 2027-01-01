@@ -91,7 +91,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-go@v5
         with:
-          go-version: "1.24"
+          go-version: "1.24.13"
       - name: Pin Xcode 26.6 (17F113)
         run: |
           python3 - <<'PY'
@@ -126,8 +126,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           MODELPLAN_FETCH_CACHE: ${{ runner.temp }}/modelplan-fetch-cache
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
-      - name: Fetch CLI archives from the reviewed native consent pin
-        run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
+      - name: Build the app engine from this commit
+        run: python3 desktop/native/tools/distribution/source_cli.py --app --subject . --sha "$GITHUB_SHA" --out "$RUNNER_TEMP/cli-archives"
       - name: Build the Apple silicon release app (ad-hoc only)
         env:
           # D57/D321: only the project's release flow includes the official visuals.
@@ -135,8 +135,8 @@ jobs:
         run: bash desktop/native/tools/package-neutral.sh "$RUNNER_TEMP/cli-archives" "$RUNNER_TEMP/neutral-build"
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/neutral-build/ModelPlan.app" --edition official
-      - name: Require the bundled helper to be the pinned CLI release
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/neutral-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
+      - name: Require the bundled helper to match this commit
+        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/neutral-build/ModelPlan.app" --source-sha "$GITHUB_SHA" --require-release-identity
       - name: Reject known private SPI in the built release binary
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/neutral-build/ModelPlan.app/Contents/MacOS/ModelPlan"

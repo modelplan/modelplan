@@ -23,8 +23,11 @@ function visible(text, prefix, suffix, words) {
     return /\bsetAttribute\(\s*["'](?:aria-label|title|placeholder|alt)["']\s*,\s*$/.test(prefix);
   }
   if (/^\s*(?:https?:\/\/|\/\w|#[\da-f]{3,8}\b)/i.test(text)) return false;
-  if (words || /\b(?:EN|ZH|text|title|label|message|caption|placeholder|textContent|innerText|accessibilityLabel)\s*[:=]\s*$/i.test(prefix)) return true;
-  if (/\b(?:Text|Label|Button|SettingsText|text|t|both|same|accessibilityLabel|localizedString)\s*\([^()]*$/i.test(prefix)) return true;
+  if (words || /\b(?:EN|ZH|text|title|label|message|caption|placeholder|textContent|innerText|accessibilityLabel|accessibilityHint|ariaLabel|tooltip|subtitle|help)\s*[:=]\s*$/i.test(prefix)) return true;
+  if (/\binsertAdjacentText\s*\([^()]*$/.test(prefix)) return /,\s*$/.test(prefix);
+  if (/\b(?:Text|Label|Button|SettingsText|text|t|both|same|accessibilityLabel|accessibilityHint|help|localizedString|createTextNode|setTitle|setText)\s*\([^()]*$/i.test(prefix)) return true;
+  // A short word on either side of a language choice is still a label.
+  if (/\b(?:english|chinese|isEnglish|isChinese)\b[^;{}]*\?[^;{}]*$/i.test(prefix)) return true;
   if (/^[\w.:/-]+$/.test(text) &&
       /\b(?:method|step|status|errorCode|code|kind|id|key|source|type|event|command|role|action)\s*[:=]\s*$/i.test(prefix)) return false;
   return !/^[a-z][\w.:/-]*$/.test(text) && !/^[\w-]+(?:[.:/][\w-]+)+$/.test(text);
@@ -97,7 +100,11 @@ export function literalCount(source, area, words = false) {
       if (go && (imports || /^\s*import\s/.test(prefix) || mark === "'" ||
           (raw && /^\w+:"/.test(text)) || /\bregexp\.MustCompile\(\s*$/.test(prefix))) continue;
       if (area === 'TE' && /\b(?:from|import)\s*\(?\s*$/.test(prefix)) continue;
-      if (visible(text, prefix, source.slice(cursor, cursor + 64), words)) count++;
+      // A wrapped ternary or call can put its display context on the preceding line.
+      const context = /^\s*(?:[?:]\s*)?$/.test(prefix)
+        ? source.slice(Math.max(0, start - 256), start)
+        : prefix;
+      if (visible(text, context, source.slice(cursor, cursor + 64), words)) count++;
     }
   }
   code();
