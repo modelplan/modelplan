@@ -3,7 +3,8 @@
   "surfaces": [],
   "filter": "DesignCapture3051/testHostedDesignCapture4164CountCards",
   "harnessFiles": [
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [],
   "npmBuild": false,

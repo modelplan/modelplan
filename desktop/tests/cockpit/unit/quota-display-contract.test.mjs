@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { loadScenes } from "../../../../scripts/surfaces/load.mjs";
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
@@ -42,7 +43,7 @@ test('a missing verdict exposes neither session nor week', () => {
 });
 
 test('the MCP scene keeps the count on its own page and shows the weekly plan in the overview', () => {
-  const golden = JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json', import.meta.url)));
+  const golden = loadScenes();
   const { projection } = golden.scenes.find(scene => scene.name === 'mcp');
   const { rows } = deckModel({ projection, subscriptions: [] }, Date.parse(golden.now)).quota(false, 'all');
   const row = rows.find(item => item.windows.some(window => window.wire.limitKey === 'mcp'));

@@ -200,7 +200,7 @@ export const MAC_UNAFFECTED = Object.freeze([
   /^cli\/(?!go\.(mod|sum)$|internal\/(snapshot|digest|desktopcontract|contracttest|detect|catalogue)\/|internal\/quota\/routes\.registry\.json$)/,
   /^\.github\/(?!workflows\/(mac-compile|desktop\.yml$|trusted-mac\.yml$)|actions\/)/,
   // Of scripts/, only what a build or the Mac job reads counts: its own scripts, the generators and the pack checks.
-  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour)/,
+  /^scripts\/(?!mac-compile\/|gen|check-[a-z-]+-pack|visual-pack|design-captures-plan|quota-colour|surfaces\/load\.mjs$)/,
   /^desktop\/native\/verification\/.+\.(py|md)$/,
 ]);
 // What Swift sources, Swift tests and the Mac job's planner read in the folders above, and what those fixtures import.

@@ -634,8 +634,7 @@ extension DecodeTests {
     /// with no value this client does not know.
     func testEverySurfaceSceneDecodes() throws {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
-        let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
-        let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
+        let scenes = try JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes
         // Go writes the scenes and its tests hold their names and rows. Here only what this client must be able to draw.
         XCTAssertFalse(scenes.isEmpty)
         XCTAssertEqual(Set(scenes.map(\.name)).count, scenes.count, "a scene is written twice")

@@ -1,0 +1,547 @@
+{
+  "name": "login_kept",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "gemini",
+        "kind": "tool",
+        "order": 4,
+        "name": {
+          "en": "Gemini CLI",
+          "zh": "Gemini CLI"
+        },
+        "vendorKey": null,
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "stale",
+        "reason": {
+          "code": "stale_reading",
+          "class": "reading",
+          "text": {
+            "en": "Showing the last reading",
+            "zh": "显示的是上次读到的数"
+          }
+        },
+        "nextStep": {
+          "action": "refresh",
+          "text": {
+            "en": "Refresh later",
+            "zh": "稍后再刷新"
+          }
+        },
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "retained",
+            "observedAt": "2026-12-15T01:20:00Z",
+            "freshUntil": "2026-12-15T01:50:00Z",
+            "lastFailure": {
+              "code": "login_expired",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "Sign-in expired",
+                "zh": "登录过期"
+              },
+              "action": "open_tool",
+              "nextStep": {
+                "en": "Sign in to Gemini again",
+                "zh": "重新登录 Gemini 后再读"
+              }
+            },
+            "windows": [
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 34,
+                "resetsAt": "2026-12-19T02:30:00Z",
+                "observedAt": "2026-12-15T01:20:00Z",
+                "current": false,
+                "validUntil": "2026-12-15T01:50:00Z",
+                "displayUntil": "2026-12-19T02:30:00Z",
+                "displayEnds": "reset",
+                "nextChangeAt": "2026-12-19T02:30:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-19T02:30:00Z",
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000066.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "failed"
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-19T02:30:00Z",
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "Week",
+          "zh": "周"
+        }
+      },
+      "sentence": {
+        "en": "Nothing can be read now",
+        "zh": "现在都读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "gemini",
+          "markDimmed": false,
+          "name": {
+            "en": "Gemini CLI",
+            "zh": "Gemini CLI"
+          },
+          "plan": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "label": {
+            "en": "7d",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "in 4d",
+            "zh": "4天后"
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "bar": {
+            "lit": 5,
+            "needle": 0.5714
+          },
+          "long": {
+            "value": {
+              "en": "34",
+              "zh": "34"
+            },
+            "unit": {
+              "en": "%",
+              "zh": "%"
+            },
+            "detail": {
+              "en": "in 4d",
+              "zh": "4天后"
+            },
+            "detailShort": {
+              "en": "4d",
+              "zh": "4天"
+            },
+            "mark": "none",
+            "emphasis": "none",
+            "bar": {
+              "lit": 5,
+              "needle": 0.5714
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Gemini CLI, Sign-in expired · last ok 09:20, Return opens the Deck on it",
+            "zh": "Gemini CLI，登录过期 · 上次成功 09:20，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": [
+              "2026-12-19T02:30:00Z"
+            ]
+          },
+          "tooltip": {
+            "en": "Sign-in expired · last ok 09:20",
+            "zh": "登录过期 · 上次成功 09:20"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": [
+        {
+          "memberId": "0000000000000001",
+          "rowId": "gemini",
+          "name": {
+            "en": "Gemini CLI",
+            "zh": "Gemini CLI"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": [
+              "2026-12-19T02:30:00Z"
+            ]
+          }
+        }
+      ]
+    },
+    "widget": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Gemini CLI unreadable",
+        "zh": "Gemini CLI 读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "card": {
+            "name": {
+              "en": "Gemini CLI",
+              "zh": "Gemini CLI"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "34",
+                  "zh": "34"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "",
+                  "zh": ""
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 5
+                },
+                "tooltip": {
+                  "en": "last ok 09:20",
+                  "zh": "上次成功 09:20"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 09:20",
+              "zh": "上次成功 09:20"
+            },
+            "cause": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "nextStep": {
+              "en": "Sign in to Gemini again",
+              "zh": "重新登录 Gemini 后再读"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Gemini CLI",
+              "zh": "Gemini CLI"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "34%",
+              "zh": "34%"
+            },
+            "state": {
+              "en": "left",
+              "zh": "剩"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 09:20",
+              "zh": "读不到 · 上次成功 09:20"
+            },
+            "nextStep": {
+              "en": "Sign in to Gemini again",
+              "zh": "重新登录 Gemini 后再读"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "gemini",
+          "markDimmed": false,
+          "name": {
+            "en": "Gemini CLI",
+            "zh": "Gemini CLI"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "old",
+            "zh": "旧"
+          },
+          "labelLong": {
+            "en": "old",
+            "zh": "旧"
+          },
+          "value": {
+            "en": "34",
+            "zh": "34"
+          },
+          "unit": {
+            "en": "%",
+            "zh": "%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "bar": {
+            "lit": 5
+          },
+          "tile": "kept",
+          "needsUser": true,
+          "spokenPlain": {
+            "en": "Gemini CLI, weekly quota, resets in 4d. can't read · last ok 09:20",
+            "zh": "Gemini CLI，周额度，4天后重置。读不到 · 上次成功 09:20"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Gemini CLI, weekly quota 34% left, resets in 4d. can't read · last ok 09:20",
+            "zh": "Gemini CLI，周额度剩 34%，4天后重置。读不到 · 上次成功 09:20"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T02:31:00Z"
+  }
+}

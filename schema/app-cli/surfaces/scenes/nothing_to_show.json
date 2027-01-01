@@ -1,0 +1,252 @@
+{
+  "name": "nothing_to_show",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "codex",
+        "kind": "tool",
+        "order": 1,
+        "name": {
+          "en": "Codex",
+          "zh": "Codex"
+        },
+        "vendorKey": "openai",
+        "surfaces": [
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "failed",
+        "reason": {
+          "code": "timeout",
+          "class": "nothing_to_do",
+          "text": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          }
+        },
+        "nextStep": {
+          "action": "refresh",
+          "text": {
+            "en": "No action needed; it retries on its own",
+            "zh": "会自动重试，不用处理"
+          }
+        },
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-12T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "timeout",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "nothing_to_do",
+              "text": {
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
+              },
+              "action": "refresh",
+              "nextStep": {
+                "en": "No action needed; it retries on its own",
+                "zh": "会自动重试，不用处理"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "empty",
+      "reason": {
+        "code": "no_dock_rows",
+        "text": {
+          "en": "No quota to show yet",
+          "zh": "还没有可显示的额度"
+        }
+      },
+      "text": {
+        "en": "No quota to show yet",
+        "zh": "还没有可显示的额度"
+      },
+      "nextStep": {
+        "action": "open_settings_consent",
+        "text": {
+          "en": "Review reader consent in Settings",
+          "zh": "在设置中检查读取授权"
+        }
+      }
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "empty",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "sentence": {
+        "en": "No quota to show",
+        "zh": "没有额度可以显示"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "subscriptions",
+          "memberId": "",
+          "rowId": "",
+          "markDimmed": false,
+          "name": {
+            "en": "Subscriptions",
+            "zh": "订阅管理"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "+",
+            "zh": "+"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "No quota to show. Subscriptions",
+            "zh": "没有额度可以显示。订阅管理"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "widget": {
+      "state": "empty",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "",
+        "zh": ""
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "add",
+          "memberId": "",
+          "rowId": "",
+          "markDimmed": false,
+          "name": {
+            "en": "",
+            "zh": ""
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "Add",
+            "zh": "接入"
+          },
+          "labelLong": {
+            "en": "Add",
+            "zh": "接入"
+          },
+          "value": {
+            "en": "+",
+            "zh": "+"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "tile": "add",
+          "peak": false,
+          "spoken": {
+            "en": "Add a subscription",
+            "zh": "接入订阅"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}
