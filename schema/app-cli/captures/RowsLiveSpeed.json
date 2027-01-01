@@ -1,0 +1,18 @@
+{
+  "state": "measured",
+  "tokensPerSecond": 41,
+  "usualTokensPerSecond": 86,
+  "measuredAt": "2026-10-29T12:00:00Z",
+  "text": {
+    "en": "41 t/s · usually 86",
+    "zh": "41 t/s · 平时 86"
+  },
+  "short": {
+    "en": "41 t/s",
+    "zh": "41 t/s"
+  },
+  "spoken": {
+    "en": "Measured output speed: 41 tokens per second, usually 86",
+    "zh": "实测输出速度每秒 41 个 token，平时 86"
+  }
+}

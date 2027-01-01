@@ -10,6 +10,7 @@ import {USER_MUST_ACT} from '../quota-display-fixture.mjs';
 import {scene,sub} from '../quota-states-fixture.mjs';
 
 linkCompiledStudy();
+const {quotaRows}=await import('../../../cockpit/.tmp/compiled/src/display/quota.js');
 const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/empty.js');
 const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',import.meta.url),'utf8'));
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
@@ -112,5 +113,44 @@ test('the rows of the quota states fixture say their cause in the words of the e
  for(const cause of causes)for(const id of ['codex','claude','zai'].filter(tool=>cause.tools.includes(tool))){
   const row=scene([sub(id,{failure:cause.code})]).data.projection.rows[0];
   assert.deepEqual(row.reason,{code:cause.code,text:cause.text},id+' '+cause.code);
+ }
+});
+
+test('a failed sign-in with only the MCP count keeps its notice, cause and action together',()=>{
+ const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const now=Date.parse(golden.now);
+ const {projection}=golden.scenes.find(scene=>scene.name==='count-only-failed');
+ const [selected]=quotaRows({projection,subscriptions:[]},now);
+ for(const locale of ['en','zh-CN']){
+  const language=locale==='en'?'en':'zh';
+  const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const body=unread(c,selected,now);
+  assert.ok(body.includes(language==='zh'?'暂不清楚额度是否可用':selected.display.availabilityNotice.heading.en));
+  assert.ok(!body.includes('暂不清楚哪些订阅可用'));
+  assert.ok(body.includes(selected.account.lastFailure.text[language]));
+  assert.ok(body.includes(selected.account.lastFailure.nextStep[language]));
+  assert.match(body,/data-primary data-act="retry"/);
+ }
+});
+
+test('a kept failure that asks nothing adds no availability line beside the MCP count',()=>{
+ const golden=JSON.parse(readFileSync(new URL('../../../../schema/app-cli/surfaces/scenes.json',import.meta.url)));
+ const now=Date.parse(golden.now);
+ const {projection}=structuredClone(golden.scenes.find(scene=>scene.name==='count-only-failed'));
+ const account=projection.rows.find(row=>row.id==='zai').accounts[0];
+ const {code,class:kind,text,nextStep}=causes.find(cause=>cause.code==='network');
+ account.lastFailure={code,class:kind,text,nextStep,action:'refresh',at:account.lastFailure.at};
+ // The engine's verdict for it: the kept reading is only old.
+ for(const verdict of account.quotaDisplay){
+  verdict.state='stale';
+  for(const window of verdict.windows)window.state='stale';
+ }
+ const [selected]=quotaRows({projection,subscriptions:[]},now);
+ assert.ok(selected.display.availabilityNotice);
+ for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
+  const c={appearance:{locale},local:value=>value[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+  const body=plain(unread(c,selected,now));
+  assert.ok(body.includes(text[language]),body);
+  assert.ok(!body.includes(language==='zh'?'暂不清楚':selected.display.availabilityNotice.heading.en),body);
  }
 });
