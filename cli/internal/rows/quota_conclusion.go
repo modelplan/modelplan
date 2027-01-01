@@ -46,8 +46,11 @@ func claims(a Account, shown []QuotaWindowDisplay) []claim {
 }
 
 // LongQuota is the subscription's weekly quota, else its monthly one, as the verdict of now shows it: the window the
-// used figures of a cycle and of a day are counted on (#4253). A failed read shows no value, and then there is none.
+// used figures of a cycle and of a day are counted on (#4253). Only a current reading can supply the cycle total.
 func (a Account) LongQuota(now time.Time) (Window, bool) {
+	if a.ValueState != ValueStateCurrent {
+		return Window{}, false
+	}
 	var shown []QuotaWindowDisplay
 	for i, display := range a.QuotaDisplay {
 		if i == 0 || display.From != nil && !display.From.After(now) {
@@ -56,7 +59,7 @@ func (a Account) LongQuota(now time.Time) (Window, bool) {
 	}
 	var long []claim
 	for _, c := range claims(a, shown) {
-		if c.long() && c.state != QuotaStateFailed && (c.ResetsAt == nil || c.ResetsAt.After(now)) {
+		if c.long() && c.state != QuotaStateFailed && c.state != QuotaStateStale && (c.ResetsAt == nil || c.ResetsAt.After(now)) {
 			long = append(long, c)
 		}
 	}
@@ -66,11 +69,14 @@ func (a Account) LongQuota(now time.Time) (Window, bool) {
 	return slices.MinFunc(long, longFirst).Window, true
 }
 
-// withdrawnEarly: a quota of the plan lost its value while its cycle still runs, so nobody can speak for it.
-func withdrawnEarly(a Account, at time.Time) bool {
+// A withdrawn plan value is unknown until reset. A renewed week or month stays unknown until the next reading.
+func unjudgedPlanQuota(a Account, at time.Time) bool {
 	return slices.ContainsFunc(a.Windows, func(w Window) bool {
 		gone := w.expiredValue || w.RemainingPercent != nil && w.DisplayUntil != nil && !at.Before(*w.DisplayUntil)
-		return PlanWide(w) && gone && (w.ResetsAt == nil || w.ResetsAt.After(at))
+		if !gone || !PlanWide(w) {
+			return false
+		}
+		return w.ResetsAt == nil || w.ResetsAt.After(at) || w.Role == RoleWeekly || w.Role == RoleMonthly && w.LimitKey != "mcp"
 	})
 }
 
@@ -85,7 +91,45 @@ func returnsLast(spent []claim) *QuotaConclusion {
 	return &QuotaConclusion{WindowID: last.ID, ReturnsAt: last.ResetsAt}
 }
 
-// conclude is the first statement that applies: used up, quota of one model used up, runs out early, cannot tell, lasts.
+// ForecastJustReset is the cycle-average forecast's minimum evidence rule, measured at the reading.
+func ForecastJustReset(elapsedFraction, usedPercent float64) bool {
+	return elapsedFraction >= 0 && elapsedFraction < 0.1 && usedPercent < 50
+}
+
+func cannotTell() *QuotaConclusion {
+	return &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: QuotaTooFewReadings}
+}
+
+// statement is shared by the plan window, the subscription and its preview.
+func (c claim) statement(current bool, at time.Time) *QuotaConclusion {
+	out := &QuotaConclusion{WindowID: c.ID, ReturnsAt: c.ResetsAt}
+	switch {
+	case c.spent:
+		out.State, out.PayAsYouGo = QuotaConclusionUsedUp, c.Full
+	case c.state == QuotaStateRunsOut:
+		out.State, out.RunsOutAt = QuotaConclusionRunsOut, c.runsOutAt
+		out.Span = quotaSpan(c.ResetsAt.Sub(*c.runsOutAt))
+	case current && c.state == QuotaStateNormal && lastsToReset(c.Window, at):
+		out.State = QuotaConclusionLasts
+	case current && c.state == QuotaStateNormal && c.justReset(at):
+		return &QuotaConclusion{State: QuotaConclusionCannotTell, Reason: QuotaJustReset, WindowID: c.ID}
+	default:
+		return cannotTell()
+	}
+	return out
+}
+
+func (c claim) justReset(at time.Time) bool {
+	if c.Forecast != nil || c.ResetMode == ResetModeRolling || c.DurationSeconds == nil || *c.DurationSeconds <= 0 ||
+		c.ObservedAt == nil || !validTime(c.ResetsAt) || !c.ResetsAt.After(at) {
+		return false
+	}
+	length := time.Duration(*c.DurationSeconds) * time.Second
+	elapsed := length - c.ResetsAt.Sub(*c.ObservedAt)
+	return ForecastJustReset(float64(elapsed)/float64(length), 100-*c.RemainingPercent)
+}
+
+// conclude is the first statement that applies: used up, model quotas used up, runs out early, cannot tell, lasts.
 // current says that the reading is one of now; unjudged that some quota of the plan has no value to judge.
 func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusion {
 	if len(all) == 0 {
@@ -103,17 +147,30 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 	if spent := pick(func(c claim) bool { return c.plan && c.spent && !c.Full }); len(spent) > 0 {
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
-	if spent := pick(func(c claim) bool { return c.spent && !c.Full }); !hasPlan && len(spent) == len(all) {
+	allPoolsSpent := !hasPlan && !slices.ContainsFunc(all, func(c claim) bool { return !c.spent })
+	if allPoolsSpent && unjudged {
+		return cannotTell()
+	}
+	if spent := pick(func(c claim) bool { return c.spent && !c.Full }); allPoolsSpent && len(spent) == len(all) {
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
 	// What is left to say of a used-up window of the plan, or of pools without one, is an overage: further use is billed.
-	if spent := pick(func(c claim) bool { return c.spent && (c.plan || !hasPlan && c.Full) }); len(spent) > 0 {
+	if spent := pick(func(c claim) bool { return c.spent && (c.plan || allPoolsSpent && c.Full) }); len(spent) > 0 {
 		out := said(QuotaConclusionUsedUp, returnsLast(spent))
 		out.PayAsYouGo = true
 		return out
 	}
-	if spent := pick(func(c claim) bool { return c.spent }); len(spent) > 0 {
+	if spent := pick(func(c claim) bool { return c.spent && c.ModelScope != nil && len(c.ModelScope.Models) > 0 }); len(spent) > 0 {
+		models := make(map[string]bool)
+		for _, c := range spent {
+			for _, model := range c.ModelScope.Models {
+				models[model] = true
+			}
+		}
 		out := said(QuotaConclusionModelUsedUp, returnsLast(spent))
+		if !models["unknown"] {
+			out.ModelCount = len(models)
+		}
 		out.PayAsYouGo = !slices.ContainsFunc(spent, func(c claim) bool { return !c.Full })
 		return out
 	}
@@ -126,22 +183,32 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 		}
 	}
 	if first != nil {
-		return &QuotaConclusion{State: QuotaConclusionRunsOut, WindowID: first.ID, ReturnsAt: first.ResetsAt,
-			RunsOutAt: first.runsOutAt, Span: quotaSpan(first.ResetsAt.Sub(*first.runsOutAt))}
+		return first.statement(current, at)
 	}
 
-	// What must be judged: the quotas of the plan, else those there are. An overage stops nobody.
-	base := pick(func(c claim) bool { return c.plan == hasPlan })
+	// Without a plan-wide limit, judge the remaining pools. A spent pool cannot speak for the others.
+	base := pick(func(c claim) bool { return c.plan == hasPlan && !c.spent })
 	if limits := slices.DeleteFunc(slices.Clone(base), func(c claim) bool { return c.Full }); len(limits) > 0 {
 		base = limits
 	}
-	if unjudged || !current || slices.ContainsFunc(base, func(c claim) bool {
-		return c.state != QuotaStateNormal || !lastsToReset(c.Window, at)
-	}) {
-		return &QuotaConclusion{State: QuotaConclusionCannotTell}
+	if unjudged || !current {
+		return cannotTell()
+	}
+	var reset *QuotaConclusion
+	for _, c := range base {
+		said := c.statement(current, at)
+		if said.Reason == QuotaTooFewReadings {
+			return said
+		}
+		if said.Reason == QuotaJustReset && reset == nil {
+			reset = said
+		}
+	}
+	if reset != nil {
+		return reset
 	}
 	named := slices.MinFunc(base, longFirst)
-	return &QuotaConclusion{State: QuotaConclusionLasts, WindowID: named.ID, ReturnsAt: named.ResetsAt}
+	return named.statement(current, at)
 }
 
 // longFirst orders windows by what a subscription is known by: the weekly quota, then the monthly one, then any other;
@@ -175,7 +242,7 @@ func quotaPreview(a Account, present QuotaDisplay, now time.Time) []QuotaConclus
 	if present.Conclusion == nil {
 		return nil
 	}
-	judged, unjudged := claims(a, present.Windows), withdrawnEarly(a, now)
+	judged, unjudged := claims(a, present.Windows), unjudgedPlanQuota(a, now)
 	pools := !slices.ContainsFunc(judged, func(c claim) bool { return c.plan })
 	var instants []time.Time
 	for _, c := range judged {
@@ -193,6 +260,7 @@ func quotaPreview(a Account, present QuotaDisplay, now time.Time) []QuotaConclus
 		renewed := false
 		for _, c := range judged {
 			if c.ResetsAt != nil && !c.ResetsAt.After(at) {
+				unjudged = unjudged || c.long()
 				renewed = renewed || c.long() || pools
 				continue
 			}
@@ -204,13 +272,13 @@ func quotaPreview(a Account, present QuotaDisplay, now time.Time) []QuotaConclus
 		next := conclude(left, a.ValueState == ValueStateCurrent, unjudged, at)
 		// A renewed week or month, or a renewed pool where there is no plan, has no reading yet: nothing says it lasts.
 		if next == nil || renewed && next.State == QuotaConclusionLasts {
-			next = &QuotaConclusion{State: QuotaConclusionCannotTell}
+			next = cannotTell()
 		}
 		if reflect.DeepEqual(*next, last) {
 			continue
 		}
 		if len(out) == maxQuotaPreviews-1 {
-			return append(out, QuotaConclusionAt{From: at, Conclusion: QuotaConclusion{State: QuotaConclusionCannotTell}})
+			return append(out, QuotaConclusionAt{From: at, Conclusion: *cannotTell()})
 		}
 		last = *next
 		out = append(out, QuotaConclusionAt{From: at, Conclusion: last})

@@ -38,6 +38,8 @@ import ModelPlanCockpitWeb
         _ = try await seeded.update { $0.subscriptions = .init(order: [self.second, self.first]) }
 
         let (app, _) = try await launch(root, store: seeded)
+        var stopped = false
+        tearDownOnMain { if !stopped { await app.composition.stop() } }
         let dock = app.composition.dock, view = dock.dockView, editor = app.settingsHost.application.editor
         XCTAssertTrue(dock.interactionEnvironment().active)
         XCTAssertEqual(shown(app), [second, first], "the widget follows the saved order")
@@ -87,6 +89,7 @@ import ModelPlanCockpitWeb
 
         // Relaunch on the same profile: the saved order comes back.
         await app.composition.stop()
+        stopped = true
         let (again, reopened) = try await launch(root)
         tearDownOnMain { await again.composition.stop() }
         let saved = await reopened.snapshot()

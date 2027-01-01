@@ -227,6 +227,7 @@ private actor CarryEngine: EngineClient {
             makeClient: { _, target in CarryEngine(store: target, rows: snapshot) }, makeSettingsSurface: { _ in CarryNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CarryNoWindowSurface() }
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         try teAnswerCards(app.composition, ["native-carry:2", "native-carry", "native-carry:3"])
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
@@ -283,7 +284,6 @@ private actor CarryEngine: EngineClient {
         XCTAssertNil(dock.cardPlateForChecks, "nothing reopens while the widget is carried")
         view.performPointerUp(atLocal: o.local, global: further)
         XCTAssertNotEqual(dock.edgePresentation?.moving, true, "the release ended the carry")
-        await o.app.stopLifecycle(); dock.close()
     }
 
     /// macrevc-960-1 / G3-114: a carry onto another edge swaps that edge's view into the panel. The card is closed
@@ -301,7 +301,6 @@ private actor CarryEngine: EngineClient {
         XCTAssertEqual(dock.edgePresentation?.placement?.edge, .bottom, "precondition: the carry shows the bottom edge")
         XCTAssertNil(dock.cardPlateForChecks, "G3-114 (Pulse): the carry closed the card; it is not left on the right edge")
         dock.cancelPanelMove()
-        await o.app.stopLifecycle(); dock.close()
     }
 
     /// Item 4: Pulse persists the dock it showed, synchronously. Ours saves asynchronously, so a Settings snapshot
@@ -329,7 +328,6 @@ private actor CarryEngine: EngineClient {
         }
         XCTAssertEqual(saved.dockEdge, .bottom, "the drop is saved to the Settings document")
         XCTAssertEqual(dock.edgePresentation?.placement?.edge, .bottom)
-        await o.app.stopLifecycle(); dock.close()
     }
 
     /// After a ring carry swaps in another edge's view, the rest of the drag and its release still reach the carry:
@@ -401,6 +399,5 @@ private actor CarryEngine: EngineClient {
         let again = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         XCTAssertEqual(again.midX - rest.midX, -150, accuracy: 1, "the second drag moves the widget")
         drag.endBackgroundMove(global: next)
-        await o.app.stopLifecycle(); dock.close()
     }
 }

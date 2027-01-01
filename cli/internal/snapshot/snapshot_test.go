@@ -37,7 +37,7 @@ func fixture() (*digest.Digest, quota.Report) {
 	r := quota.Report{SchemaVersion: 1, EvaluatedAt: now, Accounts: []quota.Account{
 		{Source: "claude-code", ObservedAt: seen, Headroom: "normal", Deciding: "five_hour", Harness: &quota.Harness{Model: "claude-opus-5-5", Effort: "high", FastMode: &fast, ObservedAt: &seen, Attribution: "current-thread"}},
 		{Source: "codex", ObservedAt: seen, Headroom: "conserve", Pool: "reserve", Harness: &quota.Harness{Model: "gpt-9-unknown", ServiceTier: "fast", ObservedAt: &seen}},
-		{Source: "codexbar:zai", ObservedAt: seen, Headroom: "normal"},
+		{Source: "native:zai", ObservedAt: seen, Headroom: "normal"},
 	}, Sources: []quota.SourceStatus{{Source: "claude-code", Status: "ok"}}}
 	return d, r
 }
@@ -52,7 +52,7 @@ func TestSnapshot(t *testing.T) {
 		t.Fatalf("snapshot = %+v", s)
 	}
 	if len(s.Sessions) != 2 {
-		t.Fatalf("CodexBar accounts are not sessions: %+v", s.Sessions)
+		t.Fatalf("Native quota accounts are not sessions: %+v", s.Sessions)
 	}
 	cc := s.Sessions[0]
 	if cc.Model.ID != "opus" || cc.Effort == nil || cc.Effort.Label != "High" || cc.Effort.Star || cc.Recommended.Label != "Med" || cc.Speed != "fast" ||

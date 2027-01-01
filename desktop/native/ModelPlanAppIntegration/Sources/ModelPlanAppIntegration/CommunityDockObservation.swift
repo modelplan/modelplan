@@ -10,9 +10,9 @@ enum CommunityDockWindowIdentity {
 }
 /// Original account evidence only. Rendering/CLI report time never becomes an account observation.
 enum CommunityObservationAge {
-    static let unknown = WireCatalogue.hoverTimeUnknown(locale: SettingsLanguage.english.rawValue)
+    static let unknown = WireCatalogue.sentence("hover.timeUnknown", locale: SettingsLanguage.english.rawValue)!
     static func unknown(language: SettingsLanguage) -> String {
-        WireCatalogue.hoverTimeUnknown(locale: language.rawValue)
+        WireCatalogue.sentence("hover.timeUnknown", locale: language.rawValue)!
     }
     /// Older readings switch to days, and nothing older than this is printed as a number:
     /// a missing, zero or otherwise implausible timestamp must never read "632675小时前".

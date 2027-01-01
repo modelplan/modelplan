@@ -64,6 +64,7 @@ test('only the two held comparisons require the knob alone to be pressed while t
   assert.deepEqual(captures.map(([, name, held]) => [name, !!held]), [
     ['order', false], ['history-level', true], ['session-level', true],
   ]);
+  assert.match(harness, /let window = captureWindow \?\? (?:self\.)?window/);
   assert.match(harness, /edgeLampsSettled\(window, mount, web, scenario: [^\n]+\n\s*holdingComparison: holdingComparison/);
   const settle = harness.split('func edgeLampsSettled')[1].split('let end = ContinuousClock')[0];
   assert.match(settle, /if holdingComparison \{[\s\S]*knob\.holdingSpace, knob\.comparing/);

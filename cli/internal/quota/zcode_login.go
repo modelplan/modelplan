@@ -582,8 +582,8 @@ func zcodeDeviceMid(dir string) string {
 
 // fetchZCodeLogin is one read of the sign-in route: Coding Plan quota on the family's own host, or
 // the Start Plan balance on zcode.z.ai for the z.ai family. Errors carry fixed codes only.
-func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	login, code := readZCodeLogin(ctx, source.SettingsPath, source.Keychain, now)
 	if code != "" {
 		e.ErrorCode, e.Error = code, code
@@ -601,7 +601,7 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 	login.store, login.material = nil, ""
 	h := hiddenAccountsOf(ctx)
 	if ref, hidden := h.account(zcodeLoginBasis, account); hidden || (account == "" || IdentityOff()) && h.unverified(toolid.Zai) {
-		return codexbarEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: login.region, ObservedAt: now.UTC(), zcodeGeneration: generation, zcodeAccount: account}
+		return nativeCacheEntry{Status: "ok", Withheld: true, SubscriptionRef: ref, Region: login.region, ObservedAt: now.UTC(), zcodeGeneration: generation, zcodeAccount: account}
 	}
 	e = fetchZCodeLoginAs(ctx, c, source, login, now)
 	if e.Status == "ok" {
@@ -612,8 +612,8 @@ func fetchZCodeLogin(ctx context.Context, c *http.Client, source ZaiConfigSource
 }
 
 // fetchZCodeLoginAs sends the one request of a resolved sign-in.
-func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) (e codexbarEntry) {
-	e = codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+func fetchZCodeLoginAs(ctx context.Context, c *http.Client, source ZaiConfigSource, login zcodeLogin, now time.Time) (e nativeCacheEntry) {
+	e = nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	if _, blocked := zaiConfigAdmission(ctx); blocked != "" {
 		e.ErrorCode, e.Error = "consent_required", "consent_required"
 		return e
@@ -713,8 +713,8 @@ func zcodeSeconds(raw json.RawMessage) *time.Time {
 // name (complete buckets of the same name are added), daily when every grant is daily with one
 // reset time. Body code 401/403 is a rejected sign-in; another non-success code is a state, not a
 // server error (Token Monitor's readZaiBody).
-func parseZCodeBilling(r zcodeBillingResponse, now time.Time) codexbarEntry {
-	e := codexbarEntry{Status: "error", ObservedAt: now.UTC(), ErrorCode: "schema_changed"}
+func parseZCodeBilling(r zcodeBillingResponse, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{Status: "error", ObservedAt: now.UTC(), ErrorCode: "schema_changed"}
 	if r.Code != nil && (*r.Code == 401 || *r.Code == 403) {
 		e.ErrorCode = "login_expired"
 		e.Error = e.ErrorCode

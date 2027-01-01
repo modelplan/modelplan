@@ -14,7 +14,7 @@
 {"id":"old","scene":"old"},
 {"id":"kept-dense-old","scene":"dense_old"},
 {"id":"failed-reading-no-action","scene":"failed_kept"},
-{"id":"failed-reading-earlier-day","scene":"failed_kept","gaps":{"the earlier date beside the last-read label":3745,"the full timestamp in the tooltip":3745}},
+{"id":"failed-reading-earlier-day","scene":"unreadable"},
 {"id":"failed-reading-user-must-act","scene":"unreadable"},
 {"id":"failed-no-valid-reading-must-act","scene":"causes"},
 {"id":"failed-cause-texts","scene":"causes"},

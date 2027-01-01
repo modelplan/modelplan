@@ -39,12 +39,12 @@ async function checkReleaseSteps(section, train, review, tagCreated) {
 }
 
 test("the English CLI release steps match release.yml", async () => {
-  await checkReleaseSteps(/The plugins bring their own CLI[\s\S]*?(?=\n\nThe CLI itself)/,
+  await checkReleaseSteps(/The plugins bring their own CLI[\s\S]*?(?=\n\nBy contributing you agree)/,
     "passing main train", "Check the draft", "creates the tag");
 });
 
 test("the Chinese CLI release steps match release.yml", async () => {
-  await checkReleaseSteps(/插件自带 CLI[\s\S]*?(?=CLI 自己锁定)/, "已通过 main train 检查", "检查草稿", "创建标签");
+  await checkReleaseSteps(/插件自带 CLI[\s\S]*?(?=\n\n\*\*Pull request\*\*)/, "已通过 main train 检查", "检查草稿", "创建标签");
 });
 
 const native = "desktop/native";

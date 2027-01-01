@@ -220,7 +220,7 @@ The closed set of codes, with the state and next-step action each one gives:
 
 `policy_pending` intentionally disables an unapproved read path independently of saved user consent. It vetoes retained values, offers no retry or refresh, and Settings explains that the scope is awaiting approval. It is not a reader failure.
 
-A single Go table maps every status, reason, errorCode and blocked value to `(state, code, action)`. The emitting sites are `sources.go`, `readerstate.go`, `quota_native.go`, `claudeaccount.go`, `keychain/security.go`, `connect.go` (the Blocked values), `codexbar.go`, `detect` (`unknown` and `no-safe-signal`), `consent_api.go`, `reader_errors.go`, and the per-reader admission files (`copilot_state.go`, `antigravity_state.go`, `zaiconfig_state.go`, and any other `*_state.go` that sets a blocked or availability value). Three tests guard the table:
+A single Go table maps every status, reason, errorCode and blocked value to `(state, code, action)`. The emitting sites are `sources.go`, `readerstate.go`, `quota_native.go`, `claudeaccount.go`, `keychain/security.go`, `connect.go` (the Blocked values), `detect` (`unknown` and `no-safe-signal`), `consent_api.go`, `reader_errors.go`, and the per-reader admission files (`copilot_state.go`, `antigravity_state.go`, `zaiconfig_state.go`, and any other `*_state.go` that sets a blocked or availability value). Three tests guard the table:
 
 - **Exhaustive.** Every known emitted value maps to its listed code.
 - **Intentional generic outcome.** The canceled and untyped results of `reader_errors.go`, which already emit `other` on purpose, are listed as the only sources allowed to produce `other`.
@@ -291,7 +291,7 @@ A single Go table maps every status, reason, errorCode and blocked value to `(st
   - other:
     - a tool with no reader (amp)
     - a declared local.json plan
-    - CodexBar estimated
+    - an estimated reading
     - cooldown/offline refresh
 - **Go tests:**
   - the classifier's table tests, including the overlapping conditions

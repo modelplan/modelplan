@@ -65,16 +65,16 @@ var geminiReader = &nativeReader{
 
 func (geminiAdapter) Read() *nativeReader { return geminiReader }
 
-func (geminiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (geminiAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var quota geminiQuota
 	if err := json.Unmarshal(raw, &quota); err != nil {
-		return codexbarEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
+		return nativeCacheEntry{Status: "error", ErrorCode: jsonErrorCode(err)}
 	}
 	windows, ok := parseGeminiQuota(quota, now)
 	if !ok {
-		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
+		return nativeCacheEntry{Status: "error", ErrorCode: "schema_changed"}
 	}
-	return codexbarEntry{Status: "ok", Windows: windows}
+	return nativeCacheEntry{Status: "ok", Windows: windows}
 }
 
 func geminiLoginFiles(profile ReaderProfile) []string {

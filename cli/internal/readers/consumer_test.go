@@ -29,7 +29,7 @@ func runMiniMax(t *testing.T, transport http.RoundTripper, region string) string
 	http.DefaultTransport = transport
 	defer func() { http.DefaultTransport = old }()
 	root := t.TempDir()
-	paths := quota.Paths{Cache: filepath.Join(root, "cache"), ConnectionsFile: filepath.Join(root, "connections.json"), CodexBarFile: filepath.Join(root, "codexbar.json")}
+	paths := quota.Paths{Cache: filepath.Join(root, "cache"), ConnectionsFile: filepath.Join(root, "connections.json")}
 	if err := quota.SetConnection(paths.ConnectionsFile, quota.QuotaSource{Provider: "minimax", Backend: quota.BackendNative, Enabled: true, Region: region}); err != nil {
 		t.Fatal(err)
 	}

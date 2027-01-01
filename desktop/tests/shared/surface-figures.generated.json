@@ -2085,13 +2085,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 22h",
+         "zh": "Cursor，周额度，预计 2天22时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 43% left, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度剩 43%，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota 43% left, runs out in 2d 22h",
+         "zh": "Cursor，周额度剩 43%，预计 2天22时后用完"
         }
        }
       ],
@@ -2685,13 +2685,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 22h",
+         "zh": "Cursor，周额度，预计 2天22时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 58% used, at this pace runs out in 2d 22h",
-         "zh": "Cursor，周额度已用 58%，按当前速度约 2天22时后用完"
+         "en": "Cursor, weekly quota 58% used, runs out in 2d 22h",
+         "zh": "Cursor，周额度已用 58%，预计 2天22时后用完"
         }
        }
       ],
@@ -3506,13 +3506,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 20h",
+         "zh": "Cursor，周额度，预计 2天20时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 42% left, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度剩 42%，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota 42% left, runs out in 2d 20h",
+         "zh": "Cursor，周额度剩 42%，预计 2天20时后用完"
         }
        }
       ],
@@ -4106,13 +4106,13 @@
          "zh": "3天后"
         },
         "spokenPlain": {
-         "en": "Cursor, weekly quota, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota, runs out in 2d 20h",
+         "zh": "Cursor，周额度，预计 2天20时后用完"
         },
         "peak": false,
         "spoken": {
-         "en": "Cursor, weekly quota 59% used, at this pace runs out in 2d 20h",
-         "zh": "Cursor，周额度已用 59%，按当前速度约 2天20时后用完"
+         "en": "Cursor, weekly quota 59% used, runs out in 2d 20h",
+         "zh": "Cursor，周额度已用 59%，预计 2天20时后用完"
         }
        }
       ],
@@ -5001,31 +5001,31 @@
          "zh": ""
         },
         "value": {
-         "en": "100",
-         "zh": "100"
+         "en": "Used",
+         "zh": "用完"
         },
         "unit": {
-         "en": "%",
-         "zh": "%"
+         "en": "",
+         "zh": ""
         },
         "detail": {
          "en": "back in 3d",
          "zh": "3天后恢复"
         },
         "mark": "none",
-        "emphasis": "value",
+        "emphasis": "detail",
         "bar": {
          "lit": 0,
          "needle": 0.4286
         },
         "long": {
          "value": {
-          "en": "100",
-          "zh": "100"
+          "en": "Used",
+          "zh": "用完"
          },
          "unit": {
-          "en": "%",
-          "zh": "%"
+          "en": "",
+          "zh": ""
          },
          "detail": {
           "en": "back in 3d",
@@ -5036,7 +5036,7 @@
           "zh": "3天"
          },
          "mark": "none",
-         "emphasis": "value",
+         "emphasis": "detail",
          "bar": {
           "lit": 0,
           "needle": 0.4286
@@ -5139,12 +5139,12 @@
           "zh": "周"
          },
          "value": {
-          "en": "100",
-          "zh": "100"
+          "en": "Used",
+          "zh": "用完"
          },
          "unit": {
-          "en": "%",
-          "zh": "%"
+          "en": "",
+          "zh": ""
          },
          "detail": {
           "en": "back in 3d",
@@ -5163,7 +5163,7 @@
           "zh": ""
          },
          "mark": "none",
-         "emphasis": "value",
+         "emphasis": "detail",
          "bar": {
           "lit": 0,
           "needle": 0.4286
@@ -5315,8 +5315,8 @@
              "zh": "周额"
             },
             "value": {
-             "en": "100%",
-             "zh": "100%"
+             "en": "used",
+             "zh": "用完"
             },
             "detail": {
              "en": "in 3d",
@@ -5337,12 +5337,12 @@
             "zh": "周"
            },
            "value": {
-            "en": "100",
-            "zh": "100"
+            "en": "Used",
+            "zh": "用完"
            },
            "unit": {
-            "en": "%",
-            "zh": "%"
+            "en": "",
+            "zh": ""
            },
            "detail": {
             "en": "back in 3d",
@@ -5361,7 +5361,7 @@
             "zh": ""
            },
            "mark": "none",
-           "emphasis": "value",
+           "emphasis": "detail",
            "bar": {
             "lit": 0,
             "needle": 0.4286
