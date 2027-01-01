@@ -59,7 +59,7 @@ The packaged neutral entry is now the upper `ModelPlanCommunityApp` product in `
 | --- | --- | --- |
 | Settings, cockpit scope/cautions, reset and forecast notification ledgers, legacy/self-test settings | `~/Library/Application Support/ModelPlan/` | `<root>/app/Application Support/ModelPlan/` |
 | App cache ("Clear app cache") and URL cache | `~/Library/Caches/<bundle id>/` | `<root>/app/Caches/` |
-| Engine config: consent (+ locks), connections, declared quota (`local.json`), CodexBar, local-usage, project labels | `~/.config/modelplan/` | `<root>/engine/config/` |
+| Engine config: consent (+ locks), connections, declared quota (`local.json`), local-usage, project labels | `~/.config/modelplan/` | `<root>/engine/config/` |
 | Engine store: publication cache, history, perf, cycles, observed readings, native snapshots | `$MODELPLAN_CACHE` or `~/Library/Caches/modelplan/` | `<root>/engine/cache/` (wins over `MODELPLAN_CACHE`) |
 | Status-item position (standard defaults domain) | saved | not saved (no autosave name) |
 | Window restoration | AppKit default | off (`ApplePersistenceIgnoreState`, registration domain only) |

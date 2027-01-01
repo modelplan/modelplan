@@ -16,7 +16,7 @@ The saved-login reader needs explicit shared consent through
 CLIJIT owns detection, consent records and worker/command wiring. Consent line:
 “Read Cursor's saved sign-in and authenticate to Cursor for your account's plan
 and usage.” `MODELPLAN_READERS=passive|off` and `MODELPLAN_NATIVE=off` suspend
-collection. Automatic CodexBar fallback is off.
+collection.
 
 Only `cursorAuth/accessToken` in the admitted Cursor profile's
 `User/globalStorage/state.vscdb` is queried, read-only with existing WAL. Default
