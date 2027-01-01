@@ -108459,7 +108459,7 @@
           },
           "sentence": {
             "en": "Codex extra reset Mon 21:30 (confirmed)",
-            "zh": "Codex 一 21:30 额外重置（已确认）"
+            "zh": "Codex 周一 21:30 额外重置（已确认）"
           },
           "note": {
             "en": "",
@@ -108473,7 +108473,7 @@
             },
             "rest": {
               "en": " extra reset Mon 21:30 (confirmed)",
-              "zh": " 一 21:30 额外重置（已确认）"
+              "zh": " 周一 21:30 额外重置（已确认）"
             },
             "mark": "none",
             "spoken": {
@@ -109141,7 +109141,7 @@
                 },
                 "resetEvent": {
                   "en": "extra reset Mon 21:30 (confirmed)",
-                  "zh": "一 21:30 额外重置（已确认）"
+                  "zh": "周一 21:30 额外重置（已确认）"
                 }
               },
               "speech": {

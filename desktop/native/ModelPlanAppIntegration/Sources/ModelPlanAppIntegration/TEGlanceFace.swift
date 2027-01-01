@@ -39,8 +39,9 @@ import ModelPlanWire
         }
         // Older engines send only the finished words. Confirmations use the latest one for the plan.
         if subject.rest.en.hasPrefix(WireCatalogue.glanceExtraReset(locale: "en")) {
-            let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
-            return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
+            func anchor(_ event: EngineResetEvent) -> Date { event.newsIdentity(at: now).anchor }
+            let confirmed = events.filter { $0.status == "confirmed" && anchor($0) <= now }
+            return confirmed.max { anchor($0) < anchor($1) }.map(retired) ?? false
         }
         guard subject.rest.en.contains(WireCatalogue.glanceAnnouncedReset(locale: "en")) else { return false }
         let settled = Set(events.compactMap(\.confirms))

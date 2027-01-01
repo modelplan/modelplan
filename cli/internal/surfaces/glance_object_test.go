@@ -511,6 +511,17 @@ func TestConfirmedResetAfterWake(t *testing.T) {
 	}
 }
 
+func TestGlanceConfirmedResetPreviousDay(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 2, 30, 0, 0, time.UTC)
+	confirmed := wake.Add(-13 * time.Hour)
+	event := rows.ResetEvent{ID: "reset", RowID: "codex", Status: "confirmed", Kind: "direct_reset",
+		PublishedAt: confirmed.Add(-time.Hour), ConfirmedAt: &confirmed, ConfirmedAtBasis: "published",
+		ExpiresAt: confirmed.Add(day)}
+	if got := freshResetSurfaces(wake, event).Glance.Sentence.ZH; got != "Codex 周一 21:30 额外重置（已确认）" {
+		t.Errorf("Glance %q, want the full weekday for yesterday's confirmation", got)
+	}
+}
+
 func TestDateResetSurfaces(t *testing.T) {
 	zone, err := time.LoadLocation("Asia/Shanghai")
 	if err != nil {
