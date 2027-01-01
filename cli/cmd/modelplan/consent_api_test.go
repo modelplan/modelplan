@@ -359,13 +359,13 @@ func cacheConsentCatalogue(t *testing.T, preferred, access, reader string) {
 
 func TestConsentAPICachedCatalogueClassAndKillGates(t *testing.T) {
 	for _, tc := range []struct{ preferred, access, reader, wantClass, wantError string }{
-		{"codexbar", "browser-session", "codexbar:claude", "browser-session", "access_class_forbidden"},
+		{"codexbar", "browser-session", "codexbar:claude", "not-read", "readers_off"},
 		{"codexbar", "not-read", "codexbar:claude", "not-read", "readers_off"},
 		{"codexbar", "future", "codexbar:claude", "not-read", "readers_off"},
 		{"off", "standard", "native:claude", "not-read", "readers_off"},
 		// The helper's not-read class cannot disable a separate native reader.
 		{"native", "not-read", "native:claude", "standard", ""},
-		{"codexbar", "standard", "codexbar:claude", "standard", ""},
+		{"codexbar", "standard", "codexbar:claude", "not-read", "readers_off"},
 	} {
 		t.Run(tc.preferred+tc.access, func(t *testing.T) {
 			consentAPIHome(t)
@@ -455,7 +455,7 @@ func TestConsentAPIFailedForgetKeepsDurableRevocationAndReceipt(t *testing.T) {
 	grantConsentAPI(t, apiRequest(t, 1, 0, []string{"claude"}, nil, nil))
 	if err := consent.Change(consent.Path(), func(s *consent.State) error {
 		r := s.Tools["claude"]
-		r.BrowserSession, r.BrowserCookieCache = true, true
+		r.BrowserCookieCache = true
 		s.Tools["claude"] = r
 		return nil
 	}); err != nil {

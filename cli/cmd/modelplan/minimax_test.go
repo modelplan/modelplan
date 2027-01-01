@@ -38,7 +38,7 @@ func TestMiniMaxConnectionConsentAndDisclosure(t *testing.T) {
 			t.Fatal("secret printed")
 		}
 	}
-	if code := run([]string{"connect", "minimax", "--backend", "codexbar", "--offline"}, nil, io.Discard, io.Discard); code != exitUsage {
+	if code := run([]string{"connect", "minimax", "--backend", "unsupported", "--offline"}, nil, io.Discard, io.Discard); code != exitUsage {
 		t.Fatal("unsupported backend accepted")
 	}
 	if code := run([]string{"disconnect", "minimax", "--offline"}, nil, io.Discard, io.Discard); code != 0 {

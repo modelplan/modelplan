@@ -442,8 +442,7 @@ class CheckTests(unittest.TestCase):
 
     def test_repository_manifest_passes(self):
         manifest = partition.load_manifest()
-        frozen = json.loads((ROOT / partition.FROZEN_PATH).read_text())
-        partition.load_rocket_report(manifest, frozen, require_reasons=True)
+        self.assertFalse((ROOT / partition.FROZEN_PATH).exists())
         self.assertEqual(partition.check(ROOT, manifest), [])
 
 

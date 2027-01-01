@@ -1,0 +1,33 @@
+{
+  "id": "te-consent-location",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureConsentLocation",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4503.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "first-run-mixed-silver-en-US.png",
+    "first-run-mixed-silver-zh-CN.png",
+    "first-run-mixed-black-en-US.png",
+    "first-run-mixed-black-zh-CN.png",
+    "first-run-tour-silver-en-US.png",
+    "first-run-tour-silver-zh-CN.png",
+    "first-run-tour-black-en-US.png",
+    "first-run-tour-black-zh-CN.png",
+    "quota-consent-silver-en-US.png",
+    "quota-consent-silver-zh-CN.png",
+    "quota-consent-black-en-US.png",
+    "quota-consent-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}
