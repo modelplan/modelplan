@@ -88,7 +88,7 @@ export function createModelsPage(): ModelsPage {
           const flies = (row: typeof rows[number]) => row.ability != null && row.cost != null && row.time != null;
           const fleet = used.some(flies) ? used : rows;
           return {
-            models: fleet.filter(flies).concat(fleet.filter(row => !flies(row))).slice(0, 10),
+            models: fleet.filter(flies).concat(fleet.filter(row => !flies(row))).slice(0, 9),
             catalogue: [...published.values()].map(({ id, name, developerId, recommended, efforts }) =>
               ({ id, name, developerId, recommended, efforts })),
           };

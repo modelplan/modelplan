@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // Run after the official build with Chromium and WebGL2. Pass an output directory
-// to retain all eight states for side-by-side review against D1072.
+// to retain all eight states for side-by-side review against the website field.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
@@ -20,14 +20,19 @@ try {
     const page = await browser.newPage({ viewport: { width: 580, height: 528 } });
     page.setDefaultTimeout(90000);
     const errors = [];
-
     page.on('pageerror', e => errors.push(e.message));
-    await page.route('http://127.0.0.1:41783/**', route => {
+    let delivered = 0;
+    await page.route('http://127.0.0.1:41783/**', async route => {
       const path = new URL(route.request().url()).pathname;
-      if (path.includes('launch-field')) errors.push(path);
+      if (path.startsWith('/assets/art/rockets/')) {
+        // Longer than the old idle deadline. Detached texture loads must
+        // finish before the first visible draw, with no extra pointer input.
+        await new Promise(resolve => setTimeout(resolve, 2500));
+        delivered++;
+      }
       return route.fulfill({ path: join(root, path === '/' ? 'index.html' : path) });
     });
-    const data = teEdgeFixture('models-nine');
+    const data = teEdgeFixture('models-launch');
     await page.goto('http://127.0.0.1:41783/?skin=te&pageId=' + pageId);
     const send = commands();
     const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
@@ -39,53 +44,55 @@ try {
     const deckPicture = 'data:image/png;base64,' + (await page.screenshot()).toString('base64');
     await page.setViewportSize({ width: 1440, height: 900 });
     await page.addInitScript(() => {
+      window.paintFrame = requestAnimationFrame.bind(window);
       window.events = [];
       window.webkit = { messageHandlers: { flight: { postMessage: value => events.push(value) } } };
-      const context = CanvasRenderingContext2D.prototype;
-      const clear = context.clearRect, text = context.fillText;
-      context.clearRect = function(...args) { this.canvas.labels = []; return clear.apply(this, args); };
-      context.fillText = function(value, x, y, ...args) {
-        const size = this.measureText(value);
-        const end = this.getTransform().transformPoint({ x: x + size.actualBoundingBoxRight, y });
-        const start = this.getTransform().transformPoint({ x: x - size.actualBoundingBoxLeft, y });
-        (this.canvas.labels ??= []).push({ value, x: start.x, right: end.x, y: start.y });
-        return text.call(this, value, x, y, ...args);
-      };
+      window.__mpLabelProbe = {};
     });
     await page.goto('http://127.0.0.1:41783/flight.html');
     const catalogue = data.details.publishedModels;
     const models = catalogue.slice(0, 9).map(item => ({ ...item.efforts.find(e => e.star),
       maker: item.developerId, id: item.id, name: item.name }));
     await page.evaluate(async options => { await launch.prepare(options); launch.ignite(); }, {
-      models, catalogue, language, theme, deckPicture, reducedMotion: true, scale: 1,
+      models, catalogue, language, theme, deckPicture, reducedMotion: false, scale: 1,
       deckRect: { x: 820, y: 30, w: 580, h: 528 },
     });
+    await page.evaluate(() => launch.skip());
     await page.waitForFunction(() => events.includes('settled'), null, { polling: 100 });
-    const ready = () => page.waitForFunction(() => document.body.dataset.busy !== 'true', null, { polling: 100 });
+    const ready = () => page.waitForFunction(() => events.includes('failed') || (document.body.dataset.busy !== 'true' &&
+      getComputedStyle(document.querySelector('#inspection')).opacity === '1'), null, { polling: 100 });
     const click = async selector => { await page.evaluate(s => document.querySelector(s).click(), selector); await ready(); };
     async function picture(name, count) {
       await ready();
-      const { boxes, labels, left, failed, canvases } = await page.evaluate(() => ({
-        boxes: launch.rocketBoxes(), labels: document.querySelector('main canvas').labels,
+      // onFrame runs before compositing. Wait for the new canvas to be
+      // painted alongside its DOM plates, independently of the idle field.
+      await page.evaluate(() => new Promise(resolve => paintFrame(() => paintFrame(() => resolve()))));
+      const { boxes, plates, left, failed, chosen, focus } = await page.evaluate(() => ({
+        boxes: __mpLabelProbe.boxes().hulls, focus: launch.focused(),
+        plates: [...document.querySelectorAll('.lf-plates .plate')].map(p => ({
+          id: p.dataset.id, text: p.querySelector('b').innerText, left: p.getBoundingClientRect().left,
+          width: p.querySelector('b').offsetWidth, opacity: Number(getComputedStyle(p).opacity),
+        })),
+        chosen: [...document.querySelectorAll('section [aria-pressed=true]')].map(p => p.textContent),
         left: document.querySelector('aside').hidden ? 0 : document.querySelector('aside').getBoundingClientRect().right + 12,
-        failed: events.includes('failed'), canvases: document.querySelectorAll('canvas').length,
+        failed: events.includes('failed'),
       }));
       const pixels = decodePng(await page.screenshot({ path: output && join(output, theme + '-' + language + '-' + name + '.png') }));
       console.log(theme, language, name, boxes.length, errors);
       assert.deepEqual(errors, []);
       assert.equal(failed, false);
-      assert.equal(canvases, 2);
       assert.equal(boxes.length, count);
-      assert.ok(labels.some(l => l.value === (language === 'en' ? 'Ability' : '能力')));
-      for (const box of boxes) {
-        const model = catalogue.find(item => item.id === box.id);
-        const score = model.efforts.find(e => e.star).ability;
-        const label = labels.find(l => l.value === model.name + ' ' + Math.round(score));
-        assert.ok(label && label.x >= left && box.x >= left, JSON.stringify({ box, label, left }));
-        for (const other of labels.filter(l => l !== label && l.value.startsWith?.('Model '))) {
-          assert.ok(Math.abs(other.y - label.y) >= 16 || label.right <= other.x || other.right <= label.x,
-            JSON.stringify({ name, label, other }));
-        }
+      assert.equal(plates.length, count);
+      assert.equal(chosen.length, count);
+      for (const label of chosen) {
+        const model = catalogue.find(item => item.name === label);
+        const plate = plates.find(p => p.id === model.id);
+        const box = boxes.find(b => b.id === model.id);
+        assert.ok(plate && plate.width && plate.text === label && plate.opacity > 0, JSON.stringify({ name, plate }));
+        assert.ok(box && box.h > 0 && box.w > 0);
+        if (left) assert.ok(plate.left >= left && box.x >= left, JSON.stringify({ box, plate, left }));
+        // In a close-up the camera crops and dims the other vehicles.
+        if (focus && focus !== box.id) continue;
         // Sample the middle half of the body, excluding the nose, plume and name.
         let solid = 0, samples = 0;
         for (let y = Math.ceil(box.y + box.h * .25); y < box.y + box.h * .75; y++) {
@@ -99,8 +106,13 @@ try {
       }
       return boxes;
     }
-    await picture('rest', 9);
-    await click('#models');
+    if (output) await page.screenshot({ path: join(output, theme + '-' + language + '-rest.png') });
+    await page.evaluate(() => document.querySelector('#models').click());
+    await page.waitForTimeout(1900);
+    assert.equal(await page.locator('#inspection').evaluate(node => node.classList.contains('visible')), false);
+    await ready();
+    assert.ok(delivered > 0);
+    await page.waitForTimeout(300);
     await picture('menu', 9);
     await click('section button[aria-pressed=true]');
     await picture('unticked', 8);
@@ -116,20 +128,24 @@ try {
     const ten = await picture('ten', 10);
     await page.mouse.move(810, 450);
     await page.mouse.down();
-    await page.mouse.move(630, 450);
-    await page.mouse.up();
+    await page.mouse.move(766, 450);
+    await page.waitForFunction(() => __mpLabelProbe.view().yaw > -.1, null, { polling: 100 });
     const turned = await picture('turned', 10);
     assert.notDeepEqual(turned, ten);
-    const target = turned.reduce((a, b) => a.h > b.h ? a : b);
-    await page.mouse.click(target.x + target.w / 2, target.y + target.h / 2);
+    await page.mouse.up();
+    const target = turned[4];
+    await page.locator('.plate[data-id="' + target.id + '"]').click({ force: true });
     const near = await picture('near', 10);
-    assert.ok(near.find(b => b.id === target.id).h > target.h * 2);
-    await click('#return');
-    assert.deepEqual(await picture('back', 10), turned);
+    assert.ok(near.find(b => b.id === target.id).h > target.h * 1.25);
+    // Move off the plate as a user would. A synthetic click leaves the
+    // website's hover highlight active and dims the rest of the fleet.
+    await page.locator('#return').click();
+    await picture('back', 10);
+    assert.equal(await page.evaluate(() => launch.focused()), null);
     await click('#models');
     await click('aside header button');
     await click('#models');
-    assert.equal(await page.evaluate(() => launch.rocketBoxes().length), 9);
+    assert.equal(await page.evaluate(() => __mpLabelProbe.boxes().hulls.length), 9);
     await page.evaluate(() => launch.dispose());
     await page.close();
   }

@@ -10,9 +10,10 @@ let inspector, flight, phase = 'loading', start, count, press, chart;
 let controlsTop = 48;
 const frame = window.requestAnimationFrame.bind(window);
 
-// Count on the film clock. Input redraws the settled frame without a clock.
+// The module runs a plume loop after settling. This document is exclusively its
+// clock. Stop scheduling after the last draw. back() starts a new clock itself.
 window.requestAnimationFrame = callback => {
-  if (phase === 'rest') return 0;
+  if (phase === 'rest') return inspector?.schedule(callback) ?? 0;
   if (phase === 'gone') return 0;
   return frame(time => {
     if (phase === 'rest' || phase === 'gone') return;
@@ -59,15 +60,13 @@ window.addEventListener('pointerdown', event => {
   if (phase === 'flying') return flight.skip();
   if (phase !== 'rest') return;
   press = { id: event.pointerId, x: event.clientX, y: event.clientY };
-  if (event.isTrusted) document.body.setPointerCapture(event.pointerId);
+  if (!inspector?.active()) document.body.setPointerCapture(event.pointerId);
 });
 function movement(event) {
-  if (press?.id !== event.pointerId) return;
-  const dx = event.clientX - press.x;
-  if (press.dragged || Math.hypot(dx, event.clientY - press.y) > 4) {
-    press.dragged = true;
-    press.x = event.clientX;
-    if (dx) inspector?.drag(dx);
+  if (press?.id === event.pointerId && Math.hypot(event.clientX - press.x, event.clientY - press.y) > 4) {
+    const origin = press;
+    press = null;
+    if (!inspector?.active() && event.type === 'pointermove') inspector?.drag(origin, event);
   }
 }
 window.addEventListener('pointermove', movement);
@@ -75,12 +74,13 @@ window.addEventListener('pointercancel', () => { press = null; });
 window.addEventListener('pointerup', event => {
   movement(event);
   if (press?.id !== event.pointerId) return;
-  const { x, y, dragged } = press;
+  const { x, y } = press;
   press = null;
-  if (dragged) return;
-  const hit = flight.rocketBoxes().find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
-  if (hit) return inspector?.inspect(hit.id);
-  if (x < chart.left - 54 || x > chart.right + 54 || y < chart.top - 54 || y > chart.bottom + 54) requestBack();
+  if (x < chart.left - 54 || x > chart.right + 54 || y < chart.top - 54 || y > chart.bottom + 54) return requestBack();
+  if (!inspector?.active()) {
+    const hit = flight.rocketBoxes().find(b => x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h);
+    if (hit) inspector?.inspect(hit.id);
+  }
 });
 
 window.launch = {
@@ -91,9 +91,9 @@ window.launch = {
     button.textContent = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'].back;
     await document.fonts.ready;
     if (phase === 'gone') return;
+    if (options.catalogue) inspector = inspection(options, post, frame);
     flight = createLaunchFlight({ ...options, canvas, size: { w: innerWidth, h: innerHeight },
       assetBase: new URL('./flight-assets/', document.baseURI).href });
-    if (options.catalogue) inspector = inspection(options, post, flight);
     flight.onSettled(settled);
     flight.onReturned(() => post('returned'));
     await flight.ready;
@@ -106,14 +106,14 @@ window.launch = {
   },
   skip() { flight.skip(); },
   requestBack,
-  rocketBoxes: () => flight.rocketBoxes(),
   focused: () => inspector?.focused() ?? null,
   focusSearch() { inspector?.focusSearch(); },
   async back() {
     button.hidden = true;
-    const drawing = inspector?.dispose();
-    if (drawing) await drawing;
+    const transition = inspector?.leave();
+    if (transition) await transition;
     if (phase === 'gone') return;
+    inspector?.dispose();
     inspector = null;
     phase = 'returning';
     flight.back();

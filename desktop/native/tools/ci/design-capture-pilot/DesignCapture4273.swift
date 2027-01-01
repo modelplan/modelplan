@@ -34,7 +34,7 @@ extension G1SettingsJourneys {
         let process = Process(), pipe = Pipe()
         process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
         process.arguments = ["node", root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path,
-                             "models-nine", ISO8601DateFormatter().string(from: Date())]
+                             flight == nil ? "models-nine" : "models-launch", ISO8601DateFormatter().string(from: Date())]
         process.standardOutput = pipe
         try process.run()
         let bytes = pipe.fileHandleForReading.readDataToEndOfFile()

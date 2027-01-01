@@ -251,6 +251,16 @@ function refill(restarted, clock, tool) {
 }
 
 export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario === 'models-launch') {
+    // The field takes time ratios. The ladder stress fixture's uniform 30×
+    // puts the entire 0.25–3× time scale into a few pixels.
+    const data = teEdgeFixture('models-nine', clock, tool);
+    const ratios = [.37, .91, .57, .76, .41, .93, .68, .34, .52, .84, .43, .61, .72, .48, .63];
+    data.details.publishedModels.forEach((model, index) => {
+      for (const effort of model.efforts) effort.time = ratios[index] * effort.time / 30;
+    });
+    return data;
+  }
   if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';
