@@ -134,8 +134,23 @@ func q2Cases() []q2Case {
 			}},
 		{"a tighter scoped window stands in and is marked", scoped(20),
 			func(d QuotaDisplay) bool {
-				return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true} && d.TightestWindowID == "m" && d.LimitingWindowID == "s"
+				return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "w"} && d.TightestWindowID == "m" && d.LimitingWindowID == "s"
 			}},
+		{"a scoped window names no plan column that has no value", func(r *Row, a *Account) { scoped(20)(r, a); a.Windows[1].RemainingPercent = nil },
+			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true} }},
+		{"a scoped window names the week before a tighter month", func(r *Row, a *Account) {
+			scoped(20)(r, a)
+			a.Windows = append(a.Windows, q2Window("month", RoleMonthly, 2_592_000, 40, 20*24*time.Hour))
+		}, func(d QuotaDisplay) bool {
+			return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "w"}
+		}},
+		{"a scoped window names the month where the week has no value", func(r *Row, a *Account) {
+			scoped(20)(r, a)
+			a.Windows[1].RemainingPercent = nil
+			a.Windows = append(a.Windows, q2Window("month", RoleMonthly, 2_592_000, 40, 20*24*time.Hour))
+		}, func(d QuotaDisplay) bool {
+			return d.Cells[1] == QuotaCell{WindowID: "m", Scoped: true, PlanWindowID: "month"}
+		}},
 		{"a scoped window that only ties does not", scoped(70), func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{WindowID: "w"} }},
 		{"a group without a plan-wide window stays empty", func(r *Row, a *Account) { scoped(20)(r, a); a.Windows = slices.Delete(a.Windows, 1, 2) },
 			func(d QuotaDisplay) bool { return d.Cells[1] == QuotaCell{} }},
@@ -273,7 +288,23 @@ func TestQuotaTimelineIsBoundedAndEndsConservatively(t *testing.T) {
 	}
 }
 
-// A row waiting for consent has no account, so it carries the verdict itself; every other row leaves it to its accounts.
+func TestConsentVerdictWithUnlistedAccounts(t *testing.T) {
+	for _, row := range []Row{
+		{State: StateNeedsConsent},
+		{Consent: ConsentDenied},
+		{Consent: ConsentUnset},
+		{Reason: Reason{Code: CodeConsentChanged}},
+	} {
+		_, account := q2Base()
+		row.Accounts = []Account{account}
+		all := []Row{row}
+		attachQuotaDisplays(all, q2Now)
+		if d := all[0].QuotaDisplay; len(d) != 1 || d[0].State != QuotaStateConsent || d[0].From != nil {
+			t.Errorf("missing tool consent verdict for %s/%s/%s: %+v", row.State, row.Consent, row.Reason.Code, d)
+		}
+	}
+}
+
 func TestQuotaDisplayOfARowWithoutAnAccount(t *testing.T) {
 	in := q1Input(q2Now, ProfileState{ToolID: "kimi", ProfileKey: "kimi"}, AccountInput{ToolID: "kimi", ProfileKey: "kimi"})
 	in.Consents[0].State = ConsentUnset

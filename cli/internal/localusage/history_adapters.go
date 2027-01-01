@@ -36,8 +36,10 @@ type historyDatum struct {
 }
 
 var errUnsupportedHistory = errors.New("unsupported history mapping")
+var errDroidTokenRange = errors.New("Droid token count out of range")
 
 type historyDecodeState struct {
+	grokFile     string
 	GrokScope    string `json:"grokScope,omitempty"`
 	Protocol     string `json:"protocol,omitempty"`
 	KimiOverflow bool   `json:"kimiOverflow,omitempty"`
@@ -46,6 +48,7 @@ type historyDecodeState struct {
 }
 
 const maxHistoryCount = 1e15
+const droidTool = "droid"
 
 func historyCount(p *int64) *int64 {
 	if p == nil || *p < 0 || *p > maxHistoryCount {
@@ -203,7 +206,7 @@ func historyAllowed(tool, rel string) bool {
 		return len(p) == 3 && p[0] == "projects" && projectionSessionName(name)
 	case "amp":
 		return len(p) == 1 && strings.HasPrefix(name, "T-") && strings.HasSuffix(name, ".json")
-	case "droid":
+	case droidTool:
 		return len(p) == 2 && strings.HasSuffix(name, ".settings.json")
 	case "kimi":
 		// Legacy Kimi CLI: <group>/<session>/wire.jsonl. Kimi Code: <wd>/<session>/agents/<agent>/wire.jsonl.
@@ -300,7 +303,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		return out, nil
 	case "amp":
 		return decodeAmpHistory(b)
-	case "droid":
+	case droidTool:
 		// Factory settings provide cumulative own-session tokens. Current model and
 		// file mtime cannot allocate them historically: retain them explicitly undated.
 		var r struct {
@@ -319,7 +322,23 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			return nil, nil
 		}
 		u := r.Usage
-		return []historyDatum{{ID: "own-session-total", Counts: HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Thinking}, Unallocated: "historical_model_and_day_unavailable"}}, nil
+		counts := HistoryCounts{Input: u.Input, Output: u.Output, CacheRead: u.Read, CacheWrite: u.Write, Reasoning: u.Thinking}
+		// Reject the snapshot before shared validation can discard a single
+		// unrepresentable bucket and leave a misleading partial count.
+		hasUsage := false
+		for _, n := range []*int64{counts.Input, counts.Output, counts.CacheRead, counts.CacheWrite, counts.Reasoning} {
+			if n == nil {
+				continue
+			}
+			if historyCount(n) == nil {
+				return nil, errDroidTokenRange
+			}
+			hasUsage = hasUsage || *n > 0
+		}
+		if !hasUsage {
+			return nil, nil
+		}
+		return []historyDatum{{ID: "own-session-total", Counts: counts, Unallocated: "historical_model_and_day_unavailable"}}, nil
 	case "kimi":
 		state.kimiRejected = nil
 		var header struct {
@@ -414,14 +433,20 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 			Hidden   bool            `json:"hidden"`
 		}
 		if json.Unmarshal(b, &summary) != nil {
-			return nil, fmt.Errorf("unsupported history")
+			return nil, grokHistoryRule("summary_fields")
 		}
 		if len(summary.Info) > 0 && !summary.Created.IsZero() && summary.Messages != nil {
+			if state.grokFile == "usage.json" {
+				return nil, grokHistoryRule("turns_required")
+			}
 			state.GrokScope = "root"
 			if summary.Parent != "" || summary.Hidden || strings.HasPrefix(summary.Kind, "subagent") || strings.Contains(summary.Kind, "fork") || (len(summary.Forked) > 0 && string(summary.Forked) != "null") {
 				state.GrokScope = "excluded"
 			}
 			return nil, nil
+		}
+		if state.grokFile == "summary.json" {
+			return nil, grokHistoryRule("summary_required")
 		}
 		type usage struct {
 			Input      *int64    `json:"inputTokens"`
@@ -444,8 +469,14 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 				Models     map[string]usage `json:"modelUsage"`
 			} `json:"turns"`
 		}
-		if json.Unmarshal(b, &r) != nil || len(r.Turns) > 20000 {
-			return nil, fmt.Errorf("unsupported history")
+		if json.Unmarshal(b, &r) != nil {
+			return nil, grokHistoryRule("turn_fields")
+		}
+		if r.Turns == nil {
+			return nil, grokHistoryRule("turns_required")
+		}
+		if len(r.Turns) > 20000 {
+			return nil, grokHistoryRule("turn_limit")
 		}
 		// Each turn counts once (CodexBar 7e51f6593, behaviour only): the turn's own totalTokens
 		// and endedAt are authoritative. Model subtotals are kept as the breakdown only while
@@ -454,7 +485,7 @@ func decodeHistory(tool string, b []byte, jsonl bool, state *historyDecodeState)
 		var out []historyDatum
 		for i, turn := range r.Turns {
 			if len(turn.Models) > 256 {
-				return nil, fmt.Errorf("unsupported history")
+				return nil, grokHistoryRule("model_limit")
 			}
 			at, _ := time.Parse(time.RFC3339Nano, turn.At)
 			key := strconv.Itoa(turn.Number)

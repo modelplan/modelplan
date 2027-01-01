@@ -10,6 +10,7 @@ export type WireAccount = {
   readonly "freshUntil": string | null;
   readonly "kind"?: "subscription" | "api";
   readonly "lastFailure": WireFailure | null;
+  readonly "liveSpeed"?: WireLiveSpeed;
   readonly "nextChangeAt"?: string;
   readonly "observedAt": string | null;
   readonly "plan": WirePlan;
@@ -31,6 +32,7 @@ export type WireAccountActivity = {
   readonly "phase": "model" | "tool" | "finished" | "fallback";
   readonly "recordAt": string;
   readonly "sessionRef": string;
+  readonly "subagentAt"?: string;
   readonly "subscriptionRef": string;
 };
 
@@ -129,6 +131,7 @@ export type WireCockpitCycleGroup = {
   readonly "attribution": string;
   readonly "cycles": ReadonlyArray<WireCockpitCycle>;
   readonly "kind": string;
+  readonly "pastQuotaWeeks"?: WireCockpitPastQuotaWeeks;
   readonly "subscriptionRef": string;
 };
 
@@ -268,6 +271,14 @@ export type WireCockpitLadderBaseline = {
   readonly "effort": string;
 };
 
+export type WireCockpitLastModel = {
+  readonly "approx"?: boolean;
+  readonly "effort"?: string;
+  readonly "fast"?: boolean;
+  readonly "model"?: string;
+  readonly "modelDisplay"?: string;
+};
+
 export type WireCockpitLocalCountModel = {
   readonly "model": string;
   readonly "tokens": number;
@@ -310,6 +321,14 @@ export type WireCockpitModelCost = {
   readonly "source": string;
   readonly "trend"?: ReadonlyArray<number>;
   readonly "unpricedTokens": number;
+};
+
+export type WireCockpitPastQuotaWeeks = {
+  readonly "averageLeft"?: number;
+  readonly "counted": number;
+  readonly "lasted": number;
+  readonly "ranOut": number;
+  readonly "state": string;
 };
 
 export type WireCockpitPeak = {
@@ -425,6 +444,7 @@ export type WireCockpitSession = {
   readonly "effort": string | null;
   readonly "fast"?: boolean;
   readonly "lastObservedAt": string;
+  readonly "liveSpeed"?: WireLiveSpeed;
   readonly "model": string;
   readonly "modelDisplay"?: string;
   readonly "observedTotalTokens"?: number;
@@ -526,6 +546,12 @@ export type WireCockpitToday = {
   readonly "source": string;
 };
 
+export type WireCockpitTokenShare = {
+  readonly "base": "all" | "subscription";
+  readonly "percent"?: number;
+  readonly "state": "known" | "under-one-percent" | "total-incomplete" | "account-unknown";
+};
+
 export type WireCockpitUsage = {
   readonly "accountingVersion"?: number;
   readonly "measure": string;
@@ -604,6 +630,7 @@ export type WireCockpitUsageSession = {
   readonly "costUsd": number | null;
   readonly "effort": string | null;
   readonly "firstObservedAt": string;
+  readonly "lastModel"?: WireCockpitLastModel;
   readonly "lastObservedAt": string;
   readonly "model": string | null;
   readonly "modelApprox": boolean;
@@ -613,11 +640,14 @@ export type WireCockpitUsageSession = {
   readonly "projectRef": string | null;
   readonly "projectState": "named" | "unnamed" | "hidden" | "none";
   readonly "running": boolean;
+  readonly "sameMinuteNumber"?: number;
   readonly "sessionRef": string;
   readonly "share": number;
   readonly "source": string;
   readonly "subscriptionRef": string | null;
   readonly "title": string | null;
+  readonly "titleOrigin"?: "named" | "first-message" | "unknown";
+  readonly "tokenShares"?: ReadonlyArray<WireCockpitTokenShare>;
   readonly "tokens": WireCockpitUsageTokens;
 };
 
@@ -714,6 +744,16 @@ export type WireHint = {
   readonly "text": WireText;
 };
 
+export type WireLiveSpeed = {
+  readonly "measuredAt"?: string;
+  readonly "short"?: WireText;
+  readonly "spoken"?: WireText;
+  readonly "state": "idle" | "missing" | "measured";
+  readonly "text"?: WireText;
+  readonly "tokensPerSecond"?: number;
+  readonly "usualTokensPerSecond"?: number;
+};
+
 export type WireModelScope = {
   readonly "models": ReadonlyArray<"gemini-2.5-flash" | "gemini-2.5-pro" | "fable" | "opus" | "sonnet" | "unknown">;
 };
@@ -769,6 +809,7 @@ export type WireQuotaBalance = {
 };
 
 export type WireQuotaCell = {
+  readonly "planWindowId"?: string;
   readonly "scoped"?: boolean;
   readonly "windowId"?: string;
 };
@@ -953,10 +994,6 @@ export const displayMessages = {
     "en": "No quota to show yet",
     "zh": "还没有可显示的额度"
   },
-  "summary.readersOff": {
-    "en": "Reading is off",
-    "zh": "读取已关闭"
-  },
   "summary.reading": {
     "en": "Reading {tools}…",
     "zh": "正在读取 {tools}…"
@@ -965,7 +1002,7 @@ export const displayMessages = {
     "en": "Readings and actions are available",
     "zh": "读数或操作可用"
   }
-} as const satisfies Record<WireDisplayMessage["key"], WireText>;
+} as const satisfies Partial<Record<WireDisplayMessage["key"], WireText>>;
 
 export const definitions: Readonly<Record<string, Schema>> = {
   "Account": {
@@ -1027,6 +1064,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "liveSpeed": {
+        "$ref": "#/$defs/LiveSpeed"
       },
       "nextChangeAt": {
         "format": "date-time",
@@ -1164,6 +1204,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "type": "string"
       },
       "sessionRef": {
+        "type": "string"
+      },
+      "subagentAt": {
+        "format": "date-time",
         "type": "string"
       },
       "subscriptionRef": {
@@ -1608,6 +1652,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
       },
       "kind": {
         "type": "string"
+      },
+      "pastQuotaWeeks": {
+        "$ref": "#/$defs/CockpitPastQuotaWeeks"
       },
       "subscriptionRef": {
         "maxLength": 16,
@@ -2416,6 +2463,32 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitLastModel": {
+    "additionalProperties": false,
+    "properties": {
+      "approx": {
+        "type": "boolean"
+      },
+      "effort": {
+        "type": "string"
+      },
+      "fast": {
+        "type": "boolean"
+      },
+      "model": {
+        "maxLength": 128,
+        "minLength": 1,
+        "type": "string"
+      },
+      "modelDisplay": {
+        "maxLength": 48,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [],
+    "type": "object"
+  },
   "CockpitLocalCountModel": {
     "additionalProperties": false,
     "properties": {
@@ -2619,6 +2692,42 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "estimatedUsd",
       "pricedTokens",
       "unpricedTokens"
+    ],
+    "type": "object"
+  },
+  "CockpitPastQuotaWeeks": {
+    "additionalProperties": false,
+    "properties": {
+      "averageLeft": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "counted": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "lasted": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "ranOut": {
+        "maximum": 10,
+        "minimum": 0,
+        "type": "integer"
+      },
+      "state": {
+        "pattern": "^(some_ran_out|none_ran_out|all_ran_out|insufficient|unavailable)$",
+        "type": "string"
+      }
+    },
+    "required": [
+      "state",
+      "counted",
+      "ranOut",
+      "lasted"
     ],
     "type": "object"
   },
@@ -3184,6 +3293,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "liveSpeed": {
+        "$ref": "#/$defs/LiveSpeed"
+      },
       "model": {
         "type": "string"
       },
@@ -3658,6 +3770,37 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "CockpitTokenShare": {
+    "additionalProperties": false,
+    "properties": {
+      "base": {
+        "enum": [
+          "all",
+          "subscription"
+        ],
+        "type": "string"
+      },
+      "percent": {
+        "maximum": 100,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "state": {
+        "enum": [
+          "known",
+          "under-one-percent",
+          "total-incomplete",
+          "account-unknown"
+        ],
+        "type": "string"
+      }
+    },
+    "required": [
+      "base",
+      "state"
+    ],
+    "type": "object"
+  },
   "CockpitUsage": {
     "additionalProperties": false,
     "properties": {
@@ -4094,6 +4237,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
         "format": "date-time",
         "type": "string"
       },
+      "lastModel": {
+        "$ref": "#/$defs/CockpitLastModel"
+      },
       "lastObservedAt": {
         "format": "date-time",
         "type": "string"
@@ -4159,6 +4305,10 @@ export const definitions: Readonly<Record<string, Schema>> = {
       "running": {
         "type": "boolean"
       },
+      "sameMinuteNumber": {
+        "minimum": 1,
+        "type": "integer"
+      },
       "sessionRef": {
         "maxLength": 16,
         "pattern": "^[a-f0-9]{16}$",
@@ -4193,6 +4343,21 @@ export const definitions: Readonly<Record<string, Schema>> = {
             "type": "null"
           }
         ]
+      },
+      "titleOrigin": {
+        "enum": [
+          "named",
+          "first-message",
+          "unknown"
+        ],
+        "type": "string"
+      },
+      "tokenShares": {
+        "items": {
+          "$ref": "#/$defs/CockpitTokenShare"
+        },
+        "maxItems": 2,
+        "type": "array"
       },
       "tokens": {
         "$ref": "#/$defs/CockpitUsageTokens"
@@ -4741,6 +4906,44 @@ export const definitions: Readonly<Record<string, Schema>> = {
     ],
     "type": "object"
   },
+  "LiveSpeed": {
+    "additionalProperties": false,
+    "properties": {
+      "measuredAt": {
+        "format": "date-time",
+        "type": "string"
+      },
+      "short": {
+        "$ref": "#/$defs/Text"
+      },
+      "spoken": {
+        "$ref": "#/$defs/Text"
+      },
+      "state": {
+        "enum": [
+          "idle",
+          "missing",
+          "measured"
+        ],
+        "type": "string"
+      },
+      "text": {
+        "$ref": "#/$defs/Text"
+      },
+      "tokensPerSecond": {
+        "minimum": 0,
+        "type": "number"
+      },
+      "usualTokensPerSecond": {
+        "minimum": 0,
+        "type": "number"
+      }
+    },
+    "required": [
+      "state"
+    ],
+    "type": "object"
+  },
   "ModelScope": {
     "additionalProperties": false,
     "properties": {
@@ -4993,6 +5196,9 @@ export const definitions: Readonly<Record<string, Schema>> = {
   "QuotaCell": {
     "additionalProperties": false,
     "properties": {
+      "planWindowId": {
+        "type": "string"
+      },
       "scoped": {
         "type": "boolean"
       },

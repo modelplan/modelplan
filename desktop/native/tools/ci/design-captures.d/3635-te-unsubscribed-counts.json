@@ -5,7 +5,10 @@
     "desktop/native/ModelPlanCockpitShell/Sources/",
     "desktop/native/ModelPlanCockpitWeb/Sources/"
   ],
-  "filter": "G1SettingsJourneys/testHostedDesignCapture3635UnsubscribedCounts",
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "unsubscribed-counts"
+  ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",

@@ -1,0 +1,25 @@
+{
+  "id": "4422-te-tour-step4",
+  "surfaces": [
+    "desktop/native/ModelPlanTEShell/Sources/",
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4422TourStep4",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4422.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "tour-step4-2x-silver-en-US.png",
+    "tour-step4-2x-silver-zh-CN.png",
+    "tour-step4-2x-black-en-US.png",
+    "tour-step4-2x-black-zh-CN.png",
+    "tour-step4-next-focus-2x-silver-zh-CN.png",
+    "tour-step4-next-focus-2x-black-zh-CN.png"
+  ],
+  "verifier": null
+}

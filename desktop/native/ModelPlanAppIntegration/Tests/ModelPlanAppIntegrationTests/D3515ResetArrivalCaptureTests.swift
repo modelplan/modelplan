@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 // #3515 (issue #3494): pictures of the real hover card with a reset row, and of the hosted Deck with the same two
 // accounts, one arrived and one not. The engine is synthetic (D3494Scene). The capture harness sets the output
-// directories; each test is skipped without its own.
+// directories; each capture is skipped without its own.
 import AppKit
 import ImageIO
 import XCTest
@@ -65,7 +65,15 @@ import ModelPlanWire
         let out = try output("TEARRIVAL_DECK_OUTPUT")
         // The page reads this Mac's clock, so the Deck's scene is around the present instant.
         let scene = D3494Scene(now: Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970)))
-        let data = try cockpit(scene, Self.announced(scene))
+        let waiting = scene.event(Self.reset, "announced", published: -3_600, through: 3_600,
+                                  arrivals: [scene.answer(Self.a, "not_arrived"), scene.answer(Self.b, "not_arrived")])
+        // The first account has already reset before the publication confirms it.
+        var ahead = scene.event(Self.reset, "confirmed", published: -30,
+            arrivals: [scene.arrived(Self.a, at: -600), scene.answer(Self.b, "not_arrived")])
+        ahead["confirmedAt"] = scene.iso(-30)
+        ahead["confirmedAtBasis"] = "published"
+        let states = [("arrived", try cockpit(scene, Self.announced(scene))),
+                      ("arrived-ahead", try cockpit(scene, ahead)), ("both-waiting", try cockpit(scene, waiting))]
         let root = Self.repository().appendingPathComponent("desktop/cockpit/.tmp/official")
         let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
@@ -80,6 +88,14 @@ import ModelPlanWire
         application.setActivationPolicy(.regular)
         defer { application.setActivationPolicy(savedPolicy) }
 
+        for (state, data) in states {
+            try await captureDeck(data, state: state, owner: owner, bundle: bundle, out: out)
+        }
+    }
+
+    private func captureDeck(_ data: WireCockpitData, state: String, owner: CockpitConsoleOwner,
+                             bundle: VerifiedCockpitBundle, out: URL) async throws {
+        let application = NSApplication.shared
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
                 let dark = finish.appearance == .night
@@ -105,14 +121,62 @@ import ModelPlanWire
                 @MainActor func lit(_ id: String) -> Bool { deck.lastFrame?.lamps.first { $0.partId == id + "-lamp" }?.state == .orange }
                 // Both accounts have their key before the picture.
                 try await wait("the Quota page with both accounts") { lit("key-page-quota") && lamps().contains("key-sub-2-lamp") }
-                try await picture(window, to: out.appendingPathComponent("quota-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("quota-\(state)-\(finish.name)-\(locale).png"))
+                if state == "arrived-ahead" { continue }
 
                 let alerts = try XCTUnwrap(deck.input.parts["key-alert"])
                 XCTAssertTrue(alerts.accessibilityPerformPress(), "the Alerts key took no press")
                 try await wait("the Alerts page") { lit("key-alert") }
-                try await picture(window, to: out.appendingPathComponent("alerts-arrived-\(finish.name)-\(locale).png"))
+                try await picture(window, to: out.appendingPathComponent("alerts-\(state)-\(finish.name)-\(locale).png"))
             }
         }
+    }
+
+    // MARK: - Deck reset news (#3956)
+
+    func testD3515ConfirmedResetNewsKeepsWaitingAccounts() throws {
+        let noon = try XCTUnwrap(Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date()))
+        let scene = D3494Scene(now: noon)
+        for state in ["both-waiting", "two-same-plan"] {
+            let data = try confirmedReset(scene, state: state)
+            XCTAssertEqual(data.subscriptions.map(\.subscriptionRef), [Self.a, Self.b], state)
+            let events = try XCTUnwrap(data.details?.resetEvents)
+            XCTAssertEqual(events.count, 1, state)
+            let event = try XCTUnwrap(events.first)
+            XCTAssertEqual(event.id, Self.reset)
+            XCTAssertEqual(event.kind, .directReset)
+            XCTAssertEqual(event.status, .confirmed)
+            XCTAssertEqual(event.confirmedAt?.rawValue, scene.iso(-120))
+
+            let row = try XCTUnwrap(data.projection.rows.first { $0.id == event.rowId })
+            XCTAssertEqual(row.accounts.compactMap(\.subscriptionRef), [Self.a, Self.b], state)
+            XCTAssertTrue(row.accounts.allSatisfy { event.planIds?.contains($0.plan.id) ?? true })
+            let arrivals = try XCTUnwrap(event.arrivals)
+            XCTAssertEqual(arrivals.count, 2, state)
+            // The Deck keeps the news while a matching account is still waiting.
+            let waiting = arrivals.filter { $0.state == .notArrived }.map(\.subscriptionRef)
+            XCTAssertEqual(waiting, state == "both-waiting" ? [Self.a, Self.b] : [Self.b], state)
+            if state == "two-same-plan" {
+                let first = try XCTUnwrap(arrivals.first { $0.subscriptionRef == Self.a })
+                XCTAssertEqual(first.state, .arrived)
+                XCTAssertEqual(first.arrivedAt?.rawValue, event.confirmedAt?.rawValue)
+            }
+        }
+    }
+
+    /// A confirmed reset for two accounts: both still waiting, or the first one already arrived.
+    private func confirmedReset(_ scene: D3494Scene, state: String) throws -> WireCockpitData {
+        let midnight = Calendar.current.startOfDay(for: scene.now)
+        let offset = max(-120, midnight.timeIntervalSince(scene.now))
+        let first = state == "two-same-plan" ? scene.arrived(Self.a, at: offset) : scene.answer(Self.a, "not_arrived")
+        var event = scene.event(Self.reset, "confirmed", published: offset,
+                                arrivals: [first, scene.answer(Self.b, "not_arrived")])
+        event["kind"] = "direct_reset"
+        event["confirmedAt"] = scene.iso(offset)
+        event["confirmedAtBasis"] = "published"
+        let differentPlans = state == "both-waiting"
+        if differentPlans { event.removeValue(forKey: "planIds") }
+        return try cockpit(scene, event, differentPlans: differentPlans)
     }
 
     // MARK: - The card
@@ -224,11 +288,18 @@ import ModelPlanWire
 
     /// The engine's cockpit reply with the card's rows and event: the checked-in wire capture, without its own sessions,
     /// alerts and history.
-    private func cockpit(_ scene: D3494Scene, _ event: [String: Any]) throws -> WireCockpitData {
+    private func cockpit(_ scene: D3494Scene, _ event: [String: Any], differentPlans: Bool = false) throws -> WireCockpitData {
         let capture = Self.repository().appendingPathComponent("schema/app-cli/captures/WireCockpitData.json")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: capture)) as? [String: Any])
-        let projection = try XCTUnwrap(try scene.reply([event])["projection"] as? [String: Any])
-        let accounts = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first?["accounts"] as? [[String: Any]])
+        var projection = try XCTUnwrap(try scene.reply([event])["projection"] as? [String: Any])
+        var rows = try XCTUnwrap(projection["rows"] as? [[String: Any]])
+        var accounts = try XCTUnwrap(rows.first?["accounts"] as? [[String: Any]])
+        if differentPlans {
+            let second = try XCTUnwrap(accounts.firstIndex { $0["subscriptionRef"] as? String == Self.b })
+            accounts[second]["plan"] = ["id": "plus", "name": ["en": "Plus", "zh": "Plus"]] as [String: Any]
+            rows[0]["accounts"] = accounts
+            projection["rows"] = rows
+        }
         root["projection"] = projection
         var subscriptions: [[String: Any]] = []
         for account in accounts {

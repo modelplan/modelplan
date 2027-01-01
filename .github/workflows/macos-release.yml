@@ -9,12 +9,12 @@ name: macOS release signing
 # commit SHA because the sign job's runner later holds the Developer ID key.
 #
 # D531/D594 updater path (input updater, on by default from build 11): the build job compiles Sparkle in with the fixed
-# feed below; after notarization the feed job, the only job bound to the separate macos-update environment (owner
+# feed below; after notarization the feed job, bound to the separate macos-update environment (owner
 # approval again), signs the stapled archive with the Sparkle EdDSA key, writes the channel's feed (appcast-beta.xml for
 # beta; appcast.xml and appcast-beta.xml for stable, R1393-9) and leaves a draft GitHub release. Each feed holds this one
-# release only (CR-1796701374: no earlier entries are carried forward). Nothing is uploaded to the update host: the
-# owner runs update_publish.py check-upload --run-id, which compares the draft with this run's own artifact and with the
-# live feeds, before uploading the archive, then the feeds, by hand (desktop/native/update/README.md). The package's
+# release only (CR-1796701374: no earlier entries are carried forward). After the prerelease is public and rehearsed,
+# macos-update-publish.yml compares the files with this run's artifact and the live feeds, then uploads the verified
+# archive and feeds in order (desktop/native/update/README.md). The package's
 # default update channel (ModelPlanUpdateChannel) is the channel input, and the feed job publishes only on it. Each job sees only its own keys. Sparkle docs: publishing (EdDSA, sign_update), sandboxing/code signing (no --deep).
 #
 # #3059: an approval can wait while a newer train at the accepted commit fails. So sign and feed, right before their first
@@ -230,6 +230,7 @@ jobs:
           fi
           if [ "$UPDATER" = true ]; then
             test -s desktop/native/update/sparkle-public-key.txt || { echo "::error::commit desktop/native/update/sparkle-public-key.txt first"; exit 1; }
+            bash desktop/native/tools/package-neutral.sh --check-sparkle-key
             # Release notes are for the feed; an owner test package never enters one (D625, D665).
             if [ "$OWNER_TEST" != true ]; then
               for lang in en zh; do
@@ -252,7 +253,7 @@ jobs:
           python-version: "3.12"
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         with:
-          go-version: "1.24"
+          go-version: "1.24.13"
       - name: Pin Xcode 26.6 (17F113)
         run: |
           python3 - <<'PY'
@@ -277,30 +278,19 @@ jobs:
           PY
       - name: Test release gates with synthetic values only
         run: python3 -m unittest discover -s desktop/native/tools/distribution -p 'test_*.py' -v
-      - name: Require the release candidate CLI tree to match its reviewed pin
-        if: ${{ !inputs.owner_test }}
-        run: python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --release-candidate
       - name: Fetch the approved prebuilt credential helper
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 desktop/native/tools/distribution/fetch_credential_artifact.py --output "$RUNNER_TEMP/credential-agent-input" --github-env "$GITHUB_ENV"
-      - name: Fetch CLI archives from the reviewed native consent pin
-        if: ${{ !inputs.owner_test }}
-        run: python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
-      # The tools here are the accepted commit's own, and it may predate the owner source build (#3541): such a commit
-      # has no source_cli.py and is packaged with the reviewed consent pin release, as before.
-      - name: Build owner CLI archives from the accepted commit
-        if: ${{ inputs.owner_test }}
+      - name: Build CLI archives from the accepted commit
         env:
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          OWNER_TEST: ${{ inputs.owner_test }}
         run: |
           set -euo pipefail
-          if [ -f desktop/native/tools/distribution/source_cli.py ]; then
-            python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives"
-          else
-            echo "::warning::$SOURCE_COMMIT predates the source CLI build: packaging the consent pin release"
-            python3 desktop/native/tools/distribution/release.py fetch-cli --pin desktop/native/consent-cli-pin.json --output "$RUNNER_TEMP/cli-archives"
-          fi
+          mode=--app
+          if [ "$OWNER_TEST" = true ]; then mode=; fi
+          python3 desktop/native/tools/distribution/source_cli.py --subject . --sha "$SOURCE_COMMIT" --out "$RUNNER_TEMP/cli-archives" ${mode:+"$mode"}
       - name: Build the Apple silicon release app (ad-hoc, signed later)
         env:
           MODELPLAN_EDITION: official
@@ -325,7 +315,7 @@ jobs:
           fi
       - name: Require the one-app name, identifier and official edition
         run: python3 desktop/native/tools/distribution/check_release_names.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --edition official
-      - name: Verify the bundled helper against the accepted source or release pin
+      - name: Verify the bundled helper against the accepted source
         env:
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           OWNER_TEST: ${{ inputs.owner_test }}
@@ -333,13 +323,9 @@ jobs:
           set -euo pipefail
           # The owner test parts carry the unverified consent identity (package-neutral.sh --owner-test-parts, as
           # desktop.yml's owner test build); the release package must carry the release identity.
-          if [ "$OWNER_TEST" = true ] && [ -f desktop/native/tools/distribution/source_cli.py ]; then
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT"
-          elif [ "$OWNER_TEST" = true ]; then
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json
-          else
-            python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --pin desktop/native/consent-cli-pin.json --require-release-identity
-          fi
+          mode=--require-release-identity
+          if [ "$OWNER_TEST" = true ]; then mode=; fi
+          python3 desktop/native/tools/distribution/check_cli_pin_consistency.py --app "$RUNNER_TEMP/release-build/ModelPlan.app" --source-sha "$SOURCE_COMMIT" ${mode:+"$mode"}
       - name: Reject known private SPI in the built release binary
         working-directory: cli
         run: go run ./internal/releaseguard/cmd --binary "$RUNNER_TEMP/release-build/ModelPlan.app/Contents/MacOS/ModelPlan"

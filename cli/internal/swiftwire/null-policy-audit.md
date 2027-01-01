@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 # Optional wire null audit
 
-This inventory covers the 96 optional/nullable fields reachable from the production
+This inventory covers the 97 optional/nullable fields reachable from the production
 wire roots, including shared rows. It audits the consumer, not just Go's pointer
 representation. `null` tags describe the field's state model; required-key and
 outcome/authorization constraints apply separately. In particular, a required
@@ -50,7 +50,7 @@ schema/Swift rule before the operation can be consumed; rejected input leaves th
 operation available for a valid result. AccessToken is therefore forbidden-null.
 No credential content is logged or included in assertion messages.
 
-## Outputs (78 fields)
+## Outputs (79 fields)
 
 Evidence references name the producer and the production decoder consuming each
 field. `coalesced` means no third state is exposed: absence/null both produce the
@@ -155,6 +155,7 @@ containers and failure ID retain their required-key checks.
 | rows.ResetSource.URL | coalesced | Absent/null both mean no source link; only producer-approved links can be emitted. |
 | rows.Account.SubscriptionRef | coalesced | [values.go:56](../rows/values.go#L56), `buildAccounts`; `RowsAccount` absent/null both have no subscription reference; present references still validate. |
 | rows.Account.Activity | coalesced | `rows.buildAccounts` publishes admitted per-session activity only for its verified account. Generated `RowsAccount.init(from:)` normalizes absent/null or malformed optional lists to nil. `EngineDockContentProvider` then has no working evidence; valid lists still require matching member/binding, phase and record/expiry times, never a provider or peer-rate fallback. Generated capture mutations and `NormalEntryActivityTests` cover absent, working, stale, mismatched, expiry and lifecycle behavior. |
+| rows.AccountActivity.SubagentAt | forbidden | [validate.go](../rows/validate.go), `validActivityWindow`: ordinary turns omit the child write time. `RowsAccountActivity` rejects explicit null and treats a malformed timestamp as missing. Without the child time the Dock uses the ordinary phase deadline. |
 | rows.Account.AccountLocator | coalesced | Same projection/decoder: absent/null both have no account locator; present locators still validate. |
 | rows.Account.Credits | coalesced | Same projection/decoder: absent/null both have no credit reading. |
 | rows.Account.ObservedAt | coalesced | Same projection/decoder: absent/null both have no observation timestamp. |
@@ -209,6 +210,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaDisplay.TightestWindowID | forbidden | Same projection (Q2), `fillQuotaCells`: absent when neither cell holds a usable window. |
 | rows.QuotaCell.WindowID | forbidden | Same projection (D794): absent when the group has no plan-wide window. |
 | rows.QuotaCell.Scoped | forbidden | Same projection (D794): omission means the window is plan-wide. |
+| rows.QuotaCell.PlanWindowID | forbidden | `fillQuotaCells` (#3278) supplies the underlying plan column only when a narrower scope takes the cell. |
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
@@ -233,6 +235,9 @@ containers and failure ID retain their required-key checks.
 | InitializeParams.DoNotRead | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means nothing is hidden in the app, so everything is read. The engine refuses an invalid list with `invalid_params`. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 | ReaderKeyResult.Refused | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the saved key is not known to be refused (or an engine that does not say), so the app shows no refusal. |
+| CockpitUsageSession.TitleOrigin / TokenShares / LastModel / SameMinuteNumber | forbidden | [cockpit_usage.go](../../cmd/modelplan/cockpit_usage.go), engine to client only: omission means an older engine, or nothing to say (labels off, no known model, a session alone in its minute). The row is shown without them. |
+| CockpitTokenShare.Percent | forbidden | Omission means the share is not a stated percent; State says why. |
+| CockpitLastModel.Model / ModelDisplay / Approx / Effort / Fast | forbidden | Omission means not known, not a fallback, not reported and not in fast mode; at least one of Model and ModelDisplay is present. |
 | ReaderKeyResult.SavedGeneration | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the record of the saved key cannot be read (or an engine that does not say), so the app keeps both keys of an unconfirmed save. |
 
 The output DTO implementations are generated together in

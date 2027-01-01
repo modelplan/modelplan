@@ -200,7 +200,7 @@ type CockpitRecentSession struct {
 	LastObservedAt time.Time           `json:"lastObservedAt"`
 	// ProjectKind is where the session's work lives (D470); absent for a session recorded before kinds were kept.
 	ProjectKind CockpitProjectKind `json:"projectKind,omitempty" null:"forbidden"`
-	// Title is the tool's own generated or user-set title (a Codex thread with no name: its first message, one bounded line), only while project labels are on.
+	// Title is the title the person or the tool gave the session, only while project labels are on. Never its first message.
 	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
 	// TotalTokens is the session's total tokens over its recorded days (input, output, cache; D470), and CostUsd its
 	// ≈cost. Both are absent while unknown, never zero. ModelApprox marks a dated fallback model.
@@ -400,13 +400,15 @@ type CockpitSession struct {
 	LastObservedAt time.Time           `json:"lastObservedAt"`
 	State          string              `json:"state"`
 	Rate           *float64            `json:"rate" null:"coalesced"`
+	// LiveSpeed (liveSpeedV1, #4254) is Rate with its usual value, state and words.
+	LiveSpeed *rows.LiveSpeed `json:"liveSpeed,omitempty" null:"forbidden"`
 	// Fast is present (true) only for a session whose recorded speed mode is the harness's fast
 	// mode. Absent means the mode was not reported or was standard; the ledger cannot tell those apart.
 	Fast *bool `json:"fast,omitempty" null:"forbidden"`
 	// StartedAt is the start of the session's first recorded turn; the strip's elapsed time counts from it
 	// (CKP-STRIP-16, owner D277). Absent when the producer has no start for the session.
 	StartedAt *time.Time `json:"startedAt,omitempty" null:"forbidden"`
-	// Title is the tool's own generated or user-set title, only while project labels are on (D470).
+	// Title is the title the person or the tool gave the session, only while project labels are on (D470). Never its first message.
 	Title *string `json:"title,omitempty" null:"forbidden" schema:"minLength=1,maxLength=96"`
 	// ProjectKind is where the session's work lives (D470); absent for a session recorded before kinds were kept.
 	ProjectKind CockpitProjectKind `json:"projectKind,omitempty" null:"forbidden"`

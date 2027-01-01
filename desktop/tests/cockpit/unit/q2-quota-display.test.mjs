@@ -73,6 +73,16 @@ test('Q2: the display verdict gates the running lamp',()=>{
  }
 });
 
+test('Q2: a Claude child keeps the lamp lit after the parent ages out',()=>{
+ const base=table.cases.find(c=>c.name==='normal over normal');
+ const subscriptionRef='lamp-member';
+ const activity={bindingVerified:true,subscriptionRef,phase:'model',recordAt:new Date(now-12*60_000).toISOString(),
+  subagentAt:new Date(now-9*60_000).toISOString(),expiresAt:new Date(now+60_000).toISOString()};
+ const account={...base.account,subscriptionRef,activity:[activity]};
+ const row={...base.row,id:'claude',consent:'allowed'};
+ assert.equal(rowOf({...base,row,account}).workingUntil,now+60_000);
+});
+
 test('Q2: the page wakes at the next verdict',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),next=c.display.find(entry=>entry.from);
  assert.ok(quotaDeadline([rowOf(c)],now)<=Date.parse(next.from));
@@ -84,21 +94,20 @@ test('Q2: the overview keeps two cells, the short one first',()=>{
  assert.equal(tightest.wire.role,'session');
 });
 
-test('Q2: the legacy overview keeps its cells without inferring a quota verdict',()=>{
+test('Q2: the overview draws no cells without a quota verdict',()=>{
  const c=table.cases.find(x=>x.name==='the cells hold the short and the long window');
  const row=rowOf({...c,display:undefined});
  const {fields,tightest}=quotaCells(row);
- assert.deepEqual(fields.map(w=>w?.wire.role),['session','weekly']);
- assert.deepEqual(fields.map(w=>w?.remaining),[60,70]);
+ assert.deepEqual(fields,[undefined,undefined]);
  assert.equal(tightest,undefined);
  assert.equal(displayedWindow(row),undefined);
  assert.equal(row.display.readingUsable,false);
  assert.equal(row.display.available,false);
 });
 
-test('Q2: a legacy row without an account still offers consent review',()=>{
+test('Q2: a row without an account offers consent review from its verdict',()=>{
  const c=table.cases.find(x=>x.name==='the cells hold the short and the long window');
- const row={...c.row,state:'needs_consent',consent:'unset',surfaces:[],accounts:[]};
+ const row={...c.row,state:'needs_consent',consent:'unset',surfaces:[],accounts:[],quotaDisplay:[{...c.display[0],state:'consent',windows:[],cells:[{},{}]}]};
  const [entry]=quotaRows({projection:{rows:[row]},subscriptions:[]},now);
  assert.equal(entry?.id,'consent:'+row.id);
  assert.equal(entry.consent,true);
@@ -167,9 +176,9 @@ test('Q2: the available list follows the engine order, billed per use last',()=>
  assertChartOrder(list,names.slice(1).reverse(),'available subscriptions');
 });
 
-test('Q2: without the object (an older engine) values stay and no conclusion is drawn',()=>{
+test('Q2: without the object neither values nor conclusions are drawn',()=>{
  const c=table.cases.find(x=>x.name==='runs_out over runs_out'),row=rowOf({...c,display:undefined});
- assert.deepEqual(row.windows.map(w=>[w.remaining,w.runOut]),[[60,null],[70,null]]);
+ assert.deepEqual(row.windows.map(w=>[w.remaining,w.runOut]),[[null,null],[null,null]]);
  assert.equal(row.display.available,false);
  assert.equal(displayedWindow(row),undefined);
 });
