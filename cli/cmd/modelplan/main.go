@@ -473,7 +473,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitErr
 	}
 	if !readOnlyCommand && quota.IdentityOff() {
-		if err := quota.EraseCodexHolds(st.Dir); err != nil {
+		if err := quota.EraseCodexHolds(st.Dir); err != nil && !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
 			fmt.Fprintln(stderr, err)
 			return exitErr
 		}

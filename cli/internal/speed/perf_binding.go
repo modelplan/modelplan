@@ -221,11 +221,18 @@ func EraseCodexHolds(cache string, invalidate func() error) error {
 	return EraseCodexHoldsLocked(cache, invalidate)
 }
 
+// ErrCodexHoldsUnreadable means the period was invalidated but the stored
+// references still need erasure when performance history becomes readable.
+var ErrCodexHoldsUnreadable = errors.New("performance ledger unreadable; retry cleanup")
+
 // EraseCodexHoldsLocked is for cleanup that already holds the ledger locks.
 func EraseCodexHoldsLocked(cache string, invalidate func() error) error {
 	l, ok := loadPerfUpTo(cache, recoverMax)
 	if !ok {
-		return invalidate()
+		if err := invalidate(); err != nil {
+			return err
+		}
+		return ErrCodexHoldsUnreadable
 	}
 	return l.settleCodexHolds(cache, "", "", time.Time{}, time.Time{}, 0)
 }

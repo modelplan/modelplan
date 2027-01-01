@@ -738,11 +738,6 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 		if scopeClass == consent.Bridge && name == "native.json" || scopeClass == consent.Credential && (name == "native.json" || name == "codexbar.json") {
 			continue
 		}
-		// Disconnect already removed the account. Leave opaque performance history
-		// alone, but still filter older ledgers with a known layout and no start.
-		if name == "perf.json" && tool == toolid.Codex && history && !speed.CanFilterPerfForCleanup(p.Cache) {
-			continue
-		}
 		if err := filterCachedSource(filepath.Join(observed, name), name, tool, history, legacy); err != nil {
 			return err
 		}

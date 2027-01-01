@@ -1494,12 +1494,16 @@ func TestCodexMonthlyCreditLimitPrecedence(t *testing.T) {
 
 func TestRefreshCodexAccountUnreadablePerformance(t *testing.T) {
 	for name, contents := range map[string]string{
-		"legacy": `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`,
-		"damaged": `{"schemaVersion":4,"sessions":[`,
-		"newer": `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","future":true}`,
+		"legacy":       `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`,
+		"damaged":      `{"schemaVersion":4,"sessions":[`,
+		"newer":        `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","future":true}`,
+		"identity off": `{"schemaVersion":99,"since":"2026-01-01T00:00:00Z","sessions":[{"source":"codex","held":{"ref":"old"}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
 			isolateHome(t)
+			if name == "identity off" {
+				t.Setenv("MODELPLAN_IDENTITY", "off")
+			}
 			cache := t.TempDir()
 			bin, _ := fakeCodex(t, acctResponse)
 			path := speed.PerfPath(cache)

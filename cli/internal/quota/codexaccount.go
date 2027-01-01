@@ -939,7 +939,8 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	}
 	defer admission()
 	if IdentityOff() {
-		if err := EraseCodexHolds(cache); err != nil {
+		// The old period is already invalid. Quota can refresh while erasure awaits a retry.
+		if err := EraseCodexHolds(cache); err != nil && !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
 			return err
 		}
 	}

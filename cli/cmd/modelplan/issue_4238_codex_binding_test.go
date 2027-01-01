@@ -876,31 +876,89 @@ func TestCodexHeldSessionsUnreadableLedger(t *testing.T) {
 }
 
 func TestCodexHeldSessionsUnreadableCleanup(t *testing.T) {
-	for _, action := range []string{"runtime", "saved login revoke", "saved login forget", "identity off", "disconnect"} {
-		t.Run(action, func(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		scope  string
+		forget bool
+	}{
+		{"runtime revoke", consent.ScopeCodexRuntimeUsage, false},
+		{"runtime forget", consent.ScopeCodexRuntimeUsage, true},
+		{"saved login revoke", consent.ScopeCodexAccountUsageSavedLogin, false},
+		{"saved login forget", consent.ScopeCodexAccountUsageSavedLogin, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			j := newBindingJourney(t)
-			j.holdTwo()
-			restore := j.hideHeldLedger()
-			p := quota.Paths{Cache: j.st.Dir}
-			var err error
-			switch action {
-			case "runtime":
-				err = quota.EraseScope(p, consent.ScopeCodexRuntimeUsage, false)
-			case "saved login revoke", "saved login forget":
-				err = quota.EraseScope(p, consent.ScopeCodexAccountUsageSavedLogin, action == "saved login forget")
-			case "identity off":
-				t.Setenv("MODELPLAN_IDENTITY", "off")
-				j.observe(5)
-				t.Setenv("MODELPLAN_IDENTITY", "")
-			case "disconnect":
-				err = quota.ForgetTool(p, "codex")
+			ref := j.holdTwo()
+			hold := quota.CodexSessionIngest(j.st.Dir, j.at(4)).CodexHold
+			if hold == nil {
+				t.Fatal("missing original hold")
 			}
+			restore := j.hideHeldLedger()
+			state, err := consent.Load(consent.Path())
 			if err != nil {
 				t.Fatal(err)
 			}
+			grant := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch,
+				ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion}
+			if tc.forget {
+				grant.Forget = []string{tc.scope}
+			} else {
+				grant.Deny = []string{tc.scope}
+			}
+			receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{
+				Cleanup: func(scope string, forget bool) error { return cleanupScope(j.st, scope, forget) },
+			})
+			admission := consent.Capture()
+			if err != nil || !receipt.Committed || receipt.Code != "cleanup_pending" || !admission.CleanupPending(tc.scope) ||
+				admission.State().AllowsScope(tc.scope, admission.Mode()) {
+				t.Fatalf("expected withdrawal with cleanup owed: %+v, %v", receipt, err)
+			}
+			current := quota.CodexSessionIngest(j.st.Dir, j.at(5)).CodexHold
+			if tc.scope == consent.ScopeCodexRuntimeUsage && current != nil {
+				t.Fatal("withdrawn runtime still supplies a hold")
+			}
+			if tc.scope == consent.ScopeCodexAccountUsageSavedLogin && (current == nil || current.Period == hold.Period) {
+				t.Fatal("withdrawal left the original period usable")
+			}
 			restore()
-			j.verify(8, accountA)
+			if err := consent.RetryCleanup(consent.Path(), func(scope string, forget bool, guard consent.EraseGuard) error {
+				return cleanupScopeGuarded(j.st, scope, forget, guard)
+			}); err != nil {
+				t.Fatal(err)
+			}
+			admission = consent.Capture()
+			if admission.CleanupPending(tc.scope) {
+				t.Fatal("cleanup still pending after retry")
+			}
+			if admission.State().AllowsScope(tc.scope, admission.Mode()) {
+				t.Fatal("retry restored the withdrawn permission")
+			}
+			data, err := os.ReadFile(speed.PerfPath(j.st.Dir))
+			if err != nil || bytes.Contains(data, []byte(ref)) {
+				t.Fatalf("held reference survived retry: %v", err)
+			}
 			j.checkSettledHolds("")
 		})
 	}
+}
+
+func TestCodexHeldSessionsUnreadableIdentityOff(t *testing.T) {
+	j := newBindingJourney(t)
+	j.holdTwo()
+	hold := quota.CodexSessionIngest(j.st.Dir, j.at(4)).CodexHold
+	restore := j.hideHeldLedger()
+	t.Setenv("MODELPLAN_IDENTITY", "off")
+	if err := quota.EraseCodexHolds(j.st.Dir); err != speed.ErrCodexHoldsUnreadable {
+		t.Fatalf("expected pending cleanup, got %v", err)
+	}
+	t.Setenv("MODELPLAN_IDENTITY", "")
+	current := quota.CodexSessionIngest(j.st.Dir, j.at(5)).CodexHold
+	if hold == nil || current == nil || current.Period == hold.Period {
+		t.Fatal("identity off did not invalidate the old hold")
+	}
+	restore()
+	if err := quota.EraseCodexHolds(j.st.Dir); err != nil {
+		t.Fatal(err)
+	}
+	j.checkSettledHolds("")
 }

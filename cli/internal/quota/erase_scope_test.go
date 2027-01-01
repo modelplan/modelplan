@@ -354,3 +354,48 @@ func TestHistoryClearRemovesTheLongHistoryOfSubagents(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDisconnectUnreadablePerformance(t *testing.T) {
+	const ledger = `{"schemaVersion":99,"sessions":[{"source":"codex","held":{"ref":"held-account"}},{"source":"claude-code","key":"other"}],"rows":[{"source":"codex"},{"source":"claude-code"}]}`
+	for _, damaged := range []bool{false, true} {
+		name := "newer"
+		if damaged {
+			name = "damaged"
+		}
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			p := Paths{Cache: t.TempDir()}
+			path := speed.PerfPath(p.Cache)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if damaged {
+				const broken = `{"schemaVersion":4,"sessions":[`
+				write(broken)
+				if err := ForgetTool(p, "codex"); err == nil || err.Error() != "cached readings invalid" {
+					t.Fatalf("expected a retryable parse error, got %v", err)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != broken {
+					t.Fatalf("damaged file changed: %v", err)
+				}
+				write(strings.Replace(ledger, `"schemaVersion":99`, `"schemaVersion":4,"since":"2026-01-01T00:00:00Z"`, 1))
+			} else {
+				write(ledger)
+			}
+			if err := ForgetTool(p, "codex"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || bytes.Contains(got, []byte("codex")) || bytes.Contains(got, []byte("held-account")) ||
+				bytes.Count(got, []byte("claude-code")) != 2 || !bytes.Contains(got, []byte("other")) {
+				t.Fatalf("wrong remaining history: %s (%v)", got, err)
+			}
+		})
+	}
+}
