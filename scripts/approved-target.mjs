@@ -422,17 +422,22 @@ export function declaredSurfaces(body, looks = []) {
   const required = new Set();
   let change = false;
   for (const line of visible(body).split("\n")) {
-    const value = VISUAL_LINE.exec(line)?.[1].toLowerCase().replace(/[`*]/g, "");
-    if (!value) continue;
+    const value = VISUAL_LINE.exec(line)?.[1].toLowerCase().replace(/[`*]/g, "").trim();
+    if (!value || /^(?:none|no)(?![\p{L}\p{N}_])/u.test(value)) continue;
+    change = true;
     // A comma separates two declarations, even when their words could form an alias.
     const words = value.match(/[\w-]+|[^\s\w-]+/g) ?? [];
-    if (words.some(word => /\w/.test(word) && word !== "none" && word !== "no")) change = true;
     for (let i = 0; i < words.length; i++) {
       const pair = names.get(`${words[i]}-${words[i + 1]}`);
       if (pair) {
         required.add(pair);
         i++;
-      } else if (names.has(words[i])) required.add(names.get(words[i]));
+      } else {
+        const word = words[i];
+        for (const part of names.has(word) ? [word] : word.split("-")) {
+          if (names.has(part)) required.add(names.get(part));
+        }
+      }
     }
   }
   return change ? [...required] : null;

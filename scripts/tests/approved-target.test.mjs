@@ -1338,6 +1338,15 @@ test("#4554: visual declarations require only the named surfaces", () => {
     ["quota, widget", ["quota", "widget"]],
     ["grip, knob, base, session-lamps, session-cards", ["deck"]],
     ["none", null],
+    ["", null],
+    ["none (the same picture, drawn when its first display pass is lost)", null],
+    ["none, widget unchanged", null],
+    ["no (Deck unchanged)", null],
+    ["noteworthy", []],
+    ["修改按钮颜色", []],
+    ["widget-card", ["widget"]],
+    ["session-cards", ["deck"]],
+    ["quota-widget", ["widget"]],
     ["yes, wording only", []],
   ]) assert.deepEqual(declaredSurfaces(`Visual-change: ${line}`), expected, line);
 });
@@ -1352,6 +1361,10 @@ test("#4554: a page covers the Deck, but each named page needs its own source", 
   assert.deepEqual(check("yes, wording only", quota), []);
   assert.deepEqual(check("no", "none, internal"), []);
   assert.deepEqual(check("hover card", "widget#tile-prepaid"), []);
+  assert.match(check("修改按钮颜色", "none, internal")[0], /registered source/);
+  assert.deepEqual(check("none (the same picture, drawn when its first display pass is lost)", "none, internal"), []);
+  assert.deepEqual(check("widget-card", "widget#tile-prepaid"), []);
+  assert.match(check("widget-card", quota)[0], /missing.*widget/i);
 });
 
 test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {
