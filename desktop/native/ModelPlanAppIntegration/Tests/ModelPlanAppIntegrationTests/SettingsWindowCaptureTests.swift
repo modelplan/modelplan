@@ -955,10 +955,14 @@ private actor SettingsSceneEngine: EngineClient {
             : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。", in: row))
     }
 
-    func testCaptureSettingsWindowWhenRequested() async throws {
+    func testCaptureSettingsWindowWhenRequested() throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
         }
+        try runSettingsCapture { try await self.captureSettingsWindow(into: destination) }
+    }
+
+    private func captureSettingsWindow(into destination: String) async throws {
         let folder = URL(fileURLWithPath: destination, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let application = NSApplication.shared

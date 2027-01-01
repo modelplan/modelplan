@@ -7,6 +7,26 @@ import ModelPlanDock
 import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
+/// The split Settings window can reach XCTest's Swift error observer while an async test
+/// is unwinding. Keep the capture's task separate from XCTest's async invocation and
+/// return its error to the synchronous test after the main actor has finished drawing.
+@MainActor func runSettingsCapture(_ capture: @escaping @MainActor () async throws -> Void) throws {
+    let finished = XCTestExpectation(description: "Settings capture finished")
+    var result: Result<Void, Error>?
+    Task { @MainActor in
+        do {
+            try await capture()
+            result = .success(())
+        } catch {
+            result = .failure(error)
+        }
+        finished.fulfill()
+    }
+    // The capture step already has this limit. XCTest pumps the main run loop while waiting.
+    XCTAssertEqual(XCTWaiter.wait(for: [finished], timeout: 23 * 60), .completed)
+    try XCTUnwrap(result).get()
+}
+
 @MainActor func normalEntryTestEnvironment() -> DockEdgeEnvironment {
     .init(displays:[.init(id:"synthetic-display",frame:.init(x:0,y:0,width:1440,height:900),visibleFrame:.init(x:0,y:80,width:1440,height:820))],
           layouts:[],primaryDisplayID:"synthetic-display",pointer:CGPoint(x:700,y:400))
