@@ -103,6 +103,27 @@ import XCTest
         }
     }
 
+    func testLegacyAnnouncementStaysVisibleUntilAllMatchesRetire() throws {
+        let (surface, now) = try Self.glance("announced")
+        let subject = try XCTUnwrap(surface.subject)
+        let legacy = try WireSurfaceSubject(memberId: subject.memberId, name: subject.name, rest: subject.rest,
+                                            mark: subject.mark, spoken: subject.spoken)
+        XCTAssertNil(legacy.resetEventId)
+        let events = ["first", "second"].map { id in
+            EngineResetEvent(id: id, rowID: "tool", provider: "tool", status: "announced",
+                             publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                             planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(7200),
+                             scheduledThrough: now.addingTimeInterval(7200))
+        }
+        let clock = DockNewsClockStore()
+        let later = now.addingTimeInterval(1800)
+        clock.look([DockNewsClock.key(eventID: events[0].id, status: "announced")], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: events, clock: clock, now: later))
+        clock.look([DockNewsClock.key(eventID: events[1].id, status: "announced")], at: now)
+        XCTAssertTrue(TEGlanceFace.isRetiredReset(legacy, events: events, clock: clock, now: later))
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: [], clock: clock, now: later))
+    }
+
     func testRetiredResetStaysOutOfGlanceOnTheNextAnswer() throws {
         let clock = DockNewsClockStore()
         let (surface, now) = try Self.glance("confirmed_reset")

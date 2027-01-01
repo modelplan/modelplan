@@ -48,7 +48,7 @@ import ModelPlanWire
             if case .arrived? = $0.arrivals[subject.memberId] { return false }
             return $0.status == "announced" && $0.scheduledFrom != nil && !settled.contains($0.id)
         }
-        return announced.contains(where: retired)
+        return !announced.isEmpty && announced.allSatisfy(retired)
     }
 
     private var subject: WireSurfaceSubject? {
