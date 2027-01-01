@@ -19,9 +19,16 @@ import AppKit
   public private(set) var text: String
   private let systemField: NSTextField
 
-  public init(_ text: String, finish: TEWindowFrame.Finish) {
+  public init(_ text: String, finish: TEWindowFrame.Finish, selectable: Bool = false) {
     self.text = text
     systemField = systemLabel(text, color: .secondaryLabelColor)
+    systemField.isSelectable = selectable
+    if selectable {
+      systemField.maximumNumberOfLines = 0
+      systemField.cell?.isScrollable = false
+      systemField.cell?.wraps = true
+      systemField.lineBreakMode = .byCharWrapping
+    }
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
@@ -51,6 +58,13 @@ import AppKit
     super.setFrameSize(newSize)
     needsLayout = true
   }
+  func size(fittingWidth width: CGFloat) -> NSSize {
+    let natural = intrinsicContentSize
+    guard natural.width > width, let cell = systemField.cell else { return natural }
+    let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
+    return NSSize(width: width, height: max(natural.height, ceil(cell.cellSize(forBounds: bounds).height)))
+  }
+
   public override var intrinsicContentSize: NSSize {
     // The label's intrinsic size leaves out the inset it draws its words with.
     let size = systemField.cell?.cellSize ?? systemField.intrinsicContentSize

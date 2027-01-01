@@ -35,7 +35,7 @@ test('the consent row names the same saved sign-in for every tool',()=>{
   kimi:'~/.kimi-code/credentials/kimi-code.json'};
  for(const id of ids){
   const html=consentLocationsHTML({appearance:{locale:'en'},detected:[{id,detected:true,quotaSources:['file']}]},id);
-  if(!expected[id])assert.equal(html,`<small title="${escaped(words.unknownSource)}">${words.unknownSourceShort}</small>`,id);
+  if(!expected[id])assert.equal(html,'',id);
   else{
    const full=id==='cursor'?'~/Library/Application Support/Cursor/User/globalStorage/state.vscdb':expected[id];
    assert.equal(html,`<small title="${escaped(full)}">${escaped(expected[id])}</small>`,id);

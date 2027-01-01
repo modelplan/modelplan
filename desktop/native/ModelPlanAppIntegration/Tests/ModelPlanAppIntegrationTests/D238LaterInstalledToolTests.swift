@@ -112,6 +112,7 @@ private actor D238EntryClient: EngineClient {
             settingsStore: settingsStore, createsNativePanels: false,
             makeClient: { _, store in D238EntryClient(store: store, rows: baseline) },
             makeSettingsSurface: { _ in surface }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
         await app.prepare()
         await app.composition.start()
         func titles() throws -> [String] { try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title) }
@@ -132,6 +133,5 @@ private actor D238EntryClient: EngineClient {
 
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.chinese))
         XCTAssertFalse(try titles().contains { $0.contains("已检测到") })
-        await app.composition.stop()
     }
 }

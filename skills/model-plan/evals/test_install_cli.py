@@ -69,6 +69,32 @@ cp "$TEST_ARCHIVE" "$out"
         return subprocess.run(["sh", str(self.skill / "scripts/install-cli.sh")],
                               env=self.env, capture_output=True, text=True, timeout=10)
 
+    def test_path_warning_only_for_an_older_readable_cli(self):
+        self.write_pin(self.checksum)
+        cli = self.bin / "modelplan"
+        for response, expected in [
+            ("echo 'modelplan 9.9.8'", True),
+            ("echo 'modelplan 9.9.9-rc.1'", True),
+            ("echo 'modelplan 9.9.9+build'", False),
+            ("echo 'modelplan v9.9.9'", False),
+            ("echo 'modelplan 9.9.10'", False),
+            ("echo 'modelplan unknown'", False),
+            ("echo 'modelplan 9.9.8 error'", False),
+            ("echo 'modelplan 9.9.8'; exit 1", False),
+        ]:
+            with self.subTest(response=response):
+                cli.write_text('#!/bin/sh\n[ "$1" = version ] || exit 1\n' + response + '\n')
+                cli.chmod(0o755)
+                result = subprocess.run(["python3", str(self.skill / "scripts/check-path.py")],
+                                        env=self.env, capture_output=True, text=True, timeout=5, check=True)
+                self.assertEqual(result.stderr, "")
+                if expected:
+                    self.assertEqual(len(result.stdout.splitlines()), 1)
+                    self.assertIn("older", result.stdout)
+                    self.assertIn("modelplan update", result.stdout)
+                else:
+                    self.assertEqual(result.stdout, "")
+
     def test_newer_cli_installed_during_download_is_kept(self):
         self.write_pin(self.checksum)
         started, release = self.root / "fetch-started", self.root / "fetch-release"

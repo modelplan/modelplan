@@ -9,6 +9,7 @@ import { paintDial, paintDot, paintFinish, paintKeys, paintNav, titleSign, synch
 import { emptyState } from './overlays/empty.js';
 import { fitModelsLower, keepChartFocus } from './pages/models.js';
 import { quotaSelection } from '../../display/quota-page.js';
+import { consentStatus } from '../../display/quota-consent.js';
 import { readersOffMessage } from '../../display/quota-conclusion.js';
 import { fitMomentTitle, fitQuotaConclusion, fitQuotaLines, keepWindowScroll } from './pages/quota-lines.js';
 import { keepTape } from './pages/quota-tape.js';
@@ -123,7 +124,8 @@ function titleOf(c: TE, { selected, focusedTool, visible, maxPage }: Choice, vie
   const { firstRun, pageView, quotaView, emptyQuota, paged } = view;
   const pageName = tePageNames[c.appearance.locale][c.screenPage];
   const waitingHeading = c.screenPage !== 0 && (firstRun || focusedTool) ?
-    pageName + ' · ' + (focusedTool ? teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : c.text('all')) : '';
+    pageName + ' · ' + (!focusedTool ? c.text('all') : consentStatus(c, focusedTool.id, c.model?.quota(false, 'all').rows).waits ?
+      teConsentWords[c.appearance.locale].waitingTitle(focusedTool.name) : focusedTool.name) : '';
   // Usage and Where keep their own title over an alert, a busy reader or readers off, as over the empty state.
   const heading = view.bareTitle ? pageName : waitingHeading || (firstRun && c.appearance.teTour ? teTourWords[c.appearance.locale].firstRun :
     pageView ? pageView.heading! : focusedTool ? pageName + ' · ' + focusedTool.name : quotaView.heading!);
