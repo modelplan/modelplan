@@ -177,7 +177,7 @@ import ModelPlanWire
             // A second route can still supply a reading while the saved key needs replacing.
             let savedKey = row.keyUnconfirmed && row.reason != "key_save_unconfirmed" ? ReaderKeyStatus.unconfirmedReason.value(language)
                 : row.keyRefused && row.reason != "saved_key_refused" ? keyProblem(row.tool) : nil
-            let history = scopes(row.tool).contains(where: { $0.scope == "zai.local_history" }) ? "~/.zcode/cli/db/db.sqlite" : nil
+            let history = Self.historyPath(for: row.tool, scopes: scopes(row.tool))
             let lastRead = row.last.isEmpty || row.dismissed ? nil : text("Last read ", "上次读到 ") + row.last
             let reason = row.hidden ? nil : row.reasonLabel
             var details = row.keptForPress ? [] : [account, location, row.localLocation, storage, savedKey, reason, lastRead, history]
@@ -244,64 +244,57 @@ import ModelPlanWire
     static func hasLocalHistory(_ scopes: [WireConsentScope]) -> Bool {
         scopes.contains { $0.scope.hasSuffix(".local_history") && $0.historyKept == true }
     }
-    private func toolTitle(_ tool: String) -> String {
-        let names = ["codex": "Codex", "claude": "Claude Code", "zai": "ZCode", "antigravity": "Antigravity",
-                     "kimi": "Kimi", "gemini": "Gemini CLI", "deepseek": "DeepSeek", "opencodego": "OpenCode Go",
-                     "kiro": "Kiro", "copilot": "GitHub Copilot"]
-        return names[tool] ?? SettingsConnectionTool(rawValue: tool)?.title ?? tool
+    static func historyPath(for tool: String, scopes: [WireConsentScope]) -> String? {
+        let catalogue = GeneratedProviders.catalogue
+        guard let path = catalogue.provider(id: tool)?.native?.historyPath,
+              let history = catalogue.scopes.first(where: { $0.owner == tool && $0.route == "local_log" }),
+              scopes.contains(where: { $0.scope == history.id }) else { return nil }
+        return path
+    }
+    static func toolTitle(_ tool: String) -> String {
+        guard let provider = GeneratedProviders.catalogue.provider(id: tool) else { return tool }
+        return provider.native?.subscriptionTitle ?? provider.en
     }
     private func text(_ en: String, _ zh: String) -> String { language == .english ? en : zh }
     private static let localQuotaRoutes: [RowsRoute] = [.runtimeRpc, .statusLine, .savedLoginApi]
 
     private func quotaSourceLabel(_ source: String, for tool: String) -> String {
-        let name = toolTitle(tool)
+        let name = Self.toolTitle(tool)
         if source == "status" { return text("\(name)’s local status line", "\(name) 的本机状态栏读数") }
-        let plain = text("Quota from \(name) on this Mac", "从这台 Mac 上的 \(name) 读取额度")
-        switch tool {
-        case "codex":
-            if firstRun { return plain }
-            return text("Codex local app server (account/rateLimits/read)", "Codex 本机服务的额度接口（account/rateLimits/read）")
-        case "kiro":
-            if firstRun { return plain }
-            return text("Kiro local usage endpoint (_kiro/account/getUsage)", "Kiro 本机服务的用量接口（_kiro/account/getUsage）")
-        case "copilot":
-            if firstRun { return plain }
-            return text("GitHub Copilot local quota endpoint (account.getQuota)", "GitHub Copilot 本机服务的额度接口（account.getQuota）")
-        case "antigravity":
-            if firstRun { return text("Local service or command-line tool", "本机服务或命令行工具") }
-            return text("Antigravity language server at 127.0.0.1 or the local Antigravity CLI",
-                        "Antigravity 本机语言服务（127.0.0.1）或本机 CLI")
-        default:
-            if firstRun { return plain }
-            return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
+        let native = GeneratedProviders.catalogue.provider(id: tool)?.native
+        if firstRun {
+            if let source = native?.firstRunRuntimeSource { return text(source.en, source.zh) }
+            return text("Quota from \(name) on this Mac", "从这台 Mac 上的 \(name) 读取额度")
         }
+        if let source = native?.runtimeSource {
+            return text(source.en, source.zh)
+        }
+        return text("\(name)’s local runtime endpoint", "\(name) 的本机服务接口")
     }
 
     // Fixed reader locations. Never return a configured home, user identity, credential, or engine path.
     private func localSource(_ tool: String, route: RowsRoute?) -> String {
-        switch (tool, route) {
-        case ("codex", .savedLoginApi): return text("Quota token in ~/.codex/auth.json", "~/.codex/auth.json 里的额度令牌")
-        case ("zai", .savedLoginApi):
-            return text("~/.zcode/v2/ (settings, config and credentials); macOS Keychain if bound",
-                        "~/.zcode/v2/（设置、配置与登录文件）；绑定时会用 macOS 钥匙串")
-        case ("claude", .savedLoginApi):
-            return text("Claude login in the macOS Keychain or .credentials.json in the Claude profile",
-                        "macOS 钥匙串中的 Claude 登录，或 Claude 配置目录中的 .credentials.json")
-        case ("gemini", .savedLoginApi): return "~/.gemini/oauth_creds.json"
-        // #3081: said only of tools whose reader opens that tool's saved sign-in. OpenCode Go reads a saved API key.
-        case (SettingsConnectionTool.cursor.rawValue, .savedLoginApi), (SettingsConnectionTool.grok.rawValue, .savedLoginApi),
-             (SettingsConnectionTool.kimi.rawValue, .savedLoginApi):
+        let catalogue = GeneratedProviders.catalogue
+        switch route {
+        case .savedLoginApi:
+            if let source = catalogue.provider(id: tool)?.native?.savedLoginSource {
+                return text(source.en, source.zh)
+            }
+            // #3081: an external key store is not a saved sign-in.
+            guard catalogue.scopes.contains(where: { $0.owner == tool && $0.route == "saved_login_api" && $0.externalKeyStore != true })
+            else { break }
             if firstRun { return text("Saved sign-in on this Mac", "这台 Mac 上保存的登录信息") }
             return text("The sign-in on this Mac, to ask for the quota. Places: Reading paths and Forget…",
                         "本机的登录信息，用来查额度；位置见「读取路径与忘记权限…」")
-        case (_, .runtimeRpc): return quotaSourceLabel("runtime", for: tool)
-        case (_, .statusLine): return quotaSourceLabel("status", for: tool)
-        case (_, .apiKeyApi):
-            return text("The API key \(toolTitle(tool)) saved on this Mac", "\(toolTitle(tool)) 存在这台 Mac 上的 API 密钥")
-        // #2976: the first-run page has no other details to send the person to, so it names no place.
-        default: return firstRun ? "" : text("See the native consent details for this tool’s reading locations",
-                                             "在原生授权说明里查看这家的读取位置")
+        case .runtimeRpc: return quotaSourceLabel("runtime", for: tool)
+        case .statusLine: return quotaSourceLabel("status", for: tool)
+        case .apiKeyApi:
+            return text("The API key \(Self.toolTitle(tool)) saved on this Mac", "\(Self.toolTitle(tool)) 存在这台 Mac 上的 API 密钥")
+        default: break
         }
+        // #2976: the first-run page has no other details to send the person to, so it names no place.
+        return firstRun ? "" : text("See the native consent details for this tool’s reading locations",
+                                     "在原生授权说明里查看这家的读取位置")
     }
 
     /// The place the consent names for a path that takes no saved sign-in; a sign-in is named by `localSource`.
@@ -466,7 +459,7 @@ import ModelPlanWire
                     : stated?.reason.value(language) ?? ""
                 let activeRoute = readRoute == .apiKeyApi ? "key" : source == nil ? nil : "local"
                 let alias = editor.snapshot?.preferences.subscriptionSettings[rowID]?.alias
-                let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? toolTitle(toolID)
+                let name = alias.flatMap { $0.isEmpty ? nil : $0 } ?? found?.name.value(language) ?? Self.toolTitle(toolID)
                 let permission = notices[rowID]?.message ?? (accounts.isEmpty ? notices.values.first { $0.tool == toolID }?.message : nil)
                     ?? (removal == .cleanupPending ? SettingsScopeConsentView.cleanupPendingLine : nil)
                 let notice = permission?.value(language) ??

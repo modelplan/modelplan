@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 type candidate struct {
@@ -583,7 +585,7 @@ func nextStep(in Input, c *candidate, outcome Outcome) *NextStep {
 var summaryTexts = map[Code]Text{
 	CodeOK:             {EN: "Readings and actions are available", ZH: "读数或操作可用"},
 	CodeConsentChanged: {EN: "Consent changed; waiting for a stable snapshot", ZH: "授权已更改，等待稳定快照"},
-	CodeReadersOff:     {EN: "Reading is off", ZH: "读取已关闭"},
+	CodeReadersOff:     deliveredText(catalogue.SummaryReadersOff()),
 	CodeNoConsent:      {EN: "Choose tools to allow in Settings", ZH: "在设置中选择允许读取的工具"},
 	CodeNoDockRows:     {EN: "No quota to show yet", ZH: "还没有可显示的额度"},
 }

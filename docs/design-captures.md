@@ -97,7 +97,7 @@ registered ids. An empty line fails too.
 | --- | --- | --- |
 | `settings-general` | `G1SettingsJourneys/testHostedDesignCaptureSettingsGeneral` from the PR itself | none |
 | `2417-settings-alerts` | `G1SettingsJourneys/testHostedDesignCapture2417` (TE Settings About/Diagnostics, Alerts and menu-bar item; silver and black, en and zh-CN) | `design-capture-pilot/verify.py` |
-| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCapture2487*` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
+| `2487-te-where`, `2487-te-usage`, `2487-te-settings`, `2487-te-alerts` | `G1SettingsJourneys/testHostedDesignCaptureStates`, for Settings `testHostedDesignCapture2487Settings` (TE edge cases; silver and black, en and zh-CN, 1x). Where and Usage also picture records that match no account (#3293): `where-unconfirmed-*` and `usage-unconfirmed-*`, at 2x, only for a PR that contains #3626 | `design-capture-pilot/verify2487.py` |
 | `4230-deck-first-frame` | Silver and black Decks opening from near and far. The capture takes the area around the Deck and its separate shadow at 0, 16, 33, 66, 100, 200 and 400 ms after release. `frames.json` records the measured times and missed pictures. `names-*.png` shows the Deck before the page's first frame in both finishes, en and zh-CN, 2x: only the fixed key names and the three range words, no lit lamp and an empty screen. | none |
 | `4273-te-launch-button` | the Models page with the knob, the knob partway down and at its lowest point, the launch button ready, held, one second after a press and without its picture, the 3D view under Alerts and after a preview in the flat view, and the button half faded in with Reduce Motion: silver and black, en and zh-CN, 2x. The shell's clock stands still for each picture, and the scene stands in for the host that can launch | none |
 | `2487-te-deck` | the TE Deck with data: Quota overview and single, Usage, Where, Models and the keyboard help | same |
@@ -117,7 +117,8 @@ registered ids. An empty line fails too.
 | `3151-te-settings-window` | `SettingsWindowCaptureTests/testCaptureSettingsWindowWhenRequested` opens all nine pages through the app in light and dark, en and zh-CN, at 2x. Each picture shows the whole page, including content that scrolls on smaller displays. The run includes all notification permission scenes, nine invented subscriptions, the current and kept wallet readings, DeepSeek key and reading paths, the DeepSeek and GLM rows after removal, and unmatched sessions in Diagnostics. | none |
 | `2976-te-first-run` | `FirstRunWindowTests/testTheWindowShowsTheListOneConsentNoToolAndAFailedEngine` captures the system first-run window with the list, one tool's consent, no tool found and an engine that failed, in light and dark, en and zh-CN, at 2x, over invented facts. The page's own picture is laid into the picture of the window. | none |
 | `te-saved-key-waits` | An older saved key waits for permission (#4291). The engine scenes in `desktop/tests/shared/saved-key-scenes.json` drive Settings › Subscriptions for OpenCode Go, GLM and DeepSeek with and without environment variables, their reading paths and the confirmation after OpenCode Go's Allow button. The capture also shows an unusable entry closed and opened with Replace and Remove, and the first-run consent page for OpenCode Go with and without its variable. For a previous OpenCode Go reading it shows TE Quota for all and for that tool alone, Glance, the widget, its card and its tucked strip. Silver and black, en and zh-CN. The capture stops when a row lacks its sentence or control. | none |
-| `3051-te-widget-states` | the TE widget and hover-card states with no other picture: the engine's return time under used-up and paid-use tiles, two plans of one provider, a kept reading, a confirmed peak, and the empty widget (none, reading, permission, cannot be read, no reading yet, paused, all hidden), each S, M and L. The hover cards include readings, failures, pay-as-you-go spend, the empty widget, a long name with a plan, the weekly forecast and the inner edge over the Deck. Silver and black, en and zh-CN, 2x, with the shared state table's words in `states.json`. | none |
+| `3051-te-widget-states` | TE widget states in S, M and L, including return times, two plans, a kept reading, a confirmed peak and empty states. Silver and black, en and zh-CN, 2x, with the widget words in `states.json`. | none |
+| `3051-te-card-states` | TE hover cards for readings, failures, pay-as-you-go spend, the empty widget, a long name with a plan, the weekly forecast and the inner edge over the Deck. Silver and black, en and zh-CN, 2x, with the card words in `states.json`. | none |
 | `3048-te-card-slide` | the TE widget with its hover card beside it as it slides from the first cell to the second (whose card is taller): at rest, just after the change, halfway and at rest there; docked right, docked left and floating; silver and black, en and zh-CN, 2x, with both frames in `frames.json`. The card's shadow is not drawn. Only for a PR that contains #3142 | none |
 | `te-reader-key-unconfirmed` | a pasted GLM key whose save was not confirmed: the key sheet, the dialog after a refused paste, the Subscriptions row, its key entry (as it opens, after a press of Test, with a typed key, after a refused paste and after a Save whose reply was lost) and the Deck; silver and black, en-US and zh-CN. The app's own backend holds two synthetic keys in memory | `verify_reader_key_unconfirmed.py`: the entry's sentences are not cut and lie inside the entry |
 | `4380-te-quota-moment` | a moment chosen on the Quota page's time strip, by keys and under a fixed clock: rows and lines that only expect a window to be used up (All, one subscription, the used basis, the third column, a month cell, a limit of one model), the lines of a return of quota (one, All, billed, a long name), a cut name at a chosen moment and at rest, and a tentative peak with and without an end; `quota-moment-<state>-{silver,black}-{en-US,zh-CN}.png` at 2x. The states are those of `desktop/tests/cockpit/te-moment-capture-fixture.mjs`. Only for a PR that contains #4311 | none |
@@ -149,9 +150,10 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 ## When a run fails
 
 The `mac / build` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The summary gives each scene's picture coverage (complete, partial with a count, or none)
+with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage (complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
 `design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
+The job stages each passed scene before starting the next one, so the partial upload can recover it after a step timeout.
 Each run starts with empty capture directories for the requested head. A job that never got a hosted
 runner has no such line; GitHub's own annotation says so, and a re-run is enough.
 
@@ -187,3 +189,18 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
+
+A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
+(`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:
+
+- **It only names Deck states** that the shared file already draws: set `filter` to
+  `G1SettingsJourneys/testHostedDesignCaptureStates`, keep `DesignCapture2487.swift` in `harnessFiles` and list the states
+  in `states`, in the order to draw them. Set `locales` only when the languages are not `en-US` and `zh-CN`. No Swift
+  changes.
+- **It has steps of its own**: put its test in its own file in `design-capture-pilot/`, add that file to `harnessFiles`
+  and name the test in `filter`. `edgeCaptures` runs both finishes and each language and writes the manifest.
+  `edgeDeck(...) { page in ... }` opens the Deck and hands it to the file's own presses, waits and pictures, and `given:`
+  sets its rows (`DesignCapture4290.swift`).
+
+A state that only the page draws (focus, a hover hint of the web Deck, a list) is pictured by the page's own WebKit test.
+A native scene is for what the Mac draws.

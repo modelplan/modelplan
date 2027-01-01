@@ -205,7 +205,7 @@ public struct SubscriptionRowModel: Equatable, Sendable {
                 case .fresh: status = SettingsText("Reading works", "读取正常")
                 case .stale: status = SettingsText("The last reading is old", "上次读数已过期")
                 case .denied: status = SettingsText("Reading is not allowed", "未允许读取")
-                case .readerDisabled: status = SettingsText("Reading is off", "读取已关闭")
+                case .readerDisabled: status = SettingsText(catalogue: WireCatalogue.summaryReadersOff)
                 case .unavailable: status = SettingsText("Waiting for the first reading", "等待首次读取")
                 }
             }

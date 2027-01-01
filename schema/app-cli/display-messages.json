@@ -15,10 +15,6 @@
     "en": "No quota to show yet",
     "zh": "还没有可显示的额度"
   },
-  "summary.readersOff": {
-    "en": "Reading is off",
-    "zh": "读取已关闭"
-  },
   "summary.reading": {
     "en": "Reading {tools}…",
     "zh": "正在读取 {tools}…"

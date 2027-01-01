@@ -13,7 +13,7 @@ import XCTest
 @testable import ModelPlanCockpitWeb
 
 @MainActor
-private final class EdgeCaptureUpdater: AppUpdateServing {
+final class EdgeCaptureUpdater: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
     var lastUpdateCheckDate: Date?
     func start(automaticChecks: Bool, channel: UpdateChannel) {}
@@ -21,13 +21,36 @@ private final class EdgeCaptureUpdater: AppUpdateServing {
     func checkNow() {}
 }
 
-/// Pictures and Deck states that another scenario's file adds to a run of `edgeCaptures`.
-@MainActor struct EdgeAddedScenario {
-    /// Deck states by area name, each over the engine rows given for it.
-    let states: [(area: String, rows: WireRowsSnapshot)]
-    /// The pictures that are no Deck page, drawn once per finish and language: capture, suffix, locale, dark.
-    let windows: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> Void
+/// What a scene that only names Deck states says in its file in design-captures.d/.
+private struct EdgeStateList: Decodable {
+    let states: [String]
+    /// Both languages when the file says nothing.
+    let locales: [String]?
 }
+
+/// What the steps of a Deck state in a file of its own work with: the engine rows that the Deck shows, a press of a
+/// hull part, a wait on the page and a picture of the Deck.
+@MainActor struct EdgeDeckPage {
+    let rows: WireRowsSnapshot
+    let deck: CockpitWindowController
+    let window: NSWindow
+    let web: WKWebView
+    let mount: NativeDeckMount
+    let waitForDeck: @MainActor (String, Double, () async -> Bool) async throws -> Void
+    let reportFailure: @MainActor (String, Error) async -> Void
+    let windowImage: @MainActor (String, NSWindow?) async throws -> [String: Any]
+    let refreshReview: @MainActor (String) throws -> Void
+    let scaledImage: @MainActor (String, CGFloat) async throws -> [String: Any]
+    let press: @MainActor (String) async throws -> Void
+    let waitDOM: @MainActor (String) async throws -> Void
+    let image: @MainActor (String) async throws -> [String: Any]
+}
+
+/// A scene can report the live window and page when an initial render or later wait fails.
+typealias EdgeDeckFailure = @MainActor (String, Error, WKWebView, NSWindow, CockpitWindowController, Bool) async -> Void
+
+/// The steps of one Deck state that a file of its own brings to `edgeDeck`: the pictures it returns.
+typealias EdgeDeckSteps = @MainActor (EdgeDeckPage) async throws -> [[String: Any]]
 
 /// The tool names of the Deck fixture (`deckTools` in te-edge-fixture.mjs).
 private struct EdgeDeckTools: Decodable {
@@ -77,75 +100,28 @@ switch (state) {
 """
 
 extension G1SettingsJourneys {
-    func testHostedDesignCapture2487Where() async throws { try await edgeCaptures("where") }
-    func testHostedDesignCaptureWhereUnassigned() async throws { try await edgeCaptures("where-unassigned") }
-    func testHostedDesignCapture4409Where() async throws { try await edgeCaptures("where-no-project") }
-    func testHostedDesignCapture4409NoTool() async throws { try await edgeCaptures("deck-no-tool") }
-    func testHostedDesignCapture2487Usage() async throws { try await edgeCaptures("usage") }
-    func testHostedDesignCaptureUsageKeptReadings() async throws { try await edgeCaptures("te-usage-kept-readings") }
-    func testHostedDesignCapture3720UsageAll() async throws { try await edgeCaptures("usage-all-no-total") }
-    func testHostedDesignCapture2487Settings() async throws { try await edgeCaptures("settings") }
-    func testHostedDesignCapture2487Alerts() async throws { try await edgeCaptures("alerts") }
-    func testHostedDesignCapture4210Alerts() async throws { try await edgeCaptures("half-read") }
-    func testHostedDesignCapture2487Deck() async throws { try await edgeCaptures("deck") }
-    func testHostedDesignCapture4207Range() async throws { try await edgeCaptures("range") }
-    func testHostedDesignCaptureComparisonEnd() async throws { try await edgeCaptures("comparison-end") }
-    func testHostedDesignCapture3857MonthStrip() async throws { try await edgeCaptures("month-strip") }
-    func testHostedDesignCapture4319ModelKeys() async throws { try await edgeCaptures("model-keys") }
-    #if MODELPLAN_DATE_RESET_GLANCE
-    func testHostedDesignCapture4196GlanceDateReset() throws {
-        let capture = try XCTUnwrap(try HostedDesignCapture())
-        var images: [[String: Any]] = []
-        for (finish, dark) in [("silver", false), ("black", true)] {
-            for locale in ["en-US", "zh-CN"] {
-                let name = "glance-date-reset-today-\(finish)-\(locale)"
-                let png = try TEGlanceFaceTests.capturePNG("glance_date_reset_today", chinese: locale == "zh-CN", dark: dark)
-                let file = name + ".png"
-                try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
-                images.append(["scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
-                    "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
-                    "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]])
+    /// The scenes that only name Deck states. The output directory has the scene's id, and the scene's file in
+    /// design-captures.d/ lists the states, so a new scene of known states needs no Swift. A scene with steps of its
+    /// own has its test in a file of its own (docs/design-captures.md, "Adding a scenario").
+    func testHostedDesignCaptureStates() async throws {
+        let scene = try XCTUnwrap(try HostedDesignCapture()).output.lastPathComponent
+        let file = CommunityCockpitEntryTests.repoRoot()
+            .appendingPathComponent("desktop/native/tools/ci/design-captures.d/\(scene).json")
+        let list = try JSONDecoder().decode(EdgeStateList.self, from: Data(contentsOf: file))
+        XCTAssertFalse(list.states.isEmpty, "\(scene) names no Deck state")
+        try await edgeCaptures(scene, locales: list.locales ?? ["en-US", "zh-CN"]) { capture, suffix, locale, dark in
+            var images: [[String: Any]] = []
+            for state in list.states {
+                images += try await edgeDeck(capture, area: state, suffix: suffix, locale: locale, dark: dark)
             }
+            return images
         }
-        try capture.writeManifest([
-            "subjectPR": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
-            "headSHA": capture.headSHA,
-            "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": "glance-date-reset", "captures": images
-        ])
     }
-    #endif
 
-    func testHostedDesignCapture4142DateReset() async throws {
-        continueAfterFailure = true
-        try await edgeCaptures("date-reset")
-    }
-    func testHostedDesignCapture2487DeckWaiting() async throws { try await edgeCaptures("deck-waiting") }
-    /// #2083: the light of the Deck away from its opening place. English only: the words are not the subject.
-    func testHostedDesignCapture2083DeckLight() async throws { try await edgeCaptures("deck-light") }
-
-    func testHostedDesignCapture2400QuotaCounts() async throws { try await edgeCaptures("quota-counts") }
-    func testHostedDesignCapture2400LocalCounts() async throws { try await edgeCaptures("local-counts") }
-    func testHostedDesignCapture2400MixedCounts() async throws { try await edgeCaptures("mixed-counts") }
-    func testHostedDesignCapture3635UnsubscribedCounts() async throws { try await edgeCaptures("unsubscribed-counts") }
-
-    func testHostedDesignCapture3576() async throws { try await edgeCaptures("quota-status") }
-    func testHostedDesignCapture3229() async throws { try await edgeCaptures("quota-counted-used") }
-    func testHostedDesignCapture3582() async throws { try await edgeCaptures("quota-rows") }
-    func testHostedDesignCaptureQuotaPaygSpend() async throws { try await edgeCaptures("quota-payg") }
-    func testHostedDesignCapture3691() async throws { try await edgeCaptures("no-usage-source") }
-    func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }
-    func testHostedDesignCapture3775UsageShare() async throws { try await edgeCaptures("usage-share") }
-    func testHostedDesignCapture3593() async throws { try await edgeCaptures("kiro-format") }
-    func testHostedDesignCapture3593Kept() async throws { try await edgeCaptures("kiro-kept") }
-    func testHostedDesignCapture3028() async throws { try await edgeCaptures("mcp") }
-    func testHostedDesignCapture4291SavedKeyWaits() async throws { try await edgeCaptures("saved-key-waits") }
-    func testHostedDesignCapture3313() async throws { try await edgeCaptures("cause-words") }
-    func testHostedDesignCaptureModels2525() async throws { try await edgeCaptures("models-nine") }
-    func testHostedDesignCaptureModels3987() async throws { try await edgeCaptures("models-off-dock") }
-
-    /// `added` is what a scenario with a file of its own brings, so that this file names none of its helpers.
-    func edgeCaptures(_ area: String, added: EdgeAddedScenario? = nil) async throws {
+    /// Both finishes and each language, then one manifest over the pictures. `pictures` draws one finish and language,
+    /// from the capture, suffix, locale and dark, and returns what the manifest holds about them.
+    func edgeCaptures(_ area: String, locales: [String] = ["en-US", "zh-CN"],
+                      pictures: @MainActor (HostedDesignCapture, String, String, Bool) async throws -> [[String: Any]]) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let app = NSApplication.shared
         app.setActivationPolicy(.regular)
@@ -154,133 +130,8 @@ extension G1SettingsJourneys {
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             app.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-            let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]
             for locale in locales {
-                let suffix = "\(finish)-\(locale)"
-                if area == "half-read" {
-                    // Give each picture its own Deck. A missing detail in one must not
-                    // prevent the other finishes, languages or the closed list from being saved.
-                    let pictures = locale == "en-US" ? ["alerts-half-read", "deck-half-read"] : ["alerts-half-read"]
-                    for name in pictures {
-                        do {
-                            images += try await edgeDeck(capture, area: name, suffix: suffix, locale: locale, dark: dark)
-                        } catch {
-                            XCTFail("\(name)-\(suffix).png: \(error)")
-                        }
-                    }
-                } else if area == "te-usage-kept-readings" {
-                    for variant in ["usage-kept", "usage-unbound-name"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "usage-all-no-total" {
-                    for variant in ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "date-reset" {
-                    for variant in ["date-reset-today", "date-reset-today-30d", "date-reset-confirmed-today"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "month-strip" {
-                    for variant in ["30d-overage-paid", "30d-overage-off", "30d-hard-stop-then-paid", "30d-announced-monthly"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "model-keys" {
-                    for variant in ["keys-history", "keys-no-history-all", "keys-no-history-one"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-status" {
-                    for variant in ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-payg" {
-                    for variant in ["quota-payg-alone", "quota-payg-shared"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "quota-rows" {
-                    for variant in ["rows-top", "rows-long-plan", "rows-old", "rows-failed", "rows-reading"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "refill" {
-                    // The long name is pictured in English only. One picture that fails must not lose the others.
-                    for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"] {
-                        do {
-                            images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                        } catch {
-                            XCTFail("deck-\(variant)-\(suffix).png: \(error)")
-                        }
-                    }
-                } else if area == "usage-share" {
-                    for variant in ["share-no-record", "share-local-count", "share-unassigned"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "kiro-format" {
-                    let states = try [("none", causeRows("schema_changed", kept: false)),
-                                      ("old", causeRows("schema_changed", kept: true))]
-                    try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
-                        .drawKiroSettings(states, tool: try DesignCapture3051.providerID(for: "schema_changed"),
-                                          into: capture.output, dark: dark, locale: locale)
-                    for variant in ["kiro-format-update", "kiro-format-no-updater"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "kiro-kept" {
-                    for variant in ["kiro-kept", "kiro-kept-no-updater", "parse-kept", "parse-kept-no-updater", "retired-kept", "option-rejected-kept"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "cause-words" {
-                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates")).drawCauseCards(into: capture.output, dark: dark, locale: locale)
-                    #if MODELPLAN_CAUSE_GLANCE
-                    try TEGlanceFaceTests.drawSavedKeyScenes(into: capture.output, dark: dark, locale: locale)
-                    #endif
-                    for variant in ["unread-retired", "unread-retired-kept", "unread-keychain", "unread-network"] {
-                        images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "saved-key-waits" {
-                    #if MODELPLAN_SAVED_KEY_PICTURES
-                    images += try await SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
-                        .drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
-                    images += try await savedKeyPages(capture, suffix: suffix, locale: locale, dark: dark)
-                    try TEGlanceFaceTests.drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
-                    try await DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
-                        .drawSavedKeyWaits(into: capture.output, dark: dark, locale: locale)
-                    #endif
-                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
-                } else if let added {
-                    try await added.windows(capture, suffix, locale, dark)
-                    for state in added.states {
-                        images += try await edgeDeck(capture, area: state.area, suffix: suffix, locale: locale, dark: dark, given: state.rows)
-                    }
-                } else if area == "mcp" {
-                    for variant in ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000",
-                                    "single-3", "single-0", "single-1000", "single-percentage", "single-window-kept"] {
-                        images += try await edgeDeck(capture, area: "mcp-" + variant, suffix: suffix, locale: locale, dark: dark)
-                    }
-                } else if area == "settings" {
-                    images += try await manualSettings(capture, suffix: suffix, locale: locale, dark: dark)
-                } else {
-                    images += try await edgeDeck(capture, area: area, suffix: suffix, locale: locale, dark: dark)
-                    #if MODELPLAN_COUNTED_USED_GLANCE
-                    if area == "quota-counted-used" {
-                        for size in ["four", "eight"] {
-                            let name = "quota-counted-used-glance-\(size)-\(suffix)"
-                            let png = try TEGlanceFaceTests.countedUsedPNG(size, chinese: locale == "zh-CN", dark: dark)
-                            let file = name + ".png"
-                            try png.write(to: capture.output.appendingPathComponent(file), options: .atomic)
-                            images.append([
-                                "scenarioID": name, "headSHA": capture.headSHA, "locale": locale,
-                                "teFinish": finish, "displayScale": 2, "runAttempt": capture.attempt,
-                                "sha256": [file: SHA256.hash(data: png).map { String(format: "%02x", $0) }.joined()]
-                            ])
-                        }
-                    }
-                    #endif
-                }
-                // #3293: each state of records that match no account has its own app, so that the Deck's keys match its rows.
-                let unconfirmed = ["usage": ["usage-unconfirmed-mixed", "usage-unconfirmed-only", "usage-unconfirmed-all"],
-                                   "where": ["where-unconfirmed-only", "where-unconfirmed-mixed",
-                                             "where-unconfirmed-full-sessions", "where-unconfirmed-full-records"]]
-                for variant in unconfirmed[area] ?? [] {
-                    images += try await edgeDeck(capture, area: variant, suffix: suffix, locale: locale, dark: dark)
-                }
+                images += try await pictures(capture, "\(finish)-\(locale)", locale, dark)
             }
         }
         try capture.writeManifest([
@@ -289,84 +140,6 @@ extension G1SettingsJourneys {
             "harnessSHA": try XCTUnwrap(ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
             "runAttempt": capture.attempt, "area": area, "captures": images
         ])
-    }
-
-    private func manualSettings(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
-        let updater = EdgeCaptureUpdater()
-        let app = try await entry(locale: locale, discoveredMembers: 3, updateService: updater,
-                                  automaticUpdates: false, captureSkin: dark ? .teBlack : .teSilver)
-        let editor = app.settingsHost.application.editor
-        let language: SettingsLanguage = locale == "zh-CN" ? .chinese : .english
-        try await editor.commit(SettingsB21Edit.language(language))
-        try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
-        app.settingsHost.opensNewWindow = true
-        defer { app.settingsHost.suspend() }
-        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
-        let window = try XCTUnwrap(app.settingsHost.window)
-        let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        XCTAssertEqual(about.selectedSection, "section-about")
-        XCTAssertEqual(about.finish, dark ? .black : .silver)
-        window.center()
-        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
-        var images: [[String: Any]] = []
-        let states: [SettingsUpdateState] = [.current, .failed]
-        for state in states {
-            updater.lastUpdateCheckDate = today
-            updater.onStateChange?(state, nil)
-            let result = state == .current ? SettingsText("Up to date", "已是最新") : SettingsText("Could not check for updates", "没能检查更新")
-            let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
-            let content = try XCTUnwrap(window.contentView)
-            content.layoutSubtreeIfNeeded()
-            XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
-            images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
-        }
-        // A restart retains the date and may also retain an offer, but has no result for that check.
-        for offered in [false, true] {
-            try await editor.store.update { $0.automaticUpdates = !offered }
-            await editor.reload()
-            var context = editor.context
-            context.updateState = .notChecked
-            context.lastUpdateCheckDate = today
-            context.availableUpdateVersion = offered ? "1.0.5" : nil
-            editor.update(context: context)
-            about.layoutSubtreeIfNeeded()
-            let attempt = language == .english ? "Update check tried today at 10:12" : "今天 10:12 试过检查更新"
-            let offer = language == .english ? "Version 1.0.5 is available" : "新版本 1.0.5 可安装"
-            let note = offered ? offer + " · " + attempt : attempt
-            XCTAssertTrue(flatten(about).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let name = offered ? "about-automatic-off-offered" : "about-restart-tried"
-            images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
-        }
-        await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)
-        let diagnostics = try XCTUnwrap(app.settingsHost.window)
-        let frame = try XCTUnwrap(diagnostics.contentView as? TEWindowFrame)
-        XCTAssertEqual(frame.selectedSection, "section-diag")
-        diagnostics.center()
-        let skipped = EngineDockMenuApplication.MemberRefreshBatch()
-        skipped.skipped(.engineUnavailable)
-        skipped.skipped(.hiddenOrUnavailable)
-        skipped.skipped(.changed)
-        let results: [(String, SettingsText)] = [
-            ("diagnostics-deck-refresh-all", .init("Refresh started: 3", "开始刷新 3 项")),
-            ("diagnostics-single-refresh", .init("Refresh started: 1", "开始刷新 1 项")),
-            ("diagnostics-deck-refresh-skipped", skipped.result),
-        ]
-        for (name, result) in results {
-            var context = editor.context
-            context.refreshHistory = [.init(at: today, result: result)]
-            editor.update(context: context)
-            frame.layoutSubtreeIfNeeded()
-            let labels = flatten(frame).compactMap { $0.accessibilityLabel() }
-            XCTAssertEqual(labels.filter { $0.contains(result.value(language)) }.count, 1)
-            if name == "diagnostics-deck-refresh-skipped" {
-                let status = try XCTUnwrap(flatten(frame).compactMap { $0 as? NSTextField }
-                    .first { $0.stringValue == result.value(language) })
-                XCTAssertLessThanOrEqual(try XCTUnwrap(status.cell).cellSize.width, status.bounds.width)
-            }
-            images.append(try await capture.capture(diagnostics, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
-        }
-        return images
     }
 
     private func edgeOutput(_ arguments: [String]) throws -> Data {
@@ -583,7 +356,7 @@ extension G1SettingsJourneys {
         return result
     }
 
-    private func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
+    func causeRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let snapshot = try DesignCapture3051(selector: NSSelectorFromString("testHostedDesignCapture3051WidgetStates"))
             .failureRows(code, kept: kept)
         let row = try XCTUnwrap(snapshot.projection.rows.first)
@@ -602,7 +375,8 @@ extension G1SettingsJourneys {
     }
 
     // Keep the wire fixture in the harness. Older decoders ignore the optional call count.
-    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil) throws -> WireCockpitData {
+    private func quotaFixture(_ area: String, clock: String, given: WireRowsSnapshot? = nil,
+                              quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil) throws -> WireCockpitData {
         let bytes = try edgeOutput(["deck", clock])
         var data = try XCTUnwrap(JSONSerialization.jsonObject(with: bytes) as? [String: Any])
         var projection = try XCTUnwrap(data["projection"] as? [String: Any])
@@ -614,21 +388,8 @@ extension G1SettingsJourneys {
                      "unread-keychain": "keychain_denied", "unread-network": "network",
                      "unconfirmed": "key_save_unconfirmed"]
         var rows: [[String: Any]]
-        if area == "saved-key-waits" {
-            // #4291: show the engine's waiting row beside a subscription that is still read.
-            let file = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/tests/shared/saved-key-scenes.json")
-            let shared = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any])
-            let scene = try XCTUnwrap((shared["scenes"] as? [String: Any])?["read-before"] as? [String: Any])
-            var row = try XCTUnwrap((scene["rows"] as? [[String: Any]])?.first { $0["id"] as? String == ReaderKeyProvider.opencodego.rawValue })
-            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
-            var failure = try XCTUnwrap(account["lastFailure"] as? [String: Any])
-            XCTAssertEqual(failure["code"] as? String, "saved_key_waits")
-            failure["at"] = clock
-            account["lastFailure"] = failure
-            let read = try XCTUnwrap(ISO8601DateFormatter().date(from: clock)).addingTimeInterval(-4_800)
-            account["observedAt"] = ISO8601DateFormatter().string(from: read)
-            row["accounts"] = [account]
-            rows = [row, try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)]
+        if let quotaRows {
+            rows = try quotaRows(clock, XCTUnwrap(projection["rows"] as? [[String: Any]]))
         } else if given != nil || codes[area] != nil {
             let kept = area.contains("-kept") || ["network", "key_save_unconfirmed"].contains(codes[area] ?? "")
             let snapshot = try given ?? causeRows(XCTUnwrap(codes[area]), kept: kept)
@@ -757,16 +518,20 @@ extension G1SettingsJourneys {
         data["subscriptions"] = subscriptions
         let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
         XCTAssertEqual(result.projection.invalidRowCount, 0)
-        XCTAssertEqual(result.projection.rows.count, area == "saved-key-waits" ? 2 : 1)
+        XCTAssertEqual(result.projection.rows.count, quotaRows == nil ? 1 : rows.count)
         if area.hasPrefix("mcp-") {
             XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
         }
         return result
     }
 
-    /// Also the Deck pictures of DesignCapture3621.swift, which stages this file beside its own.
+    /// The Deck of one state, also for a scene with a file of its own, which stages this file beside it. `given` are
+    /// the engine rows of the state. `quotaRows` supplies a complete set of rows using the Deck clock and base fixture.
+    /// `steps` gives the scene's presses, waits and pictures in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil) async throws -> [[String: Any]] {
+                  given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false,
+                  quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil,
+                  onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
         let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
@@ -776,17 +541,16 @@ extension G1SettingsJourneys {
         let first = ["where": "where-eight", "usage": "usage-unpublished", "alerts": "alerts-unread", "deck-half-read": "alerts-half-read",
                      "quota-counts": "local-counts", "mixed-counts": "local-counts-mixed",
                      "deck-light": "deck", "range": "deck", "deck-no-tool": "deck-waiting",
-                     "comparison-end": "models-current-high",
                      "unsubscribed-counts": "local-counts-unsubscribed",
                      "keys-no-history-all": "keys-no-history", "keys-no-history-one": "keys-no-history"][area] ?? area
         let quota = area.hasPrefix("kiro-") || area.hasPrefix("parse-") || area == "retired-kept" || area == "option-rejected-kept"
-            || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || area == "saved-key-waits"
+            || area.hasPrefix("mcp-") || area.hasPrefix("unread-") || quotaRows != nil
             || area == "unconfirmed"
         let review = area.hasPrefix("quota-all-") || area.hasPrefix("quota-payg-") || area.hasPrefix("rows-")
-            || area == "no-usage-source" || area == "quota-counted-used" || area.hasPrefix("refill")
+            || area == "no-usage-source" || area == "quota-counted-used" || motion
         var fixture: WireCockpitData
         if review { fixture = try reviewFixture(area, clock: clock) }
-        else if quota { fixture = try quotaFixture(area, clock: clock, given: given) }
+        else if quota { fixture = try quotaFixture(area, clock: clock, given: given, quotaRows: quotaRows) }
         // These states carry no record of the shown range, which `edgeData` asks for.
         else if first == "keys-no-history" {
             fixture = try WireDecoder.decode(WireCockpitData.self, from: edgeOutput([first, clock]))
@@ -801,11 +565,12 @@ extension G1SettingsJourneys {
         let owner = CockpitConsoleOwner(bundle: root, settingsStore: app.settingsHost.application.editor.store)
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
-                                 profile: .full, reduceMotion: !area.hasPrefix("refill"), showUsedPercent: area == "quota-counted-used",
+                                 profile: .full, reduceMotion: !motion, showUsedPercent: area == "quota-counted-used",
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
-                                 // A hosted Mac has Reduce Motion on, which the page follows: the refill is motion, so
-                                 // its scene says what Settings says when a person chose motion (#2608).
-                                 teMotionOff: area.hasPrefix("refill"),
+                                 // A hosted Mac has Reduce Motion on, which the page follows. A motion scene
+                                 // says what Settings says when a person chose motion (#2608).
+                                 teMotionOff: motion,
+                                 teTour: tour,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { area != "deck-no-tool" }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -871,7 +636,18 @@ extension G1SettingsJourneys {
         let web = try XCTUnwrap(deck.verificationWebView)
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
+        func reportFailure(_ stage: String, _ error: Error) async {
+            await onFailure?(stage, error, web, window, deck, coordinator.presentedPageRendered)
+        }
+        func waitForDeck(_ what: String, _ seconds: Double, _ ready: () async -> Bool) async throws {
+            do {
+                try await g1Wait(what, seconds: seconds, ready)
+            } catch {
+                await reportFailure(what, error)
+                throw error
+            }
+        }
+        try await waitForDeck("official Deck render", 30) { coordinator.presentedPageRendered }
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         func press(_ id: String) async throws {
             if dateReset {
@@ -888,17 +664,18 @@ extension G1SettingsJourneys {
             XCTAssertTrue(part.accessibilityPerformPress())
         }
         func waitDOM(_ expression: String) async throws {
-            try await g1Wait(expression, seconds: 20) {
+            try await waitForDeck(expression, 20) {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
-                   holdingComparison: Bool = false) async throws -> [String: Any] {
+                   holdingComparison: Bool = false, in captureWindow: NSWindow? = nil) async throws -> [String: Any] {
+            let window = captureWindow ?? window
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
-            if dateReset {
+            if fixedClock {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
             }
-            let held = area.hasPrefix("refill") ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
+            let held = motion ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
             try await edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                        holdingComparison: holdingComparison, allowUnsettled: dateReset)
@@ -911,6 +688,17 @@ extension G1SettingsJourneys {
         }
         /// Waits for one state of the count-only fixtures (`edgeCountsShown`).
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
+        if let steps {
+            return try await steps(EdgeDeckPage(rows: rows, deck: deck, window: window, web: web, mount: mount,
+                                                waitForDeck: waitForDeck, reportFailure: reportFailure,
+                                                windowImage: { try await image($0, hullCovered: true, scale: 2, in: $1) },
+                                                refreshReview: { name in
+                                                    fixture = try self.reviewFixture(name, clock: clock)
+                                                    coordinator.refresh()
+                                                }, scaledImage: { try await image($0, scale: $1) },
+                                                press: { try await press($0) },
+                                                waitDOM: { try await waitDOM($0) }, image: { try await image($0) }))
+        }
         var images: [[String: Any]] = []
         switch area {
         case "alerts-half-read", "deck-half-read":
@@ -1113,12 +901,6 @@ extension G1SettingsJourneys {
             let count = fixture.projection.rows.count
             try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === \(count)")
             images.append(try await image(area))
-        case "saved-key-waits":
-            try await waitDOM("document.querySelectorAll('.te-quota-home-row').length === 2")
-            images.append(try await image("deck-quota-all"))
-            try await press("key-sub-1")
-            try await waitDOM("!!document.querySelector('[data-role=te-screen] h2') && !!document.querySelector('[data-primary][data-act=subscriptions]')")
-            images.append(try await image("deck-quota-opencode-go"))
         case "share-no-record", "share-local-count", "share-unassigned":
             XCTAssertEqual(fixture.projection.rows.count, 3)
             try await waitDOM("document.querySelectorAll('[data-role=quota-home-usage]').length === 3")
@@ -1177,16 +959,6 @@ extension G1SettingsJourneys {
                 : "!!document.querySelector('[data-primary]')"
             try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
             images.append(try await image("deck-" + area))
-        case "unread-saved-key-kept", "unread-saved-key-no-reading", "unread-key-rejected-kimi-kept",
-             "unread-key-rejected-minimax-no-reading":
-            try await press("key-sub-1")
-            // The picture is of the engine's step for the refused key, so it waits for those words on the glass. A kept
-            // reading has its cause on the account.
-            let shown = try XCTUnwrap(rows.projection.rows.first)
-            let said = try XCTUnwrap(shown.accounts.first?.lastFailure?.nextStep ?? shown.nextStep?.text)
-            let step = String(decoding: try JSONEncoder().encode(locale == "en-US" ? said.en : said.zh), as: UTF8.self)
-            try await waitDOM("document.querySelector('[data-role=te-screen]')?.textContent.includes(\(step)) === true")
-            images.append(try await image("deck-" + area))
         case let name where name.hasPrefix("mcp-"):
             if name.hasPrefix("mcp-single") {
                 try await press("key-sub-1")
@@ -1216,6 +988,23 @@ extension G1SettingsJourneys {
                 })()
                 """)
             images.append(try await image(area))
+            fixture = try edgeData("where-no-project-rest", clock: clock)
+            coordinator.refresh()
+            let total = locale == "en-US" ? "16 projects" : "16 个项目"
+            let remaining = locale == "en-US" ? "12 other projects" : "其余 12 个项目"
+            let sessions = locale == "en-US" ? "13 sessions" : "13 个会话"
+            try await waitDOM("""
+                (() => {
+                  const projects = document.querySelector('[data-role=te-where-projects]');
+                  const row = projects?.querySelector('li.te-where-rest:last-child');
+                  return projects?.querySelector('h2')?.textContent.includes('\(total)') &&
+                    projects.querySelectorAll('li').length === 5 &&
+                    row?.querySelector('b')?.textContent === '\(remaining) · \(bucket)' &&
+                    row.querySelector('small')?.textContent === '\(sessions)' &&
+                    row.querySelector('strong')?.textContent === '91K';
+                })()
+                """)
+            images.append(try await image("where-no-project-rest"))
         case "where-unassigned":
             try await press("key-page-where")
             let rows = "document.querySelectorAll('[data-role=te-where-sessions] [role=rowheader]')"
@@ -1282,27 +1071,6 @@ extension G1SettingsJourneys {
             })()
             """)
             images.append(try await image("usage-unlisted-effort"))
-        case "refill", "refill-long-name":
-            try await press("key-sub-1")
-            try await waitDOM("document.querySelector('[data-remaining=\"7\"] .te-bar .lit') !== null")
-            // Hold the real one-second display while the bar settles and the window is photographed.
-            _ = try await web.callAsyncJavaScript("""
-                const animate = Element.prototype.animate;
-                Element.prototype.animate = function (frames, options) {
-                  const animation = animate.call(this, frames, options);
-                  if (this.matches('.te-dot') && options.duration === 1000) animation.pause();
-                  return animation;
-                };
-                return true;
-                """, arguments: [:], in: nil, contentWorld: .page)
-            fixture = try reviewFixture(area == "refill" ? "refilled" : "refilled-long-name", clock: clock)
-            coordinator.refresh()
-            try await waitDOM("document.querySelector('.te-dot svg text[y=\"56\"]')?.textContent === 'FULL'")
-            if area == "refill-long-name" {
-                try await waitDOM("document.querySelector('.te-dot svg text.name')?.textContent === 'GitHub Copilot'")
-            }
-            // At 2x the display's 1.33 pt and 0.86 pt dots can be read.
-            images.append(try await image("deck-" + area, scale: 2))
         case let name where name.contains("-unconfirmed-"):
             let scenes = try JSONDecoder().decode([String: EdgeUnconfirmedScene].self, from: edgeOutput(["unconfirmed-scenes"]))
             let scene = try XCTUnwrap(scenes[name], name)
@@ -1355,95 +1123,6 @@ extension G1SettingsJourneys {
                 reduceMotion: true, size: .percent100, skin: appearance.skin, teContrast: true))
             XCTAssertTrue(mount.metal.increaseContrast)
             try await photograph("contrast")
-        #if MODELPLAN_TEST_ONLY_SPI
-        case "comparison-end":
-            let knob = try XCTUnwrap(mount.input.parts["knob"])
-            let center = CGPoint(x: knob.bounds.midX, y: knob.bounds.midY)
-            let higher = CGPoint(x: center.x, y: center.y - 26)
-            let selected = "document.querySelector('[data-role=te-model-key][aria-pressed=true]')"
-            let values = "document.querySelectorAll('.te-lower [data-role=comparison-value]').length"
-            let quota = """
-                \(values) === 0 && !!document.querySelector('.te-lower .te-quota-conclusion') &&
-                !!document.querySelector('.te-lower [data-role=quota-tape]')
-                """
-            try await waitDOM(quota + " && !!" + selected)
-            let title = try await web.evaluateJavaScript(selected + ".title") as? String
-            let model = try XCTUnwrap(title)
-
-            func turn(back: Bool) async throws {
-                try await g1Wait("High ready for a turn") {
-                    mount.lastFrame?.currentTier == .h && mount.lastFrame?.previewTier == nil &&
-                    mount.input.canUse(knob) && mount.input.knob.shown == .high && !deck.engineBusy
-                }
-                // Direct input bypasses the window's mouse dispatch. Move focus before holding
-                // the cap so the first preview's focus request cannot cancel the drag.
-                XCTAssertTrue(window.makeFirstResponder(knob))
-                mount.input.begin(knob, at: center)
-                mount.input.move(knob, to: higher)
-                try await g1Wait("Extra high comparison") { mount.lastFrame?.previewTier == .xh }
-                XCTAssertTrue(mount.input.knob.dragging, "The XH frame must leave the drag held")
-                if back { mount.input.move(knob, to: center) }
-                XCTAssertEqual(mount.input.knob.shown, back ? .high : .xhigh, "Tier before release")
-                mount.input.end(knob, at: back ? center : higher)
-                XCTAssertTrue(mount.input.knob.previewActive, "The knob must keep the preview on release")
-                try await g1Wait("released comparison on \(back ? "H" : "XH") for \(suffix)") {
-                    mount.lastFrame?.previewTier == (back ? .h : .xh) && mount.input.knob.previewActive
-                }
-            }
-
-            func photograph(_ state: String, otherTier: Bool = false) async throws {
-                let comparing = otherTier || state == "resting"
-                try await waitDOM(comparing ? "\(values) === 3" : quota)
-                let pressed = try await web.evaluateJavaScript(selected + ".title") as? String
-                XCTAssertEqual(pressed, model)
-                XCTAssertEqual(mount.lastFrame?.currentTier, .h)
-                XCTAssertEqual(mount.input.knob.shown, otherTier ? .xhigh : .high)
-                XCTAssertEqual(mount.input.knob.previewActive, comparing)
-                XCTAssertEqual(mount.input.knob.needleAngle, mount.input.knob.params.knob.angle(of: otherTier ? .xhigh : .high),
-                               accuracy: 0.01)
-                XCTAssertTrue(mount.lastFrame?.lamps.contains { $0.partId == "key-model-1-lamp" && $0.state == .orange } == true)
-                images.append(try await image("deck-comparison-" + state))
-            }
-
-            try await turn(back: true)
-            try await photograph("resting")
-            XCTAssertTrue(mount.input.knob.previewActive, "The Deck must be covered before the deadline")
-            deck.verificationSetHostVisibility(.init(visible: true, occluded: true, key: false))
-            XCTAssertTrue(web.isHidden)
-            try await Task.sleep(for: .milliseconds(4200))
-            deck.verificationSetHostVisibility(.init(visible: true, occluded: false, key: true))
-            try await g1Wait("uncovered Quota") {
-                mount.input.canUse(knob) && mount.lastFrame?.previewTier == nil
-            }
-            try await photograph("after-cover")
-
-            for otherTier in [false, true] {
-                try await turn(back: !otherTier)
-                try await press("key-alert")
-                try await g1Wait("Alerts locks the knob") {
-                    mount.lastFrame?.inputLock != nil && !mount.input.knob.enabled
-                }
-                try await Task.sleep(for: .milliseconds(4200))
-                if otherTier {
-                    try await waitDOM("!!document.querySelector('[data-role=te-reminder-list]')")
-                    XCTAssertEqual(mount.lastFrame?.previewTier, .xh)
-                    XCTAssertFalse(mount.input.knob.enabled)
-                    XCTAssertEqual(mount.input.knob.shown, .xhigh)
-                    let angle = mount.input.knob.params.knob.angle(of: .xhigh)
-                    XCTAssertEqual(mount.input.knob.needleAngle, angle, accuracy: 0.01)
-                    XCTAssertEqual(try XCTUnwrap(mount.metal.displayedKnobAngle), angle, accuracy: 0.01)
-                    XCTAssertEqual(mount.metal.frameState.lamps["tier-lamp-xh"]?.core, .white)
-                    try await waitDOM("document.querySelectorAll('[data-role=te-dot] svg.preview rect.on').length === 4")
-                    images.append(try await image("deck-comparison-other-tier-alerts-open"))
-                }
-                try await press("key-alert")
-                try await g1Wait("Alerts closed") {
-                    mount.lastFrame?.inputLock == nil && mount.input.canUse(knob) &&
-                    mount.lastFrame?.previewTier == (otherTier ? .xh : nil)
-                }
-                try await photograph(otherTier ? "other-tier-after-alerts" : "after-alerts", otherTier: otherTier)
-            }
-        #endif
         case "deck":
             let tools = try JSONDecoder().decode(EdgeDeckTools.self, from: edgeOutput(["deck-tools"]))
             let screen = "document.querySelector('[data-role=te-screen]')"
@@ -2008,8 +1687,7 @@ extension G1SettingsJourneys {
             let notice = "document.querySelector('.te-top .te-where-empty')"
             let action = "document.querySelector('.te-lower [data-act=subscriptions]')"
             let today = locale == "en-US" ? "Nothing recorded today yet" : "还没有今天的记录"
-            let off = ["en": "Tool readers are disabled", "zh": "工具读取器已停用"]
-            let disabled = try XCTUnwrap(off[locale == "en-US" ? "en" : "zh"])
+            let disabled = WireCatalogue.summaryReadersOff(locale: locale)
             try await press("key-page-usage")
             try await waitDOM("\(count)?.textContent === '412.6K'")
             images.append(try await image("deck-unsubscribed-usage-today"))
@@ -2050,14 +1728,14 @@ extension G1SettingsJourneys {
             coordinator.updateAppearance(originalAppearance)
             coordinator.refresh()
             try await waitDOM("!!\(notice) && !document.querySelector('[data-role=te-all-hidden]')")
-            coordinator.readersOffText = off
+            coordinator.readersOff = true
             try await press("key-page-usage")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-usage"))
             try await press("key-page-where")
             try await waitDOM("document.querySelector('.te-lower h2')?.textContent === '\(disabled)' && !!\(action)")
             images.append(try await image("deck-readers-off-counts-where"))
-            coordinator.readersOffText = nil
+            coordinator.readersOff = false
 
             fixture = try edgeData("unsubscribed-nothing-today", clock: clock)
             coordinator.rangeState?.select(.today)
@@ -2120,62 +1798,6 @@ extension G1SettingsJourneys {
         }
         return images
     }
-
-    #if MODELPLAN_SAVED_KEY_PICTURES
-    /// #4291: the first-run consent page with and without the environment variable.
-    private func savedKeyPages(_ capture: HostedDesignCapture, suffix: String, locale: String, dark: Bool) async throws -> [[String: Any]] {
-        let root = CommunityCockpitEntryTests.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
-        let manifest = try Data(contentsOf: root.appendingPathComponent("bundle-manifest.json"))
-        let bundle = try VerifiedCockpitBundle(root: root, manifestSHA256: VerifiedCockpitBundle.digest(manifest), allowOfficial: true)
-        let url = try XCTUnwrap(TEWindowLayoutResource.url)
-        let layout = try TELayout.decode(Data(contentsOf: url))
-        let surface = try XCTUnwrap(layout.surfaces.first { $0.id == "subscriptions" })
-        let tool = ReaderKeyProvider.opencodego.rawValue
-        let settingsPictures = SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
-        let profile = FileManager.default.temporaryDirectory.appendingPathComponent("saved-key-pages-" + UUID().uuidString)
-        defer { try? FileManager.default.removeItem(at: profile) }
-        let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: [locale])
-        _ = try await store.update {
-            $0.te.appearance = dark ? .night : .day
-            $0.motion = .on
-        }
-        let settings = SettingsApplicationCoordinator(store: store, apply: { _ in })
-        await settings.reload()
-        var images: [[String: Any]] = []
-
-        for name in ["no-variable", "variable-set"] {
-            let host = SettingsWindowHost(application: settings, canPresent: { true }, activate: {},
-                                          scopeConsentEntry: try settingsPictures.savedKeyEntry("waits-" + name))
-            host.makeFirstRunWindow = { TEAuxiliaryPanel(bundle: bundle, surface: surface) }
-            host.firstRunEngine = { .ready }
-            await host.prepareFirstRun()
-            XCTAssertTrue(host.showFirstRun(focus: tool))
-            let window = try XCTUnwrap(host.firstRunWindow)
-            let web = try XCTUnwrap(flatten(try XCTUnwrap(window.contentView)).compactMap { $0 as? WKWebView }.first)
-            let place = locale == "en-US" ? "A key saved earlier in ModelPlan, if there is one" : "以前在 ModelPlan 里保存的密钥（如有）"
-            let words = [place] + (name == "variable-set" ? ["OPENCODE_API_KEY"] : [])
-            let script = """
-            const part = document.querySelector(scope);
-            if (!part || document.fonts.status !== 'loaded' || !words.every(word => part.textContent.includes(word))) return false;
-            part.scrollIntoView({ block: 'nearest' });
-            return [part, ...part.querySelectorAll('*')].every(node => {
-              const box = node.getBoundingClientRect();
-              return !node.textContent || box.top >= 0 && box.bottom <= innerHeight && node.scrollWidth <= node.clientWidth + 1;
-            });
-            """
-            try await g1Wait("the consent page of \(tool), \(name)", seconds: 20) {
-                (try? await web.callAsyncJavaScript(script, arguments: ["scope": "[data-first-consent=\(tool)]", "words": words],
-                                                    in: nil, contentWorld: .page)) as? Bool == true
-            }
-            _ = try await web.takeSnapshot(configuration: WKSnapshotConfiguration())
-            images.append(try await capture.capture(window, scenario: "first-run-consent-\(name)-\(suffix)", locale: locale, scale: 1))
-            host.closeFirstRun()
-            // Closing the last window makes the app an accessory again.
-            _ = NSApplication.shared.setActivationPolicy(.regular)
-        }
-        return images
-    }
-    #endif
 
     private func edgeWaitCounts(_ state: String, in web: WKWebView) async throws {
         let names = try JSONSerialization.jsonObject(with: edgeOutput(["count-tools"]))
