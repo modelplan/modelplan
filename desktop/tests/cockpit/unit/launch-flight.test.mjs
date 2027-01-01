@@ -32,13 +32,14 @@ async function page(reducedMotion = false, { safeTop = 0, width = 1440, height =
     querySelector: name => name === 'button' ? button : { addEventListener() {} },
   };
   vm.runInNewContext(source.replace(/^import .*$/gm, ''), {
-    createLaunchFlight: () => renderer, window, document, URL, innerWidth: width, innerHeight: height,
+    createLaunchFlight: options => { renderer.options = options; return renderer; },
+    window, document, URL, innerWidth: width, innerHeight: height, devicePixelRatio: 2,
     teLaunchWords: { en: { back: 'Return' }, 'zh-CN': { back: '返回' } },
   });
   await window.launch.prepare({ safeTop, language: reducedMotion ? 'zh' : 'en', reducedMotion });
   window.launch.ignite();
   const pointer = (type, x, y = 400) => handlers['pointer' + type]({ pointerId: 1, button: 0, clientX: x, clientY: y });
-  return { events, frames, button, pointer, rootStyle: document.documentElement.style, launch: window.launch };
+  return { events, frames, button, pointer, rootStyle: document.documentElement.style, launch: window.launch, renderer };
 }
 
 test('the menu clears the menu bar and Return stays on screen at both fleet sizes', async () => {
@@ -54,6 +55,24 @@ test('the menu clears the menu bar and Return stays on screen at both fleet size
       assert.ok(y >= top && y + button.offsetHeight <= height);
     }
   }
+});
+
+test('flight passes the display scale to the renderer', async () => {
+  const { renderer } = await page();
+  assert.equal(renderer.options.scale, 2);
+});
+
+test('the App flight keeps the approved duration spacing and feathers the trail', async () => {
+  const { deckFlight } = await import('../../../cockpit/flight-build.mjs');
+  const source = readFileSync(new URL('../../../official-visuals/runtime/launch-flight/launch-flight.js', import.meta.url), 'utf8');
+  const app = deckFlight(source);
+  const { ld, P0 } = await import('data:text/javascript;base64,' + Buffer.from(app + '\nexport {ld,P0};').toString('base64'));
+  const lines = time => ld([{ ability: 50, ratio: 1, time }], 1).grid.time;
+  assert.equal(lines(.5).length, 16);
+  assert.ok(lines(3).length <= 18);
+  assert.match(app, /float a=\(glow\+smoke\)\*k\*pow\(vR,1\.4\)\*smoothstep\(0\.,\.\d+,vR\)/);
+  assert.match(app, /vR=dot\(normalize/);
+  assert.match(P0('void main(){ float a=vR; }'), /clamp\(abs\(vR\),0\.,1\.\)/);
 });
 
 test('a second press cancels the countdown', async () => {

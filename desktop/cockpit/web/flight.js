@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 import { inspection } from './flight-inspection.js';
-import { createLaunchFlight } from './launch-flight.js';
+import { createLaunchFlight } from './deck-flight.js';
 import { teLaunchWords } from './src/strings/te/launch.js';
 
 const post = value => window.webkit.messageHandlers.flight.postMessage(value);
@@ -93,6 +93,7 @@ window.launch = {
     if (phase === 'gone') return;
     if (options.catalogue) inspector = inspection(options, post, frame);
     flight = createLaunchFlight({ ...options, canvas, size: { w: innerWidth, h: innerHeight },
+      scale: Math.min(2, options.scale ?? devicePixelRatio),
       assetBase: new URL('./flight-assets/', document.baseURI).href });
     flight.onSettled(settled);
     flight.onReturned(() => post('returned'));

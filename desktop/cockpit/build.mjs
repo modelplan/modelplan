@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve,relative,dirname,sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { selectBuildEdition } from './internal-visual-boundary.mjs';
+import { deckFlight } from './flight-build.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url)),repo=resolve(here,'../..');
 // Internal integration is deliberately unavailable until its independently
 // reviewed helper, trust anchors and exact resource mapping are integrated.
@@ -47,6 +48,8 @@ if (official) {
   await cp(resolve(assets,'runtime/manifest.json'),resolve(output,'runtime/manifest.json'));
   await cp(resolve(assets,'runtime/field-scene'),resolve(output,'runtime/field-scene'),{recursive:true});
   await cp(resolve(assets,'runtime/launch-flight/launch-flight.js'),resolve(output,'launch-flight.js'));
+  const flightSource=await readFile(resolve(output,'launch-flight.js'),'utf8');
+  await writeFile(resolve(output,'deck-flight.js'),deckFlight(flightSource));
   await cp(resolve(here,'web/flight.html'),resolve(output,'flight.html'));
   await cp(resolve(here,'web/flight.js'),resolve(output,'flight.js'));
   await cp(resolve(here,'web/flight-inspection.js'),resolve(output,'flight-inspection.js'));
