@@ -22,6 +22,7 @@ type title struct {
 }
 
 const kiroTool = "kiro"
+const antigravityTool = "antigravity"
 
 var titles = []title{
 	{"claude", "Claude Code", "Claude Code", "claude", false, false, nil, nil}, {"codex", "Codex", "Codex", "openai", false, false, codexCauses, nil},
@@ -30,7 +31,7 @@ var titles = []title{
 	{"kimi", "Kimi Code", "Kimi Code", "kimi", false, false, nil, kimiKeyCauses}, {"zai", "ZCode / GLM", "ZCode / GLM", "glm", true, false, glmCauses, nil},
 	{"qwen", "Qwen", "Qwen", "", false, false, nil, nil}, {"opencodego", "OpenCode Go", "OpenCode Go", "opencode", true, false, openCodeGoCauses, nil},
 	{kiroTool, "Kiro", "Kiro", "", false, false, kiroCauses, nil}, {"amp", "Amp", "Amp", "", false, false, nil, nil}, {"droid", "Droid", "Droid", "", false, false, nil, nil},
-	{"antigravity", "Antigravity", "Antigravity", "", false, true, antigravityCauses, nil}, {"minimax", "MiniMax", "MiniMax", "", false, false, miniMaxCauses, nil},
+	{antigravityTool, "Antigravity", "Antigravity", "", false, true, antigravityCauses, nil}, {"minimax", "MiniMax", "MiniMax", "", false, false, miniMaxCauses, nil},
 	{"deepseek", "DeepSeek API", "DeepSeek API", "", true, false, deepSeekCauses, nil},
 }
 
