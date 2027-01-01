@@ -400,9 +400,45 @@ const INDEX = "docs/design-reference.md";
 export const blob = (main, path, cwd = process.cwd()) => execFileSync("git", ["cat-file", "blob", `${main}:${path}`],
   { cwd, maxBuffer: 64 * 1024 * 1024, stdio: "pipe" });
 
-const areas = new Map([["widget", ["widget", "hover-card"]], ["presses", ["presses", "deck"]], ["movements", ["movements", "deck"]]]);
+// D489 cockpit areas share the Deck. A page covers the Deck as well as itself.
+const surfaces = {
+  deck: { aliases: ["band", "mfd", "tape", "strip", "canopy", "hull", "grip", "knob", "base",
+    "session-lamps", "session-cards", "levers", "faders", "big-screen", "sessions-tape",
+    "porthole", "header", "engine", "engine-table", "lamps", "cards", "bells", "flames", "shell", "frame"] },
+  quota: { page: true }, usage: { page: true }, where: { page: true }, models: { page: true },
+  alerts: { page: true }, presses: { page: true }, movements: { page: true }, launch: { page: true },
+  glance: {},
+  widget: { aliases: ["hover-card", "quota-widget", "quota-bar"] },
+  settings: { aliases: ["native-settings", "subscriptions-page"] },
+};
 
-function designMaterial(number, body, main, repo, read) {
+// null means invisible. A visible declaration with no known name still needs a source.
+export function declaredSurfaces(body, looks = []) {
+  const names = new Map();
+  for (const [surface, { aliases = [] }] of Object.entries(surfaces)) {
+    for (const name of [surface, ...aliases]) names.set(name, surface);
+  }
+  for (const name of looks) if (!names.has(name)) names.set(name, name);
+  const required = new Set();
+  let change = false;
+  for (const line of visible(body).split("\n")) {
+    const value = VISUAL_LINE.exec(line)?.[1].toLowerCase().replace(/[`*]/g, "");
+    if (!value) continue;
+    // A comma separates two declarations, even when their words could form an alias.
+    const words = value.match(/[\w-]+|[^\s\w-]+/g) ?? [];
+    if (words.some(word => /\w/.test(word) && word !== "none" && word !== "no")) change = true;
+    for (let i = 0; i < words.length; i++) {
+      const pair = names.get(`${words[i]}-${words[i + 1]}`);
+      if (pair) {
+        required.add(pair);
+        i++;
+      } else if (names.has(words[i])) required.add(names.get(words[i]));
+    }
+  }
+  return change ? [...required] : null;
+}
+
+function designMaterial(number, body, main, repo, read, looks) {
   const lines = [...visible(body).matchAll(/^[ \t]*Design:[ \t]*(.*)$/gmi)];
   const reject = (reason) => ({ problem: `Issue #${number}: ${reason}. Name registered state rows or pictures in one Design: line from ${repo}'s ${INDEX} on main, or write "Design: none, <reason>" for invisible work.` });
   if (lines.length !== 1) return reject("expected one Design: line");
@@ -416,6 +452,7 @@ function designMaterial(number, body, main, repo, read) {
     const states = place("Words, states, actions, movement");
     const look = place("Look") ?? "";
     const pictures = [...look.matchAll(/(?:^|;)\s*([\w-]+) \/ ([\w-]+) \/ ([\w-]+) `(desktop\/official-visuals\/cockpit-baselines\/[\w./-]+\.png)`(?=\s*(?:;|$))/g)];
+    for (const [, surface] of pictures) looks.add(surface.toLowerCase());
     for (const reference of value.split(/\s+/)) {
       const [name, ids, extra] = reference.split("#");
       const path = /^[\w-]+$/.test(name) ? `desktop/tests/shared/states/${name}.json` : name;
@@ -447,20 +484,22 @@ export function designDigest(material) {
 }
 
 export function targetOnly(paths, body) {
-  return paths.some(isTarget) && !paths.some(isProduct) && !parseVisualChange(visible(body)).areas.length;
+  return paths.some(isTarget) && !paths.some(isProduct) && !declaredSurfaces(body);
 }
 
 export function designSource(issues, main, repo, prBody, read = blob, parent) {
-  const problems = [], material = [];
+  const problems = [], material = [], looks = new Set();
   for (const { number, body } of issues) {
-    const result = designMaterial(number, body, main, repo, read);
+    const result = designMaterial(number, body, main, repo, read, looks);
     if (result.problem) problems.push(result.problem);
     if (result.registration && prBody !== undefined) problems.push(`Issue #${number}: reserve Design: target only for a registration. Name the source or give a reason for invisible work.`);
     if (result.material) material.push(...result.material);
   }
-  const visual = parseVisualChange(visible(prBody)).areas;
-  const covered = new Set(material.flatMap(([surface]) => areas.get(surface) ?? [surface]));
-  const missing = visual.filter(area => !covered.has(area));
+  const visual = declaredSurfaces(prBody, looks);
+  const covered = new Set(material.map(([surface]) => surface));
+  if (material.some(([surface]) => surfaces[surface]?.page)) covered.add("deck");
+  const missing = (visual ?? []).filter(area => !covered.has(area));
+  if (visual && !visual.length && !material.length) missing.push("the visible change");
   if (missing.length) {
     problems.push(`Missing registered sources for ${missing.join(", ")} in Visual-change. The sources cover ${[...covered].join(", ") || "no visible surface"}. Replace Design: none or the unrelated reference with a registered source for this change.`);
   }
@@ -641,7 +680,7 @@ export async function judgeIssues(members, { env, group, off = false, main = "or
       const { targets, product } = member.comparison;
       member.targetOnly = targets.length > 0 && !product.length;
     }
-    const mode = member.targetOnly && !parseVisualChange(visible(pull.body)).areas.length ? "off" : env.DESIGN_SOURCE_CHECK;
+    const mode = member.targetOnly && !declaredSurfaces(pull.body) ? "off" : env.DESIGN_SOURCE_CHECK;
     let error;
     for (const issue of issues) {
       const found = read.issues.get(issue);
