@@ -442,16 +442,20 @@ test("the count card scenario names its own test, and every picture that test wr
 });
 
 test("the widget state scenario names a test of its harness, and every picture that test writes", () => {
-  const p = plan("Design-captures: 3051-te-widget-states", registry);
+  const p = plan("Design-captures: 3051-te-widget-states, 3051-te-card-states", registry);
   assert.equal(p.error, undefined);
   assert.equal(p.npm, false);
-  const [s] = p.scenarios;
+  const [widget, card] = p.scenarios;
   const file = "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift";
-  assert.deepEqual(s.harnessFiles, [file]);
-  assert.deepEqual(s.swiftFlags, []);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
-  const [type, method] = s.filter.split("/");
-  assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+  assert.notEqual(widget.filter, card.filter);
+  for (const s of [widget, card]) {
+    assert.deepEqual(s.harnessFiles, [file]);
+    assert.deepEqual(s.swiftFlags, []);
+    const [type, method] = s.filter.split("/");
+    assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
+    assert.deepEqual(plan(`Design-captures: ${s.id}`, registry).scenarios, [s]);
+  }
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
   const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
@@ -469,8 +473,11 @@ test("the widget state scenario names a test of its harness, and every picture t
   }
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
-  assert.deepEqual([...s.outputs].sort(), [
+  assert.deepEqual([...widget.outputs].sort(), [
     ...of("widget-states", widgets.map((m) => m[1]), finishes, ["small", "medium", "large"], locales),
+    "states.json",
+  ].sort());
+  assert.deepEqual([...card.outputs].sort(), [
     ...of("card-states", [...cards, ...dated, ...emptyCards], finishes, locales),
     "states.json",
   ].sort());
@@ -784,7 +791,7 @@ function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false
   const steps = jobSteps();
   assert.equal(steps.find((step) => step.id === "keep").if, "${{ !cancelled() && steps.capture.outcome == 'success' }}");
   const partial = steps.at(-1);
-  assert.equal(partial.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
+  assert.equal(partial.if, "${{ !cancelled() && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
   const scene = path.join(partial.with.path.replace("${{ runner.temp }}", dir), id);
   assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
   assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
@@ -862,7 +869,7 @@ for (const basePilot of [true, false]) {
     for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
     const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
     assert.equal(manifest.captures.length, 52);
-    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete\n/);
+    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete \(\d+s, including build\)\n/);
   });
 
   test(`#4232: the ${version} pilot verifier rejects an incomplete inventory and keeps the unregistered pictures`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
@@ -909,9 +916,30 @@ test("the images of scenarios that passed survive a later failure with no finish
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
   assert.ok(fs.existsSync(path.join(dir, "design-captures-passed/2417-settings-alerts/manifest.json")));
   const upload = jobSteps().at(-1);
-  assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
+  assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome != 'success' && steps.capture.outcome != 'skipped' }}");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
+});
+
+test("#4452: killing the capture step during the next scene keeps the passed scene", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const swift = `
+    if [[ "$MODELPLAN_DESIGN_CAPTURE_OUT" == */settings-general ]]; then
+      echo unfinished > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"
+      kill -KILL "$PPID"
+      exit 1
+    fi
+    echo picture > "$MODELPLAN_DESIGN_CAPTURE_OUT/pilot.png"
+    echo words > "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"
+  `;
+  const { result, dir, out } = runStep(t, "2417-settings-alerts, settings-general", { swift });
+  assert.equal(result.signal, "SIGKILL", out);
+  const partial = jobSteps().at(-1);
+  const saved = partial.with.path.replace("${{ runner.temp }}", dir);
+  assert.deepEqual(fs.readdirSync(saved), ["2417-settings-alerts"]);
+  assert.equal(fs.readFileSync(path.join(saved, "2417-settings-alerts/pilot.png"), "utf8"), "picture\n");
+  assert.equal(fs.readFileSync(path.join(saved, "2417-settings-alerts/manifest.json"), "utf8"), "words\n");
+  const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
+  assert.match(summary, /2417-settings-alerts: complete \(\d+s, including build\)/);
 });
 
 test("#4228: all failures are reported even when the last scene passes", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
