@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import XCTest
+import ModelPlanWire
 @testable import ModelPlanSettings
 
 /// The names and the "what is read" lines that Settings shows come from the provider descriptors.
@@ -39,6 +40,21 @@ import XCTest
         let unknown = FirstRunTool(tool: "unknown", scopes: [], routes: [], block: nil, promptsKeychain: false)
         XCTAssertEqual(SettingsScopeConsentView.readLine(unknown), SettingsText("Reads its usage on this Mac. No Keychain prompt.", "读取它在本机的用量。不会弹出钥匙串授权。"))
     }
+    func testScopeHeadingsAndAppNamesForEveryProvider() {
+        let headings = ["claude": "Claude Code", "codex": "Codex", "cursor": "Cursor", "copilot": "GitHub Copilot",
+                        "gemini": "Gemini", "grok": "Grok Build", "kimi": "Kimi", "zai": "ZCode", "qwen": "Qwen",
+                        "opencodego": "OpenCode Go", "kiro": "Kiro", "amp": "Amp", "droid": "Droid",
+                        "antigravity": "Antigravity", "minimax": "MiniMax", "deepseek": "DeepSeek API", "opencode": "OpenCode"]
+        let apps = ["claude": "Claude", "codex": "Codex", "cursor": "Cursor", "gemini": "Gemini", "grok": "Grok",
+                    "kimi": "Kimi", "zai": "ZCode", "opencodego": "OpenCode", "opencode": "OpenCode", "antigravity": "Antigravity"]
+        for provider in GeneratedProviders.catalogue.providers {
+            for tool in [provider.id] + provider.aliases {
+                XCTAssertEqual(SettingsScopeConsentView.scopeTitleName(forTool: tool), headings[tool], tool)
+                XCTAssertEqual(SubscriptionFixLauncher.appName(for: tool), apps[tool], tool)
+            }
+        }
+    }
+
     func testHistoryImportLineDoesNotPromiseProjectFolderNames() {
         XCTAssertTrue(HistoryImportText.subtitle.english.contains("(never the full path)"))
         XCTAssertTrue(HistoryImportText.subtitle.chinese.contains("不含完整路径"))

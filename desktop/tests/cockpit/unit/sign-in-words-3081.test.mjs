@@ -14,13 +14,21 @@ const {consentPanel}=await import(compiled+'src/skins/te/overlays/consent.js');
 const {providerCatalogue}=await import(compiled+'generated/providers.js');
 
 const swift=readFileSync(new URL('../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift',import.meta.url),'utf8');
-const [,cases,shortEn,shortZh,en,zh]=swift.match(/case (\(SettingsConnectionTool\.cursor\.rawValue, \.savedLoginApi\)[^:]*):\s*if firstRun \{ return text\("([^"]*)",\s*"([^"]*)"\) \}\s*return text\("([^"]*)",\s*"([^"]*)"\)/);
-const host={en,'zh-CN':zh},short={en:shortEn,'zh-CN':shortZh};
+const [,shortEn,shortZh]=swift.match(/case \.savedLoginApi:[\s\S]*?if firstRun \{ return text\("([^"]*)",\s*"([^"]*)"\) \}\s*return WireCatalogue\.sentence\("subscriptions\.savedSignInPermission", locale: text\("en", "zh-CN"\)\)/);
+const short={en:shortEn,'zh-CN':shortZh};
+const host=Object.fromEntries(Object.keys(short).map(locale=>{
+  const catalogue=JSON.parse(readFileSync(new URL('../../../../scripts/catalogue/'+locale+'.json',import.meta.url),'utf8'));
+  return [locale,catalogue['subscriptions.savedSignInPermission']];
+}));
 
 test('the sign-in answer says what is read and where its permission is',()=>{
-  assert.equal(en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');
-  assert.equal(zh,'本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。');
-  assert.deepEqual([...cases.matchAll(/SettingsConnectionTool\.(\w+)\.rawValue/g)].map(match=>match[1]),['cursor','grok','kimi']);
+  assert.equal(host.en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');
+  assert.equal(host['zh-CN'],'本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。');
+  const sources=providerCatalogue.providers.filter(provider=>!provider.native?.savedLoginSource &&
+    providerCatalogue.scopes.some(scope=>scope.owner===provider.id && scope.route==='saved_login_api' && !scope.externalKeyStore));
+  assert.deepEqual(sources.map(provider=>provider.id).sort(),['cursor','grok','kimi']);
+  assert.match(swift,/if let source = catalogue\.provider\(id: tool\)\?\.native\?\.savedLoginSource/);
+  assert.match(swift,/guard catalogue\.scopes\.contains\(where: \{ \$0\.owner == tool && \$0\.route == "saved_login_api" && \$0\.externalKeyStore != true \}\)/);
 });
 
 const scoped=provider=>provider.consentScopes.some(scope=>scope.endsWith('.account_usage.saved_login'));

@@ -7,9 +7,11 @@ public enum WireCatalogue {
     /// The text of each message by locale, cut at its parameters ("{name}").
     private static let patterns: [String: [String: [String]]] = [
         "en": [
+            "subscriptions.savedSignInPermission": ["The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."],
             "summary.readersOff": ["Reading is off"],
         ],
         "zh-cn": [
+            "subscriptions.savedSignInPermission": ["本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"],
             "summary.readersOff": ["读取已关闭"],
         ],
     ]
@@ -27,6 +29,10 @@ public enum WireCatalogue {
             text += value
         }
         return text.contains { !$0.isWhitespace } ? text : nil
+    }
+
+    public static func subscriptionsSavedSignInPermission(locale: String) -> String {
+        sentence("subscriptions.savedSignInPermission", locale: locale)!
     }
 
     public static func summaryReadersOff(locale: String) -> String {

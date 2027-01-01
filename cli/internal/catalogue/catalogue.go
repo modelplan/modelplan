@@ -19,9 +19,11 @@ var patterns = []struct {
 	messages map[string][]string
 }{
 	{"en", map[string][]string{
+		"subscriptions.savedSignInPermission": {"The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions."},
 		"summary.readersOff": {"Reading is off"},
 	}},
 	{"zh-CN", map[string][]string{
+		"subscriptions.savedSignInPermission": {"本机的登录信息，用来查额度；权限见设置 › 订阅中的「读取路径与已保存权限」。"},
 		"summary.readersOff": {"读取已关闭"},
 	}},
 }
@@ -50,6 +52,11 @@ func (m Message) Text(locale string) (string, bool) {
 		}
 	}
 	return "", false
+}
+
+// SubscriptionsSavedSignInPermission is the message "subscriptions.savedSignInPermission".
+func SubscriptionsSavedSignInPermission() Message {
+	return Message{Key: "subscriptions.savedSignInPermission", Params: map[string]any{}}
 }
 
 // SummaryReadersOff is the message "summary.readersOff".
