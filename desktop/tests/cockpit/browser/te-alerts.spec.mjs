@@ -1,7 +1,5 @@
 // SPDX-License-Identifier: MIT
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { deck, modelsData } from '../page-states-fixture.mjs';
-import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
@@ -54,11 +52,8 @@ const acks = page => page.evaluate(() => window.sent.filter(message => message.a
 
 for (const locale of ['en', 'zh-CN']) {
   test(`#4218 every model key and Q, W, E leave Alerts in ${locale}`, async ({ page }) => {
-    const data = modelsData(3);
-    const models = data.details.publication.models;
-    models.push({ ...models[2], id: 'model-d', name: 'Delta' });
-    data.details.recentSessions.push({ ...data.details.recentSessions[2], sessionRef: '00000000000000a3', model: 'model-d' });
-    await deck(page, locale, { expect }).open({ data: withEffortComparisons(data), page: 'quota' });
+    const receive = await openReminders(page, teEdgeFixture('models-five'));
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
     const alerts = reminderKey(page);
     const keys = page.locator('[data-role=te-model-key]');
     for (const [index, letter] of ['q', 'w', 'e', null].entries()) {
