@@ -8,6 +8,7 @@ import { windowModel } from './src/field-model.js';
 export function inspection({ catalogue, models, language, reducedMotion }, post, frame) {
   const stage = document.querySelector('#inspection');
   const toggle = document.querySelector('#models');
+  const backButton = document.querySelector('#return');
   const menu = document.querySelector('aside');
   const search = menu.querySelector('input');
   const list = menu.querySelector('section');
@@ -54,15 +55,31 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
     view?.setSelection(id);
     wake(900);
   }
+  // The field lays its labels out after framing. Use the untranslated anchor so
+  // folding the menu restores Return without feeding the last offset back in.
+  function positionReturn() {
+    const { offsetLeft: x, offsetTop: y, offsetWidth: w, offsetHeight: h } = backButton;
+    const gap = 10;
+    const labels = [...stage.querySelectorAll('.lf-plates .plate')].map(node => node.getBoundingClientRect());
+    const row = labels.filter(r => r.width && r.bottom + gap > y && r.top < y + h + gap);
+    let offset = '';
+    if (row.some(r => r.right + gap > x && r.left < x + w + gap)) {
+      const right = Math.ceil(Math.max(...row.map(r => r.right))) + gap;
+      offset = right + w <= innerWidth - 16 ? (right - x) + 'px' : '0px ' + (toggle.offsetTop - y) + 'px';
+    }
+    if (backButton.style.translate !== offset) backButton.style.translate = offset;
+  }
+
   function update() {
     if (!view) {
       view = createLaunchField({
         container: stage, language, assetBase: assets, reducedMotion: true,
-        gaugeLeft: () => 28, insets: { left: 136, right: 80, top: 90, bottom: 96 },
+        gaugeLeft: () => menu.hidden ? 28 : 358,
+        insets: () => ({ left: menu.hidden ? 136 : 450, right: 80, top: 90, bottom: 96 }),
         logo: maker => makerLogoHtml(maker, assets),
         onSelect: id => { if (id) select(id); },
         onFail: () => post('failed'),
-        onFrame: () => { stage.classList.add('visible'); },
+        onFrame: () => { stage.classList.add('visible'); positionReturn(); },
       });
     }
     const selected = fleet.filter(row => row && shown.includes(row.id));
@@ -100,10 +117,13 @@ export function inspection({ catalogue, models, language, reducedMotion }, post,
   search.placeholder = zh ? '搜索模型' : 'Search models';
   search.setAttribute('aria-label', search.placeholder);
   function fold(hidden) {
+    if (menu.hidden === hidden) return;
     menu.hidden = hidden;
     toggle.setAttribute('aria-expanded', String(!hidden));
     if (!hidden) renderMenu();
     else if (document.activeElement === search) search.blur();
+    // Only the interactive field needs reframing. Leave the approved rest frame alone.
+    if (view) update();
   }
   toggle.onclick = () => fold(!menu.hidden);
   search.oninput = renderMenu;

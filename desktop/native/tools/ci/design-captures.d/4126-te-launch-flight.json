@@ -5,7 +5,8 @@
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
-    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4273.swift"
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4273.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4126.swift"
   ],
   "swiftFlags": [
     "-DMODELPLAN_TEST_ONLY_SPI"
@@ -13,10 +14,18 @@
   "npmBuild": true,
   "outputs": [
     "manifest.json",
+    "flight-rest-silver-en-US.png",
+    "flight-rest-silver-zh-CN.png",
+    "flight-rest-black-en-US.png",
+    "flight-rest-black-zh-CN.png",
     "flight-menu-silver-en-US.png",
     "flight-menu-silver-zh-CN.png",
     "flight-menu-black-en-US.png",
-    "flight-menu-black-zh-CN.png"
+    "flight-menu-black-zh-CN.png",
+    "flight-unticked-silver-en-US.png",
+    "flight-unticked-silver-zh-CN.png",
+    "flight-unticked-black-en-US.png",
+    "flight-unticked-black-zh-CN.png"
   ],
   "verifier": null
 }

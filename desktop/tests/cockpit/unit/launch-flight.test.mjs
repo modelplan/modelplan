@@ -6,10 +6,10 @@ import vm from 'node:vm';
 
 // Exercise the whole page adapter with a deterministic browser clock. The mock
 // behaves like the supplied module, including its perpetual rest frame request.
-async function page(reducedMotion = false) {
+async function page(reducedMotion = false, { safeTop = 0, width = 1440, height = 900, rockets = 1 } = {}) {
   const source = readFileSync(new URL('../../../cockpit/web/flight.js', import.meta.url), 'utf8');
   const events = [], frames = [], handlers = {};
-  const button = { style: {}, hidden: true, offsetWidth: 80 };
+  const button = { style: {}, hidden: true, offsetWidth: 80, offsetHeight: 36 };
   let settled, returned;
   const window = {
     webkit: { messageHandlers: { flight: { postMessage: value => events.push(value) } } },
@@ -19,25 +19,42 @@ async function page(reducedMotion = false) {
   const loop = () => window.requestAnimationFrame(loop);
   const renderer = {
     onSettled(fn) { settled = fn; }, onReturned(fn) { returned = fn; },
-    rocketBoxes: () => [{ x: 500, y: 220, w: 50, h: 80 }],
+    rocketBoxes: () => Array.from({ length: rockets }, (_, i) => ({
+      x: (i + 1) * width / (rockets + 1), y: i === 0 ? 220 : 15, w: 50, h: 80,
+    })),
     ignite() { if (reducedMotion) settled(); else loop(); },
     skip() { settled(); loop(); },
     back() { window.requestAnimationFrame(returned); },
     dispose() { events.push('disposed'); },
   };
   const document = {
-    baseURI: 'https://example.invalid/', fonts: {}, body: { setPointerCapture() {} }, documentElement: {},
+    baseURI: 'https://example.invalid/', fonts: {}, body: { setPointerCapture() {} }, documentElement: { style: { setProperty(key, value) { this[key] = value; } } },
     querySelector: name => name === 'button' ? button : { addEventListener() {} },
   };
   vm.runInNewContext(source.replace(/^import .*$/gm, ''), {
-    createLaunchFlight: () => renderer, window, document, URL, innerWidth: 1440, innerHeight: 900,
+    createLaunchFlight: () => renderer, window, document, URL, innerWidth: width, innerHeight: height,
     teLaunchWords: { en: { back: 'Return' }, 'zh-CN': { back: '返回' } },
   });
-  await window.launch.prepare({ language: reducedMotion ? 'zh' : 'en', reducedMotion });
+  await window.launch.prepare({ safeTop, language: reducedMotion ? 'zh' : 'en', reducedMotion });
   window.launch.ignite();
   const pointer = (type, x, y = 400) => handlers['pointer' + type]({ pointerId: 1, button: 0, clientX: x, clientY: y });
-  return { events, frames, button, pointer, launch: window.launch };
+  return { events, frames, button, pointer, rootStyle: document.documentElement.style, launch: window.launch };
 }
+
+test('the menu clears the menu bar and Return stays on screen at both fleet sizes', async () => {
+  const html = readFileSync(new URL('../../../cockpit/web/flight.html', import.meta.url), 'utf8');
+  assert.ok(html.includes('#models{top:var(--controls-top,48px)'));
+  assert.ok(html.includes('aside.lfw-menu{top:calc(var(--controls-top,48px) + 56px)'));
+  for (const [width, height, safeTop, top] of [[1440, 900, 0, 48], [1280, 800, 38, 48], [960, 600, 48, 58]]) {
+    for (const rockets of [2, 9]) {
+      const { button, rootStyle } = await page(true, { width, height, safeTop, rockets });
+      assert.equal(rootStyle['--controls-top'], top + 'px');
+      const x = parseFloat(button.style.left), y = parseFloat(button.style.top);
+      assert.ok(x >= 0 && x + button.offsetWidth <= width);
+      assert.ok(y >= top && y + button.offsetHeight <= height);
+    }
+  }
+});
 
 test('a second press cancels the countdown', async () => {
   const { frames, events, pointer } = await page();
@@ -76,7 +93,7 @@ test('Reduce Motion bypasses the count and exposes the localized way back', asyn
 test('inspection stays folded and idle until requested, scopes search and restores the original fleet', () => {
   const source = readFileSync(new URL('../../../cockpit/web/flight-inspection.js', import.meta.url), 'utf8');
   const events = [], frames = [], updates = [];
-  let now = 0, draws = 0;
+  let now = 0, draws = 0, field;
   function element() {
     return {
       hidden: true, value: '', children: [], classList: { add() {}, remove() {} },
@@ -87,20 +104,25 @@ test('inspection stays folded and idle until requested, scopes search and restor
   }
   const stage = element(), toggle = element(), menu = element(), search = element(), list = element();
   const reset = element(), status = element();
+  const back = { offsetLeft: 1214, offsetTop: 104, offsetWidth: 86, offsetHeight: 38, style: {} };
+  toggle.offsetTop = 48;
+  let label = { left: 1066, right: 1222, width: 156, top: 112, bottom: 138 };
+  stage.querySelectorAll = () => [{ getBoundingClientRect: () => label }];
   menu.querySelector = selector => ({ input: search, section: list, button: reset, output: status })[selector];
   const document = {
     baseURI: 'https://example.invalid/', createElement: element,
-    querySelector: selector => ({ '#inspection': stage, '#models': toggle, aside: menu })[selector],
+    querySelector: selector => ({ '#inspection': stage, '#models': toggle, '#return': back, aside: menu })[selector],
   };
   const catalogue = Array.from({ length: 12 }, (_, index) => ({
     id: String(index), name: 'Model ' + index, developerId: 'maker',
   }));
   const models = catalogue.slice(0, 9).map(row => ({ ...row, ability: 1, time: 1, cost: 1 }));
   const context = {
-    window: { addEventListener() {} }, document, URL, AbortController, cancelAnimationFrame() {},
+    window: { addEventListener() {} }, document, URL, AbortController, innerWidth: 1440, cancelAnimationFrame() {},
     performance: { now: () => now }, fuelGrades: () => new Map(),
     windowModel: item => ({ ...item, sel: ['Low', 1, 1, 1], e: [] }),
-    createLaunchField() {
+    createLaunchField(options) {
+      field = options;
       now += 3000;
       function draw() { draws++; inspector.schedule(draw); }
       inspector.schedule(draw);
@@ -125,15 +147,35 @@ test('inspection stays folded and idle until requested, scopes search and restor
   assert.ok(menu.hidden);
   assert.equal(focuses, 1, 'ignore a late host reply after folding');
   toggle.onclick();
+  assert.equal(field, undefined, 'opening the menu alone preserves the flight camera');
+  assert.equal(updates.length, 0);
   assert.equal(list.children.length, 12);
   assert.ok(list.children[9].disabled);
   list.children[0].onclick();
   assert.equal(updates.at(-1).shown.length, 8);
+  assert.equal(field.insets().left, 450);
+  assert.equal(field.gaugeLeft(), 358);
+  field.onFrame();
+  assert.equal(back.style.translate, '18px', 'nine-rocket label needs ten pixels of clearance');
+  label.right = 1390;
+  field.onFrame();
+  assert.equal(back.style.translate, '0px -56px', 'use the safe top row when the right edge is full');
+  label.right = 1170;
+  field.onFrame();
+  assert.equal(back.style.translate, '', 'return to the original anchor once clear');
   assert.equal(frames.length, 1, 'schedule after cold setup');
   now += 2000;
   frames.shift()(now);
   assert.equal(draws, 1);
   assert.equal(frames.length, 0);
+  toggle.onclick();
+  assert.equal(field.insets().left, 136);
+  assert.equal(field.gaugeLeft(), 28);
+  assert.equal(frames.length, 1, 'folding wakes the settled interactive field');
+  toggle.onclick();
+  assert.equal(field.insets().left, 450);
+  assert.equal(field.gaugeLeft(), 358);
+  assert.equal(updates.at(-1).shown.length, 8);
   search.value = 'model 11';
   search.oninput();
   assert.equal(list.children.length, 1);

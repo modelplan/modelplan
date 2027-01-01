@@ -15,8 +15,9 @@ body>button{position:absolute;z-index:8;padding:8px 18px;background:#202225;colo
 button:hover{background:#34373b}
 #inspection{position:absolute;inset:0;opacity:0;pointer-events:none;background:#0e1011;transition:opacity .2s}
 #inspection.visible{opacity:1;pointer-events:auto}
-#models{top:28px;left:30px}
-aside.lfw-menu{top:84px;left:30px;width:min(300px,40vw);max-height:calc(100vh - 120px);
+#models{top:var(--controls-top,48px);left:30px}
+aside.lfw-menu{top:calc(var(--controls-top,48px) + 56px);left:30px;width:min(300px,40vw);
+ max-height:calc(100vh - var(--controls-top,48px) - 92px);
  color:white;font:14px system-ui;--lfw-text:white;--lfw-body:system-ui;--lfw-line:#ffffff40}
 aside section{overflow:auto;min-height:0}
 aside button{display:block;width:100%;text-align:left;background:none;border:0;border-radius:9px;

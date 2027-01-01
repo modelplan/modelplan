@@ -39,6 +39,7 @@ import ModelPlanCockpitWeb
         let rect = host.convertToScreen(deck.convert(deck.bounds, to: nil))
         let options: [String: Any] = [
             "deckPicture": pictures,
+            "safeTop": window?.screen?.safeAreaInsets.top ?? 0,
             "deckRect": ["x": rect.minX - screen.minX, "y": screen.maxY - rect.maxY,
                          "w": rect.width, "h": rect.height],
             "theme": deck.presentation.theme == .night ? "black" : "silver",

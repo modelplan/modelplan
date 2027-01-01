@@ -7,6 +7,7 @@ const post = value => window.webkit.messageHandlers.flight.postMessage(value);
 const button = document.querySelector('button');
 const canvas = document.querySelector('canvas');
 let inspector, flight, phase = 'loading', start, count, press, chart;
+let controlsTop = 48;
 const frame = window.requestAnimationFrame.bind(window);
 
 // The module runs a plume loop after settling. This document is exclusively its
@@ -40,7 +41,7 @@ function settled() {
   };
   button.hidden = false;
   button.style.left = Math.min(innerWidth - button.offsetWidth - 16, chart.right - button.offsetWidth) + 'px';
-  button.style.top = Math.max(16, chart.top) + 'px';
+  button.style.top = Math.min(innerHeight - button.offsetHeight - 16, Math.max(controlsTop, chart.top)) + 'px';
   inspector?.show();
   post('settled');
 }
@@ -85,6 +86,8 @@ window.addEventListener('pointerup', event => {
 window.launch = {
   async prepare(options) {
     document.documentElement.lang = options.language;
+    controlsTop = Math.max(48, (options.safeTop ?? 0) + 10);
+    document.documentElement.style.setProperty('--controls-top', controlsTop + 'px');
     button.textContent = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'].back;
     await document.fonts.ready;
     if (phase === 'gone') return;

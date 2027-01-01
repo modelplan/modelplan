@@ -12,16 +12,15 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 
+// The two studies share the mounted Deck, the nine-model fixture and the manual knob clock.
+typealias LaunchFlightPictures = @MainActor (HostedDesignCapture, NativeDeckMount, String, String) async throws -> [[String: Any]]
+
 extension G1SettingsJourneys {
     func testHostedDesignCapture4273LaunchButton() async throws {
-        try await launchStudy(flight: false)
+        try await launchStudy(area: "4273-te-launch-button")
     }
 
-    func testHostedDesignCapture4126Flight() async throws {
-        try await launchStudy(flight: true)
-    }
-
-    private func launchStudy(flight: Bool) async throws {
+    func launchStudy(area: String, flight: LaunchFlightPictures? = nil) async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -46,7 +45,7 @@ extension G1SettingsJourneys {
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
             for locale in ["en-US", "zh-CN"] {
-                for reduced in (flight ? [false] : [false, true]) {
+                for reduced in (flight != nil ? [false] : [false, true]) {
                     images += try await launchPictures(capture, bundle: bundle, official: official, fixture: fixture,
                                                        finish: finish, locale: locale, reduced: reduced, flight: flight)
                 }
@@ -57,13 +56,13 @@ extension G1SettingsJourneys {
             "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
             "headSHA": capture.headSHA,
             "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
-            "runAttempt": capture.attempt, "area": flight ? "4126-te-launch-flight" : "4273-te-launch-button", "captures": images
+            "runAttempt": capture.attempt, "area": area, "captures": images
         ])
     }
 
     private func launchPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle, official: URL,
                                 fixture: WireCockpitData, finish: String, locale: String,
-                                reduced: Bool, flight: Bool) async throws -> [[String: Any]] {
+                                reduced: Bool, flight: LaunchFlightPictures?) async throws -> [[String: Any]] {
         let dark = finish == "black", suffix = "\(finish)-\(locale)"
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -89,7 +88,7 @@ extension G1SettingsJourneys {
         NSApplication.shared.activate(ignoringOtherApps: true)
         let web = try XCTUnwrap(page.verificationWebView)
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
-        if flight {
+        if flight != nil {
             mount.launch.enableFlight()
         } else {
             mount.launch.canLaunch = true
@@ -155,7 +154,7 @@ extension G1SettingsJourneys {
         try await advance(2_000)
         XCTAssertFalse(mount.metal.showsLaunchButton)
         var images: [[String: Any]] = []
-        if !reduced && !flight {
+        if !reduced && flight == nil {
             XCTAssertEqual(mount.controls.recommendedTier, .m, "The resting knob must show a starred M in \(suffix)")
             images.append(try await picture("knob"))
         }
@@ -164,27 +163,12 @@ extension G1SettingsJourneys {
         try await g1Wait("the change to begin") { mount.metal.showsLaunchButton }
         XCTAssertEqual(mount.metal.launchDisplay, .normal)
         let words = WireCatalogue.launchWaiting(locale: locale)
-        if flight {
+        if let flight {
             try await advance(2_000)
             try await display(words)
             try await press(knob)
             try await advance(1_000)
-            try await g1Wait("the module to settle in \(suffix)", seconds: 45) {
-                mount.launch.controller?.state == .settled
-            }
-            let overlay = try XCTUnwrap(mount.launch.flight?.window)
-            XCTAssertFalse(overlay.isKeyWindow)
-            let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
-            _ = try await renderer.evaluateJavaScript("document.querySelector('#models').click()")
-            let count = try await renderer.evaluateJavaScript("document.querySelectorAll('aside section button').length")
-            XCTAssertGreaterThan(try XCTUnwrap(count as? Int), 0)
-            var result = try await capture.capture(overlay, scenario: "flight-menu-\(suffix)",
-                                                   locale: locale, scale: 2, activate: false)
-            result["teFinish"] = finish
-            _ = try await renderer.evaluateJavaScript("document.querySelector('#return').click()")
-            try await g1Wait("the Deck to return") { mount.launch.flight == nil }
-            XCTAssertFalse(overlay.isVisible)
-            return [result]
+            return try await flight(capture, mount, finish, locale)
         }
         // Without Reduce Motion: the knob partway down, then just after the faces changed, everything at its lowest. With
         // it: the button half faded in.
