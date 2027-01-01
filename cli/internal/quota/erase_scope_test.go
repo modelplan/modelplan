@@ -354,3 +354,100 @@ func TestHistoryClearRemovesTheLongHistoryOfSubagents(t *testing.T) {
 		}
 	}
 }
+
+func TestCodexDisconnectUnreadablePerformance(t *testing.T) {
+	const ledger = `{"schemaVersion":99,"sessions":[{"source":"codex","held":{"ref":"held-account"}},{"source":"claude-code","key":"other"}],"rows":[{"source":"codex"},{"source":"claude-code"}]}`
+	for _, damaged := range []bool{false, true} {
+		name := "newer"
+		if damaged {
+			name = "damaged"
+		}
+		t.Run(name, func(t *testing.T) {
+			isolateHome(t)
+			p := Paths{Cache: t.TempDir()}
+			path := speed.PerfPath(p.Cache)
+			if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+				t.Fatal(err)
+			}
+			write := func(data string) {
+				t.Helper()
+				if err := os.WriteFile(path, []byte(data), 0600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if damaged {
+				const broken = `{"schemaVersion":4,"sessions":[`
+				write(broken)
+				if err := ForgetTool(p, "codex"); err == nil || err.Error() != "cached readings invalid" {
+					t.Fatalf("expected a retryable parse error, got %v", err)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != broken {
+					t.Fatalf("damaged file changed: %v", err)
+				}
+				write(strings.Replace(ledger, `"schemaVersion":99`, `"schemaVersion":4,"since":"2026-01-01T00:00:00Z"`, 1))
+			} else {
+				write(ledger)
+			}
+			if err := ForgetTool(p, "codex"); err != nil {
+				t.Fatal(err)
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || bytes.Contains(got, []byte("codex")) || bytes.Contains(got, []byte("held-account")) ||
+				bytes.Count(got, []byte("claude-code")) != 2 || !bytes.Contains(got, []byte("other")) {
+				t.Fatalf("wrong remaining history: %s (%v)", got, err)
+			}
+		})
+	}
+}
+
+func TestCodexCleanupWithLegacyPerformance(t *testing.T) {
+	const legacy = `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`
+	for _, action := range []string{"runtime withdrawal", "saved login forget"} {
+		for name, contents := range map[string]string{
+			"legacy":       legacy,
+			"damaged":      `{"schemaVersion":1,"stores":`,
+			"unknown hold": `{"schemaVersion":1,"stores":{},"sessions":[{"source":"codex","held":{"future":"account"}}]}`,
+		} {
+			t.Run(action+"/"+name, func(t *testing.T) {
+				isolateHome(t)
+				cache := t.TempDir()
+				state, err := consent.EnsureStore(consent.Path())
+				if err != nil {
+					t.Fatal(err)
+				}
+				grant := consent.Grant{RequestID: "withdraw", ExpectStoreEpoch: state.StoreEpoch,
+					ExpectGeneration: state.Generation, ConsentTextVersion: consent.TextVersion}
+				scope, route := consent.ScopeCodexRuntimeUsage, "app-server"
+				if action == "saved login forget" {
+					scope, route = consent.ScopeCodexAccountUsageSavedLogin, "oauth"
+					grant.Forget = []string{scope}
+				} else {
+					grant.Deny = []string{scope}
+				}
+				if err := save(cache, &accountSnap{SchemaVersion: 1, Status: "ok", Route: route, ObservedAt: acctNow}); err != nil {
+					t.Fatal(err)
+				}
+				path := speed.PerfPath(cache)
+				if err := os.WriteFile(path, []byte(contents), 0600); err != nil {
+					t.Fatal(err)
+				}
+				receipt, err := consent.ApplyGrant(consent.Path(), grant, consent.GrantHooks{
+					Cleanup: func(id string, forget bool) error { return EraseScope(Paths{Cache: cache}, id, forget) },
+				})
+				if err != nil || !receipt.Committed {
+					t.Fatalf("withdrawal failed: %+v, %v", receipt, err)
+				}
+				pending := name != "legacy"
+				if consent.Capture().CleanupPending(scope) != pending || (len(receipt.CleanupPending) != 0) != pending {
+					t.Fatalf("wrong cleanup state: %+v", receipt)
+				}
+				if _, err := os.Stat(accountPath(cache)); !pending && !os.IsNotExist(err) {
+					t.Fatalf("account reading survived cleanup: %v", err)
+				}
+				if got, err := os.ReadFile(path); err != nil || string(got) != contents {
+					t.Fatalf("cleanup changed performance history: %v", err)
+				}
+			})
+		}
+	}
+}

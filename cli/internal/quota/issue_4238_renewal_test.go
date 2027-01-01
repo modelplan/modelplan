@@ -200,3 +200,32 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 		})
 	}
 }
+
+func TestCodexHoldPeriodAcrossClockRollback(t *testing.T) {
+	isolateHome(t)
+	codexGrant(t, consent.ScopeCodexRuntimeUsage)
+	admission := consent.Capture()
+	read := func(previous *accountSnap, ref string, at time.Time) *accountSnap {
+		s := &accountSnap{Status: "ok", SubscriptionRef: ref, LoginGeneration: "login", LoginFileSeen: true,
+			Admission: admission.State().CaptureStamp(consent.ScopeCodexRuntimeUsage), Route: "app-server", ObservedAt: at}
+		s.updateSessionBinding(previous, admission, at)
+		return s
+	}
+	first := read(nil, "A", acctNow)
+	other := read(first, "B", acctNow.Add(-time.Minute))
+	back := read(other, "A", acctNow)
+	if first.HoldPeriod == "" || first.HoldPeriod == back.HoldPeriod {
+		t.Fatal("a switch reused the original period at the same timestamp")
+	}
+	if renewed := read(back, "A", acctNow.Add(5*time.Minute)); renewed.HoldPeriod != back.HoldPeriod {
+		t.Fatal("a continuous reading changed the period")
+	}
+	// The same file after a pause: another account may have been signed in meanwhile.
+	paused := read(back, "A", acctNow.Add(2*time.Hour))
+	if paused.HoldPeriod == back.HoldPeriod {
+		t.Fatal("a long pause kept the period that settles held work")
+	}
+	if !paused.SessionBindingSince.Equal(*back.SessionBindingSince) {
+		t.Fatal("a long pause moved the start of the account")
+	}
+}

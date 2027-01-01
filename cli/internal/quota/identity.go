@@ -16,6 +16,7 @@ import (
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
 	"github.com/modelplan/modelplan/cli/internal/profile"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 )
 
 // Subscriptions are known by random local references. When a reader sees which account a meter
@@ -351,15 +352,75 @@ func CodexSubscription(cache string, now time.Time) string {
 	return ref
 }
 
+// EraseCodexHolds also handles identity-off observation, which has no account
+// publication to end the period. Only an unreadable ledger needs the account lock.
+func EraseCodexHolds(cache string) error {
+	return speed.EraseCodexHolds(cache, func() error {
+		unlock, ok := consent.TryCacheLock(filepath.Join(cache, "observed", "codex-account.lock"))
+		if !ok {
+			return consent.ErrReaderBusy
+		}
+		defer unlock()
+		return invalidateCodexHoldPeriod(cache)
+	})
+}
+
+// Keep the quota and its session cutoff. A restored hold must fail even when
+// the same account is still verified and the clock has not advanced.
+func invalidateCodexHoldPeriod(cache string) error {
+	s := readAccountSnapshot(cache)
+	if s == nil {
+		return nil
+	}
+	if s.FailedReadBinding != nil {
+		s.FailedReadBinding.HoldPeriod = rand.Text()
+	} else {
+		s.HoldPeriod = rand.Text()
+	}
+	return save(cache, s)
+}
+
 // CodexSessionBinding reads the reference and the earliest eligible turn from one snapshot.
 func CodexSessionBinding(cache string, now time.Time) (string, time.Time) {
-	s, ok := codexAccountBinding(cache)
-	if !ok || s.evidence.Ref == "" || IdentityOff() {
+	in := CodexSessionIngest(cache, now)
+	if in.CodexHold != nil {
 		return "", time.Time{}
 	}
+	return in.Subscription, in.SubscriptionSince
+}
+
+// CodexSessionIngest keeps renewal evidence separate from the account exposed to readers.
+func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
+	if IdentityOff() {
+		return speed.Ingest{}
+	}
+	s, ok := codexAccountBinding(cache)
+	if !ok || s.evidence.Ref == "" {
+		return speed.Ingest{}
+	}
 	admission := consent.Capture()
-	e := s.current(admission, CodexLoginGeneration(CodexHome()), now)
-	return e.Ref, e.Since
+	if allowed, _, _, _ := admission.ScopeGrant(consent.ScopeCodexRuntimeUsage); !allowed {
+		return speed.Ingest{}
+	}
+	// Legacy runtime snapshots have no stamp. current checks their original
+	// grant separately. Only a stamped, present file can support a hold.
+	if s.generation != "" && (!codexCaptureAllowed(admission, &accountSnap{Route: s.route, Admission: s.admission}) ||
+		!codexCaptureAllowed(admission, &accountSnap{Admission: s.evidence.Admission})) {
+		return speed.Ingest{}
+	}
+	generation, seen := codexLoginFile(CodexHome())
+	e := s.current(admission, generation, now)
+	if e.Ref == "" && seen && generation != s.evidence.Generation {
+		if prior := s.acrossRenewal(admission, now); prior.Ref != "" {
+			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, Period: prior.HoldPeriod, VerifiedAt: prior.Observed}}
+		}
+	}
+	// A failed refresh keeps the last verification, with its own time and period.
+	return speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since, CodexVerification: e.verification()}
+}
+
+func (e codexSessionEvidence) verification() speed.CodexVerification {
+	return speed.CodexVerification{Ref: e.Ref, Period: e.HoldPeriod, Since: e.Since, Observed: e.Observed}
 }
 
 func (b codexBinding) current(admission consent.Admission, generation string, now time.Time) codexSessionEvidence {
@@ -408,9 +469,8 @@ var codexRenewalGap = AccountEvery + transientRetries[0] + RetrySpread(transient
 
 // acrossRenewal is the evidence that can outlive a rewrite of Codex's sign-in file, as in a token
 // renewal: verified at most codexRenewalGap ago, under a file that was present then and at the last
-// attempt. It passes every check of current against its own generation. Only updateSessionBinding
-// may use it, which compares the account of the next good reading; every other reader goes through
-// current and has no account until then.
+// attempt. It passes every check of current against its own generation. Observations can hold
+// that evidence, but only the next good reading can confirm the account.
 //
 // Accepted: the file is not opened and nothing is inferred from use, so a change from account A to
 // B and back to A that no account reading saw within the gap looks like a renewal. The same holds
@@ -438,9 +498,18 @@ func (s *accountSnap) updateSessionBinding(previous *accountSnap, admission cons
 	if s.Status == "ok" {
 		if s.SubscriptionRef != "" {
 			since := s.ObservedAt
-			if prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
-				attempt.current(admission, s.LoginGeneration, now).Ref != "" {
+			continues := prior.Ref == s.SubscriptionRef && (renewed || prior.Generation == s.LoginGeneration) &&
+				attempt.current(admission, s.LoginGeneration, now).Ref != ""
+			if continues {
 				since = prior.Since
+			}
+			// The period is what settles held work, so it continues only from reading to reading.
+			// After a longer pause another account may have signed in and out again, even when the
+			// same file is back. A clock correction can also reuse a timestamp across an account switch.
+			if continues && s.ObservedAt.Sub(prior.Observed) <= codexRenewalGap {
+				s.HoldPeriod = prior.HoldPeriod
+			} else {
+				s.HoldPeriod = rand.Text()
 			}
 			s.SessionBindingSince = &since
 		}

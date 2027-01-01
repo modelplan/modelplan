@@ -96,7 +96,7 @@ func (s *accountSnap) binding() codexBinding {
 	if s.Status == "ok" {
 		b.evidence = codexSessionEvidence{
 			Ref: s.SubscriptionRef, Generation: s.LoginGeneration, FileSeen: s.LoginFileSeen,
-			Observed: s.ObservedAt, Since: s.sessionBindingStart(),
+			Observed: s.ObservedAt, Since: s.sessionBindingStart(), HoldPeriod: s.HoldPeriod,
 			Admission: s.Admission,
 		}
 	} else if s.FailedReadBinding != nil {

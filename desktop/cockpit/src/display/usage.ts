@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
+import { usageExcludedKeySessions, usageExcludedSessions } from '../../generated/catalogue.js';
 import type { WireCockpitData } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
+import { glmKeyRowID } from '../provider-facts.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
 import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { teUsageWords } from '../strings/te/usage.js';
@@ -424,8 +426,13 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const totalWords = mixedUnits ? words.reportedTotal : words.tokens;
   const unit = usageUnit === 'total' ? totalWords : words.output;
   const greyUnit = unboundOutput ? words.output : totalWords;
-  const reason = bindingRows && unboundBySource.size ? unconfirmedReason(locale,
-    bindingRows.filter(binding => binding.subscriptionRef === null && concerns(binding.source))) : '';
+  const excluded = bindingRows?.filter(binding => binding.subscriptionRef === null && concerns(binding.source)) ?? [];
+  const excludedSessions = excluded.reduce((sum, binding) => sum + binding.sessions, 0);
+  let reason = unboundBySource.size ? unconfirmedReason(locale, excluded) : '';
+  if (selected?.account && excludedSessions) {
+    reason = selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api'
+      ? usageExcludedKeySessions(locale, { count: excludedSessions }) : usageExcludedSessions(locale, { count: excludedSessions });
+  }
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
   const peaks = (data?.details?.peaks ?? [])
