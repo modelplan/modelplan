@@ -101,7 +101,8 @@ extension SubscriptionRowsView {
         // Only added subscriptions have a visibility switch. Dismissing a tool alone need not pause reading.
         let hidden = row.position != nil && !row.visible
         let line = hidden ? SettingsText.hiddenReadingPaused : capability?.line ?? (showStatus ? row.status : nil)
-        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
+        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) }
+            : line.map { hidden ? $0 : statusLine($0, for: row) }
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
         if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,

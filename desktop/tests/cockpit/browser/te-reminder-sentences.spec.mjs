@@ -302,9 +302,13 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       if (variant === 'today-quiet') {
         const heading = page.locator('.te-quota-conclusion');
         await expect(heading).toContainText('Codex');
+        // #4288: the capture day is a Wednesday, which the strip's seventh day is too.
+        await expect(tape.locator('.te-tape-days > *').last()).toHaveText(locale === 'en' ? 'Wed' : '三');
         await expect(heading.locator('[data-announced]')).toHaveText(locale === 'en' ?
-          'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+          'announced reset today (unconfirmed)' : '官方公告 今天 重置（待确认）');
         expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
+        await page.locator('[data-role=te-deck]').screenshot({ path: test.info().outputPath(
+          `date-reset-today-${theme === 'day' ? 'silver' : 'black'}-${locale}.png`) });
         await page.locator('[data-act=tape-next]').click();
         await expect(page.locator('.te-tape-preview .te-tape-plate')).toContainText('10:00');
       } else {
@@ -401,12 +405,14 @@ test.describe('#4122 Shanghai date announcements', () => {
       await page.locator('[data-role=te-alert]').press('Enter');
       await expect(page.locator('[data-role=quota-tape]')).toBeAttached();
       if (!date) return expect(mark).toHaveCount(0);
-      await expect(mark).toHaveAttribute('data-tip', until ? / · Tue · / : / · Wed · /);
+      // #4288: a date of today is named today; its weekday would read as next week.
+      const today = ['today', 'last minute', 'past midpoint'].includes(label);
+      await expect(mark).toHaveAttribute('data-tip', today ? / · today · / : until ? / · Tue · / : / · Wed · /);
       await expect(mark).not.toHaveAttribute('data-tip', /\d:\d\d/);
       if (label === 'today') {
         await expect(mark).toHaveAttribute('data-tape-event', String(+time));
         await expect(page.locator('[data-act=tape-next]')).toBeDisabled();
-        await expect(page.locator('[data-announced]')).toContainText('Wed');
+        await expect(page.locator('[data-announced]')).toContainText('announced reset today');
       }
     });
   }
@@ -574,7 +580,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(heading).toContainText('Codex');
     expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
     await expect(page.locator('.te-quota-conclusion [data-announced]')).toHaveText(locale === 'en' ?
-      'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+      'announced reset today (unconfirmed)' : '官方公告 今天 重置（待确认）');
     await page.locator('[data-role=te-alert]').press('Enter');
     await expect(page.locator('[data-role=te-reminder-list]')).toContainText(locale === 'en' ? '~Dec 30' : '约 12月30日');
   });

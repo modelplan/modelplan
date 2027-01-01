@@ -189,14 +189,14 @@ public struct MainScreenController: Sendable {
            ["destinations.mode","destinations.days","destinations.time"].contains(id) {
             let old=navigation.location
             if (id == "destinations.days" && old.destinationsMode == .timeline) || (id == "destinations.time" && old.destinationsMode == .projects) {return []}
-            let current=id == "destinations.mode" ? (old.destinationsMode == .projects ? "proj":"time"):id == "destinations.days" ? (old.projectPeriod == .days7 ? "7":"30"):(old.timelineRange == .today ? "today":"7d")
+            let current=id == "destinations.mode" ? (old.destinationsMode == .projects ? "proj":"time"):id == "destinations.days" ? (old.projectPeriod == .days7 ? "7":"30"):old.timelineRange.optionValue
             let choices=original.choices.filter(\.enabled)
             guard !choices.isEmpty else{return []}
             let chosen=value ?? choices[(choices.firstIndex{$0.value==current}.map{($0+1)%choices.count}) ?? 0].value
             guard chosen != current,choices.contains(where:{$0.value==chosen}) else{return []}
             let location=MainScreenLocation(.destinations,
                 destinationsMode:id == "destinations.mode" ? (chosen == "proj" ? .projects:.timeline):old.destinationsMode,
-                timelineRange:id == "destinations.time" ? (chosen == "today" ? .today:.days7):old.timelineRange,
+                timelineRange:id == "destinations.time" ? (chosen == TimelineRange.today.optionValue ? .today:.days7):old.timelineRange,
                 projectPeriod:id == "destinations.days" ? (chosen == "7" ? .days7:.days30):old.projectPeriod)
             navigation.updateDisplayedLocation(location)
             return [.locationChanged(location,temporary:navigation.sourced != nil)]
