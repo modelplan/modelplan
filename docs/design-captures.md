@@ -81,6 +81,10 @@ A change of a surface that no scenario shows brings its own scenario in the same
 The job takes the registry and verifiers from the pull request's head. Each declared harness file must exist
 at the head. The job compiles its merged contents, including changes from the base and the pull request.
 
+Scenes with the same ordered list of Swift flags share a SwiftPM scratch directory. Before each build the job
+restores the merged test target, removes unused pilot files and preserves the modification time of each unchanged
+source. SwiftPM can then reuse the build across scenes. Each scene runs its own anchored test filter.
+
 Add one line to the PR body:
 
 ```
@@ -154,7 +158,8 @@ check, so this does not block a merge. Cockpit web sources, the Dock, and the me
 ## When a run fails
 
 The `mac / pictures` job carries an error annotation for each failed scene, `Design capture <id>: <reason>`, and continues
-with the next requested scene. The summary gives each scene's elapsed time including its build and picture coverage
+with the next requested scene. The capture step has 23 minutes for all scenes. The summary gives each scene's
+total elapsed time, SwiftPM build seconds, picture test seconds and picture coverage
 (complete, partial with a count, or none)
 and marks failures separately. Any failure leaves the capture report red. The partial upload
 `design-captures-partial-pr-<pr>-<sha>` keeps passing scenes and finished pictures from failed scenes.
@@ -194,6 +199,9 @@ compositing, font and Retina judgments still need V1 (#2460).
 
 Copy a scene to `desktop/native/tools/ci/design-captures.d/<id>.json` and set its matching `id`, harness, flags, build, outputs and verifier.
 List the registered source directories it shows in `surfaces` (or `[]`), reserve `default: true` for the default scene and declare the id in the PR.
+
+Keep capture functions within 250 lines, including nested functions. The registry test checks every pilot
+source and every registered harness file.
 
 A new area adds no branch to `design-capture-pilot/DesignCapture2487.swift`: the registry test
 (`scripts/tests/design-captures-plan.test.mjs`) refuses one. An area takes one of two ways:
