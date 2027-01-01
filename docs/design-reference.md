@@ -93,6 +93,7 @@ One place per fact (#3052), each public standard once. The gate says what holds 
 |---|---|---|
 | Words, states, actions, movement | `desktop/tests/shared/states/*.json` | own pull request |
 | Look | approved pictures of a switched page in `desktop/official-visuals/cockpit-baselines/` ([none is switched yet](#what-the-cockpit-pictures-prove)) | pictures: own pull request. Design without an approved picture and the decisions in #2098, #2600 and #2624: review only |
+| Deck launch (#4126) | `desktop/official-visuals/runtime/launch-flight/launch-flight.js` and [silver and black PNGs for ignition, climb, over, rest and return](../desktop/official-visuals/cockpit-baselines/launch-flight/) | pictures: own pull request |
 | Architecture, and where each fact lives | `docs/adr/`, this file | own pull request |
 | Values: timing, curves, thresholds, shader constants | `desktop/shared/te/params/params.json` | Generated files and recorded values tied by `desktop/tests/cockpit/unit/te-params.test.mjs`. Choice of values: review only |
 | Colour tokens, layout, maker colours, quota colour rule | `desktop/shared/ui-tokens.json`, `desktop/shared/te/layout/`, `desktop/cockpit/src/livery-table.ts` ([ADR 0007](adr/0007-maker-colours-one-table.md)), `scripts/quota-colour.mjs` | tied by `desktop/tests/cockpit/unit/d516-ui-tokens.test.mjs`, `desktop/tests/cockpit/unit/te-layout.test.mjs`, `desktop/tests/cockpit/unit/maker-colour-source.test.mjs`; the quota colour files by `scripts/quota-colour.mjs --check` |
