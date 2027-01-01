@@ -4,7 +4,7 @@
 // failure (test.fail) and the row carries code_differs. What a press does is not written here. No pictures. Fixed clock,
 // synthetic sessions only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { deck, LOCALES, readTable, session, wordsOf, whereData } from '../page-states-fixture.mjs';
+import { deck, LOCALES, modelKeyComparison, readTable, session, wordsOf, whereData } from '../page-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -42,6 +42,30 @@ const CHANGE = '#4239';
 const both = change => ({ en: change, 'zh-CN': change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
+
+function detailShare(id, subscription, spoken) {
+  return check('the chosen session’s share today', async d => {
+    await open(d, share(), { range: 'today', subscription });
+    await details(d, '3.6');
+    const text = words(id, d.locale)[0].replace('{share}', '18%');
+    if (spoken) {
+      await expect(d.page.getByTitle(text, { exact: true })).toBeVisible();
+      await expect(d.page.getByLabel(text, { exact: true })).toBeAttached();
+    } else {
+      await d.says(text);
+    }
+  }, both(CHANGE));
+}
+
+function spokenTitle(id, name) {
+  return check('the spoken title and first record', async d => {
+    const data = whereData(ref => [session('a', 3_600_000, { ref, title: name, state: 'hidden' })]);
+    await open(d, data, { range: 'today' });
+    await details(d, '3.6');
+    const title = words(id, d.locale)[0].replace('{name}', name).replace('{date}', '2026-12-30').replace('{time}', '09:10');
+    await expect(d.page.getByLabel(title, { exact: true })).toBeAttached();
+  }, both(CHANGE));
+}
 
 const STATES = {
   'where-share': [
@@ -192,7 +216,24 @@ const STATES = {
       expect(await d.glass()).not.toMatch(/\d+\s*(sessions?|个会话)/);
     }),
   ],
+  'where-details-share-all': [detailShare('where-details-share-all')],
+  'where-details-share-one': [detailShare('where-details-share-one', 1)],
+  'where-details-share-all-spoken': [detailShare('where-details-share-all-spoken', undefined, true)],
+  'where-details-share-one-spoken': [detailShare('where-details-share-one-spoken', 1, true)],
+  'where-details-title-spoken': [spokenTitle('where-details-title-spoken', 'Fix the login')],
+  'where-details-session-spoken': [spokenTitle('where-details-session-spoken', null)],
+  'where-model-key-comparison': [
+    check('the model comparison on Where', d => modelKeyComparison(d, 'where', expect), both('#4646')),
+    check('the comparison replaces details', d => modelKeyComparison(d, 'where', expect, details), both('#4646')),
+  ],
 };
+
+test('the visible, hover and spoken shares use the same sentence', () => {
+  for (const locale of LOCALES) for (const scope of ['all', 'one']) {
+    const id = 'where-details-share-' + scope;
+    expect(words(id + '-spoken', locale)).toEqual(words(id, locale));
+  }
+});
 
 test('every state of the table has its checks, and every expected failure its note', () => {
   expect(Object.keys(STATES)).toEqual(table.map(row => row.id));

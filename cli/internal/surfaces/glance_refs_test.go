@@ -16,7 +16,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-// #3141: every row of the Glance state table names the scene of schema/app-cli/surfaces/scenes.json that shows it, and
+// #3141: every row of the Glance state table names the scene of schema/app-cli/surfaces/scenes that shows it, and
 // the object of that scene holds what the row needs. The scenes are named in glanceRefsFile, which the native face's
 // test and the capture run are to read too.
 const glanceRefsFile = "../../../desktop/tests/shared/glance-scenes.json"
@@ -65,6 +65,10 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 		ID: "saved-key-waits", Scene: sceneNames{},
 		Gaps: map[string]int{"a scene": 4291},
 	})
+	out = append(out, glanceRef{
+		ID: "key-removal-unfinished", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4633},
+	})
 	// The native face test supplies the date-only marker at the start of the lane.
 	out = append(out, glanceRef{
 		ID: "date-reset-today", Scene: sceneNames{},
@@ -78,21 +82,23 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 	return out
 }
 
-// goldenScenes are the scenes as the face's test and the captures read them: from the file, not from the builder.
+// goldenScenes are the scenes as the face's test and the captures read them: in generator order.
 func goldenScenes(t *testing.T) map[string]scene {
 	t.Helper()
-	raw, err := os.ReadFile(golden)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var file struct {
-		Scenes []scene `json:"scenes"`
-	}
-	if err := json.Unmarshal(raw, &file); err != nil {
-		t.Fatal(err)
-	}
 	out := map[string]scene{}
-	for _, s := range file.Scenes {
+	for _, expected := range scenes() {
+		file := golden + "/" + expected.Name + ".json"
+		raw, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var s scene
+		if err := json.Unmarshal(raw, &s); err != nil {
+			t.Fatalf("%s: %v", file, err)
+		}
+		if s.Name != expected.Name {
+			t.Fatalf("%s: contains %q", file, s.Name)
+		}
 		out[s.Name] = s
 	}
 	return out
@@ -297,6 +303,7 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 	failedKept, failedTip := words("failed-reading-no-action", "")[0], words("failed-reading-no-action", "tooltip")[0]
 	earlier := words("failed-reading-earlier-day", "")[0]
 	earlierTip := words("failed-reading-earlier-day", "tooltip")[0]
+	removal := words("key-removal-unfinished", "")
 	mustAct := text(strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].ZH, "? "),
 		strings.TrimPrefix(words("failed-reading-user-must-act", "")[0].EN, "? "))
 	lost := words("failed-no-valid-reading-must-act", "", "12/18", "{t}")
@@ -527,6 +534,13 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			conclusion(longName(announced)),
 		},
 		"saved-key-waits": {said("the unresolved saved key", wholeCell(t, "saved-key-waits"))},
+		"key-removal-unfinished": {
+			anyRow("grey kept numbers with a question mark and the removal cause", func(r wire.SurfaceRow) bool {
+				return r.Mark == wire.SurfaceMarkQuestion && r.Emphasis == wire.SurfaceEmphasisNone &&
+					len(cells(r)) > 0 && reads(r.Plan, removal[1])
+			}),
+			said("the next step after unfinished removal", removal[2]),
+		},
 		"date-reset-today": {fact("the date-only marker at the start of the lane", func(s scene) bool {
 			return slices.ContainsFunc(stripLanes(s), func(l wire.SurfaceStripLane) bool {
 				return slices.ContainsFunc(l.Lane.Announced, func(at time.Time) bool { return at.Equal(now) })

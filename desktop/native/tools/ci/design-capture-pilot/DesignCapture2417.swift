@@ -141,7 +141,11 @@ extension G1SettingsJourneys {
     private func teSettings(_ app: EngineDockMenuApplication, pane: String, _ variant: CaptureVariant) async throws -> NSWindow {
         app.settingsHost.opensNewWindow = true
         try await app.settingsHost.application.editor.commit(TESurfaceEdit.appearance(variant.dark ? .night : .day))
-        let window = try await settings(app, pane: pane)
+        await app.settingsHost.present(paneID: pane, origin: .userInitiated)
+        // The app keeps one Settings window: a second pane opens in the same one.
+        let window = try XCTUnwrap(app.settingsHost.window)
+        XCTAssertTrue(window.isVisible)
+        tearDownOnMain { window.close() }
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.finish, variant.dark ? .black : .silver)
         XCTAssertEqual(frame.selectedSection, pane == "diagnostics" ? "section-diag" : "section-\(pane)")
@@ -338,7 +342,7 @@ extension G1SettingsJourneys {
         updater.onStateChange?(.failed, nil)
         let failure = variant.words("Could not check for updates · Tried today at 10:12 · Version 9.8.7 is available",
                                     "没能检查更新 · 今天 10:12 试过 · 新版本 9.8.7 可安装")
-        XCTAssertTrue(try visibleText(about).contains(failure))
+        try await g1Wait("the About row to name the failed check") { (try? visibleText(about))?.contains(failure) == true }
         images.append(try await captureSettled(capture, about, scenario: "about-failed-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()
