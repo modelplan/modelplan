@@ -11,8 +11,7 @@
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [
-    "-DMODELPLAN_TEST_ONLY_SPI",
-    "-DMODELPLAN_DATE_RESET_GLANCE"
+    "-DMODELPLAN_TEST_ONLY_SPI"
   ],
   "npmBuild": false,
   "outputs": [

@@ -394,7 +394,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
 	case spend != (rows.Text{}):
-		row.Value, row.Detail = spend, text("今天", "today")
+		row.Value, row.Detail = spend, todayText
 		row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Value), opensDeck)
 	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
@@ -483,7 +483,7 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		if m.old() {
 			out = joined(" · ", out, read)
 		}
-	case m.api() && row.Detail == text("今天", "today"):
+	case m.api() && row.Detail == todayText:
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
 	case m.overage() && !m.old():
 		out = row.Detail

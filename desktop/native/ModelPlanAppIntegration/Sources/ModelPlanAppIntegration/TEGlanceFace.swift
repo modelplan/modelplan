@@ -87,9 +87,15 @@ import ModelPlanWire
     private static let right: CGFloat = 338
     private static let short: CGFloat = 150
     private static let long: CGFloat = 246
-    private static let laneLeft: CGFloat = 104
+    static let laneLeft: CGFloat = 104
     /// The line between the rows and the conclusion.
     private static let lower: CGFloat = 232
+    private static let laneTop = lower + 52.5
+    private static let lanePitch: CGFloat = 16
+
+    static func laneMiddle(_ index: Int) -> CGFloat {
+        laneTop + (CGFloat(index) + 0.5) * lanePitch
+    }
 
     // MARK: What it holds
 
@@ -732,8 +738,8 @@ import ModelPlanWire
     private func drawStrip(_ ink: TEQuotaInk) {
         guard let lanes = surface.lanes, !lanes.isEmpty else { return }
         rule(Self.lower + 32, ink)
-        let top = Self.lower + 52.5, pitch: CGFloat = 16, height: CGFloat = 7
-        let bottom = top + CGFloat(lanes.count) * pitch
+        let top = Self.laneTop, height: CGFloat = 7
+        let bottom = top + CGFloat(lanes.count) * Self.lanePitch
         for day in surface.days {
             let label = local(day.label), width = ink.width(label, size: 11), at = EngineResetTimestampContract.date(day.at)
             let x = at.map { min(position($0) - width / 2, Self.right - width) } ?? Self.left
@@ -743,7 +749,7 @@ import ModelPlanWire
             ink.fill(CGRect(x: start - 0.5, y: top, width: 1, height: bottom - top), TEQuotaInk.unlit)
         }
         for (index, lane) in lanes.enumerated() {
-            let middle = top + (CGFloat(index) + 0.5) * pitch
+            let middle = Self.laneMiddle(index)
             ink.text(local(lane.name), x: Self.left, baseline: middle + 3.75, width: 70, size: 11, color: TEQuotaInk.muted)
             // An old value does not say when the subscription can be used now: its lane is one grey band. One that has
             // no value, or waits for consent, has an empty lane.
@@ -767,7 +773,10 @@ import ModelPlanWire
                 ink.fill(CGRect(x: x - 0.5, y: middle - mark / 2, width: 1, height: mark), old ? TEQuotaInk.muted : TEQuotaInk.light)
             }
             for reset in (lane.lane.announced ?? []).compactMap({ EngineResetTimestampContract.date($0) }) {
-                ink.diamond(center: CGPoint(x: position(reset), y: middle))
+                // #4288: only a day-only reset of today lies behind now. Its mark stands 8 pt in, as on the Deck
+                // (#4142): whole and clear of the now line.
+                let x = reset <= now ? Self.laneLeft + 8 : position(reset)
+                ink.diamond(center: CGPoint(x: x, y: middle))
             }
         }
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)

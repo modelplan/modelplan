@@ -128,7 +128,10 @@ public struct ProjectRow: Sendable {
     public let name: String?
     public let tokens: Double?
 }
-public enum TimelineRange: Equatable, Sendable { case today, days7 }
+public enum TimelineRange: Equatable, Sendable {
+    case today, days7
+    var optionValue: String { self == .today ? "today" : "7d" }
+}
 public enum ProjectRankingPeriod: Equatable, Sendable { case days7, days30 }
 public struct SuppliedProjectRanking: Sendable {
     public let period: ProjectRankingPeriod

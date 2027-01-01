@@ -448,12 +448,20 @@ struct WidgetTableRow: Decodable {
         // Supplied rows and the empty widget's card: each is what the host builds, drawn by the card view.
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
-                for scene in try suppliedScenes() {
+                for scene in try suppliedScenes(language: language) {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name.hasPrefix("date-reset-today") {
+                                let badge = scene.name.hasSuffix("-badge")
+                                XCTAssertEqual(card.teLinesForChecks("sign").map(\.text), badge ? ["?"] : [])
+                                let id = "row.reset-event:today:announced.value"
+                                let line = language == .english ? "announced reset today (unconfirmed)" : "官宣 今天 重置（待确认）"
+                                try self.assertOneLineEach(card, [(id, line)])
+                                XCTAssertLessThanOrEqual(try XCTUnwrap(card.teLinesForChecks(id).first).width, 197)
+                            }
                             if scene.name.hasPrefix("fallback-") {
                                 try self.assertCannotTell(card, language: language)
                             }
@@ -1510,7 +1518,7 @@ struct WidgetTableRow: Decodable {
         return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
     }
 
-    private func suppliedScenes() throws -> [SuppliedScene] {
+    private func suppliedScenes(language: SettingsLanguage = .english) throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
@@ -1522,6 +1530,8 @@ struct WidgetTableRow: Decodable {
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
+            SuppliedScene(name: "date-reset-today", row: try dateResetRow(language, badge: false)),
+            SuppliedScene(name: "date-reset-today-badge", row: try dateResetRow(language, badge: true)),
             SuppliedScene(name: "fallback-five-hour", row: singleWindowRow(id: "fallback", period: .fiveHour, label: "5h",
                                                                            duration: 18_000, name: "Pro")),
             SuppliedScene(name: "fallback-daily", row: singleWindowRow(id: "fallback", period: .day, label: "Daily",
@@ -1532,6 +1542,26 @@ struct WidgetTableRow: Decodable {
             SuppliedScene(name: "daily-only", row: singleWindowRow(id: "day", period: .day, label: "Day", duration: 86_400)),
             SuppliedScene(name: "named-window", row: singleWindowRow(id: "mcp", period: .other, label: "MCP", duration: 259_200)),
         ]
+    }
+
+    /// Use the engine's finished date-only notice with a reading and with a failed sign-in.
+    private func dateResetRow(_ language: SettingsLanguage, badge: Bool) throws -> DockContentRow {
+        let surface = try teWidgetScene("glance_date_reset_today")
+        let card = try XCTUnwrap(surface.rows.first?.card)
+        var notice = DockCardRow(id: "reset-event:today:announced", kind: .notice, label: "", value: "")
+        notice.teNotice = language == .english ? card.resetEvent.en : card.resetEvent.zh
+        let quota = DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 80,
+                                         resetsAt: wall.addingTimeInterval(360_000), durationSeconds: 604_800)
+        var input = DockInstrumentInput(id: Self.ref(0), name: card.name.en, windows: badge ? [] : [quota])
+        input.dataState = badge ? .unavailable : .fresh
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: badge ? nil : wall,
+                                 plan: language == .english ? card.plan.en : card.plan.zh, additionalRows: [notice])
+        if badge {
+            let signedOut = Sub(provider: "codex", windows: [], state: "failed", value: "none", failure: "login_expired")
+            let failed = try XCTUnwrap(snapshot([signedOut]).projection.rows.first)
+            row.failureCause = ReaderCause(failed.reason, nextStep: failed.nextStep)
+        }
+        return row
     }
 
     /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
@@ -1548,7 +1578,7 @@ struct WidgetTableRow: Decodable {
         XCTFail("The hover card did not receive the spend and peak facts")
     }
 
-    /// The same cost days for both the engine scene and the supplied row.
+    /// Both cards use the same cost days: 3.4 today, 1,200 in seven days.
     private static func spendData(at wall: Date, peakUntil: Date? = nil) throws -> WireCockpitData {
         let ref = Self.ref(0)
         var root = try XCTUnwrap(fixture("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
@@ -1584,6 +1614,7 @@ struct WidgetTableRow: Decodable {
         return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
     }
 
+    /// A pay-as-you-go account without a wallet balance has no reading, so supply its card here.
     private func paidSpendRow() throws -> DockContentRow {
         let ref = Self.ref(0)
         let data = try Self.spendData(at: wall)
