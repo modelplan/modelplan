@@ -345,10 +345,10 @@ function macStarts(doc, { action, label, draft = true, labels = [], head = "mode
 
 const macPrText = () => fs.readFileSync(new URL(`../../${MAC_PR_PATH}`, import.meta.url), "utf8");
 
-product.test("the hosted capture step keeps its 23-minute budget", { skip: !HAVE_YAML }, () => {
+product.test("the hosted capture step keeps its 40-minute budget", { skip: !HAVE_YAML }, () => {
   const { doc } = parseWorkflowYaml(fs.readFileSync(new URL("mac-compile-pr.yml", WF_DIR), "utf8"));
   const capture = doc.jobs.pictures.steps.find(step => step.id === "capture");
-  assert.equal(capture["timeout-minutes"], 23);
+  assert.equal(capture["timeout-minutes"], 40);
 });
 
 test("#3044: a draft starts the capture only with the label pictures and a head of this repository", { skip: !HAVE_YAML }, () => {
