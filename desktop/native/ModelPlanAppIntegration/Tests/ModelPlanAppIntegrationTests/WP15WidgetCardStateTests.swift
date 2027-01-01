@@ -824,6 +824,25 @@ actor WP15Engine: EngineClient {
         return try XCTUnwrap(host.cardContent(for: row.input.id, at: wall))
     }
 
+    func testTECardCannotTellIfQuotaWillLastWithoutAForecast() async throws {
+        let cases: [(DockQuotaPeriod, String)] = [
+            (.week, ""), (.fiveHour, ""), (.day, ""), (.month, ""), (.other, "MCP"), (.other, ""),
+        ]
+        for language in [SettingsLanguage.english, .chinese] {
+            for (period, label) in cases {
+                let window = DockQuotaWindowInput(id: "w", period: period, label: label, remainingPercent: 34,
+                                                  resetsAt: base.addingTimeInterval(3600), durationSeconds: nil)
+                var input = DockInstrumentInput(id: "named", name: "Named", windows: [window])
+                input.dataState = .fresh
+                let row = DockContentRow(input: input, reason: "", nextStep: "", plan: "Pro")
+                let card = try await suppliedCard(row, language: language)
+                let context = "\(period) \(label) \(language)"
+                XCTAssertEqual(card.teMainRowID, "quota:w", context)
+                XCTAssertTrue(card.teWrapBasis, context)
+            }
+        }
+    }
+
     /// #2088 design changes 5 and 8: the headline names the window in both languages, and an unknown reset says which
     /// time is unknown. The window's own row keeps its word.
     func testTECardNamesTheUsedUpWeeklyWindowInEnglish() async throws {
@@ -1013,6 +1032,7 @@ actor WP15Engine: EngineClient {
         for language in [SettingsLanguage.english, .chinese] {
             let reason = WidgetCardText.noReadingYet.value(language)
             let hint = WidgetCardText.noReadingYetHint.value(language)
+            XCTAssertEqual(hint, language == .english ? "Check Subscriptions" : "到订阅管理里查看")
             for headline: CGFloat in [41, 48, 55] {
                 var style = DockCardStyle()
                 style.width = 240
