@@ -18,8 +18,9 @@ import (
 // `modelplan app-server` binary on a fresh profile (no consent file, no first-run click)
 // with a Claude Code saved login. Claude Code's own login is a standard reader, so the
 // automatic refresh reads it without a consent click. The synthetic login has expired,
-// so the reader stops at "Open Claude Code to refresh" before any network request; on
-// main the route is never admitted and the row keeps asking for consent.
+// so the reader stops before any network request: on macOS it asks for the Keychain
+// permission (#4511), elsewhere it says to refresh the tool. Without the default the route
+// is never admitted and the row keeps asking for consent.
 func TestG319FreshProfileReadsClaudeSavedLoginByDefault(t *testing.T) {
 	bin := candidateBinary(t, "./cmd/modelplan")
 	home := t.TempDir()
@@ -73,15 +74,20 @@ func TestG319FreshProfileReadsClaudeSavedLoginByDefault(t *testing.T) {
 	}
 }
 
-// savedLoginAttempted reports whether the saved-login reader ran: the expired synthetic
-// login surfaces as "login expired, open the tool", which only the saved-login reader
-// produces. Without the default the row waits for a first reading forever.
+// savedLoginAttempted reports whether the saved-login reader ran, which alone reads the
+// expired synthetic login: on macOS the row then asks for the Keychain, where the current
+// login may be; elsewhere it reports the expired login. Without the default the row waits
+// for a first reading forever.
 func savedLoginAttempted(row *rows.Row) bool {
-	if row.State != rows.StateNeedsAction || row.Reason.Code != rows.CodeLoginExpired || row.NextStep == nil || row.NextStep.Action != rows.ActionOpenTool {
+	state, code, action := rows.StateNeedsAction, rows.CodeLoginExpired, rows.ActionOpenTool
+	if runtime.GOOS == "darwin" {
+		state, code, action = rows.StateNeedsKeychain, rows.CodeKeychainUnset, rows.ActionOpenSettingsKeychain
+	}
+	if row.State != state || row.Reason.Code != code || row.NextStep == nil || row.NextStep.Action != action {
 		return false
 	}
 	for _, a := range row.Accounts {
-		if a.LastFailure != nil && a.LastFailure.Code == rows.CodeLoginExpired {
+		if a.LastFailure != nil && a.LastFailure.Code == code {
 			return true
 		}
 	}

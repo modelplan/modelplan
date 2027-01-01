@@ -100,9 +100,11 @@ type Surface struct {
 // can cut the name alone and leave that lead out first.
 type SurfaceSubject struct {
 	// MemberID opens the Deck on this subscription.
-	MemberID string    `json:"memberId"`
-	Name     rows.Text `json:"name"`
-	Rest     rows.Text `json:"rest"`
+	MemberID string `json:"memberId"`
+	// ResetEventID identifies the announcement used in this conclusion, including a conditional deadline.
+	ResetEventID *string   `json:"resetEventId,omitempty" null:"forbidden"`
+	Name         rows.Text `json:"name"`
+	Rest         rows.Text `json:"rest"`
 	// Mark is "warning" before a run-out, else "none".
 	Mark   SurfaceMark `json:"mark"`
 	Spoken rows.Text   `json:"spoken"`

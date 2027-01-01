@@ -1,4 +1,7 @@
 {
+  "glance.announcedReset": " announced reset ",
+  "glance.conditionalResetSeparator": ", announced reset by ",
+  "glance.extraReset": " extra reset ",
   "rows.accountQuotaConclusionPreview": "account quota conclusion preview",
   "summary.readersOff": "Reading is off",
   "usage.excludedKeySessions": "Not counted under this API key: {count, plural, one {# ZCode session} other {# ZCode sessions}}.",

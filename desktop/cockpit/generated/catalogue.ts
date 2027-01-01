@@ -4,6 +4,15 @@ import { format } from "../src/catalogue-format.js";
 
 const patterns = {
   "en": {
+    "glance.announcedReset": [
+      " announced reset "
+    ],
+    "glance.conditionalResetSeparator": [
+      ", announced reset by "
+    ],
+    "glance.extraReset": [
+      " extra reset "
+    ],
     "rows.accountQuotaConclusionPreview": [
       "account quota conclusion preview"
     ],
@@ -44,6 +53,15 @@ const patterns = {
     ]
   },
   "zh-CN": {
+    "glance.announcedReset": [
+      " 官方公告 "
+    ],
+    "glance.conditionalResetSeparator": [
+      "，官方预告 "
+    ],
+    "glance.extraReset": [
+      " 额外重置"
+    ],
     "rows.accountQuotaConclusionPreview": [
       "账户额度结论预览"
     ],
@@ -83,6 +101,18 @@ const patterns = {
 export function sentence(locale: string, key: string, params: Record<string, string | number> = {}): string | undefined {
   if (!Object.hasOwn(patterns.en, key)) return undefined;
   try { return format(patterns, locale, key, params); } catch { return undefined; }
+}
+
+export function glanceAnnouncedReset(locale: string): string {
+  return format(patterns, locale, "glance.announcedReset", {});
+}
+
+export function glanceConditionalResetSeparator(locale: string): string {
+  return format(patterns, locale, "glance.conditionalResetSeparator", {});
+}
+
+export function glanceExtraReset(locale: string): string {
+  return format(patterns, locale, "glance.extraReset", {});
 }
 
 export function rowsAccountQuotaConclusionPreview(locale: string): string {
