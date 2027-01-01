@@ -714,16 +714,16 @@ private actor SettingsSceneEngine: EngineClient {
     }
 
     /// Capture the actual Remove and Test buttons, reopening Settings with a new vault in between.
-    func drawRemovalStopped(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws -> [[String: Any]] {
+    func drawRemovalStopped(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+                            before: any ReaderKeyBackend, reopened: any ReaderKeyBackend) async throws -> [[String: Any]] {
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
         let suffix = "\(dark ? "black" : "silver")-\(locale).png"
         let scenes = Scenes(now: Date(), rows: rows, tools: [ReaderKeyProvider.zai.rawValue], notices: [])
-        let backends = await removalCaptureBackends()
         var images = [[String: Any]]()
-        for (name, backend) in [("entry-removal-stopped", backends.before), ("entry-reopened", backends.reopened)] {
+        for (name, backend) in [("entry-removal-stopped", before), ("entry-reopened", reopened)] {
             let app = try await launchWithGLMKeys(rows, dark: dark, english: language == .english, readerKeys: backend)
             defer { app.settingsHost.suspend() }
-            let first = backend === backends.before
+            let first = backend === before
             let image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
                 let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == ReaderKeyProvider.zai.rawValue })
                 let details = "subscriptions.details." + subscription.id

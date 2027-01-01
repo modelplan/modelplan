@@ -9,7 +9,9 @@ extension G1SettingsJourneys {
         try await edgeCaptures("reader-key-removal-stopped") { capture, suffix, locale, dark in
             let rows = try causeRows("keychain_not_found", kept: false)
             let settings = SettingsWindowCaptureTests(selector: NSSelectorFromString("testCaptureSettingsWindowWhenRequested"))
-            var images = try await settings.drawRemovalStopped(rows, into: capture.output, dark: dark, locale: locale)
+            let backends = await removalCaptureBackends()
+            var images = try await settings.drawRemovalStopped(rows, into: capture.output, dark: dark, locale: locale,
+                                                                before: backends.before, reopened: backends.reopened)
             images += try await edgeDeck(capture, area: "unread-keychain", suffix: suffix, locale: locale, dark: dark, given: rows) { page in
                 try await page.press("key-sub-1")
                 let step = try XCTUnwrap(page.rows.projection.rows.first?.nextStep?.text)
