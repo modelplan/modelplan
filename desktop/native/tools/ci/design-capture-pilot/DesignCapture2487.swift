@@ -36,12 +36,18 @@ private struct EdgeStateList: Decodable {
     let window: NSWindow
     let web: WKWebView
     let mount: NativeDeckMount
+    let waitForDeck: @MainActor (String, Double, () async -> Bool) async throws -> Void
+    let reportFailure: @MainActor (String, Error) async -> Void
+    let windowImage: @MainActor (String, NSWindow?) async throws -> [String: Any]
     let refreshReview: @MainActor (String) throws -> Void
     let scaledImage: @MainActor (String, CGFloat) async throws -> [String: Any]
     let press: @MainActor (String) async throws -> Void
     let waitDOM: @MainActor (String) async throws -> Void
     let image: @MainActor (String) async throws -> [String: Any]
 }
+
+/// A scene can report the live window and page when an initial render or later wait fails.
+typealias EdgeDeckFailure = @MainActor (String, Error, WKWebView, NSWindow, CockpitWindowController, Bool) async -> Void
 
 /// The steps of one Deck state that a file of its own brings to `edgeDeck`: the pictures it returns.
 typealias EdgeDeckSteps = @MainActor (EdgeDeckPage) async throws -> [[String: Any]]
@@ -519,7 +525,8 @@ extension G1SettingsJourneys {
     /// The Deck of one state, also for a scene with a file of its own, which stages this file beside it. `given` are
     /// the engine rows of the state, and `steps` what such a file does on the Deck in place of a case below.
     func edgeDeck(_ capture: HostedDesignCapture, area: String, suffix: String, locale: String, dark: Bool,
-                  given: WireRowsSnapshot? = nil, motion: Bool = false, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
+                  given: WireRowsSnapshot? = nil, motion: Bool = false, tour: Bool = false,
+                  onFailure: EdgeDeckFailure? = nil, steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let fixedClock = dateReset || area == "usage-kept" || area == "usage-unbound-name"
         let now = fixedClock ? try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 10))) : Date()
@@ -558,6 +565,7 @@ extension G1SettingsJourneys {
                                  // A hosted Mac has Reduce Motion on, which the page follows. A motion scene
                                  // says what Settings says when a person chose motion (#2608).
                                  teMotionOff: motion,
+                                 teTour: tour,
                                  teCanUpdate: app.updateService != nil)
         owner.hasSubscriptions = { area != "deck-no-tool" }
         /// Where the menu-bar icon stands, and with it the opening place under it (`deck-light` alone).
@@ -623,7 +631,18 @@ extension G1SettingsJourneys {
         let web = try XCTUnwrap(deck.verificationWebView)
         window.makeKeyAndOrderFront(nil)
         NSApplication.shared.activate(ignoringOtherApps: true)
-        try await g1Wait("official Deck render", seconds: 30) { coordinator.presentedPageRendered }
+        func reportFailure(_ stage: String, _ error: Error) async {
+            await onFailure?(stage, error, web, window, deck, coordinator.presentedPageRendered)
+        }
+        func waitForDeck(_ what: String, _ seconds: Double, _ ready: () async -> Bool) async throws {
+            do {
+                try await g1Wait(what, seconds: seconds, ready)
+            } catch {
+                await reportFailure(what, error)
+                throw error
+            }
+        }
+        try await waitForDeck("official Deck render", 30) { coordinator.presentedPageRendered }
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         func press(_ id: String) async throws {
             if dateReset {
@@ -640,12 +659,13 @@ extension G1SettingsJourneys {
             XCTAssertTrue(part.accessibilityPerformPress())
         }
         func waitDOM(_ expression: String) async throws {
-            try await g1Wait(expression, seconds: 20) {
+            try await waitForDeck(expression, 20) {
                 (try? await web.callAsyncJavaScript("return " + expression, arguments: [:], in: nil, contentWorld: .page)) as? Bool == true
             }
         }
         func image(_ name: String, hullCovered: Bool = false, scale: CGFloat = 1,
-                   holdingComparison: Bool = false) async throws -> [String: Any] {
+                   holdingComparison: Bool = false, in captureWindow: NSWindow? = nil) async throws -> [String: Any] {
+            let window = captureWindow ?? window
             try await waitDOM("document.querySelector('[data-role=te-deck]')?.dataset.finish === '\(dark ? "black" : "silver")'")
             if fixedClock {
                 try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
@@ -665,6 +685,8 @@ extension G1SettingsJourneys {
         func waitCounts(_ state: String) async throws { try await edgeWaitCounts(state, in: web) }
         if let steps {
             return try await steps(EdgeDeckPage(rows: rows, deck: deck, window: window, web: web, mount: mount,
+                                                waitForDeck: waitForDeck, reportFailure: reportFailure,
+                                                windowImage: { try await image($0, hullCovered: true, scale: 2, in: $1) },
                                                 refreshReview: { name in
                                                     fixture = try self.reviewFixture(name, clock: clock)
                                                     coordinator.refresh()
