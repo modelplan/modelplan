@@ -502,7 +502,10 @@ export function designSource(issues, main, repo, prBody, read = blob, parent) {
   }
   const visual = declaredSurfaces(prBody, looks);
   const covered = new Set(material.map(([surface]) => surface));
-  if (material.some(([surface]) => surfaces[surface]?.page)) covered.add("deck");
+  if (material.some(([surface, path, row]) => surfaces[surface]?.page ||
+    (path === "desktop/tests/shared/states/about.json" && /\bDeck\b/.test(row.input_condition)))) {
+    covered.add("deck");
+  }
   const missing = (visual ?? []).filter(area => !covered.has(area));
   if (visual && !visual.length && !material.length) missing.push("the visible change");
   if (missing.length) {
