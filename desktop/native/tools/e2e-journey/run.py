@@ -122,7 +122,7 @@ def run(build, output):
             'GROK_HOME': str(grok), 'GROK_AUTH_PATH': str(grok / 'auth.json'),
             'MODELPLAN_CACHE': str(home / 'cache'), 'XDG_CONFIG_HOME': str(home / '.config'),
             'PATH': str(binary) + ':/usr/bin:/bin', 'MODELPLAN_CODEX': str(binary / 'codex'),
-            'MODELPLAN_CODEXBAR': 'off', 'MODELPLAN_HISTORY': 'off', 'MODELPLAN_BASE': 'http://127.0.0.1:9',
+            'MODELPLAN_HISTORY': 'off', 'MODELPLAN_BASE': 'http://127.0.0.1:9',
             'MODELPLAN_APP_SMOKE': '1', 'MODELPLAN_E2E_JOURNEY': '1', 'MODELPLAN_E2E_REPORT': str(report), 'NO_COLOR': '1'}
         # The fixture uses stdio only. Denying all network is stricter than localhost-only.
         sandbox = root / 'journey.sb'; sandbox.write_text('(version 1)\n(allow default)\n(deny network*)\n')

@@ -105,8 +105,9 @@ before normalization; read-only views must leave the synthetic home unchanged.
 A retired record's `readerId` is logical display/revocation metadata. If its
 stored route is missing or invalid, the CLI emits `native:<toolId>` without
 persisting that fallback or claiming reader availability. New grants still
-require current detection. The backend enum includes `codexbar-compat` as a
-compatibility alias; the CLI normalizes persisted alias values to `codexbar`.
+require current detection. The backend enum keeps `codexbar` and
+`codexbar-compat` so that clients can decode older stored receipts; the CLI
+drops such a persisted selection when it reads it.
 
 退役授权的样例覆盖真实 CLI 的授权、目录移除、拒绝重新授权、撤销回执与读回，
 也覆盖缺少旧读取器元数据的记录。显示用的回退标识不写回授权，也不允许新授权。
@@ -492,6 +493,9 @@ records a look and replans queued reads under the usual limits. Widget queries,
 previews and background updates omit this field. The client asks
 again at `nextChangeAt`, on `rows/changed` and when a preference changes. The
 reply may have no scope: before the first consent the rows say what is waiting.
+When the Glance conclusion shows an announcement, including a conditional deadline,
+its optional `subject.resetEventId` names the selected reset event. Older clients
+can ignore it. Older engines omit it.
 For a live query, optional `glanceExpiries` gives successive Glance pictures in
 time order. At each entry's `at`, use its `glance` until the next entry or a new
 answer, even during a pending query. These pictures change expired readings

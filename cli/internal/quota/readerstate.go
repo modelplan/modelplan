@@ -91,8 +91,8 @@ type readerEntry struct {
 	LastFailure       *readerFailure        `json:"lastFailure,omitempty"`
 	LoginChanged      bool                  `json:"loginChanged,omitempty"`
 	GenerationChanged bool                  `json:"generationChanged,omitempty"`
-	// CredentialReadState is set only on the missing-file Keychain path, never
-	// from the saved Keychain permission alone. busy is an in-flight read.
+	// CredentialReadState is set when a missing or expired file needs the Keychain.
+	// A saved permission alone is insufficient. busy is an in-flight read.
 	CredentialReadState string         `json:"credentialReadState,omitempty"`
 	ErrorCode           string         `json:"errorCode,omitempty"`
 	ProfileKey          string         `json:"profileKey"`
@@ -553,7 +553,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		return errors.New("reader canceled")
 	}
 	g, allowed := readerAllowed(p, provider)
-	admitted := captureFor(p, provider, false)
+	admitted := captureFor(p, provider)
 	if !allowed {
 		return errors.New("saved-login consent required")
 	}
@@ -764,7 +764,7 @@ func refreshManagedAfter(ctx context.Context, p Paths, provider string, now time
 		e.Account.Subscription.Status == "verified" && previous.Account.Subscription.Status == "verified" &&
 		e.Account.Subscription.Ref != "" && e.Account.Subscription.Ref == previous.Account.Subscription.Ref
 	if !out.Hidden && (sameClaudeSubscription || sameGrokSubscription) && e.Account != nil && previous.Account != nil && e.Status == "ok" && !out.Invalidate &&
-		!generationChanged && captureAllowed(p, provider, previous.Admission, false) {
+		!generationChanged && captureAllowed(p, provider, previous.Admission) {
 		old := displayReading{plan: previous.Account.Plan, windows: previous.Account.Windows, lastGoodAt: previous.Account.ObservedAt}
 		attempt := displayAttempt{plan: e.Metadata.Plan, ok: true, windows: e.Account.Windows, observedAt: e.Account.ObservedAt}
 		reading := decideDisplay(old, attempt, now, displayBoundary{})
@@ -1082,7 +1082,7 @@ func AppendManagedRows(in *rows.Input, p Paths) {
 					}
 				}
 				in.Sources = append(in.Sources, rows.SourceState{ToolID: provider, Source: "native:" + provider, Status: e.Status, ErrorCode: e.ErrorCode})
-				if a := e.Account; a != nil && !f.LoginChanged && !f.GenerationChanged && captureAllowed(p, provider, e.Admission, false) {
+				if a := e.Account; a != nil && !f.LoginChanged && !f.GenerationChanged && captureAllowed(p, provider, e.Admission) {
 					f.ObservedAt = readerTime(a.ObservedAt)
 					if !a.ObservedAt.IsZero() && !a.ObservedAt.After(in.Now) {
 						f.FreshUntil = readerTime(a.ObservedAt.Add(staleAfter))
@@ -1414,7 +1414,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 	entries := visibleReaderEntries(p, provider, s)
 	newest := map[string]time.Time{}
 	for _, e := range entries {
-		if e.Account == nil || !captureAllowed(p, provider, e.Admission, false) {
+		if e.Account == nil || !captureAllowed(p, provider, e.Admission) {
 			continue
 		}
 		key := e.ProfileKey
@@ -1446,7 +1446,7 @@ func applyManaged(r *Report, p Paths, provider string, now time.Time) {
 		if st.ErrorCode != "" {
 			st.Reason = st.ErrorCode
 		}
-		if e.Account != nil && captureAllowed(p, provider, e.Admission, false) {
+		if e.Account != nil && captureAllowed(p, provider, e.Admission) {
 			a := *e.Account
 			a.Beta = true
 			a.readScope = e.Admission.ScopeID()

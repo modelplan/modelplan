@@ -329,19 +329,20 @@ test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
   const scenes = [
     ["4409-te-deck-no-tool", ["deck-no-tool"]],
     // The state where-no-project draws both of its pictures.
-    ["4409-te-where-no-project", ["where-no-project", "where-no-project-rest"], ["where-no-project"]],
+    ["4409-te-where-no-project", ["where-no-project"], ["where-no-project-rest"]],
     ["4409-te-setup-menu-tip", []],
   ];
-  for (const [id, stems, states = stems] of scenes) {
+  for (const [id, states, extraPictures = []] of scenes) {
     const result = plan("Design-captures: " + id, registry);
     assert.equal(result.error, undefined);
     const [scene] = result.scenarios;
     const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
     assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
-    if (stems.length) assertListed(scene, states);
-    const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
+    if (states.length) assertListed(scene, states);
+    for (const extra of extraPictures) assert.ok(source.includes(`image("${extra}")`), extra);
+    const pictures = [...states, ...extraPictures].flatMap(stem => ["silver", "black"].flatMap(finish =>
       ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
-    assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
+    assert.deepEqual(scene.outputs, states.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
   }
 });
 
@@ -548,7 +549,8 @@ test("the count card scenario names its own test, and every picture that test wr
   const harness = fs.readFileSync(new URL(`../../${s.harnessFiles[0]}`, import.meta.url), "utf8");
   const [type, method] = s.filter.split("/");
   assert.ok(harness.includes(`class ${type}:`) && harness.includes(`func ${method}()`), s.filter);
-  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.engine\(/gm)].map((m) => m[1]);
+  const countScenes = harness.match(/private func countCardScenes\(\)[\s\S]*?^    }/m)[0];
+  const cards = [...countScenes.matchAll(/^ {12}\("([a-z-]+)", \.engine\(/gm)].map((m) => m[1]);
   assert.deepEqual(cards, ["count-only", "count-only-old", "count-only-failed", "count-tightest", "count-used-up"]);
   assert.deepEqual([...s.outputs].sort(), cards.flatMap((card) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `card-states-${card}-${finish}-${locale}.png`))).sort());
@@ -571,13 +573,15 @@ test("the widget state scenario names a test of its harness, and every picture t
   }
   // The scene names are read from the harness, so a scene added there without its pictures listed fails here.
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
-  const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
+  const cardScenes = harness.match(/private func cardScenes\(\)[\s\S]*?^    }/m)[0];
+  const cards = [...cardScenes.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs|engine)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
   // The cards with a saved date after a longer cause.
   const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 33, 2, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 34, 2, 6]);
+  assert.ok(cards.includes("counted-used-up"));
   for (const name of ["long-names", "lasts", "deck-overlap"]) assert.ok(cards.includes(name), name);
   for (const name of ["kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated",
     "daily-only", "named-window"]) assert.ok(cards.includes(name), name);
@@ -1248,6 +1252,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-diag-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
+  assert.ok(source.includes("settings-subs-sign-in-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -1255,7 +1260,7 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
@@ -1279,7 +1284,7 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "list-sign-in", "consent-sign-in", "consent-grok-sign-in", "consent-kimi-sign-in", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
@@ -1345,10 +1350,29 @@ test("both counted-used Glance captures use the engine's warning, spent and kept
     assert.equal(rows.length, count);
     const cells = rows.flatMap(row => [row.short, row.long].filter(Boolean));
     assert.ok(cells.some(cell => cell.mark === "warning" && cell.emphasis === "value"));
-    assert.ok(cells.some(cell => cell.value.en === "100" && cell.bar.lit === 0));
+    assert.ok(cells.some(cell => cell.value.en === "Used" && cell.bar.lit === 0));
     assert.ok(rows.some(row => row.emphasis === "none" && row.short?.bar.lit > 0));
     for (const cell of cells) {
-      assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+      if (cell.value.en === "Used") {
+        assert.deepEqual(cell.value, { en: "Used", zh: "用完" });
+        assert.deepEqual(cell.unit, { en: "", zh: "" });
+        assert.equal(cell.bar.lit, 0);
+      } else {
+        assert.equal(cell.bar.lit, Math.ceil((100 - Number(cell.value.en)) * 12 / 100));
+      }
+    }
+  }
+});
+
+test("the Glance review includes all its new pictures in both finishes and languages (#4296)", () => {
+  const { outputs } = plan("Design-captures: glance-face", registry).scenarios[0];
+  for (const scene of ["dense-used-up-month", "dense-used-up-unknown", "counted-used-one", "dense-kept-twin",
+    "used-up-unknown-named", "dense-used-up-unknown-tooltip"]) {
+    for (const finish of ["silver", "black"]) {
+      for (const language of ["en", "zh"]) {
+        const file = `glance-face-${scene}-${finish}-${language}.png`;
+        assert.ok(outputs.includes(file), file);
+      }
     }
   }
 });

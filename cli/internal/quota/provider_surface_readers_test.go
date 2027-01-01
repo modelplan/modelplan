@@ -52,7 +52,7 @@ func TestProviderSurfaceReaderQuotas(t *testing.T) {
 		}
 		accounts[id] = account
 	}
-	entry := func(id string, e codexbarEntry, credits *Credits) {
+	entry := func(id string, e nativeCacheEntry, credits *Credits) {
 		t.Helper()
 		if e.Status != "ok" {
 			t.Fatalf("%s: %s", id, e.Error)

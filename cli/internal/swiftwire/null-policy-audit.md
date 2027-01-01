@@ -227,6 +227,7 @@ containers and failure ID retain their required-key checks.
 | rows.QuotaWindowDisplay.Conclusion | forbidden | `quotaTimelineHeld` (#4585): present for a shown plan window with a subscription conclusion. Omitted without `quotaDisplayV1` and `quotaConclusionV1`. |
 | rows.QuotaWindowDisplay.RunsOutAt | forbidden | Same projection (Q2): present only for a trusted early run-out. |
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
+| SurfaceSubject.ResetEventID | forbidden | Same producer, `conclusion` (#4487): present for the chosen announcement or conditional deadline. Absent for other conclusions and older engines. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
 | SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |

@@ -608,15 +608,13 @@ func TestProductionBackgroundKeychainReusesGrantAndPreservesDeny(t *testing.T) {
 
 func TestProductionCatalogueDoesNotGrantDisabledOrHelperRoutes(t *testing.T) {
 	for _, tc := range []struct {
-		name, preferred, reader, min, access string
-		want                                 bool
+		name, preferred, reader, min string
+		want                         bool
 	}{
-		{"native", "native", "native:claude", "0.0.0", "", true},
-		{"off", "off", "native:claude", "0.0.0", "", false},
-		{"not read", "codexbar", "codexbar:claude", "0.0.0", "not-read", false},
-		{"unaudited helper", "codexbar", "codexbar:claude", "0.0.0", "standard", false},
-		{"advanced helper", "codexbar", "codexbar:claude", "0.0.0", "browser-session", false},
-		{"requires update", "native", "native:claude", "99.0.0", "", false},
+		{"native", "native", "native:claude", "0.0.0", true},
+		{"off", "off", "native:claude", "0.0.0", false},
+		{"retired reader", "codexbar", "codexbar:claude", "0.0.0", false},
+		{"requires update", "native", "native:claude", "99.0.0", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			isolateHome(t)
@@ -628,7 +626,6 @@ func TestProductionCatalogueDoesNotGrantDisabledOrHelperRoutes(t *testing.T) {
 			}
 			productionConsent(t, "claude", true)
 			entry := detect.Entry{ProviderID: "claude", ReaderID: tc.reader, Preferred: tc.preferred, MinCLI: tc.min}
-			entry.CodexBar.AccessClass = tc.access
 			old := loadReaderCatalogue
 			loadReaderCatalogue = func(string) *detect.Catalogue { return &detect.Catalogue{Detectors: []detect.Entry{entry}} }
 			t.Cleanup(func() { loadReaderCatalogue = old })

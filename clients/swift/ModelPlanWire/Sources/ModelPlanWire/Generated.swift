@@ -20,15 +20,12 @@ public enum WireErrorCode {
 
 // Generated from Go supervision; key names only, never environment values.
 public enum WireChildEnvironment {
-    public static let allowedKeys: Set<String> = ["ALL_PROXY", "CODEXBAR_DISABLE_KEYCHAIN_ACCESS", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEXBAR", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "ZCODE_DATA_BASE_DIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
+    public static let allowedKeys: Set<String> = ["ALL_PROXY", "DEEPSEEK_API_KEY", "HOME", "HTTPS_PROXY", "HTTP_PROXY", "KIMI_CODE_API_KEY", "LANG", "LC_ALL", "LC_CTYPE", "MINIMAX_CODING_API_KEY", "MODELPLAN_CODEX_ACCOUNT", "MODELPLAN_EFFORT_SUGGESTION", "MODELPLAN_GEMINI", "MODELPLAN_HISTORY", "MODELPLAN_IDENTITY", "MODELPLAN_NATIVE", "MODELPLAN_PROFILE_ROOT", "MODELPLAN_QWEN", "MODELPLAN_READERS", "MODELPLAN_TASK_BRIEF", "MODELPLAN_VERIFY_READERS", "NO_PROXY", "OPENCODE_API_KEY", "PATH", "TMPDIR", "ZCODE_DATA_BASE_DIR", "Z_AI_API_KEY", "all_proxy", "http_proxy", "https_proxy", "no_proxy"]
     public static let restrictedValues: [String: Set<String>] = [
-        "CODEXBAR_DISABLE_KEYCHAIN_ACCESS": ["1"],
-        "MODELPLAN_CODEXBAR": ["off", "0", "false"],
         "MODELPLAN_EFFORT_SUGGESTION": ["off"],
     ]
     public static func allows(key: String, value: String) -> Bool {
-        let checkedValue = key == "MODELPLAN_CODEXBAR" ? value.lowercased() : value
-        return allowedKeys.contains(key) && (restrictedValues[key]?.contains(checkedValue) ?? true)
+        return allowedKeys.contains(key) && (restrictedValues[key]?.contains(value) ?? true)
     }
 }
 
@@ -11002,19 +10999,22 @@ public struct WireSurfaceStripLane: Codable, Sendable {
 
 public struct WireSurfaceSubject: Codable, Sendable {
     public let `memberId`: String
+    public let `resetEventId`: String?
     public let `name`: RowsText
     public let `rest`: RowsText
     public let `mark`: WireSurfaceMark
     public let `spoken`: RowsText
     private enum CodingKeys: String, CodingKey {
         case `memberId`
+        case `resetEventId`
         case `name`
         case `rest`
         case `mark`
         case `spoken`
     }
-    public init(`memberId`: String, `name`: RowsText, `rest`: RowsText, `mark`: WireSurfaceMark, `spoken`: RowsText) throws {
+    public init(`memberId`: String, `resetEventId`: String? = nil, `name`: RowsText, `rest`: RowsText, `mark`: WireSurfaceMark, `spoken`: RowsText) throws {
         self.`memberId` = `memberId`
+        self.`resetEventId` = `resetEventId`
         self.`name` = `name`
         self.`rest` = `rest`
         self.`mark` = `mark`
@@ -11024,6 +11024,8 @@ public struct WireSurfaceSubject: Codable, Sendable {
     public init(from decoder: Decoder) throws {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         self.`memberId` = try c.decode(String.self, forKey: .`memberId`)
+        if c.contains(.`resetEventId`), try c.decodeNil(forKey: .`resetEventId`) { throw WireDecodeError.invalidIdentity }
+        self.`resetEventId` = try c.decodeIfPresent(String.self, forKey: .`resetEventId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
         self.`rest` = try c.decode(RowsText.self, forKey: .`rest`)
         self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
@@ -11034,6 +11036,7 @@ public struct WireSurfaceSubject: Codable, Sendable {
         try validate()
         var c = encoder.container(keyedBy: CodingKeys.self)
         try c.encode(`memberId`, forKey: .`memberId`)
+        try c.encodeIfPresent(`resetEventId`, forKey: .`resetEventId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`rest`, forKey: .`rest`)
         try c.encode(`mark`, forKey: .`mark`)

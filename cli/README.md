@@ -4,29 +4,13 @@
 confirmation. `--json` previews without changes. `--privacy automatic|passive`
 persists reader privacy; `MODELPLAN_READERS=passive|off` restricts it.
 `modelplan disconnect <tool|--all>` revokes permission and deletes cached readings.
-[Shared consent](../docs/cli-consent.md).
-
-Audited standard CodexBar access is included in the checked group with Keychain
-disabled and `cookieSource: off` in the generated helper config. Browser-session
-tools stay in a separate unchecked advanced group;
-`connect <tool> --browser-session` explains Safe Storage and the helper's cookie
-cache before its own confirmation; only that provider gets `cookieSource: auto`.
-Forget also clears that provider's cookie cache. Not-read/token-refresh and
-API-key-only helper platforms are not offered.
 Every `connect --json` is a preview; connecting starts no reader or refresh.
-The config covers the complete effective helper registry and is checked after
-normalization; all providers except the granted advanced target keep cookies Off.
-A user-set Keychain disable remains in force and leaves cookie cleanup pending.
-
-标准 CodexBar 路径须经审核并关闭钥匙串及 cookie 导入（`cookieSource: off`）；浏览器会话单列为高级未勾选组，
-用 `connect <工具> --browser-session` 查看 Safe Storage 和 cookie 缓存说明后单独确认，只有该提供商使用 `cookieSource: auto`。
-忘记读数也会按提供商清除 cookie 缓存；所有 `connect --json` 只预览，连接不启动读取器。
-配置包含完整有效注册表并核对规范化结果；只有本次高级授权目标可用 Auto，其余均为 Off。
-用户的钥匙串禁用设置不会被覆盖；清理受阻时保留待清理标记。
+[Shared consent](../docs/cli-consent.md).
 
 `modelplan connect --detected` 预勾选已检测工具，只确认一次；`--json` 仅预览。
 `--privacy automatic|passive` 保存隐私级别，`MODELPLAN_READERS=passive|off` 进一步限制。
-`disconnect <工具|--all>` 撤销授权并删除缓存读数。[共享授权](../docs/cli-consent.md)。
+`disconnect <工具|--all>` 撤销授权并删除缓存读数。所有 `connect --json` 只预览，连接不启动读取器。
+[共享授权](../docs/cli-consent.md)。
 
 `modelplan detect [--json]` checks tool presence from the verified cached catalogue
 (built-in fallback before publication support), without credentials, network calls
@@ -166,17 +150,6 @@ The same command, and `modelplan effort <model>` for one model, also show **your
 
 `modelplan connect kimi --region china` 或 `--region international` 显式启用未公开文档的兼容额度端点，分别仅调用 `api.kimi.com` / `api.kimi.ai`。只读取 `KIMI_CODE_API_KEY` 或 `--key-env NAME` 指定的环境变量，诊断披露变量名、主机与文档状态；未设置 key 不发送请求，额度保持未知。不读取凭据/OAuth/浏览器，不调用推理或 Moonshot 余额，key 不打印、不落盘。沿用原生缓存、退避和按地区区分的带密钥哈希身份。[详情](../docs/kimi-code-quota.md)。
 
-### Other plans through CodexBar
-
-`modelplan connect --detected` offers audited standard helper routes alongside native readers. Browser-session routes require `modelplan connect <tool> --browser-session` and their separate explanation/confirmation. Head providers use native readers with no automatic helper fallback. An unaudited, unknown-access or not-read route remains unsupported.
-
-- **Consent and access class.** Helper use requires the current catalogue audit/class and the shared grant. Standard runs force `CODEXBAR_DISABLE_KEYCHAIN_ACCESS=1`; browser access is off until its explicit per-provider grant. Legacy `codexbar enable` settings alone cannot bypass these gates. `MODELPLAN_CODEXBAR=off` stops usage reads.
-- **Credential handling.** ModelPlan reads only the helper's sanitised JSON. Standard helpers use their audited local login/read-only CLI route without refresh. Advanced browser routes may ask for Safe Storage and cache a session cookie in CodexBar's own Keychain item; Forget runs provider-scoped cookie cleanup. No browser discovery runs during detection or connect.
-- **Pinned release.** The first run downloads the CodexBar CLI release pinned in `internal/quota/codexbar-pin.json`: about 14 MB on macOS and 53 MB on Linux. It is checked against the pinned SHA-256 and kept under the cache's `codexbar/` directory. `MODELPLAN_CODEXBAR=<path>` uses another copy, and one the user installed is used when there is no pinned copy. The `codexbar-pin` workflow proposes newer releases weekly, after a live check that their JSON still parses.
-- **Runs in the background.** At most every 10 minutes (30 after every provider failed), one provider per call, with a 60 s limit each and English output. The cached reading (`observed/codexbar.json`) holds windows, reset times and the plan name only. Identities, account ids and error text naming local paths or addresses are dropped.
-- **Shown, not hinted.** `quota` and the dashboards show these plans. They give no prompt hints in Claude Code or Codex, which do not draw on them.
-- **Estimates are not quota.** CodexBar's OpenCode Go estimate from local history uses fixed denominators, so it is reported as `estimated` and not shown as a quota.
-
 `advise --hook claude-code|codex` is the plugins' prompt hook: it reads the hook input from stdin and shows new hints to the user once (the hook's `systemMessage`; they never reach the model). The model gets a task-start brief with the published options on a thread's first prompt, and one line with the ladder of a model the thread was not briefed on. It also gets a factual line about the harness's own 5-hour and weekly windows, in `--lang` / `MODELPLAN_LANG` (English or Chinese), with at most one pace notice and one used-up notice per window cycle per thread. The weekly window: when its used share is at least twice the even share of the days begun since the reset (elapsed time rounded up to whole days; `Weekly quota: 35% used, day 1 of 7 begun (even share 14%); at the average pace so far it runs out in about 3 hours 20 minutes (resets in 6 days 14 hours).`), when 15% or less is left with more than a day to the reset, or when the recent forecast runs out more than a day before reset and the last three hours also ran faster than the pace needed to last until reset. The recent-pace notice uses the countdown from `quota --json`. The 5-hour window: when half is used and the recent rate (`runsOutInMinutes`) runs it out at least an hour before its reset (`5-hour quota: at the current pace it runs out in about 50 minutes, 2 hours 20 minutes before the reset (resets in 3 hours 10 minutes).`). Either window: when it is already used up (`Weekly quota is used up; it resets in 8 hours.`). Stale or missing readings and unreadable resets are silent. The same pace rule drives the user-only warning in the hook's `systemMessage` and the status line (`window_pace_warning`, `window_near_warning`), which share one claim per window cycle. With two windows, only the one that qualifies is named. The short quota line carries no advice, step, cheaper model or other plan, and no percentage left. Those comparisons are in `modelplan plan`, `effort` and `lineup`. `advise --hook` with a `SessionStart` input (sources `compact` and `resume`; the plugins' second hook) re-sends the quota facts the thread was sent while they still hold, as `SessionStart` `additionalContext`; it marks, refreshes and records nothing, and a plain session start says nothing. They only read local cached quota; they never wait on the network. Their per-thread state lives beside the brief state in `observed/advice.json`, with the same eight-day expiry and cleanup. The hook never fails the prompt; with no publication cached yet its existing brief sync waits up to 3.5 s, then goes on in the background. `MODELPLAN_TASK_BRIEF=off` turns off both the brief and these quota lines.
 
 The Claude Code and Codex prompt hooks also tell the agent when quota has room to spare. The CLI sends one line in `additionalContext` for `reset_soon_with_surplus`, `announced_reset_with_surplus`, or a longer window that reset within the last six hours and has used at most half its elapsed share. The line names the window and gives the reset date, time and zone without a percentage. The agent may suggest a stronger model or higher effort and delegate independent work to more subagents. The user decides whether to switch. A public announcement is conditional on coverage and expires at its deadline. Only a reading from this account can confirm its reset. A short quota warning takes priority. Each session gets the line once per reason when it first applies, and again after compact or resume while it still applies. Missing or stale readings give no surplus line.
@@ -202,7 +175,7 @@ WHICH ENGINE 选哪台 · Anthropic · 各模型都在 ★推荐档 · 成本以
 
 `modelplan connect copilot` selects the native reader; `modelplan disconnect copilot` turns it off. The installed `copilot` executable is resolved on PATH, or by the absolute path in `MODELPLAN_COPILOT`. It runs `--headless --no-auto-update --stdio`, negotiates protocol 3 and calls server-scoped `account.getQuota` with empty parameters. It reuses Copilot-managed authentication, starts no session or inference, reads no credential file itself, and collects no identity. Credentials are never printed or stored by modelplan. Copilot itself owns its GitHub requests (normally `api.github.com`, with enterprise host selection owned by the runtime); modelplan makes no direct vendor HTTP request. `modelplan connections` / desktop connection diagnostics include this boundary.
 
-Only `premium_interactions` becomes a monthly window. JSON adds `windows[].requests` with nullable `used` / `limit`, `unlimited` and an optional reason; text shows the counts. No entitlement is guessed from a plan name, missing fields, zero limits or unlimited entitlements. Counts expire at the supplied reset. Sanitized quota follows the existing 10-minute native cache, 30-minute error retry and 6-hour cache ceiling. `MODELPLAN_NATIVE=off` stops it. If the runtime is absent, signed out or incompatible, the reason points to the explicit compatibility fallback: `modelplan connect copilot --backend codexbar`. No bridge is silently enabled and modelplan never harvests GitHub tokens.
+Only `premium_interactions` becomes a monthly window. JSON adds `windows[].requests` with nullable `used` / `limit`, `unlimited` and an optional reason; text shows the counts. No entitlement is guessed from a plan name, missing fields, zero limits or unlimited entitlements. Counts expire at the supplied reset. Sanitized quota follows the existing 10-minute native cache, 30-minute error retry and 6-hour cache ceiling. `MODELPLAN_NATIVE=off` stops it. If the runtime is absent, signed out or incompatible, usage stays unknown and the reason names the next step; no other reader takes its place, and modelplan never harvests GitHub tokens.
 
 Wire/schema reference: [official Copilot SDK usage and billing](https://github.com/github/copilot-sdk/blob/538675843887643ce471c874a3a9870ebda3f6f4/docs/features/usage-and-billing.md). The wrapper and fixtures are independently written; no external implementation or new dependency is included. Live account acceptance and enterprise host behavior are unverified.
 
@@ -267,9 +240,9 @@ JSON snapshots, JSONL full-message records and legacy `$set.messages` checkpoint
 
 ## Cursor native quota (opt-in) / Cursor 原生额度（可选）
 
-`modelplan connect cursor` uses the editor SQLite sign-in read-only and private Cursor dashboard JSON. No refresh, copy, credential persistence, browser/keychain access or automatic backend fallback. Unsupported or expired credentials keep quota unknown. `modelplan connect cursor --backend codexbar` selects the existing bridge explicitly. [Paths, endpoints, privacy and limits](../docs/cursor-native-quota.md).
+`modelplan connect cursor` uses the editor SQLite sign-in read-only and private Cursor dashboard JSON. No refresh, copy, credential persistence, browser/keychain access or automatic backend fallback. Unsupported or expired credentials keep quota unknown. [Paths, endpoints, privacy and limits](../docs/cursor-native-quota.md).
 
-`modelplan connect cursor` 只读编辑器 SQLite 登录状态，访问未公开仪表盘接口，不刷新、复制或保存凭据，不读取浏览器和钥匙串。不支持或过期时额度未知；`--backend codexbar` 显式选择已有桥接。[路径、接口与限制](../docs/cursor-native-quota.md)。
+`modelplan connect cursor` 只读编辑器 SQLite 登录状态，访问未公开仪表盘接口，不刷新、复制或保存凭据，不读取浏览器和钥匙串。不支持或过期时额度未知；[路径、接口与限制](../docs/cursor-native-quota.md)。
 
 ## MiniMax plan quota (opt-in) / MiniMax 套餐额度（可选）
 

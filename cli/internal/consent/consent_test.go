@@ -43,7 +43,7 @@ func TestFirstRunKeepsLegacyAndPendingDecisions(t *testing.T) {
 }
 
 func TestConsentPersistencePrivacyAndDeny(t *testing.T) {
-	for _, class := range []string{Credential, Bridge, "keychain"} {
+	for _, class := range []string{Credential, "keychain"} {
 		if Empty().Allows("new-tool", class, Automatic) {
 			t.Fatal("implicit import grant", class)
 		}
@@ -81,7 +81,7 @@ func TestConsentPersistencePrivacyAndDeny(t *testing.T) {
 			t.Fatal(class)
 		}
 	}
-	for _, class := range []string{Credential, Bridge, "keychain"} {
+	for _, class := range []string{Credential, "keychain"} {
 		if s.Allows("claude", class, Passive) {
 			t.Fatal(class)
 		}

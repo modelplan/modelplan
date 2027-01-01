@@ -4909,7 +4909,16 @@
     {
       "file": "WireSurfaceSubject.json",
       "type": "WireSurfaceSubject",
-      "optional": [],
+      "optional": [
+        {
+          "field": "resetEventId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
       "required": [
         "memberId",
         "name",
