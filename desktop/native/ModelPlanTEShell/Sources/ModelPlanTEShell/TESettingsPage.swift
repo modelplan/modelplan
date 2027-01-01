@@ -262,7 +262,7 @@ public struct TESettingsGroup {
   /// Places one row and returns its height.
   private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat) -> CGFloat {
     let sizes: [NSSize] = row.controls.map { control in
-      if let value = control as? TEWindowValueText { return value.size(fittingWidth: width * 0.6) }
+      if let value = control as? TEWindowValueText { return value.size(fitting: width * 0.6) }
       let size = control.intrinsicContentSize
       return NSSize(width: min(width, size.width), height: size.height)
     }
@@ -301,7 +301,7 @@ public struct TESettingsGroup {
     guard let line = row.commandLine else { return rowHeight }
     let message = attributed(line.notice, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                              lineHeight: P.noteHeight, color: palette.ink2)
-    let size = line.command.size(fittingWidth: width)
+    let size = line.command.size(fitting: width)
     let messageWidth = min(ceil(message.size().width), width)
     let fits = messageWidth + P.controlGap + size.width <= width
     let messageHeight = height(of: message, width: messageWidth)

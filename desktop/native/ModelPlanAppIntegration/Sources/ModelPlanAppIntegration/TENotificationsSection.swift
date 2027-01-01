@@ -68,12 +68,14 @@ import ModelPlanTEShell
             let toggle = SettingsSwitch(name: title) { [weak self] on in self?.set(row.key, on) }
             switches[row.key] = toggle
             var controls: [NSView] = [toggle]
+            var alwaysEnabled: [NSView] = []
             if row.key == .notificationConsent, let system {
                 let open = TEWindowFrame.makeKey(t("打开系统设置", "Open System Settings"), style: .grey, finish: finish)
                 open.target = self
                 open.action = #selector(openNotificationSettings)
                 open.setAccessibilityLabel(system.title.value(language))
                 controls.insert(open, at: 0)
+                alwaysEnabled.append(open)
             }
             // The opt-in says what macOS answered; a copy that cannot notify says why instead.
             let note = row.key == .notificationConsent && !unavailable
@@ -84,7 +86,8 @@ import ModelPlanTEShell
                 ask.action = #selector(askPermission)
                 controls.insert(ask, at: 0)
             }
-            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: controls, enabled: !unavailable)
+            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: controls,
+                                 enabled: !unavailable, alwaysEnabled: alwaysEnabled)
         }
         page.setGroups([.init(id: "notifications", title: "", rows: Array(rows.prefix(1))),
                         .init(id: "resets", title: "", rows: Array(rows.dropFirst()))])

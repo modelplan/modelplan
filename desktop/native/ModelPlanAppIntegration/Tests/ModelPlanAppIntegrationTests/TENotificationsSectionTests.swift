@@ -132,9 +132,19 @@ import ModelPlanWire
         let reason = SettingsText("Unavailable for this copy of the app.", "此应用副本不可用。")
         context.unavailableControls[.notificationConsent] = reason
         editor.update(context: context)
-        let section = TENotificationsSection(editor: editor, finish: .silver)
+        var opened = [SettingsSystemPane]()
+        let section = TENotificationsSection(editor: editor, finish: .silver,
+                                             openSystemSettings: { opened.append($0) })
+        section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
+        section.page.layoutSubtreeIfNeeded()
         let consent = try XCTUnwrap(section.rows.first)
         XCTAssertEqual(consent.note, reason.english)
         XCTAssertFalse(consent.enabled)
+        let toggle = try XCTUnwrap(section.switches[.notificationConsent])
+        XCTAssertFalse(toggle.isEnabled)
+        let fallback = try XCTUnwrap(consent.controls.compactMap { $0 as? NSButton }.first)
+        XCTAssertTrue(fallback.isEnabled)
+        fallback.performClick(nil)
+        XCTAssertEqual(opened, [.notifications])
     }
 }
