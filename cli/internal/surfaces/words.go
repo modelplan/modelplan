@@ -41,13 +41,13 @@ func plus(parts ...rows.Text) rows.Text {
 
 var unknownTime = text("时间未知", "time unknown")
 
-var cantRead = spokenText(catalogue.ReadingCantRead(), catalogue.ReadingCantRead())
+var cantRead = spokenText(catalogue.Message{Key: "reading.cantRead"}, catalogue.Message{Key: "reading.cantRead"})
 
 // unknownReturn stands under "used up", where the word "time" is already said by the column (#3050).
 var unknownReturn = text("恢复时间未知", "unknown")
 
 // With a window name, the cell only needs the last two Chinese characters.
-var briefUnknownReturn = catalogueText(catalogue.CommonUnknown())
+var briefUnknownReturn = catalogueText(catalogue.Message{Key: "common.unknown"})
 
 // usedBack is the small text of a used-up quota.
 func (b *builder) usedBack(to *time.Time) rows.Text {

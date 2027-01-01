@@ -13,6 +13,14 @@ import ModelPlanWire
 /// Normal entry is above both packages. Probe modes remain in the shared root host and skip Settings.
 @main struct CommunityApp {
     @MainActor static func main() {
+        #if DEBUG && MODELPLAN_E2E_JOURNEY
+        if CommandLine.arguments.count == 2 && CommandLine.arguments[1] == "--catalogue-probe" {
+            guard Bundle.main.bundleURL.pathExtension == "app",
+                  let data = try? WireCatalogue.packagedMessages() else { exit(1) }
+            FileHandle.standardOutput.write(data)
+            return
+        }
+        #endif
         if CommandLine.arguments.dropFirst().elementsEqual(["--reset"]) {
             Task { @MainActor in
                 await reset()

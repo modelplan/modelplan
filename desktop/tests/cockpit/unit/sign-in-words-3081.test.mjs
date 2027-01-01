@@ -16,10 +16,8 @@ const {providerCatalogue}=await import(compiled+'generated/providers.js');
 const swift=readFileSync(new URL('../../../native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEManagedSubscriptions.swift',import.meta.url),'utf8');
 const [,shortEn,shortZh]=swift.match(/case \.savedLoginApi:[\s\S]*?if firstRun \{ return text\("([^"]*)",\s*"([^"]*)"\) \}\s*return WireCatalogue\.sentence\("subscriptions\.savedSignInPermission", locale: text\("en", "zh-CN"\)\)/);
 const short={en:shortEn,'zh-CN':shortZh};
-const host=Object.fromEntries(Object.keys(short).map(locale=>{
-  const catalogue=JSON.parse(readFileSync(new URL('../../../../scripts/catalogue/'+locale+'.json',import.meta.url),'utf8'));
-  return [locale,catalogue['subscriptions.savedSignInPermission']];
-}));
+const host=JSON.parse(readFileSync(new URL(
+  '../../../../cli/internal/catalogue/i18n/messages/subscriptions/subscriptions.savedSignInPermission.json',import.meta.url),'utf8'));
 
 test('the sign-in answer says what is read and where its permission is',()=>{
   assert.equal(host.en,'The sign-in on this Mac, to ask for the quota. Its permission is under Reading paths and saved permissions in Settings › Subscriptions.');

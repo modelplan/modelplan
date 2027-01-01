@@ -174,10 +174,10 @@ func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	if subject == nil {
 		return nil, rows.Text{}
 	}
-	en, zh := catalogue.ResetConfirmed(), catalogue.ResetConfirmed()
+	en, zh := catalogue.Message{Key: "reset.confirmed"}, catalogue.Message{Key: "reset.confirmed"}
 	if resetAt != nil && !resetAt.After(b.in.Now) {
 		clock := b.glanceTime(*resetAt, false)
-		en, zh = catalogue.ResetConfirmedAt(clock.EN), catalogue.ResetConfirmedAt(clock.ZH)
+		en, zh = catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.EN}}, catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.ZH}}
 	}
 	english, _ := en.Text("en")
 	chinese, _ := zh.Text("zh-CN")

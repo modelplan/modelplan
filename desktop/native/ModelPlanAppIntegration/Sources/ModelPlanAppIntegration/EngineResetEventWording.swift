@@ -33,11 +33,11 @@ public struct EngineResetEventWording: Sendable {
 
     func confirmedNotice(_ event: EngineResetEvent, now: Date) -> String {
         guard let date = confirmationTime(event, now: now) else {
-            return WireCatalogue.resetConfirmed(locale: locale)
+            return WireCatalogue.sentence("reset.confirmed", locale: locale)!
         }
         let clock = TEWidgetCardWords.resetClock(date, now: now, chinese: !english, calendar: calendar)
         return WireCatalogue.sentence("reset.confirmedAt", locale: locale, params: ["time": clock])
-            ?? WireCatalogue.resetConfirmed(locale: locale)
+            ?? WireCatalogue.sentence("reset.confirmed", locale: locale)!
     }
 
     public func title(_ event: EngineResetEvent, arrivedAt: Date? = nil, now: Date) -> String {
@@ -77,7 +77,7 @@ public struct EngineResetEventWording: Sendable {
     /// D466: the card's second line for a confirmed banked reset: when it was issued. The reset only adds
     /// a spare reset; no window was reset.
     public func bankedConfirmedDetail(_ event: EngineResetEvent, now: Date) -> String {
-        let added = WireCatalogue.resetSpareAdded(locale: locale)
+        let added = WireCatalogue.sentence("reset.spareAdded", locale: locale)!
         guard let date = confirmationTime(event, now: now) else { return added }
         let at = pastTime(date, now: now)
         let clock = english ? at.replacingOccurrences(of: "Today ", with: "today ") : at

@@ -327,3 +327,19 @@ func TestQuotaDaysOfAnOlderLedger(t *testing.T) {
 		"2026-11-02 complete 3",
 		"2026-11-03 not_enough_readings today") // the night's gap mark, with no way to tell where the gap was
 }
+
+func TestQuotaDaysOfAnOlderLedgerAfterEarlyReset(t *testing.T) {
+	inZone(t, "UTC")
+	start := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+	end := start.Add(2 * time.Hour)
+	old, next := start.AddDate(0, 0, 4), end.AddDate(0, 0, 7)
+	l := daysLedger(t, seen{start, 5, old, ""}, seen{end, 8, next, ""})
+	l.Days[0].Broken = nil
+	wantDays(t, l, weekQuery(next), end, "2026-11-03 not_enough_readings today")
+	// Returning to the original boundary makes its cycle span both readings.
+	l = daysLedger(t, seen{start, 5, next, ""}, seen{start.Add(time.Hour), 6, old, ""}, seen{end, 8, next, ""})
+	l.Days[0].Broken = nil
+	wantDays(t, l, weekQuery(next), end, "2026-11-03 not_enough_readings today")
+	l.Cycles = nil
+	wantDays(t, l, weekQuery(next), end, "2026-11-03 not_enough_readings today")
+}
