@@ -192,14 +192,14 @@ test('Where explains why local counts are unassigned without a subscription', as
   await expect(page.getByText('Local counts cannot be linked to an account’s sessions (unattributed).')).toBeVisible();
 });
 
-const readersOffText = { en: 'Tool readers are disabled', zh: '工具读取器已停用' };
+const readersOffText = { en: 'Reading is off', 'zh-CN': '读取已关闭' };
 for (const [locale, hidden, connected, action, today, empty, unassigned] of [
   ['en', 'All subscriptions are hidden', 'No quota to show', 'Subscriptions',
     'Nothing recorded today yet', 'No figures to total yet', 'Local counts cannot be linked to an account’s sessions (unattributed).'],
   ['zh-CN', '订阅已全部隐藏', '没有额度可以显示', '订阅管理',
     '还没有今天的记录', '还没有能加总的数据', '本地计数无法归到账号的会话。'],
 ]) {
-  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale === 'en' ? 'en' : 'zh']], ['connected', connected]]) {
+  for (const [state, message] of [['hidden', hidden], ['readers off', readersOffText[locale]], ['connected', connected]]) {
     test(`#3635 local counts preserve the ${state} message and action on both pages (${locale})`, async ({ page }) => {
       const data = teEdgeFixture('local-counts-unsubscribed');
       const [tool] = data.projection.rows;
@@ -217,7 +217,7 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
         const hiddenMembers = [tool.id, ...data.subscriptions.map(sub => sub.subscriptionRef)];
         expect(await receive('appearance', { ...appearance, locale, hiddenMembers })).toBe(true);
       }
-      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOffText })).toBe(true);
+      if (state === 'readers off') expect(await receive('shell', { ...shell, readersOff: true })).toBe(true);
       const lower = page.locator('[data-role=te-screen] > .te-lower');
       for (const key of ['Meta+2', 'Meta+3']) {
         await page.keyboard.press(key);
@@ -338,7 +338,7 @@ for (const [locale, pages] of [['zh-CN', ['用量', '去向']], ['en', ['Usage',
   });
 }
 
-for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读取器已停用'], ['en', ['Usage', 'Where'], 'Tool readers are disabled']]) {
+for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '读取已关闭'], ['en', ['Usage', 'Where'], 'Reading is off']]) {
   test(`P2-44 Usage and Where without subscriptions keep their title under Alerts, a busy reader and readers off (${locale})`, async ({ page }) => {
     const receive = await quota(page, false, locale);
     const title = page.locator('[data-role=te-screen] > .te-top .te-screen-title b');
@@ -353,7 +353,7 @@ for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '工具读�
       expect(await receive('shell', { ...shell, busy: true })).toBe(true);
       await expect(page.locator('[data-role=te-engine-busy]')).toBeVisible();
       await expect(title).toHaveText(name);
-      expect(await receive('shell', { ...shell, readersOffText: { en: 'Tool readers are disabled', zh: '工具读取器已停用' } })).toBe(true);
+      expect(await receive('shell', { ...shell, readersOff: true })).toBe(true);
       await expect(lower.locator('h2')).toHaveText(off);
       await expect(title).toHaveText(name);
       expect(await receive('shell', shell)).toBe(true);

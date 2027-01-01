@@ -27,9 +27,7 @@ import ModelPlanTEWindowLayout
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
         // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
-        let summary = store.snapshot.rows?.projection.rowsSummary
-        let text = summary?.state == .readersOff ? summary?.text : nil
-        cockpit.readersOffText = text.map { ["en": $0.en, "zh": $0.zh] }
+        cockpit.readersOff = store.snapshot.rows?.projection.rowsSummary.state == .readersOff
         await cockpit.consume(event)
     }
 }
