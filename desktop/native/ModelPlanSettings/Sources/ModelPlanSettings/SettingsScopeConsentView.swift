@@ -326,13 +326,14 @@ import ModelPlanWire
     }
     private func gap() { if let last = arrangedSubviews.last { setCustomSpacing(16, after: last) } }
     /// D371 (opus-r7): a Settings row. Name and note on the left, the button(s) on the right, a thin line below.
-    private func settingsRow(_ title: SettingsText, note: SettingsText?, buttons rowButtons: [NSView], id: String) {
+    private func settingsRow(_ title: SettingsText, note: SettingsText?, result: SettingsText? = nil,
+                             buttons rowButtons: [NSView], id: String) {
         let name = SettingsHostedLabel(wrappingLabelWithString: title.value(language))
         name.font = .systemFont(ofSize: 13, weight: .semibold)
         wrappingLabels.append(name)
         var copyViews: [NSView] = [name]
         var notes: [NSTextField] = []
-        if let note {
+        for note in [note, result].compactMap({ $0 }) {
             let field = SettingsHostedLabel(wrappingLabelWithString: note.value(language))
             field.font = .systemFont(ofSize: 12); field.textColor = .secondaryLabelColor
             wrappingLabels.append(field); notes.append(field); copyViews.append(field)
@@ -679,6 +680,11 @@ import ModelPlanWire
     private func keychainAllowButton() -> ScopeConsentButton {
         button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
+    private var codexInstalled: SettingsText? {
+        guard case .result(.codex, .installed) = controller.pluginPhase else { return nil }
+        return .init("Installed. Open Codex and allow the ModelPlan hook to get quota hints.",
+                     "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。")
+    }
     private func render() {
         for button in buttons {
             (button as? ScopeConsentButton)?.retire(); (button as? ConnectionButton)?.retire()
@@ -746,9 +752,13 @@ import ModelPlanWire
         if rowsMode {
             installCodex.setAccessibilityLabel(language == .english ? "Install Codex plugin" : "安装 Codex 插件")
             installClaude.setAccessibilityLabel(language == .english ? "Install Claude Code plugin" : "安装 Claude Code 插件")
-            settingsRow(.init("Codex plugin", "Codex 插件"), note: SettingsText("See quota and the recommended tier inside Codex.", "在 Codex 里直接看额度和推荐档位。"),
-                        buttons: [installCodex], id: "scope.row.plugin.codex")
-            settingsRow(.init("Claude Code plugin", "Claude Code 插件"), note: SettingsText("See quota and the recommended tier inside Claude Code.", "在 Claude Code 里直接看额度和推荐档位。"),
+            settingsRow(.init("Codex plugin", "Codex 插件"),
+                        note: .init("Codex can warn you before your quota runs out, and suggest a stronger model when there is room.",
+                                    "让 Codex 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
+                        result: codexInstalled, buttons: [installCodex], id: "scope.row.plugin.codex")
+            settingsRow(.init("Claude Code plugin", "Claude Code 插件"),
+                        note: .init("Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.",
+                                    "让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
                         buttons: [installClaude], id: "scope.row.plugin.claude")
         } else {
             gap()
@@ -764,9 +774,14 @@ import ModelPlanWire
                   synchronousButton(.init("Cancel", "取消"), id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
         case .sending: label(.init("Sending the plugin request…", "正在提交插件请求…"))
         case .unverified: label(.init("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"))
-        case .result(let status):
+        case .result(let tool, let status):
             switch status {
-            case .installed: label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
+            case .installed:
+                if tool == .codex {
+                    if !rowsMode, let codexInstalled { label(codexInstalled) }
+                } else {
+                    label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
+                }
             case .planned: label(.init("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"))
             case .instructions: label(.init("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"))
             case .failed: label(.init("The plugin installation did not finish. Check the target tool and try again.", "插件安装未完成，请检查目标工具后重试。"))
