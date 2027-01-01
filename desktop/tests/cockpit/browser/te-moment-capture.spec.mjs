@@ -57,13 +57,12 @@ for (const language of ['en-US', 'zh-CN']) for (const name of Object.keys(MOMENT
   });
 }
 
-// The payload is part of the wait: without the facts the engine adds, the page draws no forecast and the state never
-// comes, so the harness would wait out its limit on it.
+// The payload is part of the wait: without the facts the engine adds, the page draws no quota figure and no forecast, so
+// the harness would wait out its limit on the state.
 test('a capture state needs the engine facts in its data', async ({ page }) => {
   const { state } = await load(page, 'expected-all', 'en-US', MOMENT_SCENES['expected-all'].what().data);
-  await expect.poll(() => run(page, 'return ' + state.ready)).toBe(true);
-  await run(page, "document.querySelector('[data-role=quota-tape]').focus(); return true");
-  for (let step = 0; step < state.hours; step++) await page.keyboard.press('Shift+ArrowRight');
-  await expect.poll(() => run(page, "return (document.querySelector('.te-quota-conclusion')?.textContent ?? '').includes('Fri 10:40')")).toBe(true);
+  await expect.poll(() => run(page, "return !!document.querySelector('[data-role=te-screen]')")).toBe(true);
+  expect(await run(page, state.settle)).toBe(true);
+  expect(await run(page, 'return ' + state.ready)).toBe(false);
   expect(await run(page, 'return ' + state.check)).toBe(false);
 });
