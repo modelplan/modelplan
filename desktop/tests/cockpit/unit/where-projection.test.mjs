@@ -25,9 +25,9 @@ const measured = { state: 'measured', tokensPerSecond: 41, usualTokensPerSecond:
   short: { en: '41 t/s', zh: '41 t/s' }, text: { en: '41 t/s · usually 86', zh: '41 t/s · 平时 86' },
   spoken: { en: 'Measured output speed: 41 tokens per second, usually 86', zh: '实测输出速度每秒 41 个 token，平时 86' } };
 
-function page(sessions, { locale = 'en', selected, showProjectNames = true, range = '7d', live, rows = [row] } = {}) {
-  const unknown = sessions.filter(s => s.subscriptionRef === null).length;
-  const window = { sessions, projects: [], otherProjects: { count: 0 }, otherSessions: { count: 0 },
+function page(sessions, { locale = 'en', selected, showProjectNames = true, range = '7d', live, rows = [row], unlisted = 0, unlistedUnknown = 0 } = {}) {
+  const unknown = sessions.filter(s => s.subscriptionRef === null).length + unlistedUnknown;
+  const window = { sessions, projects: [], otherProjects: { count: 0 }, otherSessions: { count: unlisted },
     bindings: unknown ? [{ source: 'codex', subscriptionRef: null, sessions: unknown }] : [] };
   const data = { subscriptions: rows.map(r => r.account),
     details: { publishedModels: [{ id: 'alpha', name: 'Alpha' }, { id: 'older', name: 'Older' }], sessions: live ? [live] : [] },
@@ -162,6 +162,8 @@ test('Only the model used for the details supplies its approximation flag', () =
   const model = over => page([session(over)]).listedRows[0].details.model;
   assert.equal(model({ modelApprox: true }), 'Alpha');
   assert.equal(model({ modelApprox: true, lastModel: { model: 'alpha', approx: false } }), 'Alpha');
+  // The engine leaves the flag out for an exact last model.
+  assert.equal(model({ modelApprox: true, lastModel: { model: 'alpha' } }), 'Alpha');
   assert.equal(model({ modelApprox: false, lastModel: { model: 'alpha', approx: true } }), '≈Alpha');
   assert.equal(model({ lastModel: undefined, modelApprox: true }), '≈Older');
 });
@@ -186,6 +188,16 @@ test('Where keeps unknown accounts out of the headline count, share and tool lin
   assert.equal(all.columnLabel, 'token');
   assert.equal(all.accountNotice.line, '另有 1 个会话账号不明');
   assert.equal(all.accountNotice.full, '无法确认是哪个账号用的，没算进任何订阅；额度读数不受影响');
+});
+
+test('A capped list keeps "listed" when unknown accounts are outside it, not beside their rows', () => {
+  const unknown = session({ sessionRef: '00000000000000a2', subscriptionRef: null });
+  for (const selected of [undefined, row]) {
+    const outside = page([session()], { selected, unlisted: 2, unlistedUnknown: 1 });
+    assert.equal(outside.conclusion, '7d · 1 session listed · 1 project');
+    const beside = page([session(), unknown], { selected, unlisted: 2 });
+    assert.equal(beside.conclusion, '7d · 1 session · 1 project');
+  }
 });
 
 test('Where reads speed only from the same running session and account, and uses the engine’s words', () => {

@@ -71,7 +71,7 @@ export function followRow(c: TE, row: HTMLElement) {
   const { screenPage, page, scope, alerts, modelID, pickedModelID } = c;
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
-    whereSession: c.whereSession, whereComparison: c.whereComparison, previous: screenPage === 2 ? c.navigation?.back : undefined,
+    whereSession: c.whereSession, whereComparison: c.whereComparison, whereReturn: c.whereReturn, previous: screenPage === 2 ? c.navigation?.back : undefined,
     sessionEffort: screenPage === 2 ? row.dataset.effort : undefined,
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,

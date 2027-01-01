@@ -316,7 +316,7 @@ for (const locale of LOCALES) {
     await expect(link).toBeFocused();
     await expect(date).toHaveText(short);
     await page.keyboard.press('Escape');
-    await expect(page.locator('.te-where-projects')).toBeVisible();
+    await expect(page.locator('[data-role=te-where-details]')).toBeVisible();
     await expect(date).toHaveText(short);
   });
 

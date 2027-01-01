@@ -230,6 +230,7 @@ export function returnToRow(c: TE) {
   Object.assign(c, { screenPage, page, range, alerts, openedAlertIDs: saved.openedAlertIDs, modelID, pickedModelID, preview: null, more: false });
   c.whereSession = saved.whereSession;
   c.whereComparison = !!saved.whereComparison;
+  c.whereReturn = saved.whereReturn;
   c.navigation = { row: saved.row, back: saved.previous };
   keepTape(c);
   c.refresh();
@@ -267,8 +268,12 @@ export function act(c: TE, action: string, button?: HTMLElement) {
   c.clearModelComparison?.();
   if (c.screenPage === 2) {
     const model = /^model[0-2]$/.test(action) ? c.models[Number(action.slice(5))] : undefined;
-    c.whereComparison = !!model && !(c.whereComparison && c.modelID === model.model.id);
-    if (!COCKPIT_RANGES.includes(action as CockpitRange)) c.whereSession = undefined;
+    const comparing = c.whereComparison;
+    c.whereComparison = !!model && !(comparing && c.modelID === model.model.id);
+    if (!comparing) c.whereReturn = c.whereSession;
+    if (!COCKPIT_RANGES.includes(action as CockpitRange)) {
+      c.whereSession = model && comparing && !c.whereComparison ? c.whereReturn : undefined;
+    }
   }
   if (action.startsWith('effort:')) {
     previewEffort(c, dialModel(c), action.slice('effort:'.length));
@@ -487,6 +492,7 @@ function escapeDeck(c: TE, event: TEKey, owner: ReturnType<typeof inputOwner>) {
     if (!event.repeat) {
       if (c.whereComparison) {
         c.whereComparison = false;
+        c.whereSession = c.whereReturn;
         c.refresh();
       } else c.act('projects');
     }

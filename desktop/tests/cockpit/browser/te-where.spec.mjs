@@ -816,6 +816,44 @@ test('#4239 detail links return to the same selection and open Models at the rec
   expect(await scrolled(sessions)).toBe(offset);
 });
 
+for (const [way, close] of [
+  ['the same model key', page => page.locator('[data-role=te-model-key]').first().click()],
+  ['Esc', page => page.keyboard.press('Escape')],
+]) {
+  test(`#4658 ${way} brings back what a model key comparison replaced`, async ({ page }) => {
+    const clock = '2026-12-30T12:30:00Z';
+    const { sessions } = await openWhere(page, teEdgeFixture('where-details', clock), new Date(clock));
+    const key = page.locator('[data-role=te-model-key]').first();
+    const details = page.locator('[data-role=te-where-details]');
+    const comparison = page.locator('.te-compare-head');
+    const projects = page.locator('[data-role=te-where-projects]');
+
+    await key.click();
+    await expect(comparison).toBeVisible();
+    await close(page);
+    await expect(comparison).toHaveCount(0);
+    await expect(details).toHaveCount(0);
+    await expect(projects).toBeVisible();
+
+    await sessions.locator('[data-session-title]').nth(2).click();
+    const title = await details.locator('h2 > span').first().innerText();
+    await key.click();
+    await expect(comparison).toBeVisible();
+    await expect(details).toHaveCount(0);
+    await close(page);
+    await expect(comparison).toHaveCount(0);
+    await expect(details.locator('h2 > span').first()).toHaveText(title);
+
+    // The details are still remembered after a visit to Models from the comparison title.
+    await key.click();
+    await comparison.getByRole('link').click();
+    await page.locator('[data-back]').click();
+    await expect(comparison).toBeVisible();
+    await close(page);
+    await expect(details.locator('h2 > span').first()).toHaveText(title);
+  });
+}
+
 for (const locale of ['en', 'zh-CN']) {
   test(`#4239 Where has separate destinations and Usage restores its row in ${locale}`, async ({ page }) => {
     const data = manySessions(8);

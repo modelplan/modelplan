@@ -19,6 +19,7 @@ import { mountTETour } from './tour.js';
 export interface RowOrigin {
   whereSession?: string;
   whereComparison?: boolean;
+  whereReturn?: string;
   previous?: RowOrigin;
   sessionEffort?: string;
   row: string;
@@ -50,6 +51,8 @@ export interface TE extends TapeState {
   /** The session whose details occupy the lower half of Where. */
   whereSession?: string;
   whereComparison?: boolean;
+  /** The details a model key comparison replaced; only that key or Esc brings them back. */
+  whereReturn?: string;
   navigation?: {
     row?: string;
     back?: RowOrigin;

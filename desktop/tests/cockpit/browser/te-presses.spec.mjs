@@ -162,11 +162,10 @@ async function compare(d, row, from) {
   else await d.open({ data: modelsData(3), page: from });
   const button = key(d, 'model0');
   await expect(button).toBeEnabled();
+  if (row.id === 'P32') await title(rows(d).first()).click();
   for (const way of row.back) {
-    if (row.id === 'P32') {
-      await title(rows(d).first()).click();
-      await expect(lower(d)).toContainText('Work 0');
-    }
+    // The details stay open from one way back to the next.
+    if (row.id === 'P32') await expect(lower(d).locator('[data-role=te-where-details]')).toContainText('Work 0');
     await button.click();
     await pressed(pageKey(d, from));
     await expect(selected(d)).toHaveAttribute('title', 'Alpha');
@@ -177,7 +176,7 @@ async function compare(d, row, from) {
     else await back(d, way);
     await expect(comparison(d)).toHaveCount(0);
     await pressed(pageKey(d, from));
-    if (row.id === 'P32') await expect(projects(d)).toBeVisible();
+    if (row.id === 'P32') await expect(lower(d).locator('[data-role=te-where-details]')).toContainText('Work 0');
   }
 }
 

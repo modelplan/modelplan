@@ -260,7 +260,9 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // #2501: with sessions missing from the list, a count of the rows says "listed"; only a selected subscription's own tally
   // is the total. A dated line says it too, so that it stays on one line without the longer words at the right edge.
   const showsDate = retained && !!usage;
-  const listedCount = !mixed && (otherSessions && !scopedRanking || showsDate && listedSubtotal);
+  // The count is not "listed" beside unknown-account rows: the list then holds more rows than it counts.
+  const everyRowCounted = confirmed.length === sessionList.length && !group?.sessions.length;
+  const listedCount = everyRowCounted && (otherSessions && !scopedRanking || showsDate && listedSubtotal);
   const summaryCount = group && !sessionCount ? words.zeroConfirmed : listedCount ?
     words.listedSessionCount.replace('{count}', count(sessionCount)) : count(sessionCount);
   // Without a subscription or a session there is only a notice: no columns to name and no count to state.
