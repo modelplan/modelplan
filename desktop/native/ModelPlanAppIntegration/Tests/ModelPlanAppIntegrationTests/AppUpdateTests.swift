@@ -187,6 +187,55 @@ final class AppUpdateTests: XCTestCase {
         XCTAssertEqual(g.selected, .stable)
     }
 
+    func testManualRequestDuringProbeRunsOnceAfterTheQuietAnswer() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        g.requestManualCheck()
+        XCTAssertNil(g.takeOwedCheck(automatic: true, busy: true))
+        XCTAssertFalse(g.isManualCheck)
+        XCTAssertTrue(g.acceptsResult)
+        XCTAssertTrue(g.sessionEnded())
+        XCTAssertNil(g.takeOwedCheck(automatic: true, busy: true), "Sparkle is still winding down")
+        XCTAssertEqual(g.takeOwedCheck(automatic: true, busy: false), .manual)
+        XCTAssertTrue(g.isManualCheck)
+        g.sessionBegan()
+        XCTAssertFalse(g.sessionEnded())
+        XCTAssertFalse(g.isManualCheck)
+        XCTAssertNil(g.takeOwedCheck(automatic: true, busy: false))
+    }
+
+    func testTwoPressesDuringProbeReplaceOneOwedQuietCheckWithOneManualCheck() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        XCTAssertTrue(g.select(.beta))
+        for _ in 0..<2 {
+            g.requestManualCheck()
+            XCTAssertNil(g.takeOwedCheck(automatic: true, busy: true))
+        }
+        XCTAssertTrue(g.sessionEnded())
+        XCTAssertEqual(g.takeOwedCheck(automatic: true, busy: false), .manual)
+        XCTAssertNil(g.takeOwedCheck(automatic: true, busy: false))
+    }
+
+    func testChannelSwitchDropsPendingManualRequest() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.sessionBegan()
+        g.requestManualCheck()
+        XCTAssertTrue(g.select(.beta))
+        XCTAssertTrue(g.sessionEnded())
+        XCTAssertNil(g.takeOwedCheck(automatic: false, busy: false))
+        XCTAssertEqual(g.takeOwedCheck(automatic: true, busy: false), .quiet)
+        XCTAssertFalse(g.isManualCheck)
+    }
+
+    func testManualRequestWhenIdleRunsImmediatelyWithAutomaticChecksOff() {
+        var g = AppUpdateChannelGuard(selected: .stable)
+        g.requestManualCheck()
+        XCTAssertEqual(g.takeOwedCheck(automatic: false, busy: false), .manual)
+        XCTAssertTrue(g.isManualCheck)
+        XCTAssertFalse(g.checkOwed)
+    }
+
     /// b15: the busy-updater retry is bounded and short enough to land within a couple of minutes.
     func testOwedCheckRetryIsBounded() {
         let delays = (0..<20).compactMap(AppUpdateOwedCheck.delay(afterAttempt:))

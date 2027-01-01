@@ -2592,6 +2592,7 @@ struct StatusNoticePresentation {
         }
     }
     private func retireApplicationSurfaces() {
+        updateService?.stop()
         helpRevealTask?.cancel(); helpRevealTask = nil
         spotlight.finish(.cancelled)
         settings.editor.onHostRequest = nil

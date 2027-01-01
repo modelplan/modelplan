@@ -212,6 +212,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
@@ -543,6 +544,7 @@
           "FirstRunWindowTests",
           "FixedCalendarTests",
           "H33DockPresenterTests",
+          "NativeDeckDefaultTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",

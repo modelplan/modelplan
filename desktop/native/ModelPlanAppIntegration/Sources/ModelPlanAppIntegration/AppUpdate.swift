@@ -25,6 +25,8 @@ import Sparkle
     func start(automaticChecks: Bool, channel: UpdateChannel)
     /// The saved choices changed (Settings commit). Cheap and idempotent.
     func apply(automaticChecks: Bool, channel: UpdateChannel)
+    /// Retire the scheduler and any pending requests when the app quits.
+    func stop()
     /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
     func checkNow()
 }
@@ -32,6 +34,7 @@ import Sparkle
 public extension AppUpdateServing {
     var isManualCheck: Bool { false }
     var lastUpdateCheckDate: Date? { nil }
+    func stop() {}
 }
 
 /// What the bundle must carry before any updater starts. Read from Info.plist, never from user input.
@@ -307,10 +310,15 @@ public enum AppUpdateLamp {
 /// b15: the new channel's check stays owed until the app actually starts one; a session ending, or an updater that is
 /// still busy, never clears it. Pure so the rule is pinned without Sparkle.
 public struct AppUpdateChannelGuard: Equatable, Sendable {
+    enum Check: Equatable, Sendable { case quiet, manual }
+
     public private(set) var selected: UpdateChannel
     /// The channel the session in progress was started for; nil when none is known.
     public private(set) var started: UpdateChannel?
-    public private(set) var checkOwed = false
+    private var owed: Check?
+    public var checkOwed: Bool { owed != nil }
+    var manualOwed: Bool { owed == .manual }
+    private(set) var isManualCheck = false
 
     public init(selected: UpdateChannel) { self.selected = selected }
 
@@ -318,12 +326,26 @@ public struct AppUpdateChannelGuard: Equatable, Sendable {
     public mutating func select(_ channel: UpdateChannel) -> Bool {
         guard channel != selected else { return false }
         selected = channel
-        checkOwed = true
+        owed = .quiet
         return true
     }
 
-    /// The app has just asked the updater to check the selected feed: the owed check is paid.
-    public mutating func checkIssued() { checkOwed = false }
+    /// One press or several, the manual check also satisfies any quiet check of this feed.
+    mutating func requestManualCheck() { owed = .manual }
+
+    func hasOwedCheck(automatic: Bool) -> Bool { manualOwed || (automatic && checkOwed) }
+
+    mutating func takeOwedCheck(automatic: Bool, busy: Bool) -> Check? {
+        guard started == nil, !busy, hasOwedCheck(automatic: automatic), let check = owed else { return nil }
+        checkIssued()
+        return check
+    }
+
+    /// Only dispatch changes the kind of the running check. A queued press leaves the probe's answer quiet.
+    public mutating func checkIssued() {
+        isManualCheck = manualOwed
+        owed = nil
+    }
 
     /// A check began (Sparkle reads the feed for the channel selected at that moment).
     public mutating func sessionBegan() { started = selected }
@@ -334,6 +356,7 @@ public struct AppUpdateChannelGuard: Equatable, Sendable {
     /// The session ended. True when a check of the selected channel is still owed (it stays owed until issued).
     public mutating func sessionEnded() -> Bool {
         started = nil
+        isManualCheck = false
         return checkOwed
     }
 }
@@ -367,7 +390,7 @@ public enum AppUpdateServiceFactory {
 /// absent and forced off here), sends no system profile, and asks only for the feed URL in Info.plist.
 @MainActor final class SparkleAppUpdateService: AppUpdateServing {
     var onStateChange: ((SettingsUpdateState, AppUpdateOffer?) -> Void)?
-    private(set) var isManualCheck = false
+    var isManualCheck: Bool { channels.isManualCheck }
     var lastUpdateCheckDate: Date? { controller.updater.lastUpdateCheckDate }
     private let relay = SparkleUpdaterRelay()
     private lazy var controller = SPUStandardUpdaterController(startingUpdater: false, updaterDelegate: relay,
@@ -386,11 +409,12 @@ public enum AppUpdateServiceFactory {
         onStateChange?(state, offer)
     }
 
-    init(feedURL: URL) { relay.owner = self; relay.configuredFeed = feedURL }
+    init(feedURL: URL) { relay.configuredFeed = feedURL }
 
     func start(automaticChecks: Bool, channel: UpdateChannel) {
         guard !started else { return apply(automaticChecks: automaticChecks, channel: channel) }
         started = true
+        relay.owner = self
         relay.channel = channel
         channels = AppUpdateChannelGuard(selected: channel)
         let updater = controller.updater
@@ -408,12 +432,13 @@ public enum AppUpdateServiceFactory {
     }
 
     fileprivate func checkIfOverdue() {
+        guard started else { return }
         nextProbe?.cancel()
         nextProbe = nil
         let updater = controller.updater
+        let busy = channels.manualOwed || channels.started != nil || updater.sessionInProgress || !updater.canCheckForUpdates
         let delay = AppUpdateSchedule.poll(lastCheck: updater.lastUpdateCheckDate, now: Date(),
-                                           interval: interval, automatic: automaticChecks,
-                                           busy: updater.sessionInProgress || !updater.canCheckForUpdates) {
+                                           interval: interval, automatic: automaticChecks, busy: busy) {
             channels.checkIssued()
             updater.checkForUpdateInformation()
         }
@@ -425,6 +450,18 @@ public enum AppUpdateServiceFactory {
         }
     }
 
+    func stop() {
+        started = false
+        nextProbe?.cancel()
+        nextProbe = nil
+        owedRetry?.cancel()
+        owedRetry = nil
+        channels = AppUpdateChannelGuard(selected: relay.channel)
+        stateBeforeCheck = nil
+        relay.owner = nil
+        NSWorkspace.shared.notificationCenter.removeObserver(relay)
+    }
+
     func apply(automaticChecks: Bool, channel: UpdateChannel) {
         guard started else { return }
         let toggled = self.automaticChecks != automaticChecks
@@ -432,16 +469,15 @@ public enum AppUpdateServiceFactory {
         if !automaticChecks {
             nextProbe?.cancel()
             nextProbe = nil
-            owedRetry?.cancel()
-            owedRetry = nil
         }
-        if relay.channel != channel {
+        if channels.select(channel) {
             relay.channel = channel
             // A found beta must not stay on the row after switching back to stable: ask again quietly.
             report(.notChecked, offer: nil)
-            // A07/b15: the new channel's check is owed; it runs now, when the running session ends, or once the updater
-            // is ready again.
-            if channels.select(channel) { runOwedCheck() }
+            runOwedCheck()
+        } else if !automaticChecks && !channels.manualOwed {
+            owedRetry?.cancel()
+            owedRetry = nil
         } else if toggled && automaticChecks && channels.checkOwed {
             runOwedCheck()
         } else if toggled && automaticChecks {
@@ -454,11 +490,14 @@ public enum AppUpdateServiceFactory {
     private func runOwedCheck(attempt: Int = 0) {
         owedRetry?.cancel()
         owedRetry = nil
-        guard started, channels.checkOwed, automaticChecks else { return }
+        guard started, channels.hasOwedCheck(automatic: automaticChecks) else { return }
         let updater = controller.updater
-        if updater.canCheckForUpdates, !updater.sessionInProgress {
-            channels.checkIssued()
-            updater.checkForUpdateInformation()
+        let busy = updater.sessionInProgress || !updater.canCheckForUpdates
+        if let check = channels.takeOwedCheck(automatic: automaticChecks, busy: busy) {
+            switch check {
+            case .manual: controller.checkForUpdates(nil)
+            case .quiet: updater.checkForUpdateInformation()
+            }
             return
         }
         guard let delay = AppUpdateOwedCheck.delay(afterAttempt: attempt) else { return }
@@ -481,22 +520,21 @@ public enum AppUpdateServiceFactory {
             stateBeforeCheck = nil
             if channels.acceptsResult { report(previous.0, offer: previous.1) }
         }
-        isManualCheck = false
-        let owed = channels.sessionEnded()
-        guard automaticChecks else { return }
+        guard channels.sessionEnded() || automaticChecks else { return }
         // Sparkle may still count the finished session as running inside its own callback: ask on the next turn.
         Task { @MainActor [weak self] in
-            guard let self, self.automaticChecks else { return }
-            if owed { self.runOwedCheck() }
-            else { self.checkIfOverdue() }
+            guard let self, self.started else { return }
+            if self.channels.hasOwedCheck(automatic: self.automaticChecks) { self.runOwedCheck() }
+            else if self.automaticChecks { self.checkIfOverdue() }
         }
     }
 
     func checkNow() {
         guard started else { return }
-        // A press during a running probe must not reclassify its answer.
-        if !controller.updater.sessionInProgress && controller.updater.canCheckForUpdates { isManualCheck = true }
-        controller.checkForUpdates(nil)
+        // A second press during the person's own check brings its window to the front.
+        if isManualCheck, channels.acceptsResult { return controller.checkForUpdates(nil) }
+        channels.requestManualCheck()
+        runOwedCheck()
     }
 
     fileprivate func observe(_ outcome: AppUpdateOutcome) {
