@@ -2481,11 +2481,15 @@ test("owner builds and walkthroughs verify the engine built from the selected co
     const release = steps.find(step => step.run?.includes("release.py fetch-cli"));
     assert.equal(source.if, undefined);
     assert.equal(release, undefined);
-    const pack = steps.find(step => step.run?.includes("package-neutral.sh"));
+    const pack = steps.find(step => step.run?.includes('package-neutral.sh "$RUNNER_TEMP/'));
+    assert.ok(pack, name);
     const check = steps.find(step => step.run?.includes("check_cli_pin_consistency.py --app") && step.run.includes("--source-sha"));
     assert.ok(steps.indexOf(source) < steps.indexOf(pack) && steps.indexOf(pack) < steps.indexOf(check));
     assert.equal(check["continue-on-error"], undefined);
     if (name === "macos-release") {
+      const inputs = steps.find(step => step.run?.includes("--check-sparkle-key"));
+      assert.ok(inputs && steps.indexOf(inputs) < steps.indexOf(source));
+      assert.match(inputs.run, /if \[ "\$UPDATER" = true \]; then[\s\S]*package-neutral.sh --check-sparkle-key/);
       assert.equal(source.env.SOURCE_COMMIT, "${{ needs.candidate.outputs.sha }}");
       assert.equal(check.env.SOURCE_COMMIT, source.env.SOURCE_COMMIT);
       assert.match(check.run, /--require-release-identity[\s\S]*--source-sha "\$SOURCE_COMMIT"/);
