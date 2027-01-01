@@ -3,7 +3,7 @@ import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
-import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { headlineOf, lastReadFailed, onlyMcpCount, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -59,7 +59,9 @@ export function tapeInputs(data: EventSource) {
     const at = date?.at ?? effectiveAt(event.schedule);
     if (at === null) return [];
     const official = event.source.links?.find(link => link.type === 'official')?.url;
-    return [{ at, rowId: event.rowId, plans: event.planIds, expires: Date.parse(event.expiresAt),
+    const arrived = event.kind === 'reset_credit' ? [] : (event.arrivals ?? [])
+      .filter(answer => answer.state === 'arrived').map(answer => answer.subscriptionRef);
+    return [{ at, rowId: event.rowId, plans: event.planIds, arrived, expires: Date.parse(event.expiresAt),
       confirmed: event.status === 'confirmed', credit: event.kind === 'reset_credit',
       dateOnly: event.schedule?.precision === 'date', dateEnd: date?.end,
       official, observed: event.confirmedAtBasis === 'observed',
@@ -78,6 +80,7 @@ export function noticesFor(inputs: TapeInputs, row: QuotaRow, now: number, end: 
   if (!account || row.consent || account.kind === 'api') return [];
   return inputs.notices.flatMap(event => {
     if (event.rowId !== row.row.id || event.expires <= now || event.at > end ||
+        (row.id === account.subscriptionRef && event.arrived.includes(row.id)) ||
         (event.plans?.length && !event.plans.includes(account.plan.id))) return [];
     if (event.dateEnd === undefined) return event.at >= now ? [event] : [];
     // The strip starts at now. Keep today's day-only mark at its left edge until the window closes.
@@ -175,7 +178,9 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   const old = expiredRows(scope);
   const headline = headlineOf(scope);
   const available = rows.some(item => item.display.available);
-  const found = unreadable ? undefined : selected ? old[0]?.display.availabilityNotice : rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+  const found = unreadable ? undefined : selected ?
+    old[0]?.display.availabilityNotice ?? (onlyMcpCount(selected) ? selected.display.availabilityNotice : undefined) :
+    rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !available) &&
       (!best || candidate.priority > best.priority) ? candidate : best;

@@ -10,7 +10,8 @@ extension EngineDockMenuApplication {
     static func glanceMarkAnchor(click: CGRect?, reported: CGRect?, display: CGRect?,
                                  displays: [StatusItemAnchor.Display], menuHeight: CGFloat) -> CGRect? {
         if let click, !click.isEmpty, display?.contains(CGPoint(x: click.midX, y: click.midY)) != false { return click }
-        guard let reported, let placed = StatusItemAnchor.menuBarDisplay(of: reported, displays: displays, menuHeight: menuHeight),
+        guard let reported, !reported.isEmpty,
+              let placed = StatusItemAnchor.menuBarDisplay(of: reported, displays: displays, menuHeight: menuHeight),
               display == nil || placed.frame == display else { return nil }
         return reported
     }

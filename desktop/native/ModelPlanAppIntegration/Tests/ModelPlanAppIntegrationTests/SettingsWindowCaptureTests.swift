@@ -31,7 +31,9 @@ private actor SettingsSceneEngine: EngineClient {
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        .init(requestID: .string("scene-plugin"))
+    }
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
@@ -812,6 +814,35 @@ private actor SettingsSceneEngine: EngineClient {
         return images
     }
 
+    func drawReadersOffSettings(_ rows: WireRowsSnapshot, pane: String, key: String, finish: TEWindowFrame.Finish,
+                                locale: String, file: String, into folder: URL) async throws {
+        // The engine's readers_off scene has no rows. Supply the disabled subscription to the Settings editor.
+        let scenes = Scenes(now: Date(), rows: rows, tools: [], notices: [])
+        let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+        defer { app.settingsHost.suspend() }
+        _ = try await picture(app, pane: pane, key: key, scenes: scenes, prepare: { frame in
+            let editor = app.settingsHost.application.editor
+            var context = editor.context
+            context.subscriptions = [SettingsSubscription(id: "codex", name: SettingsScopeConsentView.toolName("codex"),
+                                                          vendor: "openai", source: .readerDisabled, tool: "codex")]
+            editor.update(context: context)
+            if pane == "diagnostics" {
+                let text = WireCatalogue.summaryReadersOff(locale: locale)
+                try await self.wait(file) { self.says(text, in: frame) }
+            } else {
+                try await self.wait(file) { self.control("subscriptions.status.codex", in: frame) != nil }
+            }
+        }, file: file, into: folder)
+    }
+
+    func readersOffMenu(_ rows: WireRowsSnapshot, finish: TEWindowFrame.Finish, locale: String) async throws -> NSMenu {
+        let scenes = Scenes(now: Date(), rows: rows, tools: [], notices: [])
+        let app = try await launch(scenes, finish: finish, english: locale == "en-US")
+        try await wait("readers off") { app.composition.store.snapshot.rows?.projection.rowsSummary.state == .readersOff }
+        app.renderMenu()
+        return try XCTUnwrap(app.liveStatusMenu)
+    }
+
     /// #4290: rows whose keys were refused, and what "Check the key" shows: the key field where the key is pasted in the app,
     /// and where the key is set for one that is not. The rows are a DeepSeek, a MiniMax and a paused Kimi Code key.
     func drawRejectedKeySettings(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String) async throws {
@@ -896,6 +927,22 @@ private actor SettingsSceneEngine: EngineClient {
                 }
             }
         }, file: file, into: folder)
+    }
+
+    private func showInstalledCodex(_ app: EngineDockMenuApplication, frame: NSView, english: Bool) async throws {
+        let entry = app.scopeConsentEntry
+        try await wait("the plugin controls are ready") { entry.controller.canRequestPlugin }
+        entry.controller.requestPluginInstall(.codex)
+        guard case .confirmation(let id, .codex) = entry.controller.pluginPhase else {
+            return XCTFail("The synthetic plugin confirmation was unavailable")
+        }
+        await entry.controller.confirmPluginInstall(id)
+        let result = try WirePluginInstallResult(schemaVersion: 1, tool: .codex, status: .installed,
+            commands: [["one"], ["two"]], completed: 2, docs: "https://example.invalid")
+        entry.acceptedPluginResult(requestID: .string("scene-plugin"), result: result)
+        let row = try XCTUnwrap(control("scope.row.plugin.codex", in: frame))
+        XCTAssertTrue(says(english ? "Installed. Open Codex and allow the ModelPlan hook to get quota hints."
+            : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。", in: row))
     }
 
     func testCaptureSettingsWindowWhenRequested() async throws {
@@ -1003,6 +1050,11 @@ private actor SettingsSceneEngine: EngineClient {
                         XCTAssertEqual((frame as? TEWindowFrame)?.statusText, expected)
                     }, file: "settings-notify-ask-failed-\(suffix)", into: folder))
                 app.settingsHost.suspend()
+                let installed = try await launch(scenes, finish: finish, english: english)
+                images.append(try await picture(installed, pane: "subscriptions", key: "section-subs", scenes: scenes,
+                    prepare: { frame in try await self.showInstalledCodex(installed, frame: frame, english: english) },
+                    file: "settings-subs-codex-installed-" + suffix, into: folder))
+                installed.settingsHost.suspend()
                 let hidden = try await launch(scenes, finish: finish, english: english)
                 images.append(try await picture(hidden, pane: "subscriptions", key: "section-subs", scenes: scenes,
                     prepare: { frame in

@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { jobLines, read, snapshot } from "../mac-ci-routing.mjs";
 import { NATIVE_HEADLESS_ROUTE, TRUSTED_MAC_ROUTE, TRUSTED_MAC_PATH, workflowProblems } from "../workflow-policy.mjs";
 
-import { SHARED_MAC_CHECKS, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
+import { SHARED_MAC_CHECKS, SHARED_MAC_DOCK, SHARED_MAC_EVIDENCE } from "../train/shared-mac.mjs";
 
 const routing = JSON.parse(read("scripts/mac-ci-routing.json"));
 const code = (lines) => lines.filter((l) => !/^\s*#/.test(l)).join("\n");
@@ -95,8 +95,8 @@ test("docs/mac-ci.md lists every routed job with its route", () => {
   }
 });
 
-test("#1952: both shared train jobs use the GitHub-hosted Mac pool", () => {
-  for (const [job, image] of [[SHARED_MAC_CHECKS, "macos-15"], [SHARED_MAC_EVIDENCE, "macos-latest"]]) {
+test("#1952: shared train jobs use the GitHub-hosted Mac pool", () => {
+  for (const [job, image] of [[SHARED_MAC_CHECKS, "macos-15"], [SHARED_MAC_DOCK, "macos-15"], [SHARED_MAC_EVIDENCE, "macos-latest"]]) {
     const lines = jobLines("train.yml", job);
     assert.equal(lines.find((line) => /^\s+runs-on:/.test(line))?.trim(), "runs-on: " + image);
     assert.doesNotMatch(code(lines), /self-hosted|modelplan-mac/);

@@ -13,7 +13,7 @@
 import type {WireCockpitData} from '../generated/wire.js';
 import {cockpitMembers,unseenMembers} from './members.js';
 import {reserveSoon} from './reserve-expiry.js';
-import {newsLive,newsMark} from './news-clock.js';
+import {newsLive,newsMark,waitingMembers} from './news-clock.js';
 import {withoutConfirmedAnnouncements} from './reset-events.js';
 import {exactMoment} from './reset-lifecycle.js';
 import {dayOffset} from './calendar-time.js';
@@ -74,6 +74,7 @@ export interface CautionItem {
  /** #2068: an announced reset with a published day or time. `relative` is set for a banked or by-deadline one, which keeps
   *  the shared "in …" sentence `key` with its rounded `middle`. */
  readonly announced?:{name:Both;schedule:{from:string;through:string;precision:string};relative?:{key:'mfd.alBankedAnn'|'mfd.alResetAnn';middle:number}};
+ readonly resetName?:Both;
  /** The reset moment of the window cycle. An amber forecast can pause within a cycle. */
  readonly cycle?:number;
  /** Plain facts allow each skin to format durations and occurrence times in its own layout. */
@@ -100,7 +101,8 @@ const finite=(v:unknown):v is number=>typeof v==='number'&&Number.isFinite(v);
 const unreadBacked=(severity:string,remaining:number,forecast:boolean)=>severity==='critical'?remaining<=25:severity==='warning'?remaining<=50||forecast:true;
 
 /** `trustedRunOut` (Q2): Go's trusted run-out of a window, in ms, or null. TE passes it; the frozen Rocket keeps its own join. */
-export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false,trustedRunOut?:(member:string,window:string)=>number|null):CautionItem[] {
+export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yellowBelow?:number,engineUnread=false,trustedRunOut?:(member:string,window:string)=>number|null,
+ resetName?:(member:string,lang:'en'|'zh-CN')=>string|undefined):CautionItem[] {
  const lamp:{item:CautionItem;remaining:number;resetAt:number}[]=[],list:CautionItem[]=[],grey:CautionItem[]=[];
  const unread = new Map((engineUnread ? data.projection.unread?.records ?? [] : []).map(record =>
   [JSON.stringify([record.source,record.subscriptionRef,record.windowId]),record]));
@@ -190,19 +192,24 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
  // time range is placed at its window's middle, to the half hour; a date-only or missing schedule has no time to show. Never the user's own reset.
  for(const e of withoutConfirmedAnnouncements(data.details?.resetEvents??[])){
   // D466 / DOCK-3.7-05: an announcement is listed for its news clock only (30 min after a look, 3 present hours, 24 h).
-  if(!newsLive(e,data,now))continue;const m=members.find(m=>m.row.id===e.rowId&&(!e.planIds?.length||e.planIds.includes(m.account.plan.id)));if(!m)continue;// a plan-scoped announcement belongs to that plan's subscription only (CKP-MFD-56)
-  const s=(lang:'en'|'zh-CN')=>lang==='en'?m.row.name.en:m.row.name.zh,id=JSON.stringify(['reset',e.id]),stable=id;
+  const waiting=waitingMembers(e,members),m=waiting[0];if(!m||!newsLive(e,data,now,m))continue;
+  const s=(lang:'en'|'zh-CN')=>{
+   const name=waiting.length===1&&e.kind!=='reset_credit'?resetName?.(m.key,lang):undefined;
+   return name??(lang==='en'?m.row.name.en:m.row.name.zh);
+  };
+  const id=JSON.stringify(['reset',e.id]),stable=id;
+  const resetLabel={en:s('en'),zh:s('zh-CN')};
   // D166/D428: only reset_credit is a banked reset; a direct reset and a legacy event with no kind use the direct wording.
   const bank=e.kind==='reset_credit';
-  if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
+  if(e.status==='confirmed'){list.push({id,stable,level:'blue',topic:'news',dot:'solid',at:Date.parse(e.confirmedAt??e.publishedAt),news:newsMark(e),member:m.key,resetName:resetLabel,text:both(bank?'mfd.alBankedConf':'mfd.alResetConf',lang=>({s:s(lang)}))});continue;}
   const from=e.schedule?Date.parse(e.schedule.from):NaN,through=e.schedule?Date.parse(e.schedule.through):NaN;
   const mid=e.schedule&&e.schedule.precision!=='date'&&Number.isFinite(from)?Number.isFinite(through)?(from+through)/2:from:null;
   const exact=exactMoment(e.schedule),at=exact??(mid===null?null:Math.round(mid/(30*60000))*30*60000);
   // #2068: the TE list words a direct reset's published time itself. A banked or by-deadline one keeps the shared sentence:
   // an exact moment already reads there as its clock time (#2702); only an "in …" one is counted again to the published time.
   const designed=!bank&&e.schedule?.precision!=='deadline';
-  const announced=Number.isFinite(from)&&(designed||exact===null&&at!==null)?{announced:{name:subscription(m.row),schedule:e.schedule!,...(designed?{}:{relative:{key:bank?'mfd.alBankedAnn' as const:'mfd.alResetAnn' as const,middle:at!}})}}:{};
-  list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
+  const announced=Number.isFinite(from)&&(designed||exact===null&&at!==null)?{announced:{name:resetLabel,schedule:e.schedule!,...(designed?{}:{relative:{key:bank?'mfd.alBankedAnn' as const:'mfd.alResetAnn' as const,middle:at!}})}}:{};
+  list.push({...announced,id,stable,level:'blue',topic:'news',dot:'hollow',at:Date.parse(e.publishedAt),news:newsMark(e),member:m.key,resetName:resetLabel,text:at===null?both(bank?'mfd.alBankedSoon':'mfd.alResetSoon',lang=>({s:s(lang)})):both(bank?'mfd.alBankedAnn':'mfd.alResetAnn',lang=>({s:s(lang),at:exact===null?relativeMoment(at,{now,lang}):clockMoment(exact,{now,lang})}))});
  }
  // D474 §3.3 / §5.1 (C7, C41): banked resets that expire within 48 hours (the shared reserveSoon rule), one amber line
  // per subscription. Counted in the list, never lit: no lamp, wash, arrow or ring; no bullet (amber words say it).
