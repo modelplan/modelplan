@@ -26,6 +26,19 @@ const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.joi
   GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
 });
 
+test("main's planner reads an older head only when it has no scene files", t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "old-head-"));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const scenes = path.join(dir, path.basename(SCENE_DIR));
+  const file = path.join(dir, "design-capture-registry.json");
+  fs.writeFileSync(file, JSON.stringify({ default: "older", scenarios: { older: registry.scenarios[registry.default] } }));
+  for (const input of [scenes, file]) assert.equal(plan("", readCaptures(input), [], registry).scenarios[0].id, "older");
+  fs.cpSync(sceneFiles, scenes, { recursive: true });
+  assert.equal(readCaptures(scenes).default, registry.default);
+  fs.writeFileSync(path.join(scenes, "broken.json"), "{}");
+  assert.throws(() => readCaptures(scenes), /invalid scene id/);
+});
+
 test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
   const step = jobSteps().find(s => s.name === "Take the scripts from main");
   const planner = "scripts/design-captures-plan.mjs";

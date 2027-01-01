@@ -17,19 +17,6 @@ function scratchScenes(t) {
   return dir;
 }
 
-test("main's planner reads an older head only when it has no scene files", t => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "old-head-"));
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const scenes = path.join(dir, path.basename(SCENE_DIR));
-  const file = path.join(dir, "design-capture-registry.json");
-  fs.writeFileSync(file, JSON.stringify({ default: "older", scenarios: { older: registry.scenarios[registry.default] } }));
-  for (const input of [scenes, file]) assert.equal(plan("", readCaptures(input), [], registry).scenarios[0].id, "older");
-  fs.cpSync(sceneFiles, scenes, { recursive: true });
-  assert.equal(readCaptures(scenes).default, registry.default);
-  fs.writeFileSync(path.join(scenes, "broken.json"), "{}");
-  assert.throws(() => readCaptures(scenes), /invalid scene id/);
-});
-
 test("a second file declaring the same scene is refused", t => {
   const dir = scratchScenes(t);
   fs.copyFileSync(path.join(dir, registry.default + ".json"), path.join(dir, "z-copy.json"));
