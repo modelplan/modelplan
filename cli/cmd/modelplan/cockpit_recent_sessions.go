@@ -20,7 +20,7 @@ const (
 // The sessions are already admitted against the current grant epochs; a source whose consent scope is
 // not admitted is skipped. A session keeps only what the 7-day time view shows: when it was last seen, its
 // model on its last recorded day, that model's last dated effort, its project label while labels are on, and a subscription only
-// under a binding the cockpit already verified. It has no end time. The tool's title appears only while labels are on.
+// under a binding the cockpit already verified. It has no end time. A title appears only while labels are on, and only one the person or the tool gave.
 func cockpitWindowSessions(sessions []speed.PerfSession, allowed map[string]bool, sourceScope map[string]string, verified map[string]*wire.CockpitSubscriptionDetails, labels bool, models []digest.Model, now time.Time) []wire.CockpitRecentSession {
 	from := now.Add(-cockpitRecentSessionDays * 24 * time.Hour)
 	recent := make([]speed.PerfSession, 0, len(sessions))
@@ -70,8 +70,7 @@ func cockpitWindowSessions(sessions []speed.PerfSession, allowed map[string]bool
 			label = &session.ProjectLabel
 		}
 		entry.ProjectState, entry.ProjectLabel = cockpitProjectState(ref, label, entry.ProjectKind, labels)
-		if labels && session.Title != "" && safeCockpitTitle(session.Title) {
-			v := session.Title
+		if v := session.StatedTitle(); labels && safeCockpitTitle(v) {
 			entry.Title = &v
 		}
 		if session.SubscriptionRef != "" && verified[session.SubscriptionRef] != nil {
