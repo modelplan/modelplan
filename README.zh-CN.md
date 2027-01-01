@@ -8,7 +8,7 @@
 
 一块 Mac 面板，管好你所有 AI 编程工具的额度：<br>哪天会用完、该用哪一档、官方什么时候重置，一眼就知道。
 
-<a href="https://modelplan.ai/download?lang=zh"><img src="desktop/official-visuals/readme/button-download-zh.png" alt="下载 Mac 测试版" height="52"></a>&nbsp;&nbsp;<a href="https://modelplan.ai/?lang=zh"><img src="desktop/official-visuals/readme/button-site-zh.png" alt="打开 modelplan.ai" height="52"></a>
+<a href="https://github.com/modelplan/modelplan/releases/tag/macos-v1.0.0-beta.7-b14697"><img src="desktop/official-visuals/readme/button-download-zh.png" alt="下载 Mac 测试版" height="52"></a>&nbsp;&nbsp;<a href="https://modelplan.ai/?lang=zh"><img src="desktop/official-visuals/readme/button-site-zh.png" alt="打开 modelplan.ai" height="52"></a>
 
 <sub>免费开源 · macOS 15+ · Apple 芯片 · 已通过 Apple 公证</sub>
 
@@ -99,7 +99,7 @@
 
 ## 安装
 
-1. [下载 Mac 测试版](https://modelplan.ai/download?lang=zh)，把 **ModelPlan** 拖进「应用程序」。
+1. [下载 Mac 测试版](https://github.com/modelplan/modelplan/releases/tag/macos-v1.0.0-beta.7-b14697)（名字以 `arm64.zip` 结尾的文件），解压后把 **ModelPlan** 拖进「应用程序」。
 2. 打开它。App 有 Apple 开发者签名并通过公证，不用改系统设置。有新版本时它会提醒你，点一下就能更新。
 3. 第一次打开时，它会列出在你 Mac 上找到的订阅，逐个问你要不要读取，以后也能在设置里改。
 

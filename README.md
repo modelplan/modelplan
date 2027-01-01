@@ -8,7 +8,7 @@
 
 Track the quota of all your AI coding tools in one Mac panel.<br>See when you'll run out, which effort to use, and when your quota resets.
 
-<a href="https://modelplan.ai/download"><img src="desktop/official-visuals/readme/button-download-en.png" alt="Download the Mac beta" height="52"></a>&nbsp;&nbsp;<a href="https://modelplan.ai"><img src="desktop/official-visuals/readme/button-site-en.png" alt="Open modelplan.ai" height="52"></a>
+<a href="https://github.com/modelplan/modelplan/releases/tag/macos-v1.0.0-beta.7-b14697"><img src="desktop/official-visuals/readme/button-download-en.png" alt="Download the Mac beta" height="52"></a>&nbsp;&nbsp;<a href="https://modelplan.ai"><img src="desktop/official-visuals/readme/button-site-en.png" alt="Open modelplan.ai" height="52"></a>
 
 <sub>Free and open source · macOS 15+ · Apple silicon · notarized by Apple</sub>
 
@@ -99,7 +99,7 @@ Each rocket is a model at its ★ recommended effort. The higher it flies, the m
 
 ## Install
 
-1. [Download the Mac beta](https://modelplan.ai/download) and drag **ModelPlan** to Applications.
+1. [Download the Mac beta](https://github.com/modelplan/modelplan/releases/tag/macos-v1.0.0-beta.7-b14697) (the file ending in `arm64.zip`), open it and drag **ModelPlan** to Applications.
 2. Open it. The app is signed with a Developer ID and notarized by Apple, so there are no system settings to change. ModelPlan tells you when an update is available, and you choose when to install it.
 3. The first launch lists the subscriptions it finds on your Mac and asks about each one. Allow the ones you want; you can change this later in Settings.
 
