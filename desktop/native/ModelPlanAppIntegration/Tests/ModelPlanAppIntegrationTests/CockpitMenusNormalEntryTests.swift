@@ -188,11 +188,11 @@ extension CommunityCockpitEntryTests {
         owner.coordinator = coordinator
         let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "synthetic", generation: 1),
             verified: try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest)))
+        tearDownOnMain { page.discard(); await coordinator.shutdown() }
         XCTAssertFalse(page.keepClearedPageAfterClose, "fixture: the prewarm has not started")
         owner.startPrewarm(applied: { nil })
         try await waitUntil("the prewarm starts") { coordinator.prewarmEnabled }
         XCTAssertTrue(page.keepClearedPageAfterClose)
-        page.discard(); await coordinator.shutdown()
     }
 
     /// #2624 in the production Deck: a press elsewhere (on the widget, or in another app) never closes it, so a widget
