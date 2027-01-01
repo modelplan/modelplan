@@ -465,13 +465,13 @@ extension NativeDeckInputTests {
     }
 
     func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
-        let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
+        let lamp = CGRect(x: 529, y: 490, width: 5, height: 5)
         let target = DeckTierTarget(level: .max, lamp: lamp)
-        let center = CGPoint(x: 500, y: 472)
-        XCTAssertTrue(target.contains(CGPoint(x: 557, y: 493), center: center))
-        XCTAssertTrue(target.contains(CGPoint(x: 535, y: 493), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 531, y: 489), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 557, y: 507), center: center))
+        let center = CGPoint(x: 496, y: 472)
+        XCTAssertTrue(target.contains(CGPoint(x: 549, y: 493), center: center))
+        XCTAssertTrue(target.contains(CGPoint(x: 527, y: 493), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 523, y: 489), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 549, y: 507), center: center))
     }
 }
 
@@ -667,12 +667,15 @@ extension NativeDeckInputTests {
         let press = CGPoint(x: knob.bounds.midX + printed.x - (rect.x + rect.w / 2),
                             y: knob.bounds.midY + printed.y - (rect.y + rect.h / 2))
         events.removeAll()
+        // A press can interrupt the hover delay before the pointer moves again on the same tier.
+        deck.input.hoverTier(at: printed)
         deck.input.begin(knob, at: press)
         deck.input.end(knob, at: press)
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
         events.removeAll()
         deck.input.hoverTier(at: printed)
         XCTAssertTrue(events.isEmpty)
+        // The first hover's timer must stay cancelled. Only the second hover can send this hint.
         // The hint comes from a 0.35 s timer; a busy Mac runs it late (#4477).
         let hinted = Date().addingTimeInterval(10)
         while events.isEmpty, Date() < hinted {

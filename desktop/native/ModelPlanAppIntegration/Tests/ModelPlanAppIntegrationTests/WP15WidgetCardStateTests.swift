@@ -1032,6 +1032,7 @@ actor WP15Engine: EngineClient {
         for language in [SettingsLanguage.english, .chinese] {
             let reason = WidgetCardText.noReadingYet.value(language)
             let hint = WidgetCardText.noReadingYetHint.value(language)
+            XCTAssertEqual(hint, language == .english ? "Check Subscriptions" : "到订阅管理里查看")
             for headline: CGFloat in [41, 48, 55] {
                 var style = DockCardStyle()
                 style.width = 240

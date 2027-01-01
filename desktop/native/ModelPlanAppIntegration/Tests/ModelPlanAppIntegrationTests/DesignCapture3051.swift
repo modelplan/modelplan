@@ -289,16 +289,37 @@ struct WidgetTableRow: Decodable {
     // The wallet uses the same failed account and finished tile as the hover card.
     func drawKeptBalance(into folder: URL) async throws {
         let scene = try XCTUnwrap(cardScenes().first { $0.name == "kept-balance" })
+        guard case .subs(let subs) = scene.rows else { throw CocoaError(.coderInvalidValue) }
+        var rejected = try XCTUnwrap(subs.first)
+        rejected.failure = "http_401"
+        rejected.staleRow = true
+        let mustAct = WidgetScene(name: scene.name, rows: .subs([rejected]))
+        let second = Sub(provider: rejected.provider, plan: "Max", windows: [], balance: 27.50, currency: "USD")
+        let twins = WidgetScene(name: scene.name, rows: .subs(subs + [second]))
+        let variants = [
+            ("kept-balance", scene, true),
+            ("kept-balance-hidden", scene, false),
+            ("kept-balance-must-act", mustAct, true),
+            ("kept-balance-must-act-hidden", mustAct, false),
+            ("kept-balance-twins", twins, true),
+        ]
         for (sizeName, size) in Self.sizes {
             for finish in Self.finishes {
                 for (locale, language) in Self.locales {
-                    try await withApp(scene, appearance: finish.appearance, size: size, language: language) { app in
-                        let view = app.composition.dock.dockView
-                        let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
-                        XCTAssertTrue(words.contains("$18.46"))
-                        XCTAssertTrue(words.contains(language == .english ? "old" : "旧"))
-                        let file = "widget-\(sizeName)-kept-balance-\(finish.name)-\(locale.prefix(2)).png"
-                        try write(try draw(view), to: folder.appendingPathComponent(file))
+                    for (name, variant, showPercentages) in variants {
+                        let file = "widget-\(sizeName)-\(name)-\(finish.name)-\(locale.prefix(2)).png"
+                        try await withApp(variant, appearance: finish.appearance, size: size, language: language,
+                                          showPercentages: showPercentages) { app in
+                            let view = app.composition.dock.dockView
+                            let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(0)))
+                            let twin = name == "kept-balance-twins"
+                            XCTAssertEqual(words.contains("$18.46"), showPercentages, file)
+                            XCTAssertEqual(words.contains("?"), name.hasPrefix("kept-balance-must-act"), file)
+                            XCTAssertEqual(words.contains("Pro"), twin, file)
+                            XCTAssertEqual(words.contains(language == .english ? "old" : "旧"), !twin || size != .small, file)
+                            XCTAssertTrue(words.contains(language == .english ? "Balance" : "余额"), file)
+                            try write(try draw(view), to: folder.appendingPathComponent(file))
+                        }
                     }
                 }
             }
@@ -531,6 +552,7 @@ struct WidgetTableRow: Decodable {
         var paused = false
         /// A kept reading as the engine sends it: a stale row, with `failure` on its account.
         var staleRow = false
+        var displayName: [String: String]? = nil
     }
 
     private enum Rows {
@@ -630,13 +652,14 @@ struct WidgetTableRow: Decodable {
 
     /// The app on the right edge with the scene's rows, through its normal entry, once the widget shows them.
     private func withApp(_ scene: WidgetScene, appearance: SettingsTheme, size: SettingsSize, language: SettingsLanguage,
+                         showPercentages: Bool = true,
                          _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
-            p.te.appearance = appearance; p.showPercentages = true
+            p.te.appearance = appearance; p.showPercentages = showPercentages
             for _ in 0..<16 { p.onboarding.next() }
         }
         // On December 21 at 02:37 local time, the 80-minute-old balance was read at 01:17
@@ -782,9 +805,11 @@ struct WidgetTableRow: Decodable {
             if let balance = sub.balance {
                 let amount = String(format: "$%.2f", balance)
                 let kept = sub.value == "retained"
+                let act = kept && sub.failure == "http_401"
                 return try engineTile(Self.ref(index), kept ? .kept : .amount, vendor: vendor, plan: plan,
                                       label: kept ? ("旧", "old") : ("余额", "Balance"),
-                                      value: (amount, amount), under: kept ? ("", "") : ("余额", "Balance"), spoken: (name, name))
+                                      value: (amount, amount), under: ("余额", "Balance"),
+                                      mark: act ? .question : .none, needsUser: act ? true : nil, spoken: (name, name))
             }
             if window?.full == true, let back = sub.back {
                 return try engineTile(Self.ref(index), .paidUse, vendor: vendor, plan: plan, label: ("恢复", "back"),
@@ -881,6 +906,67 @@ struct WidgetTableRow: Decodable {
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
     }
 
+    func testStatusTooltipAndSpokenHelpFollowCountingInBothLanguages() async throws {
+        let now = wall
+        let rows = try snapshot([
+            Sub(provider: "cursor", windows: [week(43)]),
+            Sub(provider: "codex", windows: [week(72)], displayName: [
+                "en": "North Atlantic Research and Engineering Team",
+                "zh": "北大西洋研究与工程团队的共享订阅"
+            ]),
+            Sub(provider: "claude", windows: [week(64)], state: "stale", value: "retained",
+                age: 4_800, failure: "timeout", staleRow: true),
+            Sub(provider: ReaderKeyProvider.deepseek.rawValue, windows: [], balance: 18.46, currency: "USD")
+        ])
+        let profile = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        addTeardownBlock { try? FileManager.default.removeItem(at: profile) }
+        let store = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
+        _ = try await store.update { preferences in
+            preferences.menuDisplay = .tightest
+            preferences.showDock = false
+            for _ in 0..<16 { preferences.onboarding.next() }
+        }
+        let app = EngineRowsEntry.make(configuration: .init(executableURL: profile.appendingPathComponent("not-launched"),
+            applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
+            settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: false,
+            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
+            makeClient: { _, engine in WP15Engine(store: engine, rows: rows) }, activateSettings: {})
+        tearDownOnMain { await app.prepareForTermination() }
+        await app.prepare()
+        app.allowDockPresentation()
+        await app.composition.start()
+        let button = NSButton()
+        let editor = app.settingsHost.application.editor
+        for language in [SettingsLanguage.english, .chinese] {
+            _ = try await editor.commit(SettingsB21Edit.language(language))
+            for mode in [PercentageMode.used, .remaining] {
+                _ = try await editor.commit(SettingsB20Edit.percentageMode(mode))
+                let presentation = app.composition.menuPresentation
+                app.applyStatusContent(to: button, detail: presentation.detail)
+                let title = mode == .used ? "57%" : "43%"
+                let basis = language == .english
+                    ? (mode == .used ? "Used" : "Remaining")
+                    : (mode == .used ? "已用" : "剩余")
+                let lines = try XCTUnwrap(app.composition.presentedContent.menuStatusLines)
+                XCTAssertEqual(lines.count, 4)
+                XCTAssertEqual(button.title, title)
+                XCTAssertEqual(button.toolTip, lines.joined(separator: " · "))
+                XCTAssertEqual(button.accessibilityHelp(), button.toolTip)
+                XCTAssertTrue(lines.contains { $0.contains(basis + " " + title) })
+                XCTAssertTrue(lines.contains { $0.contains(language == .english ? "North Atlantic" : "北大西洋") })
+                let balance = try XCTUnwrap(lines.first { $0.contains("18.46") })
+                XCTAssertFalse(balance.contains("%"))
+                for label in ["Used", "Remaining", "已用", "剩余"] {
+                    XCTAssertFalse(balance.contains(label), balance)
+                }
+                let kept = try XCTUnwrap(lines.first { $0.contains(language == .english ? "Can't reach the service" : "连不上服务") })
+                XCTAssertTrue(kept.contains(basis + (mode == .used ? " 36%" : " 64%")))
+                XCTAssertTrue(kept.contains(language == .english ? "1h ago" : "1 小时前"))
+                XCTAssertTrue(kept.contains(language == .english ? "retries on its own" : "会自动重试"))
+            }
+        }
+    }
+
     private func snapshot(_ subs: [Sub], at date: Date? = nil) throws -> WireRowsSnapshot {
         let wall = date ?? self.wall
         let (root, projection, template) = try captured()
@@ -950,7 +1036,7 @@ struct WidgetTableRow: Decodable {
             row.removeValue(forKey: "quotaDisplay"); row.removeValue(forKey: "refreshNotBefore")
             row["id"] = rowID; row["order"] = index + 1
             row["vendorKey"] = try XCTUnwrap(provider["vendorKey"] as? String)
-            row["name"] = ["en": name, "zh": name]; row["consent"] = "allowed"
+            row["name"] = sub.displayName ?? ["en": name, "zh": name]; row["consent"] = "allowed"
             row["surfaces"] = ["dock", "menu", "settings"]; row["state"] = sub.state
             if sub.state == "fresh" {
                 let code = sub.balance == nil ? "ok" : "usage_not_reported"
