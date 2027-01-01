@@ -4,6 +4,7 @@
 import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 import XCTest
 @testable import ModelPlanAppIntegration
 
@@ -36,8 +37,9 @@ extension G1SettingsJourneys {
         for state in states {
             updater.lastUpdateCheckDate = today
             updater.onStateChange?(state, nil)
-            let result = state == .current ? SettingsText("Up to date", "已是最新") : SettingsText("Could not check for updates", "没能检查更新")
-            let note = result.value(language) + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
+            let result = try state == .current ? SettingsText("Up to date", "已是最新").value(language)
+                : XCTUnwrap(WireCatalogue.sentence("about.updateFailed", locale: locale))
+            let note = result + " · " + editor.context.updateCheckDateText(language: language, automatic: false)
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
             XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)

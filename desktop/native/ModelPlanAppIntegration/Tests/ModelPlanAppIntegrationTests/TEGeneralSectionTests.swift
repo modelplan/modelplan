@@ -715,10 +715,44 @@ import ModelPlanWire
         XCTAssertEqual(Row.make(state: .checking, version: nil, automatic: true, serviceAvailable: true), .checking)
         XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: false, serviceAvailable: true), .off)
         XCTAssertEqual(Row.make(state: .current, version: nil, automatic: false, serviceAvailable: true), .latest)
-        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: false, serviceAvailable: true), .failed)
+        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: false, serviceAvailable: true), .failed(available: nil, skipped: nil))
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
-        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed)
+        XCTAssertEqual(Row.make(state: .failed, version: nil, automatic: true, serviceAvailable: true), .failed(available: nil, skipped: nil))
+        XCTAssertEqual(Row.make(state: .checking, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"))
+        XCTAssertEqual(Row.make(state: .failed, version: "1.0.5", automatic: true, serviceAvailable: true), .failed(available: "1.0.5", skipped: nil))
+        XCTAssertEqual(Row.make(state: .skipped, version: nil, skipped: "1.0.5", automatic: true, serviceAvailable: true), .skipped("1.0.5"))
         XCTAssertEqual(Row.make(state: .available, version: "1.0.5", automatic: true, serviceAvailable: false), .unavailable)
+    }
+
+    func testAboutShowsTheFailedAttemptAndKeepsTheKnownOffer() async throws {
+        let editor = try await editor()
+        try await editor.commit(SettingsB21Edit.automaticUpdates(true))
+        let section = TEAboutSection(editor: editor, finish: .silver)
+        let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
+        for language in [SettingsLanguage.english, .chinese] {
+            try await speak(editor, language)
+            let english = language == .english
+            var context = editor.context
+            context.capabilities.updateServiceAvailable = true
+            var reminder = AppUpdateReminder()
+            reminder.automaticChecks = true
+            let offer = AppUpdateOffer(buildVersion: "9", displayVersion: "1.0.0-beta.9")
+            reminder.observe(.available, offer: offer)
+            let id = try XCTUnwrap(reminder.unreadID)
+            _ = context.applyUpdate(.available, reminder: reminder, checked: nil)
+            editor.update(context: context)
+            let available = english ? "Version 1.0 Beta 9 is available" : "新版本 1.0 测试版 9 可安装"
+            XCTAssertTrue(shown(section).contains(available))
+            let result = reminder.observe(.failed, offer: nil)
+            _ = context.applyUpdate(result, reminder: reminder, checked: today)
+            editor.update(context: context)
+            let failed = english ? "Could not check for updates · Tried today at 10:12" : "没能检查更新 · 今天 10:12 试过"
+            XCTAssertTrue(shown(section).contains(failed + " · " + available))
+            XCTAssertEqual(reminder.unreadID, id)
+            let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+            XCTAssertEqual(button.title, english ? "Install…" : "安装…")
+            XCTAssertTrue(button.isEnabled)
+        }
     }
 
     func testAboutDatesAFailedManualCheckWhenAutomaticChecksAreOff() async throws {

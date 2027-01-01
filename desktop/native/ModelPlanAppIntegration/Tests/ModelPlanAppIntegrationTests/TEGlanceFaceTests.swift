@@ -523,6 +523,29 @@ import XCTest
         try capturePNG("glance_used_" + size, chinese: chinese, dark: dark)
     }
 
+    func testOnlyTheListedUpdateHasTheUpdateAction() throws {
+        let (surface, now) = try Self.glance("glance_used_four")
+        let id = UUID()
+        var face = TEGlanceFace(surface: surface, now: now, chinese: false, dark: false, zaiMarkEnabled: true,
+                                panelWord: Self.panelWord(false), unread: false)
+        let rows = [TEGlanceAlerts.Row(id: "other", memberID: "", name: "", message: "Other", time: ""),
+                    TEGlanceAlerts.Row(id: id.uuidString, memberID: "", name: "", message: "Update", time: "")]
+        face.alerts = TEGlanceAlerts(rows: rows, ids: [], update: nil, listedUpdate: id, chinese: false)
+        XCTAssertNil(face.elements.first { $0.target == .alert("other") }?.action)
+        XCTAssertEqual(face.elements.first { $0.target == .alert(id.uuidString) }?.action, .viewUpdate(id))
+    }
+
+    static func updatePicture(_ offer: TEUpdateAlert, chinese: Bool, dark: Bool, focused: Bool) throws -> Data {
+        let (surface, now) = try glance("glance_used_four")
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, unread: !offer.read, file: "update") {
+            $0.alerts = TEGlanceAlerts(records: [], hidden: [], update: offer, inputs: [], runOuts: [:],
+                                       names: [:], now: now, chinese: chinese)
+            if focused { $0.focused = .alert(offer.id.uuidString) }
+            XCTAssertEqual($0.elements.first { $0.target == .alert(offer.id.uuidString) }?.action, .viewUpdate(offer.id))
+        }
+        return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
+    }
+
     static func capturePNG(_ scene: String, chinese: Bool, dark: Bool) throws -> Data {
         let (surface, now) = try glance(scene)
         let place = try deckPlace()

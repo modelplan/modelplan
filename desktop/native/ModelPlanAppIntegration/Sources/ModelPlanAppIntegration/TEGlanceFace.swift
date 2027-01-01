@@ -137,8 +137,15 @@ import ModelPlanWire
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
             let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
-            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken,
-                               action: alert.memberID.isEmpty ? nil : .route(.glanceOpenMember(alert.memberID)), tooltip: spoken))
+            let action: TEGlanceAction?
+            if let id = alerts?.listedUpdate, alert.id == id.uuidString {
+                action = .viewUpdate(id)
+            } else if alert.memberID.isEmpty {
+                action = nil
+            } else {
+                action = .route(.glanceOpenMember(alert.memberID))
+            }
+            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken, action: action, tooltip: spoken))
         }
         if let alerts, let more = alerts.more {
             all.append(Element(target: .alert("more"), frame: alertFrame(alerts.rows.count), spoken: more, action: nil))
@@ -828,6 +835,11 @@ import ModelPlanWire
         rule(Self.lower + 32, ink)
         for (index, row) in alerts.rows.enumerated() {
             let baseline = Self.alertTop + CGFloat(index) * 20 + 13.75
+            if row.id == alerts.listedUpdate?.uuidString {
+                ink.text(row.message, x: Self.left, baseline: baseline, width: Self.right - Self.left, size: 11,
+                         color: alerts.update == nil ? TEQuotaInk.muted : TEQuotaInk.light)
+                continue
+            }
             let time = ink.width(row.time, size: 11), message = Self.left + 78
             ink.text(row.name, x: Self.left, baseline: baseline, width: 70, size: 11, color: TEQuotaInk.muted)
             ink.text(row.message, x: message, baseline: baseline, width: Self.right - message - (time > 0 ? time + 8 : 0), size: 11,
