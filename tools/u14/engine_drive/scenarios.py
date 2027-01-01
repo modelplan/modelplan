@@ -95,6 +95,32 @@ def transcript(engine):
     return result
 
 
+def pressure_revoke(h, request):
+    # A runtime reader can still hold the lock when the denial commits.
+    # The CLI reports deferred cleanup with exit 1 and a durable receipt.
+    cli = h.run(['consent', 'grant', '--json'], request)
+    try:
+        receipt = json.loads(cli.stdout)
+    except ValueError:
+        raise EngineFailure('pressure-revoke-invalid-json', 0, cli.returncode) from None
+    require(isinstance(receipt, dict), 'pressure-revoke-not-object')
+    code = receipt.get('code')
+    require(code in ('ok', 'cleanup_pending'), 'pressure-revoke-unexpected-code')
+    expected_exit = 1 if code == 'cleanup_pending' else 0
+    require(cli.returncode == expected_exit, 'pressure-revoke-exit', expected_exit, cli.returncode)
+    require(receipt.get('committed') is True, 'pressure-revoke-not-committed', True, receipt.get('committed'))
+    generation = receipt.get('committedGeneration')
+    require(type(generation) is int and generation == request['expectGeneration'] + 1,
+            'pressure-revoke-generation', request['expectGeneration'] + 1, generation)
+    if code == 'cleanup_pending':
+        require(receipt.get('cleanupError') == 'cleanup_incomplete' and receipt.get('cleanupPending') == request['deny'],
+                'pressure-revoke-invalid-cleanup')
+    key = request['expectStoreEpoch'] + '/' + request['requestId']
+    stored = h.state()['requests'].get(key, {})
+    require(stored.get('result') == receipt, 'pressure-revoke-receipt-not-durable')
+    return receipt
+
+
 def run(scenario, h, old=None):
     details = {}
     if scenario == 'U2-empty-credentials-isolation':
@@ -301,7 +327,10 @@ def run(scenario, h, old=None):
     elif scenario == 'U3-backpressure-receipt':
         # Real bounded writer, no history/provider overlay. Stop stdout after hello,
         # fill it with ordinary diagnostics, then commit a revoke via independent CLI.
-        h.allow()
+        try:
+            h.allow()
+        except AssertionError:
+            raise EngineFailure('pressure-allow-not-committed', True, False) from None
         with h.engine('drive-pressure') as engine:
             engine.initialize()
             sent = 0
@@ -311,15 +340,19 @@ def run(scenario, h, old=None):
                     sent += 1
                 except EngineFailure:
                     break
-            require(sent >= 24, 'pressure-input-not-delivered')
+            require(sent >= 24, 'pressure-input-not-delivered', 24, sent)
             receipt_request = h.request(deny=['copilot.runtime_usage'])
-            committed = json.loads(h.run(['consent', 'grant', '--json'], receipt_request, check=True).stdout)
-            require(committed['committed'], 'pressure-revoke-not-committed')
+            committed = pressure_revoke(h, receipt_request)
             engine.wait(12)
         with h.engine('drive-pressure-replay') as engine:
             engine.initialize()
-            replay = engine.request('consent/grant', receipt_request)['result']['data']
-            require(replay['committedGeneration'] == committed['committedGeneration'], 'pressure-receipt-recommitted')
+            response = engine.request('consent/grant', receipt_request)
+            require('result' in response, 'pressure-replay-rejected', 0, response.get('error', {}).get('code'))
+            replay = response['result'].get('data')
+            require(isinstance(replay, dict), 'pressure-replay-missing-receipt')
+            expected = committed['committedGeneration']
+            received = replay.get('committedGeneration')
+            require(type(received) is int and received == expected, 'pressure-receipt-recommitted', expected, received)
             engine.shutdown()
             details['rpc'] = transcript(engine)
         details.update(unreadRequests=sent, durableReceiptReplay=True, independentCLIRevoke=True)

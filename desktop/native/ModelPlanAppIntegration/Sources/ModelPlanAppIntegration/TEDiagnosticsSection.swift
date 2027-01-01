@@ -101,7 +101,7 @@ import ModelPlanWire
         case .fresh: return sub.payAsYouGo ? t("正常 · 按量付费", "OK · pay as you go") : t("正常", "OK")
         case .stale: return t("读数已过期", "Reading is out of date")
         case .denied: return t("没有同意读取", "Reading not allowed")
-        case .readerDisabled: return t("读取已关闭", "Reading is off")
+        case .readerDisabled: return WireCatalogue.summaryReadersOff(locale: language.rawValue)
         case .unavailable:
             // #3001: a paused tool is named by how its last read ended.
             if let code = sub.causeCode == "never_read" ? sub.lastCauseCode : sub.causeCode, let reason = shortReason(code, tool: sub.tool, text: t) {
