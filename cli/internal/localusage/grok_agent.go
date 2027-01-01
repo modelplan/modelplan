@@ -38,6 +38,62 @@ func discoverGrokHistory(root string, valid func() bool) ([]string, bool, error)
 		(agentErr != nil && !os.IsNotExist(agentErr)), nil
 }
 
+// The old row's scope is the keyed summary path. Resolve it against discovery
+// before testing models, so a different session cannot consume this file's budget.
+func retainedGrokModels(s historyState, files []string, a HistoryAccess) map[string]map[string]bool {
+	scopes := map[string]string{}
+	for _, rel := range files {
+		if filepath.Base(rel) == "summary.json" {
+			ref := historyHash(a.Key, "history/path/"+a.ProfileRef+"/"+toolid.Grok, rel)
+			scopes[ref] = historySession(toolid.Grok, rel)
+		}
+	}
+	models := map[string]map[string]bool{}
+	for _, e := range s.Entries {
+		if e.GrokAgent || e.GrokTurn != "" || !historyGrokScopeEligible(s, e) {
+			continue
+		}
+		// A removed summary leaves no path to identify the session. Keep
+		// those candidates separate and verify them against the original ID.
+		session := scopes[e.ScopeRef]
+		if models[session] == nil {
+			models[session] = map[string]bool{}
+		}
+		models[session][e.Model] = true
+		if e.Model != "" {
+			models[session]["xai/"+e.Model] = true
+			models[session]["x-ai/"+e.Model] = true
+		}
+	}
+	return models
+}
+
+// Finish migration before replacing this snapshot. A changed file resets the
+// cursor, while an unchanged retry resumes at the next unchecked row.
+func recoverGrokTurns(entries map[string]historyStored, a HistoryAccess, session, sessionRef string, rows []historyDatum, candidates map[string]map[string]bool, next *int) bool {
+	models, orphaned := candidates[session], candidates[""]
+	if len(models) == 0 && len(orphaned) == 0 {
+		*next = 0
+		return true
+	}
+	if *next < 0 || *next > len(rows) {
+		*next = 0
+	}
+	domain := "history/entry/" + a.ProfileRef + "/" + toolid.Grok
+	budget := 20000 * 16
+	for i := *next; i < len(rows); i++ {
+		if len(models)+len(orphaned) > budget {
+			*next = i
+			return false
+		}
+		budget -= len(models) + len(orphaned)
+		recoverGrokTurn(entries, a.Key, domain, session, sessionRef, rows[i].ID, models)
+		recoverGrokTurn(entries, a.Key, domain, session, sessionRef, rows[i].ID, orphaned)
+	}
+	*next = 0
+	return true
+}
+
 // Older caches stored only the keyed session/turn/model ID. Check the original
 // key with the retained model, even when the new snapshot reports another.
 func recoverGrokTurn(entries map[string]historyStored, key []byte, domain, session, sessionRef, rowID string, models map[string]bool) {

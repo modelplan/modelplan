@@ -434,6 +434,62 @@ func TestGrokAgentBesideVersion6Cache(t *testing.T) {
 	}
 }
 
+func TestGrokAgentMigrationDoesNotTruncateUnrelatedSessions(t *testing.T) {
+	g := newGrokLayouts(t)
+	var turns []string
+	want := map[string]int64{}
+	for i := 1; i <= 20; i++ {
+		model := fmt.Sprintf("grok-old-%d", i)
+		// Leave a match beyond the first lookup budget.
+		turn := i
+		if i == 20 {
+			turn = 6000
+		}
+		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00Z","totalTokens":1,"primaryModelId":%q}`, turn, model))
+		want[model] = 1
+	}
+	g.writeLegacy(`{"turns":[` + strings.Join(turns, ",") + `]}`)
+	g.check("legacy", want)
+	state := historyReadProfile(g.cache, "grok", g.a)
+	state.GrokDecoder = 6
+	for id, entry := range state.Entries {
+		entry.GrokTurn = ""
+		state.Entries[id] = entry
+	}
+	if !historySave(historyPath(g.cache, "grok", g.a), state) {
+		t.Fatal("could not seed version 6 cache")
+	}
+	if err := os.Remove(filepath.Join(g.legacy, "usage.json")); err != nil {
+		t.Fatal(err)
+	}
+	g.agent = filepath.Join(filepath.Dir(g.agent), "unrelated")
+	turns = nil
+	for i := 1; i <= 6000; i++ {
+		turns = append(turns, fmt.Sprintf(`{"turnNumber":%d,"endedAt":"2026-10-23T10:00:00Z","totalTokens":1,"primaryModelId":"grok-new"}`, i))
+	}
+	g.writeAgent(`{"turns":[` + strings.Join(turns, ",") + `]}`)
+	want["grok-new"] = 6000
+	g.check("unrelated agent session", want)
+	g.check("unchanged files", want)
+	// The matching session really does need more than one pass. The
+	// first pass must leave the snapshot retryable and the next one finish.
+	g.agent = filepath.Join(filepath.Dir(g.agent), "session")
+	g.writeAgent(`{"turns":[` + strings.Join(turns, ",") + `]}`)
+	g.check("migration deferred", want)
+	state = historyReadProfile(g.cache, "grok", g.a)
+	ref := historyHash(g.a.Key, "history/path/"+g.a.ProfileRef+"/grok", grokAgentPrefix+"session/usage.json")
+	if cursor := state.Files[ref]; !cursor.Retry || cursor.GrokMigration == 0 {
+		t.Fatal("deferred snapshot did not retain its retry and progress")
+	}
+	want["grok-new"] += 6000 - 20
+	g.check("migration resumed", want)
+	g.check("migration complete", want)
+	state = historyReadProfile(g.cache, "grok", g.a)
+	if cursor := state.Files[ref]; cursor.Retry || cursor.GrokMigration != 0 || state.BytesRead != 0 {
+		t.Fatalf("completed snapshot: retry %t, progress %d, bytes read %d", cursor.Retry, cursor.GrokMigration, state.BytesRead)
+	}
+}
+
 // Review macrev2-968-1 / glm-968-1: Grok history decoded before the per-turn rules keeps its old
 // rows for files that never change. The first refresh after the upgrade re-reads every Grok file
 // once with the new rules and replaces that file's old rows; later refreshes skip unchanged files

@@ -101,6 +101,8 @@ type historyStored struct {
 	HistoryCounts
 }
 type historyCursor struct {
+	GrokMigration int `json:"grokMigration,omitempty"`
+
 	Checked      bool               `json:"checked,omitempty"`
 	Refusal      *historyRefusal    `json:"refusal,omitempty"`
 	ChangeRef    string             `json:"changeRef"`
@@ -163,7 +165,8 @@ const kimiPairedReadVersion = 2
 // Version 6 marks every row of an incomplete turn, including its separate cost row.
 // Version 7 revisits refusals to record the rule and safe schema.
 // Version 8 records shared turn identities and retries older agent snapshots.
-const grokDecoderVersion = 8
+// Version 9 retries snapshots that version 8 could leave partially ingested.
+const grokDecoderVersion = 9
 
 type historyGate struct {
 	SchemaVersion int `json:"schemaVersion"`
@@ -1100,23 +1103,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	}
 	cutoff := now.AddDate(0, 0, -35)
 	kimiFiles := map[string][]string{}
-	var legacyModels map[string]bool
-	// Bound candidate checks even when many old rows have different models.
-	legacyLookups := 20000 * 16
 	for ref, e := range s.Entries {
 		if (!e.At.IsZero() && e.At.Before(cutoff)) || (e.At.IsZero() && e.CapturedAt.Before(cutoff)) {
 			delete(s.Entries, ref)
 		} else if tool == "kimi" {
 			kimiFiles[e.File] = append(kimiFiles[e.File], ref)
-		} else if tool == toolid.Grok && !e.GrokAgent && e.GrokTurn == "" {
-			if legacyModels == nil {
-				legacyModels = map[string]bool{}
-			}
-			legacyModels[e.Model] = true
-			if e.Model != "" {
-				legacyModels["xai/"+e.Model] = true
-				legacyModels["x-ai/"+e.Model] = true
-			}
 		}
 	}
 	files, limited, err := historyDiscover(root, tool, a.StillValid)
@@ -1167,6 +1158,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 		projection.discovery(files, !limited && err == nil, a)
 	}
 	verifiedGrokScopes := map[string]bool{}
+	var grokModels map[string]map[string]bool
 	for _, rel := range files {
 		if projection != nil && projection.failed {
 			break
@@ -1371,6 +1363,17 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 			grokSession := ""
 			if tool == toolid.Grok && filepath.Base(rel) == "usage.json" {
 				grokSession = historyHash(a.Key, "history/grok-session/"+a.ProfileRef, historySession(tool, rel))[:16]
+				if agent && len(rows) != 0 {
+					if grokModels == nil {
+						grokModels = retainedGrokModels(s, files, a)
+					}
+					session := historySession(tool, rel)
+					if !recoverGrokTurns(s.Entries, a, session, grokSession, rows, grokModels, &cursor.GrokMigration) {
+						markFile("partial")
+						retrySource = true
+						return false
+					}
+				}
 				if len(rows) > 0 && grokTurnKey(rows[0].ID) != grokRollupTurn {
 					cursor.Decode.GrokTurns = grokSession
 				}
@@ -1446,13 +1449,6 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 						// The agent-host copy is stored beside the legacy row, never
 						// over it. Recover retained legacy turns even if the model changed.
 						id = historyHash(a.Key, "history/grok-agent-entry/"+a.ProfileRef, sessionID)
-						if len(legacyModels) > legacyLookups {
-							markFile("partial")
-							retrySource = true
-							return false
-						}
-						legacyLookups -= len(legacyModels)
-						recoverGrokTurn(s.Entries, a.Key, domain, historySession(tool, rel), grokSession, row.ID, legacyModels)
 					} else {
 						id = historyHash(a.Key, domain, sessionID)
 					}
@@ -1595,7 +1591,7 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 				if fileStatus == "ok" {
 					markFile("partial")
 				}
-				cursor.Retry = err != nil
+				cursor.Retry = err != nil || retrySource
 				cursor.Size = info.Size()
 				cursor.ChangeRef = change
 				cursor.Status = fileStatus
