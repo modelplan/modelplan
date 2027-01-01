@@ -255,7 +255,7 @@
     },
     {
       "id": "F03-insufficient-rate",
-      "description": "four observed requests do not produce a session generation rate",
+      "description": "four observed requests under 100 output tokens do not produce a session generation rate",
       "coverage": "data",
       "desktop": "F03-insufficient-rate-desktop.json",
       "publication": "F03-insufficient-rate-publication.json"

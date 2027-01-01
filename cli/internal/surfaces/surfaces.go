@@ -649,7 +649,9 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		if speech != nil && speech.NextStep != (rows.Text{}) {
-			return plus(out, wordf("，%s。%s", ", %s. %s", speech.State, speech.NextStep))
+			// Keep the widget's remedy beside the unreadable state and still name the failure.
+			step := text(strings.TrimSuffix(speech.NextStep.ZH, "。"), strings.TrimSuffix(speech.NextStep.EN, "."))
+			return plus(out, wordf("，%s。%s。%s", ", %s. %s. %s", speech.State, step, cause(m)))
 		}
 		return plus(out, wordf("，读不到额度。%s", ", quota can't be read. %s", cause(m)))
 	case m.api() && b.plain:

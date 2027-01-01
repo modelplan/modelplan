@@ -59,3 +59,30 @@ func TestCockpitShowsDockActivityBeforeHistoryHasRecordedTheTurn(t *testing.T) {
 		t.Fatalf("finished activity still running: %+v", got.Sessions)
 	}
 }
+
+// #4254: a session's speed follows the state it ends up with: an idle one has no value, and a running one without a
+// measurement says it is missing.
+func TestCockpitSpeedFollowsTheSessionState(t *testing.T) {
+	rate := 41.0
+	read := func() wire.CockpitDetails {
+		return wire.CockpitDetails{Sessions: []wire.CockpitSession{
+			{State: "running", Rate: &rate, LiveSpeed: rows.NewLiveSpeed(true, &rate, nil, nil)},
+			{State: "idle", Rate: &rate, LiveSpeed: rows.NewLiveSpeed(true, &rate, nil, nil)},
+			{State: "running", LiveSpeed: rows.NewLiveSpeed(false, nil, nil, nil)},
+			{State: "running"},
+		}}
+	}
+	got := read()
+	settleCockpitSpeeds(&got, true)
+	for i, want := range []rows.LiveSpeedState{rows.LiveSpeedMeasured, rows.LiveSpeedIdle, rows.LiveSpeedMissing, rows.LiveSpeedMissing} {
+		if s := got.Sessions[i]; s.LiveSpeed == nil || s.LiveSpeed.State != want || (s.Rate != nil) != (want == rows.LiveSpeedMeasured) {
+			t.Fatalf("session %d: %+v", i, s.LiveSpeed)
+		}
+	}
+	older := read()
+	older.Sessions = older.Sessions[3:]
+	settleCockpitSpeeds(&older, false)
+	if older.Sessions[0].LiveSpeed != nil {
+		t.Fatal("unnegotiated client received a live speed")
+	}
+}

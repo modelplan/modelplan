@@ -25,6 +25,8 @@ public struct DockQuotaWindowInput: Sendable {
     /// Participation in named general quota presentation. False is not itself a
     /// model-scope claim; that classification needs an explicit wire field.
     public var isGeneral = true
+    /// The read count is for the card only. It does not participate in quota selection.
+    public var mcpRemaining: Int64?
     public var validity: DockWindowValidity = .inheritAggregate
     /// The producer's estimated run-out for this current window (WP-03 forecast), when one is admitted. Master spec
     /// D539: a run-out before the reset is a warning even above the fixed threshold.
@@ -440,6 +442,7 @@ public enum TEWidgetTimeline {
             projected.validity = .inheritAggregate
             if let reset = window.resetsAt, at >= reset {
                 projected.remainingPercent = 100
+                projected.mcpRemaining = nil
                 projected.resetsAt = nil
                 projected.runOutAt = nil
             } else if let out = window.runOutAt, out > now, window.resetsAt.map({ out < $0 }) ?? true {

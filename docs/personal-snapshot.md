@@ -279,8 +279,8 @@ legacy one-per-harness `sessions[]`. A signal exactly five minutes old is expire
   "projectRef": null, "subscriptionRef": null,
   "startedAt": "2026-10-23T09:00:00Z", "lastAt": "2026-10-23T09:00:40Z",
   "status": "running",
-  "rate": {"source":"claude-code","window":"60s","scope":"session","value":null,
-           "status":"insufficient","n":2,"min":5,"reason":"too-few-samples","lastAt":"2026-10-23T09:00:40Z"}
+  "rate": {"source":"claude-code","window":"5m","scope":"session","value":null,
+           "status":"insufficient","n":2,"min":1,"reason":"too-few-samples","lastAt":"2026-10-23T09:00:40Z"}
 }
 ```
 
@@ -291,12 +291,21 @@ an unfinished logged turn/request; `idle` means its latest observed work complet
 system process or server request liveness is inferred. A long silent operation can leave the
 five-minute observed set without proving it stopped. Unknown effort is `""` / `unreported`, never ★.
 
-The `rate` uses eligible completed requests of the **current configuration**, whose completions
-are in `(now-60s, now]`, including requests in a still-open turn. Five samples are required. With
-fewer it is `insufficient` / `too-few-samples`; observations with no eligible generation are
-`unavailable` / `no-eligible-generation`. No other session or configuration supplies a fallback.
+The `rate` is the live output speed (#4254). It pools the newest eligible completed requests of the
+**current model, effort and speed mode**, including requests in a still-open turn, until they hold
+10 s of generating and 100 output tokens; none ended more than five minutes ago. From 100 output
+tokens there is a value, with no minimum number of requests; below that it is `insufficient` /
+`too-few-samples`; observations with no eligible generation are `unavailable` /
+`no-eligible-generation`; an idle session is `unavailable` / `idle`. `lastAt` is when the newest
+pooled request ended. A change of model, effort or speed mode starts a new pool; no other session or
+configuration supplies a fallback. Averages and usual values still need five requests.
 `validUntil` includes sample expiry and the five-minute session expiry, even if dataRevision stays
 unchanged. Merely reading live data never adds historical token counts.
+
+The app-server sends the same value ready to draw to a client that negotiates `liveSpeedV1`:
+`liveSpeed` on a cockpit session (with the usual value of that configuration over 28 days) and on an
+account (one speed over all its sessions' answers of the last minute, never their sum), with a state
+(`idle`, `missing`, `measured`) and its words.
 
 Normal `desktop --json` discovers the newest 64 regular JSONL files modified within five minutes
 under Claude's configured `projects/` and Codex's `sessions/`, without following symlinks. Discovery
@@ -309,6 +318,7 @@ bounded observation set, not a claim to inventory all running processes. A tail 
 context cannot produce a fabricated configuration. Pending SQLite reads follow the existing batch
 and 30-second bounds. Live state is kept in perf.json for five minutes, with at most 64 entries and
 256 recent request samples per entry, with a 512-KiB live-state cap inside its existing 2-MiB bound; oldest entries leave first.
+A sample stays for those five minutes across passes, also after its line left the tail.
 
 | Harness | Concurrent/subagent behavior and limits |
 |---|---|
