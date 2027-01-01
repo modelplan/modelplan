@@ -89,7 +89,47 @@ limited() {
   return "$rc"
 }
 
-while IFS=$'\t' read -r dir scratch mode filter skip flags; do
+# Older plans end at the compiler flags. New rows carry the changed files
+# separately from the package filter, including on whole-package runs.
+check_evidence() {
+  python3 -I - "$tlog" 3<<<"$evidence" <<'PY'
+import json, re, sys
+
+log = sys.argv[1]
+with open(3) as f:
+    files = json.load(f)
+# A skip proves the test started. B20 separately decides whether the row can pass.
+passed = set()
+skipped = set()
+with open(log) as f:
+    for line in f:
+        case = re.match(r"Test Case '-\[(\w+)\.(\w+) (\w+)\]' (passed|skipped)\b", line)
+        if not case:
+            continue
+        _, name, method, outcome = case.groups()
+        results = passed if outcome == "passed" else skipped
+        results.update((name, f"{name}/{method}"))
+missing = False
+for item in files:
+    if "warning" in item:
+        print(f"::warning::{item['file']} {item['warning']}")
+        continue
+    if "excluded" in item:
+        print(f"{item['file']}: {item['excluded']}")
+        continue
+    expected = item.get("cases", item["classes"])
+    if passed.intersection(expected):
+        continue
+    if skipped.intersection(expected):
+        print(f"::warning::All reported tests for {item['file']} were skipped")
+    else:
+        print(f"::error::No test result for {item['file']} ({', '.join(item['classes'])})")
+        missing = True
+sys.exit(missing)
+PY
+}
+
+while IFS=$'\t' read -r dir scratch mode filter skip flags evidence; do
   [ -n "$dir" ] || continue
   fl=(); [ -z "${flags:-}" ] || [ "$flags" = - ] || fl=(-Xswiftc "$flags") # only the fixed flags plan.mjs names
   sp="$SCRATCH_ROOT/$scratch"; blog="$LOGS/$scratch-build.log"; tlog="$LOGS/$scratch-test.log"
@@ -162,6 +202,9 @@ JS
           trc=1; test="$test (no tests ran)"
         fi
       fi
+    fi
+    if [ -n "$evidence" ] && ! check_evidence; then
+      trc=1; test="$test (missing changed-file evidence)"
     fi
     [ "$trc" = 0 ] || ok=0
     while IFS= read -r name; do

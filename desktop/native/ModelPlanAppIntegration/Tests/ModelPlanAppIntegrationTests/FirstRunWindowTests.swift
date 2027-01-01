@@ -10,17 +10,28 @@ import ModelPlanTEShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed.
+/// #2976: the one-page first run in its own window: the list, one tool's consent, no tool found and an engine that failed,
+/// and (#4042) the list and the consent of tools that are read with their saved sign-in.
 /// The window, the page and its words come from the app's own host over invented facts; nothing on this Mac is read.
 /// With TEFIRSTRUN_WINDOW_OUTPUT the same test also draws every state in silver and black, English and Chinese: the design
 /// capture 2976-te-first-run (design-capture-pilot/DesignCapture2976.swift) sets it.
 @MainActor final class FirstRunWindowTests: XCTestCase {
-    private struct Scene { let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String }
+    private struct Scene {
+        let name: String, focus: String?, engine: SettingsWindowHost.FirstRunEngine, tools: Bool, shows: String
+        /// The one tool of a scene whose saved sign-in is read.
+        var signIn: String? = nil
+    }
+    private static let signInFiles = ["cursor": "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb",
+                                      "grok": "~/.grok/auth.json", "kimi": "~/.kimi-code/credentials/kimi-code.json"]
     private static let scenes = [
         Scene(name: "list", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex]"),
         Scene(name: "consent", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
         Scene(name: "none", focus: nil, engine: .ready, tools: false, shows: "[data-role=te-no-tool]"),
         Scene(name: "failed", focus: nil, engine: .failed, tools: false, shows: "[data-role=te-first-failed]"),
+        Scene(name: "list-sign-in", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=cursor]", signIn: "cursor"),
+        Scene(name: "consent-sign-in", focus: "cursor", engine: .ready, tools: true, shows: "[data-first-consent=cursor]", signIn: "cursor"),
+        Scene(name: "consent-grok-sign-in", focus: "grok", engine: .ready, tools: true, shows: "[data-first-consent=grok]", signIn: "grok"),
+        Scene(name: "consent-kimi-sign-in", focus: "kimi", engine: .ready, tools: true, shows: "[data-first-consent=kimi]", signIn: "kimi"),
         Scene(name: "looking", focus: nil, engine: .looking, tools: false, shows: ".te-first-note"),
         Scene(name: "keychain", focus: "claude", engine: .ready, tools: true, shows: "[data-first-consent=claude]"),
         Scene(name: "default", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex] button"),
@@ -94,6 +105,36 @@ import ModelPlanWire
         NSGraphicsContext.restoreGraphicsState()
         try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
         return ["file": file, "windowSizePoints": ["width": Double(bounds.width), "height": Double(bounds.height)]]
+    }
+
+    /// #4042: each line about a saved sign-in is whole and in sight and none is printed twice. The list names the source
+    /// by its short label (#3391), the consent names the file, and the row's sentence about the sign-in is not on the page.
+    private func checkSignIn(in web: WKWebView, tool: String, consent: Bool, english: Bool, file: String) async throws {
+        let script = """
+            return [...document.querySelectorAll(selector)].map(line => {
+              const box = line.getBoundingClientRect();
+              return { text: line.textContent, whole: line.scrollWidth <= line.clientWidth && line.scrollHeight <= line.clientHeight &&
+                box.width > 0 && box.left >= 0 && box.top >= 0 && box.right <= innerWidth && box.bottom <= innerHeight };
+            });
+            """
+        let found = try await web.callAsyncJavaScript(script, arguments: ["selector": consent ? ".te-first-detail p" : ".te-first-name > *"],
+                                                      in: nil, contentWorld: .page) as? [[String: Any]]
+        let lines = try XCTUnwrap(found, file)
+        let texts = lines.compactMap { $0["text"] as? String }
+        XCTAssertTrue(lines.allSatisfy { $0["whole"] as? Bool == true }, "a line is cut: \(file) \(lines)")
+        XCTAssertEqual(Set(texts).count, texts.count, "a line is printed twice: " + file)
+        let path = try XCTUnwrap(Self.signInFiles[tool], file)
+        if consent {
+            // The consent names the file under Reads and under Location.
+            XCTAssertTrue(texts.count > 1 && texts.prefix(2).allSatisfy { $0.contains(path) }, "the sign-in file is named: " + file)
+        } else {
+            XCTAssertTrue(texts.contains(english ? "Saved sign-in on this Mac" : "这台 Mac 上保存的登录信息"),
+                          "the source is named: " + file)
+        }
+        let body = try await web.callAsyncJavaScript("return document.body.textContent", arguments: [:], in: nil,
+                                                     contentWorld: .page) as? String
+        let page = try XCTUnwrap(body, file)
+        XCTAssertFalse(page.contains("The sign-in on this Mac") || page.contains("本机的登录信息"), "the row's sentence is printed: " + file)
     }
 
     /// #4290: the list with a tool whose key was refused, for the design captures. `rows` hold that tool's one row.
@@ -203,7 +244,8 @@ import ModelPlanWire
                             ("cursor.account_usage.saved_login", "cursor", "saved_login_api", "unset")
                         ]))
                     } else if scene.engine == .ready {
-                        entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools))
+                        let signIn = scene.signIn.map { [($0 + ".account_usage.saved_login", $0, "saved_login_api", "unset")] }
+                        entry.controller.receiveAcceptedFacts(try facts(tools: scene.tools, only: signIn))
                     }
                     if scene.name == "not-saved" {
                         // The page ignores untrusted DOM clicks. Prepare the refused grant through the
@@ -265,6 +307,7 @@ import ModelPlanWire
                             : (english ? "Not saved · try again" : "没能保存 · 请再试一次")
                         XCTAssertEqual(status, expected, file)
                     }
+                    if let tool = scene.signIn { try await checkSignIn(in: web, tool: tool, consent: scene.focus != nil, english: english, file: file) }
                     if let folder { images.append(try await picture(window, web: web, file: file, into: folder)) }
                     host.closeFirstRun()
                 }
