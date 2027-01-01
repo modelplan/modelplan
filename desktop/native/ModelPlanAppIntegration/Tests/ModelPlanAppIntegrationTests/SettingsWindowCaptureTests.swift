@@ -396,12 +396,12 @@ private actor SettingsSceneEngine: EngineClient {
                         }
                     } else {
                         let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
-                        let switcher = try XCTUnwrap(page.controls.compactMap { $0 as? NSSegmentedControl }.first)
-                        XCTAssertEqual(switcher.selectedSegment, 1)
-                        switcher.selectedSegment = 0
+                        let switcher = try XCTUnwrap(page.controls.compactMap { $0 as? NSSwitch }.first)
+                        XCTAssertEqual(switcher.state, .on)
+                        switcher.state = .off
                         XCTAssertTrue(switcher.sendAction(switcher.action, to: switcher.target))
                         try await self.wait("the saved notification opt-in") {
-                            frame.statusText != nil && switcher.selectedSegment == 1
+                            frame.statusText != nil && switcher.state == .on
                         }
                     }
                     let expected = english ? "Could not save this change. The saved settings are retained."

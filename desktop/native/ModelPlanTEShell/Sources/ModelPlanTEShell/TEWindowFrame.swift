@@ -280,8 +280,23 @@ import ModelPlanShellInterface
   }
 }
 
+/// The sidebar cells are labels and icons. Route the whole row to the table and select
+/// on the press, before a page change can move focus into the detail column.
+@MainActor private final class SettingsSidebarTable: NSTableView {
+  override func hitTest(_ point: NSPoint) -> NSView? {
+    super.hitTest(point) == nil ? nil : self
+  }
+
+  override func mouseDown(with event: NSEvent) {
+    let index = row(at: convert(event.locationInWindow, from: nil))
+    guard index >= 0 else { return }
+    window?.makeFirstResponder(self)
+    selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
+  }
+}
+
 @MainActor private final class SettingsSidebar: NSVisualEffectView, NSTableViewDataSource, NSTableViewDelegate {
-  let table = NSTableView()
+  let table: NSTableView = SettingsSidebarTable()
   private let parts: [TELayout.Part]
   private let titles: [String: String]
   private let symbols = ["gearshape", "circle.lefthalf.filled", "chart.pie", "bell", "creditcard",

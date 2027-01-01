@@ -134,9 +134,15 @@ private typealias P = WindowDesign.Page
   /// Reserve the time column and let long names, methods and reasons grow downwards.
   private var columnWidths: [CGFloat] {
     let width = bounds.width > 0 ? bounds.width : 432
-    let fixed: [CGFloat] = history ? [64, 138, 0] : [16, 118, 94, 0, 58]
-    var widths = fixed
-    let remaining = width - fixed.reduce(0, +) - P.controlGap * CGFloat(fixed.count - 1)
+    var widths: [CGFloat] = history ? [64, 138, 0] : [16, 118, 94, 0, 58]
+    if history {
+      // Give unused scope space to the result while keeping the time column and all rows aligned.
+      let scopeWidth = lines.map { line in
+        (line.subviews[1] as? NSTextField)?.cell?.cellSize.width ?? 0
+      }.max() ?? 0
+      widths[1] = min(widths[1], ceil(scopeWidth))
+    }
+    let remaining = width - widths.reduce(0, +) - P.controlGap * CGFloat(widths.count - 1)
     widths[history ? 2 : 3] = max(1, remaining)
     return widths
   }

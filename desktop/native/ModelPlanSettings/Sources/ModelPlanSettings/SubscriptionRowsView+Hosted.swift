@@ -75,8 +75,8 @@ extension SubscriptionRowsView {
             note(text(.init("Antigravity local usage history", "Antigravity 本机用量记录")))
         }
         if item.pending { note(text(.init("Confirm this change to reading permissions?", "确认这次读取权限变更？"))) }
+        // The management key opens the host's sheet for saved keys. The row's fix opens the inline editor.
         for action in item.actions where action != primary && action != "retry" {
-            if action == "key" && row.withCapabilityFix.fix?.target == .addKey { continue }
             if let control = managementButton(action, row: row) { stack.addArrangedSubview(control) }
         }
         return stack

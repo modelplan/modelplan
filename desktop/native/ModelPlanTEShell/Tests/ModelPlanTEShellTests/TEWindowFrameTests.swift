@@ -106,6 +106,27 @@ final class TEWindowFrameTests: XCTestCase {
   }
 
   @MainActor
+  func testRefreshHistoryUsesSpareScopeWidthForTheWholeResult() throws {
+    let result = "Subscription or engine unavailable · 2 more"
+    let table = TEWindowTable(heading: "Refresh history", rows: [
+      .init(name: "Refresh", status: result, time: "10:12"),
+      .init(name: "Refresh", status: "Refresh started: 3", time: "10:13")
+    ], history: true, finish: .silver)
+    table.frame.size.width = 432
+    table.frame.size.height = table.intrinsicContentSize.height
+    table.layoutSubtreeIfNeeded()
+    let rows = table.subviews.dropFirst()
+    let first = try XCTUnwrap(rows.first)
+    let last = try XCTUnwrap(rows.last)
+    let status = try XCTUnwrap(first.subviews.last as? NSTextField)
+    XCTAssertEqual(status.stringValue, result)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(status.cell).cellSize.width, status.bounds.width)
+    XCTAssertEqual(status.frame.minX, last.subviews.last?.frame.minX)
+    XCTAssertEqual(first.subviews.first?.frame, last.subviews.first?.frame)
+    XCTAssertEqual(status.frame.maxX, table.bounds.width)
+  }
+
+  @MainActor
   func testNoTableColumnCutsItsWordsOff() throws {
     func labels(_ view: NSView) -> [NSTextField] {
       view.subviews.flatMap { labels($0) } + [view as? NSTextField].compactMap { $0 }

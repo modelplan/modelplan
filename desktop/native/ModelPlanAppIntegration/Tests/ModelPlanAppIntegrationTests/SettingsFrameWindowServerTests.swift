@@ -52,10 +52,9 @@ import ModelPlanWire
                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                         pressure: type == .leftMouseDown ? 1 : 0))
                 }
-                // NSButton tracks the press synchronously and takes its release from the AppKit event queue.
-                let down = try mouse(.leftMouseDown)
-                NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
-                window.sendEvent(down)
+                // The sidebar selects on mouse down. Deliver both events to the window in order.
+                window.sendEvent(try mouse(.leftMouseDown))
+                window.sendEvent(try mouse(.leftMouseUp))
                 frame.layoutSubtreeIfNeeded()
                 window.displayIfNeeded()
                 CATransaction.flush()

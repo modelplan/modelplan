@@ -56,19 +56,19 @@ import ModelPlanTEShell
         let p = snapshot.preferences
         let capabilities = editor.context.capabilities
         let policy = editor.context.shortcutPolicy(preferences: p)
-        let context = editor.context
-        let key = [p.language.rawValue, String(context.updateState == .unavailable),
-                   String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
+        let key = [p.language.rawValue, String(capabilities.login.rawValue), String(capabilities.loginNotInApplications),
                    String(capabilities.loginTranslocated), capabilities.loginFailureReason ?? "",
-                   String(capabilities.updateServiceAvailable), String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
+                   String(p.openShortcut.isUnassigned), String(p.dockShortcut.isUnassigned),
                    String(describing: policy.openRegistration), String(describing: policy.dockRegistration),
                    String(firstRunAvailable), statusNotice?.value(p.language) ?? "", String(loginHowShown)].joined(separator: "|")
         if key != structure {
             structure = key
             build(p, capabilities: capabilities, policy: policy)
-        } else if let updateButton {
-            let row = updateStatus(p, button: updateButton)
-            page.update(row: row.id, enabled: row.enabled, note: row.note, noteStyle: row.noteStyle)
+        } else if let updatesRocker, let channelRocker, let updateButton {
+            // A check can start or finish while the shortcut recorder is listening.
+            for row in updateRows(p, automatic: updatesRocker, channel: channelRocker, button: updateButton) {
+                page.update(row: row.id, enabled: row.enabled, note: row.note, noteStyle: row.noteStyle)
+            }
         }
         sync(p)
     }
@@ -132,11 +132,9 @@ import ModelPlanTEShell
                                   title: t("找到额度条", "Find the Quota Bar"),
                                   note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
 
-        let updatesAvailable = capabilities.updateServiceAvailable && editor.context.updateState != .unavailable
         let updates = SettingsSwitch(name: t("自动检查更新", "Check for updates automatically")) { [weak self] on in
             self?.commit(.automaticUpdates(on))
         }
-        let unavailable = t("此版本不能自动更新", "This build cannot update itself")
         updatesRocker = updates
         let channel = TEWindowRocker(labels: [t("正式版", "Stable"), t("测试版", "Beta")], selected: p.updateChannel == .beta ? 1 : 0, finish: finish)
         channel.onSelection = { [weak self] index in self?.commit(.updateChannel(index == 1 ? .beta : .stable)) }
@@ -181,15 +179,7 @@ import ModelPlanTEShell
                       controls: [popup]),
             ]),
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
-            .init(id: "updates", title: t("更新", "UPDATES"), rows: [
-                .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: updatesAvailable ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
-                      controls: [updates], enabled: updatesAvailable),
-                .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
-                      note: updatesAvailable ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
-                      controls: [channel], enabled: updatesAvailable),
-                updateStatus(p),
-            ]),
+            .init(id: "updates", title: t("更新", "UPDATES"), rows: updateRows(p, automatic: updates, channel: channel)),
             .init(id: "hints", title: t("提示与导览", "HINTS AND TOUR"), rows: [
                 .init(id: "resetHints", title: t("一次性提示和导览", "One-time hints and tour"),
                       note: t("下次打开完整面板时再出现一次", "Appear once more the next time you open the Deck"), controls: [hints]),
@@ -198,6 +188,22 @@ import ModelPlanTEShell
                       controls: [firstRun], enabled: firstRunAvailable),
             ]),
         ])
+    }
+
+    private func updateRows(_ p: SettingsPreferences, automatic: SettingsSwitch, channel: TEWindowRocker,
+                            button: NSButton? = nil) -> [TESettingsRow] {
+        let t = text
+        let available = editor.context.capabilities.updateServiceAvailable && editor.context.updateState != .unavailable
+        let unavailable = t("此版本不能自动更新", "This build cannot update itself")
+        return [
+            .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
+                  note: available ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
+                  controls: [automatic], enabled: available),
+            .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
+                  note: available ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
+                  controls: [channel], enabled: available),
+            updateStatus(p, button: button),
+        ]
     }
 
     enum UpdateRow: Equatable {
