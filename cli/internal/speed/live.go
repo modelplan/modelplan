@@ -45,6 +45,8 @@ type LiveLog struct {
 	Idle bool
 	// Endpoint: where the caller saw this Claude Code session run; used when its log does not say.
 	Endpoint ClaudeEndpoint
+	// A recent child can bring an older parent into the activity sample alone.
+	activityChild bool
 }
 type liveProbe struct {
 	idle        bool // read from an Idle log: recency is LiveIdleKeep and the session never reads as running
@@ -307,13 +309,12 @@ func activityRoots(claudeHome, codexHome, zcodeHome string) []liveRoot {
 	return roots
 }
 
-// recentLogs: the newest (at most 64) logs under the enabled roots changed in the last five
-// minutes, from the inventory's metadata.
+// recentLogs uses the activity selection even for a one-shot sample.
 func recentLogs(inv *logindex.Inventory, fence consent.Fence, roots []liveRoot, now, elapsed time.Time) []LiveLog {
-	return recentLogsCached(inv, fence, roots, now, elapsed, nil, logindex.Ticket{})
+	return recentLogsCached(inv, fence, roots, now, elapsed, &liveSelection{}, logindex.Ticket{})
 }
 
-// liveCandidate is a log changed within LiveWithin of when its selection was made.
+// liveCandidate is ordered by the end of its discovery window.
 type liveCandidate struct {
 	log LiveLog
 	at  time.Time
@@ -361,11 +362,34 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 	}
 	var cands []liveCandidate
 	if changed {
+		// Only activity needs a parent beyond the ordinary live window. Keep the
+		// newest direct child per parent and use its deadline for cached selection.
+		parents := map[string]liveCandidate{}
 		for _, f := range files {
+			sidechain := filepath.Base(filepath.Dir(f.Path)) == "subagents"
+			if c != nil && sidechain && recentClaudeSubagent(f.Mod, now) {
+				parent := claudeSubagentOf(f.Source, f.Path)
+				until := f.Mod.Add(claudeSubagentWindow)
+				if parent != "" && until.After(parents[parent].at) {
+					parents[parent] = liveCandidate{LiveLog{Path: parent, Source: f.Source, activityChild: true}, until}
+				}
+			}
 			if f.Mod.Before(now.Add(-LiveWithin)) {
 				continue
 			}
-			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: filepath.Base(filepath.Dir(f.Path)) == "subagents"}, f.Mod})
+			cands = append(cands, liveCandidate{LiveLog{Path: f.Path, Source: f.Source, Sidechain: sidechain}, f.Mod.Add(LiveWithin)})
+		}
+		if len(parents) > 0 {
+			ordinary := cands[:0]
+			for _, cand := range cands {
+				if _, ok := parents[cand.log.Path]; !ok {
+					ordinary = append(ordinary, cand)
+				}
+			}
+			cands = ordinary
+			for _, parent := range parents {
+				cands = append(cands, parent)
+			}
 		}
 		sort.Slice(cands, func(i, j int) bool {
 			if cands[i].at.Equal(cands[j].at) {
@@ -390,7 +414,7 @@ func recentLogsCached(inv *logindex.Inventory, fence consent.Fence, roots []live
 	out := []LiveLog{}
 	for _, cand := range cands {
 		liveCandidateVisits.Add(1)
-		if len(out) == maxLive || cand.at.Before(now.Add(-LiveWithin)) {
+		if len(out) == maxLive || cand.at.Before(now) {
 			break
 		}
 		out = append(out, cand.log)

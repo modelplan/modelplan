@@ -112,7 +112,11 @@ func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() boo
 			break
 		}
 		fi, err := os.Lstat(log.Path)
-		if err != nil || !fi.Mode().IsRegular() || fi.ModTime().Before(now.Add(-LiveWithin)) || fi.ModTime().After(now) {
+		if err != nil || !fi.Mode().IsRegular() || fi.ModTime().After(now) {
+			continue
+		}
+		oldParent := fi.ModTime().Before(now.Add(-LiveWithin))
+		if oldParent && !log.activityChild {
 			continue
 		}
 		seen[log.Path] = true
@@ -131,7 +135,9 @@ func (o *ActivityObserver) ObserveAdmitted(ctx context.Context, admit func() boo
 					return nil
 				}
 			}
-			verdicts = append(verdicts, v)
+			if !oldParent || v.SubagentAt != nil {
+				verdicts = append(verdicts, v)
+			}
 		}
 		turns = append(turns, cached.turns...)
 	}
@@ -587,7 +593,7 @@ func (o *ActivityObserver) claudeSubagentActivity(parent string, written, now ti
 				continue
 			}
 			fi, err := entry.Info()
-			if err != nil || !fi.ModTime().After(written) || !recentClaudeSubagent(fi.ModTime(), now) {
+			if err != nil || !fi.ModTime().After(written) || !fi.ModTime().After(v.RecordAt) || !recentClaudeSubagent(fi.ModTime(), now) {
 				continue
 			}
 			path := filepath.Join(dir, entry.Name())

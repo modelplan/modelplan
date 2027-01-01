@@ -119,7 +119,8 @@ func checkClaudeAccountActivity(t *testing.T, subagent bool) {
 	if err := os.MkdirAll(project, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	at := time.Now().UTC().Format(time.RFC3339Nano) // after the grant: older records stay unbound
+	parentTime := time.Now().UTC() // after the grant: older records stay unbound
+	at := parentTime.Format(time.RFC3339Nano)
 	log := fmt.Sprintf(`{"parentUuid":null,"isSidechain":false,"type":"user","message":{"role":"user","content":"a question"},"timestamp":%q}
 {"isSidechain":false,"type":"assistant","requestId":"req-1","message":{"model":"claude-opus-5-5","stop_reason":"tool_use","usage":{"output_tokens":20}},"timestamp":%q}
 `, at, at)
@@ -132,8 +133,8 @@ func checkClaudeAccountActivity(t *testing.T, subagent bool) {
 		t.Fatal(err)
 	}
 	if subagent {
-		// Give the files distinct write times even on coarse filesystems.
-		parentTime := time.Now().Add(-time.Second)
+		// File creation times can lag the wall clock. The row requires the
+		// child write to follow the parent record as well as its file time.
 		if err := os.Chtimes(filepath.Join(project, "session.jsonl"), parentTime, parentTime); err != nil {
 			t.Fatal(err)
 		}
@@ -142,8 +143,13 @@ func checkClaudeAccountActivity(t *testing.T, subagent bool) {
 			t.Fatal(err)
 		}
 		child := filepath.Join(dir, "agent-a.jsonl")
-		record := fmt.Sprintf(`{"type":"assistant","message":{},"timestamp":%q}`+"\n", time.Now().UTC().Format(time.RFC3339Nano))
+		childTime := parentTime.Add(time.Second)
+		time.Sleep(time.Until(childTime))
+		record := fmt.Sprintf(`{"type":"assistant","message":{},"timestamp":%q}`+"\n", childTime.Format(time.RFC3339Nano))
 		if err := os.WriteFile(child, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(child, childTime, childTime); err != nil {
 			t.Fatal(err)
 		}
 	}

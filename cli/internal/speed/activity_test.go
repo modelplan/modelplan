@@ -77,6 +77,7 @@ func TestClaudeActivityAfterParentTurn(t *testing.T) {
 		{"finished", `{"stop_reason":"end_turn"}`, "", "finished", time.Minute},
 		{"metadata finished", `{}`, `{"finished":true}`, "finished", time.Minute},
 		{"older", `{}`, "", "finished", 3 * time.Minute},
+		{"child write predates parent record", `{}`, "", "finished", time.Minute},
 		{"stale", `{}`, "", "finished", 11 * time.Minute},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -99,6 +100,13 @@ func TestClaudeActivityAfterParentTurn(t *testing.T) {
 				}
 			}
 			write(parent, `{"stop_reason":"end_turn"}`, now.Add(-2*time.Minute))
+			if tc.name == "child write predates parent record" {
+				write(parent, `{"stop_reason":"end_turn"}`, now)
+				earlier := now.Add(-2 * time.Minute)
+				if err := os.Chtimes(parent, earlier, earlier); err != nil {
+					t.Fatal(err)
+				}
+			}
 			observer := NewActivityObserver()
 			logs := []LiveLog{{Path: parent, Source: "claude-code"}}
 			check := func(want string) {
@@ -138,6 +146,63 @@ func TestClaudeActivityAfterParentTurn(t *testing.T) {
 			check("finished")
 		})
 	}
+}
+
+func TestClaudeActivityOutlivesParentDiscovery(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("CLAUDE_CONFIG_DIR", home)
+	project := filepath.Join(home, "projects", "p")
+	parent := filepath.Join(project, "s.jsonl")
+	child := filepath.Join(project, "s", "subagents", "agent-a.jsonl")
+	if err := os.MkdirAll(filepath.Dir(child), 0700); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC().Truncate(time.Second)
+	start := now.Add(-time.Hour)
+	write := func(path, message string, at time.Time) {
+		t.Helper()
+		record := fmt.Sprintf(`{"timestamp":%q,"type":"assistant","message":%s}`+"\n", at.Format(time.RFC3339Nano), message)
+		if err := os.WriteFile(path, []byte(record), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(parent, `{"stop_reason":"end_turn"}`, start)
+	write(child, `{}`, now)
+	binding := ActivityBinding{Source: "claude-code", Key: fileKey(parent), SubscriptionRef: "aaaaaaaaaaaaaaaa", Verified: true}
+	var index ActivityLogIndex
+	observer := NewActivityObserver()
+	check := func(age time.Duration, want bool) {
+		t.Helper()
+		at := now.Add(age)
+		logs := index.Logs(home, "", "", consent.Fence{}, at, at)
+		for _, v := range observer.Observe(context.Background(), logs, []ActivityBinding{binding}, at) {
+			if v.SessionKey != binding.Key {
+				continue
+			}
+			if !want || v.Phase != "model" || !v.RecordAt.Equal(start) || v.SubagentAt == nil || !v.SubagentAt.Equal(now) || v.SubscriptionRef != binding.SubscriptionRef {
+				t.Fatalf("at %s: parent %+v", age, v)
+			}
+			return
+		}
+		if want {
+			t.Fatalf("at %s: missing parent in %v", age, logs)
+		}
+	}
+	check(0, true)
+	check(6*time.Minute, true)
+	binding.NotBefore = start.Add(time.Second)
+	logs := index.Logs(home, "", "", consent.Fence{}, now.Add(6*time.Minute), now.Add(6*time.Minute))
+	for _, v := range observer.Observe(context.Background(), logs, []ActivityBinding{binding}, now.Add(6*time.Minute)) {
+		if v.SessionKey == binding.Key && v.SubscriptionRef != "" {
+			t.Fatal("the child's write must not revive a parent from before the grant")
+		}
+	}
+	check(10*time.Minute, false)
+	write(child, `{"stop_reason":"end_turn"}`, now.Add(11*time.Minute))
+	check(11*time.Minute, false)
 }
 
 func TestActivityBindingCannotReviveAnEarlierGrantEpoch(t *testing.T) {
