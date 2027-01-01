@@ -102,19 +102,18 @@ test("(a) wiring: only a scheduled run waits; a failed check runs the job; a rel
   const walk = doc("test-build-walkthrough.yml").jobs;
   for (const jobs of [perf, walk]) assert.deepEqual(silentlySkipped(jobs), []);
   assert.equal(walk.resolve.needs, undefined);
-  // Run the real resolve script with a fake gh: which scheduled or dispatched run is skipped?
+  // Daily planning checks capacity before dispatch. A manual walk always resolves its subject.
+  assert.deepEqual(Object.keys(doc("test-build-walkthrough.yml").on), ["workflow_dispatch"]);
+  assert.match(read("scripts/train/daily-candidate.mjs"), /await busy\("busy", \{\}, \{ gh \}\)/);
   const { run } = walk.resolve.steps.find((s) => s.id === "find");
   const dir = fs.mkdtempSync(join(tmpdir(), "walk-busy-"));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const resolve = (event, gh) => {
     fs.writeFileSync(join(dir, "gh"), "#!/bin/bash\n" + gh, { mode: 0o755 }); fs.writeFileSync(join(dir, "out"), "");
     spawnSync("bash", ["-c", run], { env: { PATH: dir + ":" + process.env.PATH, GITHUB_EVENT_NAME: event, GITHUB_REPOSITORY: "o/r", GITHUB_OUTPUT: join(dir, "out"), GITHUB_STEP_SUMMARY: join(dir, "sum"), SUBJECT_REF: A, SUBJECT_RUN: "" } });
-    return /^busy=(.*)$/m.exec(fs.readFileSync(join(dir, "out"), "utf8"))?.[1] ?? "";
+    return fs.readFileSync(join(dir, "out"), "utf8").trim();
   };
-  const counts = (status) => `case "$*" in *status=${status}*) echo 1;; *status=*) echo 0;; *) exit 1;; esac`;
-  for (const status of ["queued", "pending", "waiting", "requested", "in_progress"]) assert.equal(resolve("schedule", counts(status)), "true", status);
-  assert.equal(resolve("schedule", counts("none")), "false");
-  assert.equal(resolve("schedule", "exit 1"), "false", "fail open");
-  assert.equal(resolve("workflow_dispatch", counts("queued")), "", "release evidence always runs");
-  for (const id of ["walkthrough", "notch-geometry"]) assert.match(walk[id].if, /^\$\{\{ needs\.resolve\.outputs\.busy != 'true'/, id);
+  assert.equal(resolve("workflow_dispatch", `case "$*" in *commits/*) echo ${A};; *) exit 1;; esac`), "sha=" + A);
+  assert.equal(walk.walkthrough.if, "${{ needs.package.result == 'success' }}");
+  assert.equal(walk["notch-geometry"].if, undefined);
 });
