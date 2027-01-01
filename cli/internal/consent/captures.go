@@ -9,6 +9,14 @@ type CaptureStamp struct {
 	Scope      string `json:"scope"`
 }
 
+// ScopeID is the scope of a stored capture, "" for one that carries no stamp.
+func (c *CaptureStamp) ScopeID() string {
+	if c == nil {
+		return ""
+	}
+	return c.Scope
+}
+
 func (s State) CaptureStamp(scope string) *CaptureStamp {
 	return &CaptureStamp{s.StoreEpoch, s.Generation, scope}
 }

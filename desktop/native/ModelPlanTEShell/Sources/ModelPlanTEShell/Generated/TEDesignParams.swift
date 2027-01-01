@@ -191,6 +191,32 @@ public enum TEDesignParams {
     public static let whiteFar: [Double] = [255, 255, 245, 0.35, 2.5, 2, 0, 0, 0.45, 0.39, 0.32, 0.26, 0.14, 0.06, 0.02, 0]
     public static let whiteNear: [Double] = [255, 255, 250, 0.95, 2, 0.75, 0, 0, 0.67, 0.43, 0.2, 0.07, 0, 0, 0, 0]
     public static let disabledOpacity: Double = 0.3
+    public static let keyAxis: Double = 68.5
+    public static let dotY: Double = 7.5
+    public static let barEdges: [Double] = [8, 19, 21, 32]
+    public enum ModelsBreath {
+      public static let periodMs: Double = 2400
+      public static let cycles: Double = 3
+      public static let peak: Double = 0.55
+    }
+    public static let keyLens: [Double] = [1, 1.5, 1.4, 0.6]
+    public static let silverWarm: [Double] = [255, 160, 120, 0.4]
+    public static let silverOrange: [Double] = [255, 102, 64, 0.62]
+    public static let silverGlow: [Double] = [2.4, 1.1, 2.4, 2]
+    public static let silverLens: [Double] = [255, 116, 72, 0.3]
+    public static let silverEdge: [Double] = [254, 94, 56, 0.7]
+    public static let silverMiddle: [Double] = [255, 180, 136, 0.68]
+    public static let silverStrength: [Double] = [1, 0.7, 0.45, 0.9]
+    public static let silverLength: [Double] = [0.1, 0.9, 0, 0]
+    public static let silverSeat: [Double] = [54, 54, 54, 0.39]
+    public static let seatFalloff: [Double] = [0.51, 0.78, 1.56, 0]
+    public static let orangeCore: [Double] = [0.1, 0.16, 1.6, 1]
+    public static let orangeRamp: [Double] = [255, 244, 236, 0.22, 255, 154, 124, 0.46, 232, 99, 76, 0.78, 201, 80, 60, 1]
+    public static let barGroove: [Double] = [1.24, 0.64, 0.72, 1.13]
+    public static let barShade: [Double] = [0.092, 0.155, 0.46, 0.35]
+    public static let dotGroove: [Double] = [1.5, 0.94, 0.71, 1.1]
+    public static let dotShade: [Double] = [0.115, 0.44, 0.29, 0.3]
+    public static let dotSlope: [Double] = [1.4, 2.8, 0, 0]
     public enum Silver {
       public static let grey: [Double] = [163, 164, 166, 0, 151, 152, 154, 0.7, 151, 152, 154, 1, 0.5, 0.6, 1, 0.55, 0, 0, 0, 0.5, 0.5, 0.35, 0, 0]
       public static let dark: [Double] = [42, 42, 44, 0, 11, 11, 12, 0.7, 11, 11, 12, 1, 0.5, 0.6, 1, 0.8, 0, 0, 0, 0.5, 0.5, 0.1, 0.15, 0]
@@ -383,15 +409,18 @@ public enum TEDesignParams {
     public static let modelStarY: Double = 26.8
     public static let starRatio: Double = 0.382
     public static let tierTracking: Double = 0.4
-    public static let tierX: [Double] = [458.5, 458.5, 500.5, 542, 542]
+    public static let tierX: [Double] = [456.5, 456.5, 496.5, 538, 538]
     public static let tierBaseline: [Double] = [496.1, 455.1, 424.5, 455.1, 496.1]
     public static let tierAlign: [Double] = [1, 1, 0.5, 0, 0]
-    public static let tierStarX: [Double] = [446, 443, 510, 562, 553.5]
+    public static let tierStarX: [Double] = [444, 441, 506, 558, 549.5]
     public static let tierStarY: [Double] = [493.8, 452.8, 421.8, 452.8, 483.5]
     public static let tierStarRadius: Double = 5.26
     public enum Silver {
       public static let brand: [Double] = [65, 66, 68]
       public static let range: [Double] = [54, 55, 58]
+      public static let rangeSelected: [Double] = [26, 26, 26]
+      public static let rangeContrast: [Double] = [26, 26, 26]
+      public static let rangeLine: [Double] = [65, 66, 68]
       public static let grey: [Double] = [244, 244, 240]
       public static let nextDisabled: [Double] = [140, 141, 143]
       public static let page: [Double] = [26, 26, 26]
@@ -401,7 +430,10 @@ public enum TEDesignParams {
     }
     public enum Black {
       public static let brand: [Double] = [201, 203, 206]
-      public static let range: [Double] = [193, 195, 198]
+      public static let range: [Double] = [160, 162, 166]
+      public static let rangeSelected: [Double] = [255, 255, 255]
+      public static let rangeContrast: [Double] = [201, 203, 206]
+      public static let rangeLine: [Double] = [201, 203, 206]
       public static let grey: [Double] = [236, 236, 232]
       public static let nextDisabled: [Double] = [131, 133, 138]
       public static let page: [Double] = [17, 17, 17]

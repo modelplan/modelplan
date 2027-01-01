@@ -19,7 +19,9 @@ type Name struct {
 
 type Reason struct {
 	Code Code `json:"code"`
-	Text Text `json:"text"`
+	// Class (causeFactsV1, #3313) is what the cause asks of the user; the client keeps no list of its own.
+	Class Class `json:"class,omitempty" null:"forbidden"`
+	Text  Text  `json:"text"`
 	// LastCause (lastCauseV1, #3001) is how the last read of a paused never_read row ended: the client
 	// keeps that cause's own words and button. Absent on every other row.
 	LastCause Code `json:"lastCause,omitempty" null:"forbidden"`
@@ -83,8 +85,9 @@ const (
 type ResetCardSourceKind string
 
 const (
-	ResetCardCodexAccount ResetCardSourceKind = "codex-account"
-	ResetCardCodexBar     ResetCardSourceKind = "codexbar"
+	ResetCardCodexAccount  ResetCardSourceKind = "codex-account"
+	ResetCardCodexBar      ResetCardSourceKind = "codexbar"
+	ResetCardClaudeAccount ResetCardSourceKind = "claude-account"
 	// ResetCardZCodeAccount: ZCode's Coding Plan reset opportunities (zcode_reset.go).
 	ResetCardZCodeAccount ResetCardSourceKind = "zcode-account"
 )
@@ -193,9 +196,15 @@ type Credits struct {
 	DisplayUntil *time.Time `json:"displayUntil,omitempty" null:"forbidden"`
 }
 
+// Failure is how the last read of one account ended. Class, Action, Text and NextStep (causeFactsV1, #3313) describe its
+// cause for this tool, the same as on a row without a reading.
 type Failure struct {
-	Code Code      `json:"code"`
-	At   time.Time `json:"at"`
+	Code     Code      `json:"code"`
+	At       time.Time `json:"at"`
+	Class    Class     `json:"class,omitempty" null:"forbidden"`
+	Text     *Text     `json:"text,omitempty" null:"forbidden"`
+	Action   Action    `json:"action,omitempty" null:"forbidden"`
+	NextStep *Text     `json:"nextStep,omitempty" null:"forbidden"`
 }
 
 type ModelScope struct {
@@ -239,8 +248,12 @@ type Window struct {
 	// OneTime: a grant that never refills, with or without a known expiry. It is never the plan's limit.
 	OneTime bool `json:"-"`
 
-	expiredValue bool   `json:"-"` // A known percentage was dropped at DisplayUntil.
-	limitName    string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
+	expiredValue bool `json:"-"` // A known percentage was dropped at DisplayUntil.
+	// ReadScope is the consent scope of this reading, "" when unknown. What is derived from the reading
+	// (the reminder acknowledgements) is erased with that scope. It never leaves the engine.
+	ReadScope string `json:"-"`
+
+	limitName string `json:"-"` // The reader's own name for the limit: orders unnamed limits, never leaves the engine.
 }
 
 // WindowForecast is the quota engine's outlook for one window. RunsOutAt is set only
@@ -293,6 +306,20 @@ type QuotaDisplay struct {
 	// Balance is the wallet of a pay-as-you-go account in finished words. Absent on any other account, and on one without
 	// a money balance to show.
 	Balance *QuotaBalance `json:"balance,omitempty" null:"forbidden"`
+	// Events is present only in a negotiated cockpit projection. An empty list is authoritative.
+	Events *[]DisplayEventCandidate `json:"events,omitempty" null:"forbidden" schema:"maxItems=256"`
+}
+
+// DisplayEventCandidate belongs to its parent account and timeline entry. Restore
+// ends a plan-wide block, overage ends metering and forecast starts a projected block.
+type DisplayEventCandidate struct {
+	Kind      DisplayEventKind   `json:"kind"`
+	Status    DisplayEventStatus `json:"status"`
+	Priority  int                `json:"priority" schema:"minimum=0,maximum=2"`
+	At        time.Time          `json:"at"`
+	ExpiresAt time.Time          `json:"expiresAt"`
+	WindowID  string             `json:"windowId,omitempty" null:"forbidden"`
+	DateOnly  bool               `json:"dateOnly,omitempty" null:"forbidden"`
 }
 
 // QuotaBalance is a wallet, current or kept (#3289): its name, the amount with its currency and when it was read.

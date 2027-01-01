@@ -3,7 +3,7 @@ import AppKit
 import WebKit
 import ModelPlanCockpitWeb
 import ModelPlanShellInterface
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import XCTest
 @testable import ModelPlanAppIntegration
 
@@ -318,7 +318,7 @@ extension NativeDeckInputTests {
             XCTAssertNil(deck.controls.range)
             XCTAssertNil(deck.controls.currentTier)
             XCTAssertNil(deck.controls.recommendedTier)
-            XCTAssertTrue(deck.controls.legends.isEmpty)
+            XCTAssertEqual(Set(deck.controls.legends.map(\.partId)), Self.fixedKeys)
             deck.input.begin(key, at: .zero)
             deck.input.end(key, at: .zero)
             XCTAssertFalse(key.accessibilityPerformPress())
@@ -465,13 +465,13 @@ extension NativeDeckInputTests {
     }
 
     func testTierHitUsesThePrintedLabelAndLampOutsideTheRim() throws {
-        let lamp = CGRect(x: 533, y: 490, width: 5, height: 5)
+        let lamp = CGRect(x: 529, y: 490, width: 5, height: 5)
         let target = DeckTierTarget(level: .max, lamp: lamp)
-        let center = CGPoint(x: 500, y: 472)
-        XCTAssertTrue(target.contains(CGPoint(x: 557, y: 493), center: center))
-        XCTAssertTrue(target.contains(CGPoint(x: 535, y: 493), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 531, y: 489), center: center))
-        XCTAssertFalse(target.contains(CGPoint(x: 557, y: 507), center: center))
+        let center = CGPoint(x: 496, y: 472)
+        XCTAssertTrue(target.contains(CGPoint(x: 549, y: 493), center: center))
+        XCTAssertTrue(target.contains(CGPoint(x: 527, y: 493), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 523, y: 489), center: center))
+        XCTAssertFalse(target.contains(CGPoint(x: 549, y: 507), center: center))
     }
 }
 
@@ -667,13 +667,20 @@ extension NativeDeckInputTests {
         let press = CGPoint(x: knob.bounds.midX + printed.x - (rect.x + rect.w / 2),
                             y: knob.bounds.midY + printed.y - (rect.y + rect.h / 2))
         events.removeAll()
+        // A press can interrupt the hover delay before the pointer moves again on the same tier.
+        deck.input.hoverTier(at: printed)
         deck.input.begin(knob, at: press)
         deck.input.end(knob, at: press)
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
         events.removeAll()
         deck.input.hoverTier(at: printed)
         XCTAssertTrue(events.isEmpty)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+        // The first hover's timer must stay cancelled. Only the second hover can send this hint.
+        // The hint comes from a 0.35 s timer; a busy Mac runs it late (#4477).
+        let hinted = Date().addingTimeInterval(10)
+        while events.isEmpty, Date() < hinted {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(events, [.lockedKeyHint(.init(partId: "knob-tier-max"))])
     }
 
@@ -844,6 +851,134 @@ extension NativeDeckInputTests {
 }
 
 extension NativeDeckInputTests {
+    /// #4295: the knob's clock is the only one that ends a comparison. Whatever stops it ends the comparison in the page too.
+    func testCoverSleepAndDisplayChangeEndAReleasedPreviewHereAndInThePage() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        let ways: [(String, (NativeDeckMount, NSWindow) -> Void)] = [
+            ("covered", { deck, _ in deck.setInputSuspended(true) }),
+            ("sleep", { _, _ in
+                NSWorkspace.shared.notificationCenter.post(name: NSWorkspace.willSleepNotification, object: nil) }),
+            ("displays changed", { _, _ in
+                NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil) }),
+            ("another display", { _, window in
+                NotificationCenter.default.post(name: NSWindow.didChangeScreenNotification, object: window) }),
+        ]
+        for (way, leave) in ways {
+            let clock = TEManualClock()
+            try withDial(clock: clock) { deck, knob, window in
+                var events = [HardwareInputEvent]()
+                deck.onInput = { events.append($0.event) }
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                XCTAssertTrue(knob.accessibilityPerformDecrement())
+                deck.apply(dialFrame(.h))
+                XCTAssertTrue(deck.input.knob.previewActive, way)
+                clock.advance(1000)
+                XCTAssertFalse(events.contains(exit), way)
+                leave(deck, window)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                // The page's answer arrives while the Deck is away; the old deadline passes.
+                deck.apply(dialFrame())
+                clock.advance(4000)
+                deck.setInputSuspended(false)
+                XCTAssertFalse(deck.input.knob.previewActive, way)
+                XCTAssertEqual(deck.input.knob.shown, .high, way)
+                XCTAssertTrue(deck.input.knob.enabled, way)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+
+                // A preview of another tier has no clock: the page keeps it, and the knob is back on it.
+                XCTAssertTrue(knob.accessibilityPerformIncrement())
+                deck.apply(dialFrame(.xh))
+                leave(deck, window)
+                deck.setInputSuspended(false)
+                XCTAssertEqual(events.filter { $0 == exit }, [exit], way)
+                XCTAssertEqual(deck.input.knob.shown, .xhigh, way)
+            }
+        }
+    }
+
+    func testOverlayAndTierUpdatesEndOnlyTheRestingComparison() throws {
+        let exit = HardwareInputEvent.knobPreviewExit(.init(partId: "knob"))
+        for change in ["Alerts", "Keyboard help", "Recommendation", "Fallback"] {
+            let lock: HardwareInputLock? = switch change {
+            case "Alerts": .init(reason: change, allowedParts: ["key-alert"])
+            case "Keyboard help": .init(reason: change)
+            default: nil
+            }
+            func changed(_ preview: HardwareTier?, open: Bool = true) -> HardwareFrame {
+                .init(context: "dial", viewRevision: 1, lamps: [], disabled: [],
+                      currentTier: .h, previewTier: preview,
+                      recommendedTier: change == "Recommendation" ? .m : nil,
+                      fallbackTier: change == "Fallback" ? .l : nil,
+                      sliderPosition: 0, a11ySummary: "Quota", inputLock: open ? lock : nil)
+            }
+            for resting in [true, false] {
+                let clock = TEManualClock()
+                try withDial(clock: clock) { deck, knob, _ in
+                    var events: [HardwareInputEvent] = []
+                    deck.onInput = { events.append($0.event) }
+                    XCTAssertTrue(knob.accessibilityPerformIncrement())
+                    deck.apply(dialFrame(.xh))
+                    if resting {
+                        XCTAssertTrue(knob.accessibilityPerformDecrement())
+                        deck.apply(dialFrame(.h))
+                    }
+                    XCTAssertTrue(deck.input.knob.previewActive, change)
+                    clock.advance(1000)
+                    deck.apply(changed(resting ? .h : .xh))
+                    XCTAssertEqual(deck.input.knob.enabled, lock == nil, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    if lock != nil {
+                        XCTAssertFalse(knob.accessibilityPerformIncrement(), change)
+                        XCTAssertFalse(knob.accessibilityPerformDecrement(), change)
+                        let lamps = deck.metal.frameState.lamps
+                        XCTAssertEqual(lamps["tier-lamp-h"]?.core, .orange, change)
+                        XCTAssertEqual(lamps["tier-lamp-xh"]?.core, resting ? nil : .white, change)
+                    }
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+
+                    // The page answers the exit while still locked. A different tier stays in its frame.
+                    let remaining: HardwareTier? = resting ? nil : .xh
+                    deck.apply(changed(remaining))
+                    clock.advance(4000)
+                    XCTAssertEqual(deck.input.knob.poll(), [], change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    let expected = deck.input.knob.params.knob.angle(of: resting ? .high : .xhigh)
+                    XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
+                    deck.apply(changed(remaining, open: false))
+                    if lock != nil && !resting {
+                        XCTAssertFalse(deck.input.knob.reduceMotion, change)
+                        XCTAssertEqual(deck.input.knob.needleAngle, expected, accuracy: 0.01, change)
+                        XCTAssertNil(deck.input.knob.nextDeadlineMs, "No sweep after closing " + change)
+                    }
+                    XCTAssertTrue(deck.input.knob.enabled, change)
+                    XCTAssertEqual(deck.input.knob.previewActive, !resting, change)
+                    XCTAssertEqual(deck.input.knob.shown, resting ? .high : .xhigh, change)
+                    XCTAssertEqual(events.filter { $0 == exit }, resting ? [exit] : [], change)
+                }
+            }
+        }
+    }
+
+    /// The page leaves Quota: its frame has no preview, and the clock of the old one must not run on.
+    func testAChangeOfPageEndsTheReleasedPreviewAndItsClock() throws {
+        let clock = TEManualClock()
+        try withDial(clock: clock) { deck, knob, _ in
+            XCTAssertTrue(knob.accessibilityPerformIncrement())
+            deck.apply(dialFrame(.xh))
+            XCTAssertTrue(knob.accessibilityPerformDecrement())
+            deck.apply(dialFrame(.h))
+            XCTAssertTrue(deck.input.knob.previewActive)
+            deck.apply(dialFrame())
+            XCTAssertFalse(deck.input.knob.previewActive)
+            clock.advance(4000)
+            XCTAssertEqual(deck.input.knob.poll(), [])
+            XCTAssertNil(deck.input.knob.nextDeadlineMs)
+        }
+    }
+
     func testTabDuringSpaceCancelsPendingAndActiveComparison() throws {
         try withDial { deck, knob, window in
             for active in [false, true] {
@@ -883,9 +1018,9 @@ extension NativeDeckInputTests {
     func testBlankMoreAndNumberedKeysKeepNameAndReason() throws {
         _ = NSApplication.shared
         for (locale, more, numbered) in [(CockpitAppearance.Locale.en, "More models", "Models 3"),
-                                         (.zhCN, "更多型号", "型号 3")] {
+                                         (.zhCN, "更多模型", "模型 3")] {
             let deck = try NativeDeckMount(appearance: .init(theme: .night, locale: locale, profile: .full, skin: .teBlack))
-            let section = numbered.hasPrefix("Models") ? "Models" : "型号"
+            let section = numbered.hasPrefix("Models") ? "Models" : "模型"
             deck.apply(HardwareFrame(context: "blank", viewRevision: 1, lamps: [],
                 disabled: [.init(partId: "key-model-more", reason: "No more"), .init(partId: "key-model-3", reason: "No more")],
                 legends: [.init(partId: "key-page-models", text: section)], a11ySummary: ""))
@@ -1073,6 +1208,234 @@ extension NativeDeckInputTests {
         return { x, y in
             let offset = y * rowBytes + x * 4
             return data[offset..<offset + 4].map(Int.init)
+        }
+    }
+}
+
+/// #4268: the keys whose word depends on no account and no reading carry it without a frame of the page.
+extension NativeDeckInputTests {
+    private static let fixedKeys: Set<String> = ["key-close", "key-all", "key-next", "key-alert",
+                                                 "key-page-quota", "key-page-usage", "key-page-where", "key-page-models",
+                                                 "key-range-today", "key-range-7d", "key-range-30d"]
+
+    /// The legends of the page's own first frame. te-fixed-keys.spec.mjs holds this file to the page.
+    private func firstPageLegends(_ locale: CockpitAppearance.Locale) throws -> [HardwareLegend] {
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../tests/cockpit/deck-first-frame-legends.json").standardizedFileURL
+        let recorded = try JSONDecoder().decode([String: [HardwareLegend]].self, from: Data(contentsOf: file))
+        return try XCTUnwrap(recorded[locale.rawValue])
+    }
+
+    private func appearance(_ locale: CockpitAppearance.Locale, dark: Bool = false) -> CockpitAppearance {
+        .init(theme: dark ? .night : .day, locale: locale, profile: .full, skin: dark ? .teBlack : .teSilver)
+    }
+
+    private func names(_ legends: [HardwareLegend]) -> [String: String] {
+        Dictionary(uniqueKeysWithValues: legends.map { ($0.partId, ($0.text ?? "") + "|" + ($0.icon ?? "")) })
+    }
+
+    private func fixedNames(_ locale: CockpitAppearance.Locale) throws -> [String: String] {
+        names(try firstPageLegends(locale).filter { Self.fixedKeys.contains($0.partId) })
+    }
+
+    /// The pixels the control layer draws inside each fixed key and each place of the range switch.
+    private func fixedKeyPixels(_ deck: NativeDeckMount) throws -> [String: [UInt8]] {
+        let scale = 2
+        let width = Int(deck.surfaceBounds.width) * scale, height = Int(deck.surfaceBounds.height) * scale
+        let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
+            bytesPerRow: width * 4, space: CGColorSpaceCreateDeviceRGB(),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.translateBy(x: 0, y: CGFloat(height))
+        context.scaleBy(x: CGFloat(scale), y: -CGFloat(scale))
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
+        deck.controls.draw(deck.surfaceBounds)
+        NSGraphicsContext.restoreGraphicsState()
+        let pixels = try XCTUnwrap(context.data).assumingMemoryBound(to: UInt8.self)
+        var keys = [String: [UInt8]]()
+        func read(_ id: String, _ x: Double, _ y: Double, _ w: Double, _ h: Double) {
+            let left = Int(x) * scale, right = Int(x + w) * scale
+            var bytes = [UInt8]()
+            for row in Int(y) * scale..<Int(y + h) * scale {
+                for index in (row * width + left) * 4..<(row * width + right) * 4 { bytes.append(pixels[index]) }
+            }
+            keys[id] = bytes
+        }
+        for part in deck.surface.parts where Self.fixedKeys.contains(part.id) {
+            read(part.id, part.rect.x, part.rect.y, part.rect.w, part.rect.h)
+        }
+        typealias Print = TEDesignParams.DeckPrint
+        let slider = try XCTUnwrap(deck.surface.parts.first { $0.kind == .slider }).rect
+        for (stop, id) in Self.rangeKeys.enumerated() {
+            read(id, Print.rangeFirst + (Double(stop) - 0.5) * Print.rangePitch, slider.y, Print.rangePitch, slider.h)
+        }
+        return keys
+    }
+
+    private static let rangeKeys = ["key-range-today", "key-range-7d", "key-range-30d"]
+
+    /// The key Next as the Metal plate under the print draws it: cap and lamp lens.
+    private func nextPlate(_ deck: NativeDeckMount, _ renderer: TEShellRenderer) throws -> [UInt8] {
+        let scene = deck.metal.scene
+        let image = try renderer.render(scene, dpr: 2, frame: deck.metal.frameState, layout: deck.surface)
+        let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+        let rect = try XCTUnwrap(deck.surface.parts.first { $0.id == "key-next" }).rect
+        let left = Int((origin[0] + rect.x) * 2), top = Int((origin[1] + rect.y) * 2)
+        var bytes = [UInt8]()
+        for y in top..<top + Int(rect.h * 2) {
+            for x in left..<left + Int(rect.w * 2) {
+                let pixel = image.pixel(x, y)
+                bytes += [pixel.r, pixel.g, pixel.b, pixel.a]
+            }
+        }
+        return bytes
+    }
+
+    func testFixedNamesStandBeforeTheFirstFrameAndMatchThePage() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            let expected = try fixedNames(locale)
+            XCTAssertEqual(Set(expected.keys), Self.fixedKeys)
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                XCTAssertNil(deck.lastFrame)
+                // Equal as a whole: no subscription or model word stands beside the fixed names.
+                XCTAssertEqual(names(deck.controls.legends), expected)
+            }
+        }
+    }
+
+    func testClearLeavesOnlyTheFixedNamesInEveryOrder() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            let expected = try fixedNames(locale)
+            let deck = try NativeDeckMount(appearance: appearance(locale))
+            func apply(_ context: String, legends: [HardwareLegend]?) {
+                deck.apply(.init(context: context, viewRevision: 1, lamps: [.init(partId: "key-sub-1-lamp", state: .orange)],
+                                 disabled: [], legends: legends, currentTier: .h, recommendedTier: .m, sliderPosition: 2,
+                                 a11ySummary: "Account"))
+            }
+            var account = try firstPageLegends(locale).filter { !$0.partId.hasPrefix("key-sub-") }
+            account += [
+                .init(partId: "key-sub-1", text: "1", icon: "openai"), .init(partId: "key-sub-2", text: "2", detail: "Ac"),
+                .init(partId: "key-model-1", text: "Synthetic Model", detail: "H", recommended: true),
+                .init(partId: "key-model-more", text: "More", detail: "+2")]
+            // A clear before any frame, after one, and twice.
+            deck.clear()
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            apply("first", legends: account)
+            XCTAssertEqual(deck.controls.legends, account)
+            deck.clear()
+            deck.clear()
+            XCTAssertNil(deck.lastFrame)
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            // A view without a print of its own never shows the print of the view before it.
+            apply("second", legends: account)
+            apply("third", legends: nil)
+            XCTAssertEqual(names(deck.controls.legends), expected)
+            // A page that prints nothing is obeyed.
+            apply("third", legends: [])
+            XCTAssertTrue(deck.controls.legends.isEmpty)
+        }
+    }
+
+    func testLanguageAndFinishFollowThePresentationBeforeTheFirstFrame() throws {
+        _ = NSApplication.shared
+        let deck = try NativeDeckMount(appearance: appearance(.en))
+        let silver = try fixedKeyPixels(deck)
+        deck.update(appearance(.zhCN))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.zhCN))
+        deck.update(appearance(.en, dark: true))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.en))
+        let black = try fixedKeyPixels(deck)
+        let opened = try NativeDeckMount(appearance: appearance(.en, dark: true))
+        XCTAssertTrue(try fixedKeyPixels(opened) == black)
+        // The word on the thumb may have one ink for both finishes.
+        for id in Self.fixedKeys where id != "key-range-7d" { XCTAssertTrue(silver[id] != black[id], id) }
+        // The same after a clear, when the language changes while the page is away.
+        deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [],
+                         legends: try firstPageLegends(.en), a11ySummary: ""))
+        deck.clear()
+        deck.update(appearance(.zhCN, dark: true))
+        XCTAssertEqual(names(deck.controls.legends), try fixedNames(.zhCN))
+        XCTAssertTrue(deck.input.parts.values.allSatisfy { !$0.enabled && !$0.isAccessibilityEnabled() })
+    }
+
+    func testTheFirstFrameTakesTheFixedKeysOverWithoutMovingThem() throws {
+        _ = NSApplication.shared
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                let before = try fixedKeyPixels(deck)
+                XCTAssertEqual(Set(before.keys), Self.fixedKeys)
+                for (id, pixels) in before { XCTAssertTrue(pixels.contains { $0 != 0 }, "\(id) is blank") }
+                // With one page of subscriptions the page's first frame has Next disabled: neither place nor ink changes.
+                let legends = try firstPageLegends(locale)
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [],
+                                 disabled: [.init(partId: "key-next", reason: "One page")], legends: legends,
+                                 sliderPosition: 1, a11ySummary: ""))
+                let after = try fixedKeyPixels(deck)
+                for id in Self.fixedKeys { XCTAssertTrue(before[id] == after[id], "\(id) \(locale) dark=\(dark)") }
+                // A second page turns on Next alone, and a clear turns it off again.
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [], disabled: [], legends: legends,
+                                 sliderPosition: 1, a11ySummary: ""))
+                let ready = try fixedKeyPixels(deck)
+                for id in Self.fixedKeys { XCTAssertEqual(before[id] == ready[id], id != "key-next", "\(id) \(locale) dark=\(dark)") }
+                deck.clear()
+                XCTAssertTrue(try fixedKeyPixels(deck) == before)
+            }
+        }
+    }
+
+    func testTheRangeWordsStandWithoutASelectionBeforeTheFirstFrame() throws {
+        _ = NSApplication.shared
+        typealias Print = TEDesignParams.DeckPrint
+        for locale in [CockpitAppearance.Locale.en, .zhCN] {
+            for dark in [false, true] {
+                let deck = try NativeDeckMount(appearance: appearance(locale, dark: dark))
+                XCTAssertNil(deck.controls.range)
+                // The drawn plate has its thumb under the word that gets the ink for it.
+                let thumb = try XCTUnwrap(deck.metal.scene.uniforms["uThumb"])
+                XCTAssertEqual(thumb[0] + thumb[2] / 2,
+                               Print.rangeFirst + Double(TEControlLayer.restingRange) * Print.rangePitch)
+                let before = try fixedKeyPixels(deck)
+                for (stop, chosen) in Self.rangeKeys.enumerated() {
+                    deck.apply(.init(context: "first", viewRevision: 1, lamps: [],
+                                     disabled: [.init(partId: "key-next", reason: "One page")],
+                                     legends: try firstPageLegends(locale), sliderPosition: stop, a11ySummary: ""))
+                    XCTAssertEqual(deck.controls.range, stop)
+                    let after = try fixedKeyPixels(deck)
+                    // Only the word the thumb leaves and the word it reaches change their ink.
+                    let changed: Set<String> = stop == TEControlLayer.restingRange ? []
+                        : [chosen, Self.rangeKeys[TEControlLayer.restingRange]]
+                    for id in Self.rangeKeys {
+                        XCTAssertEqual(before[id] != after[id], changed.contains(id), "\(id) at \(stop) \(locale) dark=\(dark)")
+                    }
+                    deck.clear()
+                    XCTAssertNil(deck.controls.range)
+                    XCTAssertTrue(try fixedKeyPixels(deck) == before)
+                }
+            }
+        }
+    }
+
+    func testThePlateOfNextIsTheSameBeforeAndAfterTheFirstFrame() throws {
+        _ = NSApplication.shared
+        let renderer = try TEShellRenderer()
+        for dark in [false, true] {
+            let deck = try NativeDeckMount(appearance: appearance(.en, dark: dark))
+            let before = try nextPlate(deck, renderer)
+            func apply(disabled: [HardwareDisabledPart]) throws {
+                deck.apply(.init(context: "first", viewRevision: 1, lamps: [.init(partId: "key-next-lamp", state: .off)],
+                                 disabled: disabled, legends: try firstPageLegends(.en), sliderPosition: 1, a11ySummary: ""))
+            }
+            try apply(disabled: [.init(partId: "key-next", reason: "One page")])
+            XCTAssertTrue(try nextPlate(deck, renderer) == before, "dark=\(dark)")
+            // A second page lights the lens up to its full strength, and a clear dims it again.
+            try apply(disabled: [])
+            XCTAssertFalse(try nextPlate(deck, renderer) == before, "dark=\(dark)")
+            deck.clear()
+            XCTAssertTrue(try nextPlate(deck, renderer) == before, "dark=\(dark)")
         }
     }
 }

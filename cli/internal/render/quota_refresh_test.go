@@ -50,6 +50,25 @@ func TestQuotaMoneyWallets(t *testing.T) {
 	}
 }
 
+func TestQuotaShowsUncappedMonthlyCredits(t *testing.T) {
+	amount := 12.5
+	for _, tc := range []struct {
+		lang Text
+		want string
+	}{
+		{EN, "  month credits 12.5"},
+		{ZH, "  每月 点数 12.5"},
+	} {
+		var out bytes.Buffer
+		Style{T: tc.lang}.Quota(&out, quota.Report{Accounts: []quota.Account{{
+			Source: "codex", Windows: []quota.Window{{Kind: "monthly", Limit: "credits", UsedUSD: &amount}},
+		}}})
+		if !strings.Contains(out.String(), "\n"+tc.want+"\n") {
+			t.Errorf("want standalone line %q, got %q", tc.want, out.String())
+		}
+	}
+}
+
 func TestD726_QuotaShowsUncappedSpend(t *testing.T) {
 	zero := 0.0
 	var out bytes.Buffer

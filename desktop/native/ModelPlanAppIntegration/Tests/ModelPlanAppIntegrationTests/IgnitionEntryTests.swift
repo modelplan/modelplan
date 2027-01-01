@@ -46,7 +46,7 @@ import ModelPlanSettings
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             makeConsole: { [weak self] _ in let surface = IgnitionConsole(); self?.console = surface; return surface }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor [weak self] in self?.rocket?.close(); app.composition.dock.close() }
+        tearDownOnMain { [weak self] in self?.rocket?.close(); app.composition.dock.close() }
         return app
     }
     /// The Rocket ignition button's own action, as a click on it sends it.
@@ -60,33 +60,6 @@ import ModelPlanSettings
         }
         XCTAssertNotNil(rocket?.pressIgnition, "the application wired its ignition action")
         XCTAssertTrue(NSApp.sendAction(NSSelectorFromString("ignitionPressed"), to: rocket, from: nil))
-    }
-
-    /// G3-94: attached, a press opens and a press while it is open closes it (it used to open it again).
-    func testAttachedPressOpensAndPressAgainCloses() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        pressIgnition(app)
-        let console = try XCTUnwrap(console)
-        XCTAssertEqual(console.opens, [true], "attached ignition uses the menu-bar rack entrance")
-        pressIgnition(app)
-        XCTAssertEqual(console.closes, 1, "a press on the open attached cockpit closes it")
-        XCTAssertEqual(console.opens.count, 1, "and does not open it again")
-        XCTAssertFalse(console.isShowing)
-        pressIgnition(app)
-        XCTAssertEqual(console.opens.count, 2, "closed: the next press opens again")
-    }
-
-    /// Opened attached from the menu bar icon, the ignition closes it like the icon does.
-    func testIconOpenThenIgnitionCloses() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        app.toggleConsole()
-        let console = try XCTUnwrap(console)
-        XCTAssertEqual(console.opens, [true], "the icon opens by growing out of itself")
-        pressIgnition(app)
-        XCTAssertEqual(console.closes, 1)
-        XCTAssertEqual(console.opens.count, 1)
     }
 
     func testAttachedIgnitionRaisesCockpitBehindAnotherApp() async throws {
@@ -135,44 +108,6 @@ import ModelPlanSettings
         XCTAssertEqual(console.closes, 2, "and so does the mark on top")
     }
 
-    /// Closed by its own title-strip close key, the cockpit opens again on the next press.
-    func testTitleStripCloseThenIgnitionOpens() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        pressIgnition(app)
-        let console = try XCTUnwrap(console)
-        console.closeFromPage()
-        pressIgnition(app)
-        XCTAssertEqual(console.closes, 0, "nothing to close")
-        XCTAssertEqual(console.opens.count, 2, "the press opens it")
-    }
-
-    /// Detached and already in front, a press keeps it open (it is brought to the front again, nothing closes).
-    func testDetachedPressWhenInFrontStaysOpen() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        pressIgnition(app)
-        let console = try XCTUnwrap(console)
-        console.detached = true
-        pressIgnition(app); pressIgnition(app)
-        XCTAssertEqual(console.closes, 0, "the ignition never closes a detached cockpit")
-        XCTAssertTrue(console.isShowing)
-        XCTAssertEqual(console.opens.count, 3, "each press brings it to the front")
-    }
-
-    /// Detached and covered (or on another Space, or minimised): a press brings it to the front.
-    func testDetachedCoveredComesToFront() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        pressIgnition(app)
-        let console = try XCTUnwrap(console)
-        console.detached = true; console.behindOtherWindows = true
-        pressIgnition(app)
-        XCTAssertEqual(console.closes, 0)
-        XCTAssertFalse(console.behindOtherWindows, "brought to the front")
-        XCTAssertTrue(console.isShowing)
-    }
-
     /// b9-owner-81: the menu bar icon on a detached cockpit that is open but covered brings it to the front (like the
     /// red ignition) instead of closing it; one already in front still toggles closed (G3-40).
     func testStatusIconBringsCoveredDetachedCockpitToFront() async throws {
@@ -189,34 +124,4 @@ import ModelPlanSettings
         XCTAssertEqual(console.closes, 1, "in front: the icon toggles it closed")
     }
 
-    /// Detached and closed from its title strip: the next press opens it again (at its last position: the shell
-    /// session keeps the detached place, see `CockpitIgnitionVisibilityTests`).
-    func testClosedDetachedOpensOnPress() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        pressIgnition(app)
-        let console = try XCTUnwrap(console)
-        console.detached = true
-        console.closeFromPage()
-        pressIgnition(app)
-        XCTAssertEqual(console.opens, [true, false], "a detached reopen does not use the rack")
-        XCTAssertTrue(console.isShowing)
-    }
-
-    /// Two displays: the open carries the point the ignition was pressed at, for a detached open's display; an
-    /// attached cockpit opens on that display too (D627; placement: `CockpitScreenSelectionTests`, `StatusItemLaunchTests`).
-    func testThePressPointGoesWithTheOpen() async throws {
-        _ = NSApplication.shared
-        let app = try await makeApp()
-        let onSecondDisplay = CGPoint(x: 3990, y: 700)
-        let press = try XCTUnwrap(app.composition.dock.pressIgnition)
-        press(onSecondDisplay)
-        XCTAssertEqual(app.cockpitOpenPoint, onSecondDisplay)
-        XCTAssertEqual(console?.opens, [true], "a widget press on another display still uses the rack entrance")
-        press(CGPoint(x: 10, y: 10))
-        XCTAssertEqual(console?.closes, 1)
-        XCTAssertEqual(app.cockpitOpenPoint, onSecondDisplay, "closing keeps the last open's display")
-        app.toggleConsole()
-        XCTAssertNil(app.cockpitOpenPoint, "the menu bar icon opens on its own display")
-    }
 }

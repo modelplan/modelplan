@@ -1,9 +1,12 @@
 #!/usr/bin/env node
 // SPDX-License-Identifier: MIT
-// #3052: the one check of a pull request's standing. It asks two things:
+// #3052: the one check of a pull request's standing. It asks three things:
 //   1. the approved target does not change together with the product code that is measured against it;
-//   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without an
-//      open blocker.
+//   2. the pull request names its issues, and each of them is open, in an open milestone, with a done-when and without a
+//      blocker that is open or was closed as not planned.
+//   3. #4329: required reader proofs stay in scope unless main records the exact change.
+//      First report losses. A separate target PR enables refusal after every affected
+//      open PR has its evidence or has been deliberately moved.
 // The `checks` job of repo-checks.yml runs main's copy (a pull request: the base branch's) on every pull request event, from
 // the first draft push, and again on a merge group for each pull request it adds to its base. Issues change while a head
 // does not, so nothing about them is kept from an earlier run. The repository variable ISSUE_CHECK=off switches the second
@@ -19,6 +22,8 @@ import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 
 const STATE_TABLE = /^desktop\/tests\/shared\/states\/[^/]+\.json$/;
+const REGISTRY = "cli/internal/quota/routes.registry.json";
+const ROUTE_DECISIONS = "scripts/required-route-decisions.json";
 
 // The approved target, in one place (docs/design-reference.md).
 export const TARGET_FILES = Object.freeze([
@@ -26,6 +31,7 @@ export const TARGET_FILES = Object.freeze([
   /^desktop\/official-visuals\/cockpit-baselines\/.+\.png$/, // approved pictures of the pages that are switched
   /^docs\/adr\//, // architecture
   /^docs\/design-reference\.md$/, // where each fact lives
+  /^scripts\/required-route-decisions\.json$/, // separate from the registry it authorises
 ]);
 // Product code is what ships or drives the build of the app in cli/, clients/ and desktop/. What only tests, lists or
 // describes is not product code, so it may travel with a target.
@@ -67,9 +73,15 @@ function fewerNames(was, now) {
 // names of its closing tag, or name another engine scene in `scene` (#3141: the scene is where the engine's test finds the
 // row; it says nothing about what the row demands, and it exists only with the code that makes it). Nothing else changes: no
 // row is added, removed, moved or reworded, no row loses its scene, and at least one mark, name or scene changes.
+function rows(text) {
+  try { return JSON.parse(text); } catch { return null; }
+}
+
 export function onlyMarksRemoved(before, after) {
-  let was, now;
-  try { [was, now] = [JSON.parse(before), JSON.parse(after)]; } catch { return false; }
+  return marksRemoved(rows(before), rows(after));
+}
+
+function marksRemoved(was, now) {
   if (!Array.isArray(was) || !Array.isArray(now) || was.length !== now.length) return false;
   let removed = 0;
   const allowed = was.every((old, i) => {
@@ -92,10 +104,22 @@ export function onlyMarksRemoved(before, after) {
 // read(side, path): the text of a modified file, side "base" or "head".
 export function judge(changes, read) {
   const product = changes.filter(({ path }) => isProduct(path)).map(({ path }) => path);
-  const targets = changes.filter(({ status, path }) => isTarget(path)
-    && !(status === "M" && STATE_TABLE.test(path) && onlyMarksRemoved(read("base", path), read("head", path))))
-    .map(({ path }) => path);
-  return { product, targets, ok: product.length === 0 || targets.length === 0 };
+  const targets = [], nullMarks = [];
+  for (const { status, path } of changes) {
+    if (!isTarget(path)) continue;
+    if (STATE_TABLE.test(path) && status !== "D") {
+      const before = status === "M" ? rows(read("base", path)) : [];
+      const after = rows(read("head", path));
+      // Older tables already contain nulls. Only a newly cleared mark needs repair.
+      const previous = new Set(Array.isArray(before) ? before.filter((row) => row?.code_differs === null).map((row) => row.id) : []);
+      if (Array.isArray(after) && after.some((row) => row?.code_differs === null && !previous.has(row.id))) {
+        nullMarks.push(path);
+      }
+      if (status === "M" && marksRemoved(before, after)) continue;
+    }
+    targets.push(path);
+  }
+  return { product, targets, nullMarks, ok: !nullMarks.length && (!product.length || !targets.length) };
 }
 
 export function judgeCommits(base, head, cwd = process.cwd()) {
@@ -107,9 +131,134 @@ export function judgeCommits(base, head, cwd = process.cwd()) {
   return judge(changes, (side, path) => git("cat-file", "blob", `${commit[side]}:${path}`));
 }
 
+// #4329: compare the native journey cases, including nested expectations. New fields and
+// inserted steps are fine, but one step cannot stand in for two or change their order.
+function retains(before, after) {
+  if (Array.isArray(before)) {
+    if (!Array.isArray(after)) return false;
+    let next = 0;
+    for (const item of after) {
+      if (next < before.length && retains(before[next], item)) next++;
+    }
+    return next === before.length;
+  }
+  if (before && typeof before === "object") {
+    return after && typeof after === "object" && !Array.isArray(after) &&
+      Object.keys(before).every((key) => Object.hasOwn(after, key) && retains(before[key], after[key]));
+  }
+  return isDeepStrictEqual(before, after);
+}
+
+// D726 assertAsked compares fallback to true. Missing and false both assert no fallback.
+const assertedSteps = (steps) => steps?.map((step) => ({ ...step, fallback: step.fallback === true }));
+
+// Match journeyStepProblems in d726_reader_journey_binary_test.go. A reason can
+// disappear when its case shows the omitted step. The Go fixture owns Keychain
+// credentials, so a change there also needs a step handing over a Keychain value.
+function shows(steps, omission) {
+  const failure = steps.findIndex((step) => step.lastFailure);
+  switch (omission) {
+    case "failure": return failure >= 0;
+    case "recovery": return failure >= 0 && steps.slice(failure + 1).some((step) => !step.lastFailure);
+    case "change-of-sign-in": return steps.some((step) => step.newSignIn || step.answer?.startsWith("other-"));
+    case "keychain": return steps.some((step) => step.keychain);
+    default: return false;
+  }
+}
+
+function missingProof(before, after) {
+  if (!after) return "required route removed or renamed";
+  if (!after.required) return "candidate.required is no longer true";
+  for (const { fixture, steps, omitted = {}, ...expected } of before.cases) {
+    const current = after.cases?.find((c) => c.fixture === fixture);
+    if (!current) return `case ${fixture} missing`;
+    if (!retains(expected, current)) return `case ${fixture} lost or changed an expected value`;
+    if (!retains(assertedSteps(steps), assertedSteps(current.steps))) return `case ${fixture} lost a step or changed its expected values`;
+    for (const [name, reason] of Object.entries(omitted)) {
+      if (current.omitted?.[name] !== reason && !shows(current.steps ?? [], name)) {
+        return `case ${fixture} lost the reason for omitting ${name} without showing it`;
+      }
+    }
+  }
+  return null;
+}
+
+function readRoutes(commit) {
+  const { routes } = JSON.parse(execFileSync("git", ["cat-file", "blob", `${commit}:${REGISTRY}`], { encoding: "utf8" }));
+  if (!Array.isArray(routes)) throw new Error("missing routes");
+  const proofs = new Map();
+  for (const route of routes) {
+    const { id, candidate, journey } = route;
+    const cases = journey?.cases;
+    if (typeof id !== "string" || !id.trim() || proofs.has(id) || typeof candidate?.required !== "boolean" ||
+        (cases !== undefined && !Array.isArray(cases))) throw new Error("invalid route");
+    const fixtures = new Set();
+    for (const { fixture, steps } of cases ?? []) {
+      if (typeof fixture !== "string" || !fixture.trim() || fixtures.has(fixture) ||
+          (steps !== undefined && !Array.isArray(steps))) throw new Error("invalid journey case");
+      fixtures.add(fixture);
+    }
+    proofs.set(id, { required: candidate.required, cases: cases ?? [] });
+  }
+  return proofs;
+}
+
+// A separate target PR on main records "#123": {id, before, after}, with both proofs
+// shaped as {required, cases} and null for a removed route. Each line in the body
+// names one decision. The group may include earlier PRs that have yet to land on main.
+async function judgeRoutes({ number, base, head }, pull, main, env) {
+  let before, after;
+  try {
+    before = readRoutes(base);
+    after = readRoutes(head);
+  } catch {
+    return annotate("required reader routes", `Pull request #${number}: cannot read ${REGISTRY} at ${before ? head : base}.`);
+  }
+  const losses = [];
+  for (const [id, proof] of before) {
+    if (!proof.required) continue;
+    const proposed = after.get(id) ?? null;
+    const loss = missingProof(proof, proposed);
+    if (loss) losses.push({ loss, change: { id, before: proof, after: proposed } });
+  }
+  if (!losses.length) return;
+  // Both activation and decisions come from the trusted revision, never the proposed tree.
+  let decisions;
+  try {
+    decisions = JSON.parse(execFileSync("git", ["cat-file", "blob", `${main}:${ROUTE_DECISIONS}`], { encoding: "utf8" }));
+    if (typeof decisions.enforce !== "boolean") throw new Error("missing enforcement mode");
+  } catch {
+    return annotate("required reader routes", `Pull request #${number}: cannot read ${ROUTE_DECISIONS} on main.`);
+  }
+  const report = ({ change, loss }, message) => {
+    const text = `Pull request #${number}: ${change.id}: ${loss}. ${message}`;
+    if (decisions.enforce) annotate("required reader routes", text);
+    else console.log(`::warning title=required reader routes (#4329)::${data(text)}`);
+  };
+  // Issue checks may be off or exempt. Only a loss needs a body in that case.
+  if (!pull) {
+    try {
+      pull = (await readBatch({ pulls: [number] }, env)).pulls.get(number);
+    } catch (error) {
+      if (!(error instanceof ReadError)) throw error;
+      return report(losses[0], "Cannot read the current pull request body.");
+    }
+  }
+  const named = [...visible(pull.body).matchAll(/^Route decision: (#[1-9]\d*)[ \t]*$/gm)].map((m) => m[1]);
+  if (named.length) {
+    const sha = execFileSync("git", ["rev-parse", `${head}^2`], { encoding: "utf8" }).trim();
+    if (pull.headRefOid !== sha) return report(losses[0], "The decision must name the checked pull request head.");
+  }
+  for (const loss of losses) {
+    if (!named.some((key) => isDeepStrictEqual(decisions[key], loss.change))) {
+      report(loss, `Record this exact change in ${ROUTE_DECISIONS} on main first and name it with "Route decision: #<issue>".`);
+    }
+  }
+}
+
 // ---- pull requests this repository's own workflows open ----
 
-// They carry no issue and are asked neither question. pr: {ref, own, bot}: the head branch, whether it is in this
+// They carry no issue and skip the first two questions. pr: {ref, own, bot}: the head branch, whether it is in this
 // repository, and whether the workflow bot opened the pull request (unknown is not the bot).
 export function isExempt({ ref, own, bot }) {
   return own === true && bot === true && /^(train-revert\/pr-|data\/sync-|deps\/codexbar-v)/.test(ref);
@@ -118,6 +267,8 @@ export function isExempt({ ref, own, bot }) {
 // The train opens its revert with an author token. Its incident, created by the workflow bot,
 // records the PR number and the head the writer pushed. A branch or a copied body alone proves neither.
 const revertBranch = /^train-revert\/pr-\d+-[0-9a-f]{12}$/;
+const isWorkflowBot = (author) => author?.__typename === "Bot" && author.login === "github-actions";
+
 function revertIncident(pull, repo) {
   if (pull.isCrossRepository !== false || !pull.author?.login || !revertBranch.test(pull.headRefName)) return null;
   const prefix = `NEW-PR-REASON: train revert (D587 WP3, incident https://github.com/${repo}/issues/`;
@@ -127,7 +278,7 @@ function revertIncident(pull, repo) {
 }
 
 function recordedRevert(pull, incident, head) {
-  if (incident?.author?.__typename !== "Bot" || incident.author.login !== "github-actions") return false;
+  if (!isWorkflowBot(incident?.author)) return false;
   const record = /<!-- train-red-state (.*?) -->/s.exec(incident.body);
   if (!record) return false;
   let state;
@@ -137,6 +288,22 @@ function recordedRevert(pull, incident, head) {
   return state?.attribution?.kind === "culprit" && state.revertPr === pull.number &&
     /^[0-9a-f]{40}$/.test(head) && state.revertHead === head && pull.headRefOid === head &&
     pull.headRefName === `train-revert/pr-${culprit.pr}-${culprit.sha.slice(0, 12)}`;
+}
+
+// Adapt the REST evidence used by merge-gates to the same exact-head proof as the issue check.
+export async function generatedRevert(pr, readIssue) {
+  const repo = pr.base?.repo?.full_name;
+  const pull = {
+    number: pr.number, body: pr.body ?? "", author: pr.user,
+    headRefName: pr.head?.ref, headRefOid: pr.head?.sha,
+    isCrossRepository: !repo || pr.head?.repo?.full_name !== repo,
+  };
+  const number = revertIncident(pull, repo);
+  if (!number) return false;
+  const issue = await readIssue(number);
+  const author = issue?.user?.type === "Bot" && issue.user.login === "github-actions[bot]"
+    ? { __typename: "Bot", login: "github-actions" } : null;
+  return recordedRevert(pull, { author, body: issue?.body ?? "" }, pr.head.sha);
 }
 
 // ---- the issues a pull request belongs to ----
@@ -178,19 +345,25 @@ export function issueProblems(number, issue, repo) {
   if (!issue) return [`#${number} is not an issue of this repository. Name the issue, not a pull request.`];
   const problems = [];
   if (issue.state !== "OPEN") problems.push(`Issue #${number} is closed. Reopen it if work is left, or name the open issue this work belongs to.`);
-  if (issue.milestone?.state !== "OPEN" || issue.milestone.title.trim().toLowerCase() === "later") {
+  // The train deliberately opens incidents in Later to keep a proven release candidate unblocked (#4095).
+  const incident = isWorkflowBot(issue.author) && issue.labels?.nodes?.some((label) => label?.name === "train-red");
+  if (issue.milestone?.state !== "OPEN" || (issue.milestone.title.trim().toLowerCase() === "later" && !incident)) {
     const now = !issue.milestone ? "has no milestone" : issue.milestone.state !== "OPEN" ? "sits in a closed milestone" : 'sits in "Later"';
     problems.push(`Issue #${number} ${now}: move the issue to an open milestone other than "Later", or let this work wait.`);
   }
   if (!hasDoneWhen(issue.body)) problems.push(`Issue #${number} has no done-when. Add a "## Done when" section to the issue that says how one sees that it is finished.`);
-  const blockers = issue.blockedBy.nodes.filter((node) => node?.state === "OPEN");
-  const open = blockers.filter((node) => node.repository.nameWithOwner === repo).map((node) => `#${node.number}`);
-  const count = Math.max(blockers.length, issue.issueDependenciesSummary.blockedBy);
-  if (count) {
-    const hidden = count - open.length;
-    const named = [...open, ...(hidden ? [`${hidden} that cannot be named here`] : [])].join(", ");
-    problems.push(`Issue #${number} has an open blocker (${named}). Finish the blocker first, or remove the "blocked by" link if it no longer holds.`);
-  }
+  // Of `count` blockers only this repository's are named.
+  const named = (blockers, count) => {
+    const own = blockers.filter((node) => node.repository.nameWithOwner === repo).map((node) => `#${node.number}`);
+    const hidden = count - own.length;
+    return [...own, ...(hidden ? [`${hidden} that cannot be named here`] : [])].join(", ");
+  };
+  const open = issue.blockedBy.nodes.filter((node) => node?.state === "OPEN");
+  const count = Math.max(open.length, issue.issueDependenciesSummary.blockedBy);
+  if (count) problems.push(`Issue #${number} has an open blocker (${named(open, count)}). Finish the blocker first, or remove the "blocked by" link if it no longer holds.`);
+  // #4251: dropped work is not done work. GitHub's summary counts open blockers only, so the list alone tells of it.
+  const dropped = issue.blockedBy.nodes.filter((node) => node?.state === "CLOSED" && node.stateReason === "NOT_PLANNED");
+  if (dropped.length) problems.push(`Issue #${number} has a blocker closed as not planned (${named(dropped, dropped.length)}), so that work was not done. Remove the "blocked by" link if it no longer holds, or reopen the blocker and finish it.`);
   return problems;
 }
 
@@ -240,7 +413,8 @@ async function ask(query, variables, env, budget) {
 }
 
 const PULL = "number state body headRefName headRefOid isCrossRepository author{__typename login}";
-const ISSUE = "number state body author{__typename login} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state repository{nameWithOwner}}}";
+// Without enableDuplicate a duplicate reads as not planned.
+const ISSUE = "number state body author{__typename login} labels(first:100){nodes{name}} milestone{title state} issueDependenciesSummary{blockedBy} blockedBy(first:50){nodes{number state stateReason(enableDuplicate:true) repository{nameWithOwner}}}";
 
 // One request for any number of pull requests and issues: {pulls: Map number -> node, issues: Map number -> node, null or
 // the ReadError of that issue alone}. Every other answer that is not complete throws a ReadError.
@@ -285,13 +459,13 @@ export async function readBatch({ pulls = [], issues = [] }, env, budget = newBu
 // to ask), with {pull}, the node read.
 export async function judgeIssues(members, { env, group, off = false }) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan", budget = newBudget();
-  const pulls = members.map(({ number }) => number);
+  const pulls = members.filter((member) => !member.draft).map(({ number }) => number);
   const readable = (n) => n > 0 && n < 2 ** 31; // GraphQL takes no other number
   const named = off ? [] : [...new Set(members.flatMap((member) => member.named))].filter((n) => readable(n) && !pulls.includes(n)).slice(0, CANDIDATES);
-  const read = await readBatch({ pulls, issues: named }, env, budget);
+  const read = pulls.length || named.length ? await readBatch({ pulls, issues: named }, env, budget) : { issues: new Map() };
   const verdicts = new Map(), waiting = new Map();
   for (const member of members) {
-    const n = member.number, pull = read.pulls.get(n), list = off ? [] : ownIssues(pull.body, repo);
+    const n = member.number, pull = member.draft ?? read.pulls.get(n), list = off ? [] : ownIssues(pull.body, repo);
     const incident = revertIncident(pull, repo);
     // A pull request that has landed was judged before it did, and its issue may be closed since. Of a closed one nothing is asked.
     if (group ? pull.state === "MERGED" : pull.state !== "OPEN") verdicts.set(n, { pull, skip: "no longer open" });
@@ -331,7 +505,7 @@ export async function judgeIssues(members, { env, group, off = false }) {
   return verdicts;
 }
 
-const headOf = ({ headRefName, isCrossRepository, author }) => ({ ref: headRefName, own: !isCrossRepository, bot: author?.__typename === "Bot" && author.login === "github-actions" });
+const headOf = ({ headRefName, isCrossRepository, author }) => ({ ref: headRefName, own: !isCrossRepository, bot: isWorkflowBot(author) });
 
 // ---- the pull requests of this run ----
 
@@ -365,11 +539,39 @@ function unreadable(error, group = false) {
 
 function judgeTarget({ number, base, head, pr }, recorded = false) {
   if (recorded || isExempt(pr)) return console.log(`Approved target of #${number}: not asked, opened by a workflow of this repository.`);
-  const { product, targets, ok } = judgeCommits(base, head);
-  if (ok) return console.log(`Approved target of #${number}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
+  const { product, targets, nullMarks, ok } = judgeCommits(base, head);
+  if (nullMarks.length) return annotate("approved target", `${nullMarks.map(JSON.stringify).join(", ")}: code_differs is null. Remove the key.`);
+  const subject = number ? `Pull request #${number}` : "Local diff";
+  if (ok) {
+    const label = number ? `Approved target of #${number}` : subject;
+    return console.log(`${label}: ${targets.length} target file(s), ${product.length} product file(s); they do not travel together.`);
+  }
   const shown = (paths) => paths.map((path) => JSON.stringify(path)).join(", ");
-  annotate("approved target", `Pull request #${number} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
+  annotate("approved target", `${subject} changes the approved target (${shown(targets)}) together with product code (${shown(product)}).`);
   console.log("Put the target change in its own pull request and name its decision issue in the body. With product code, a state table row may remove its `code_differs` mark, remove names from the closing `[differs: ...]` tag, or add or replace engine scene names in `scene`. Nothing else in the table may change.");
+}
+
+async function preflight([base, head, bodyFile], env, repo) {
+  const member = { base, head, pr: {} };
+  judgeTarget(member);
+  if (process.exitCode) return;
+  const skip = (reason) => {
+    console.log(`approved target: SKIP ${reason}`);
+    process.exitCode = 2;
+  };
+  if (!bodyFile) return skip("no PR body draft for the issue check");
+  const body = readFileSync(bodyFile, "utf8");
+  const draft = { body, state: "OPEN" };
+  const named = ownIssues(body, repo);
+  try {
+    const verdicts = await judgeIssues([{ ...member, number: 0, draft, named }], { env });
+    const { problems, error } = verdicts.get(0);
+    for (const problem of problems) annotate(ISSUE_TITLE, problem);
+    if (error && !problems.length) skip(error.message);
+  } catch (error) {
+    if (!(error instanceof ReadError)) throw error;
+    skip(error.message);
+  }
 }
 
 async function startOfWork(argv, env, repo) {
@@ -399,6 +601,8 @@ async function judgeEvent(env, repo) {
   for (const member of members) {
     const verdict = verdicts.get(member.number);
     judgeTarget(verdict?.pull ? { ...member, pr: headOf(verdict.pull) } : member, verdict?.exempt);
+    const main = group || (own.base && own.base.ref !== "main") ? "refs/remotes/origin/main" : member.base;
+    await judgeRoutes(member, verdict?.pull, main, env);
   }
   if (off) return;
   if (failure) unreadable(failure, group);
@@ -415,6 +619,7 @@ async function judgeEvent(env, repo) {
 async function main(argv, env) {
   const repo = env.GITHUB_REPOSITORY || "modelplan/modelplan";
   if (!argv.length) return judgeEvent(env, repo);
+  if (argv[0] === "--preflight") return preflight(argv.slice(1), env, repo);
   try { await startOfWork(argv, env, repo); } catch (error) { if (!(error instanceof ReadError)) throw error; unreadable(error); }
 }
 

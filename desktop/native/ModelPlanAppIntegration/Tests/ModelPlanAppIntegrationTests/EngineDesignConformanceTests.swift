@@ -18,7 +18,7 @@ import ModelPlanEngineClient
         let store=try SettingsStore(url:root.appendingPathComponent("settings.json"))
         _ = try await store.update { $0.showDock=true }
         let entry=app(store);await entry.prepare()
-        addTeardownBlock { @MainActor in entry.composition.dock.close() }
+        tearDownOnMain { entry.composition.dock.close() }
         await entry.setDockShown(false,commit:{ _ in throw WriteFailed() })
         XCTAssertEqual(entry.showFeedbackText(.english),"Could not hide Quota Bar. Check Settings and try again.")
         let kept=await store.snapshot()
@@ -42,7 +42,7 @@ import ModelPlanEngineClient
         let entry = app(store, cockpitEntryEnabled: true)
         await entry.prepare(); entry.allowDockPresentation()
         let dock = entry.composition.dock
-        addTeardownBlock { @MainActor in dock.close() }
+        tearDownOnMain { dock.close() }
         var selections: [TEDeckScope] = []
         dock.teWidgetEntryRequested = { id, _ in
             selections.append(id.map(TEDeckScope.subscription) ?? .all)
@@ -102,27 +102,25 @@ import ModelPlanEngineClient
         XCTAssertTrue(collapsed.preferences.showDock, "Auto-Collapse never turns the widget off")
         dock.close();restarted.composition.dock.close()
     }
-    /// The widget and status menus both offer Reset Position and run the same reset; the standard app menu
-    /// (shown only while Settings is open) carries Settings, Close Window and Quit with their shortcuts.
+    /// The widget and status menus leave placement to the Deck; the standard app menu
+    /// carries About, Settings, Close and Quit with their shortcuts.
     func testWidgetAndStatusMenusOfferResetPositionAndTheAppMenuHasCloseWindow() async throws {
         let root=FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at:root) }
         let store=try SettingsStore(url:root.appendingPathComponent("settings.json"))
-        let entry=app(store);var resets=0
-        entry.resetCockpitPosition={ resets+=1 }
+        let entry=app(store)
         try await store.update { $0.language = .english };await entry.prepare();entry.allowDockPresentation()
         let dock=entry.composition.dock.menu()
-        let widgetIndex=try XCTUnwrap(dock.items.firstIndex { $0.title == "Reset Position" })
-        dock.performActionForItem(at:widgetIndex)
+        XCTAssertFalse(dock.items.contains { $0.title == "Reset Position" })
         let status=try XCTUnwrap(entry.liveStatusMenu)
-        let statusIndex=try XCTUnwrap(status.items.firstIndex { $0.title == "Reset Position" })
-        status.performActionForItem(at:statusIndex)
-        XCTAssertEqual(resets,2,"both menus return the cockpit under the icon")
+        XCTAssertFalse(status.items.contains { $0.title == "Reset Position" })
         let application=try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
         let close=try XCTUnwrap(application.items.first { $0.keyEquivalent == "w" })
-        XCTAssertEqual(close.title,"Close Window")
+        XCTAssertEqual(application.items.filter { !$0.isSeparatorItem }.map(\.title), ["About ModelPlan", "Settings…", "Close", "Quit ModelPlan"])
+        XCTAssertEqual(close.title,"Close")
         try await store.update { $0.language = .chinese };await entry.prepare()
-        XCTAssertEqual(close.title,"关闭窗口","the app menu follows the app language")
+        XCTAssertEqual(close.title,"关闭","the app menu follows the app language")
+        XCTAssertEqual(application.items.filter { !$0.isSeparatorItem }.map(\.title), ["关于 ModelPlan", "设置…", "关闭", "退出 ModelPlan"])
         try await store.update { $0.language = .english };await entry.prepare()
         XCTAssertEqual(close.keyEquivalent,"w");XCTAssertEqual(close.action,#selector(NSWindow.performClose(_:)))
         XCTAssertTrue(application.items.contains { $0.keyEquivalent == "q" && $0.action == #selector(NSApplication.terminate(_:)) })
@@ -137,24 +135,19 @@ import ModelPlanEngineClient
             for language in [SettingsLanguage.chinese,.english] {
                 try await store.update { $0.language=language };await entry.prepare();entry.allowDockPresentation()
                 let en=language == .english
-                // Owner HIG decision 11-06: [Auto-Collapse ✓, Settings…, Reset Position] — [Quit ModelPlan]; no Hide item, no shortcuts (D37).
                 let dock=entry.composition.dock.menu().items
                 let dockTitles=dock.map { $0.isSeparatorItem ? "—" : $0.title }
-                let group=[en ? "Auto-Collapse" : "自动收起",en ? "Settings…" : "设置…",en ? "Reset Position" : "重置位置","—",en ? "Quit ModelPlan" : "退出 ModelPlan"]
-                XCTAssertEqual(dockTitles,enabled ? [en ? "Open Deck" : "打开完整面板","—"]+group : group)
-                XCTAssertFalse(dockTitles.contains { $0.contains("Hide") || $0.contains("隐藏") || $0.contains("Close") || $0.contains("关闭") })
-                let toggle=try XCTUnwrap(dock.first { $0.title == (en ? "Auto-Collapse" : "自动收起") })
+                XCTAssertEqual(dockTitles, en ? ["Size", "Auto-collapse", "Hide Quota Bar", "—", "Settings…", "Help…"] : ["大小", "自动收起", "隐藏额度条", "—", "设置…", "帮助…"])
+                let toggle=try XCTUnwrap(dock.first { $0.title == (en ? "Auto-collapse" : "自动收起") })
                 let storedAutoHide=await store.snapshot().preferences.autoHide
                 XCTAssertEqual(toggle.state,storedAutoHide ? .on : .off)
                 let settings=try XCTUnwrap(dock.first { $0.title == (en ? "Settings…" : "设置…") })
                 // D37 (11-06): the widget's contextual menu shows no shortcut hints.
                 XCTAssertEqual(settings.keyEquivalent,"")
-                let quit=try XCTUnwrap(dock.last)
-                XCTAssertEqual(quit.keyEquivalent,"")
+                XCTAssertEqual(dock.first?.submenu?.items.map(\.title), en ? ["Small", "Medium", "Large"] : ["小", "中", "大"])
                 XCTAssertTrue(dock.allSatisfy { $0.keyEquivalent.isEmpty }, "no item in the widget menu carries a shortcut")
                 let titles=try XCTUnwrap(entry.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
-                // MENU-50: the fixed items end the menu.
-                XCTAssertEqual(Array(titles.suffix(4)),en ? ["Settings…","Help…","Send Feedback…","Quit ModelPlan"]:["设置…","帮助…","发送反馈…","退出 ModelPlan"])
+                XCTAssertEqual(Array(titles.suffix(5)),en ? ["Settings…","About ModelPlan","Help…","Send Feedback…","Quit ModelPlan"]:["设置…","关于 ModelPlan","帮助…","发送反馈…","退出 ModelPlan"])
                 XCTAssertFalse(titles.contains { $0.contains(" / ") })
             }
             entry.composition.dock.close()

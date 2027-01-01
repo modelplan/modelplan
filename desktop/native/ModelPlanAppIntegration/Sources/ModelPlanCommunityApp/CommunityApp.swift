@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import Darwin
 import ModelPlanSettings
 import ModelPlanShell
 import ModelPlanCommunityHost
@@ -12,6 +13,13 @@ import ModelPlanWire
 /// Normal entry is above both packages. Probe modes remain in the shared root host and skip Settings.
 @main struct CommunityApp {
     @MainActor static func main() {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--reset"]) {
+            Task { @MainActor in
+                await reset()
+                exit(0)
+            }
+            dispatchMain()
+        }
         // D164: resolve the profile before anything reads or writes a store; a fresh profile also
         // refuses to start with an engine that would not follow it.
         ProfileRoot.current.prepareLaunch(helper: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"))
@@ -140,6 +148,53 @@ import ModelPlanWire
         NSApplication.shared.delegate = delegate
         withExtendedLifetime((delegate, dock, surfaces)) { NSApplication.shared.run() }
     }
+    /// Run before opening any stores or starting an engine that could write a key back.
+    @MainActor private static func reset() async {
+        let language = SettingsLanguage.resolve(preferredLanguages: Locale.preferredLanguages)
+        func fail(_ text: SettingsText) -> Never {
+            fputs(text.value(language) + "\n", stderr)
+            exit(1)
+        }
+        let helper = Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan").path
+        guard !ProfileRoot.current.isFresh, isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1,
+              FileManager.default.isExecutableFile(atPath: helper) else {
+            fail(.init("Run the installed app’s reset in Terminal on the real profile.", "请在终端中使用已安装的应用重置真实配置。"))
+        }
+        // Check the file plan and the bundled helper before touching any Keychain items.
+        let preview = Process()
+        preview.executableURL = URL(fileURLWithPath: helper)
+        preview.arguments = ["app-reset-files", "--preview"]
+        preview.standardInput = FileHandle.nullDevice
+        do { try preview.run() } catch {
+            fail(.init("Could not preview the reset.", "无法预览重置。"))
+        }
+        preview.waitUntilExit()
+        switch AppResetConfirmation.preview(reason: preview.terminationReason, status: preview.terminationStatus) {
+        case .failed(let message): fail(message)
+        case .reportedByHelper: exit(1)
+        case .ready(let warning): print(warning.value(language))
+        }
+        let confirmation = AppResetConfirmation.word
+        print(SettingsText("Quit ModelPlan first. Type \(confirmation) to continue.", "请先退出 ModelPlan。输入 \(confirmation) 继续。").value(language))
+        let result = await AppResetConfirmation.run(input: readLine(), language: language) {
+            guard await ReaderKeyVault.installed().resetKeys() else {
+                fail(.init("Keychain reset incomplete. Use the signed app and unlock the login Keychain, then retry.",
+                           "钥匙串重置未完成。请使用已签名的应用并解锁登录钥匙串后重试。"))
+            }
+            // Replace this process so the helper's running-app check still protects other instances.
+            fail(AppResetConfirmation.startFileReset(helper))
+        }
+        switch result {
+        case .cancelled(let message):
+            print(message)
+        case .appOpen(let message):
+            fputs(message + "\n", stderr)
+            exit(1)
+        case .confirmed:
+            break
+        }
+    }
+
     @MainActor private static func runEngineRows() {
         let profile = ProfileRoot.current
         // SWIFT-04: a failed open is shown (Retry / Quit) instead of ending the launch silently; lock contention from
@@ -167,7 +222,7 @@ import ModelPlanWire
             credentialReader: SecurityItemReader())
         NSApplication.shared.delegate = app
         // D57: once the run loop is up, ask the person to remove a pre-rename app that is still running.
-        Task { @MainActor in LegacyAppNotice.presentIfNeeded() }
+        Task { @MainActor in await LegacyAppNotice.presentIfNeeded() }
         withExtendedLifetime(app) { NSApplication.shared.run() }
     }
 

@@ -14,14 +14,22 @@ private let zaiScope = "zai.account_usage.api_key"
 /// The backend as the last comparison left it: a found key, or one that only the signed app reads (P2-54).
 @MainActor private final class ComparedKeys: ReaderKeyBackend {
     var found = false, signedAppKeeps = false
-    private var state: ReaderKeyStatus { .init(present: signedAppKeeps, region: nil, inKeychain: signedAppKeeps, foundInKeychain: found, keptBySignedApp: signedAppKeeps) }
+    /// What the next comparison finds, when it differs from the last one.
+    var decided = false
+    private(set) var removals = 0
+    private var state: ReaderKeyStatus {
+        if unconfirmed && !decided { return ReaderKeyStatus(present: true, region: .global, inKeychain: true).unconfirmedSave() }
+        return .init(present: signedAppKeeps, region: nil, inKeychain: signedAppKeeps, foundInKeychain: found, keptBySignedApp: signedAppKeeps)
+    }
     func status(_ provider: ReaderKeyProvider) async -> ReaderKeyStatus { state }
     func set(_ provider: ReaderKeyProvider, key: String, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
     func test(_ provider: ReaderKeyProvider, key: String?, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
-    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
+    func remove(_ provider: ReaderKeyProvider) async -> ReaderKeyReply { removals += 1; return .init(outcome: .failed, status: state) }
     func useFound(_ provider: ReaderKeyProvider, region: ReaderKeyRegion?) async -> ReaderKeyReply { .init(outcome: .failed, status: state) }
     func offersFoundKey(_ provider: ReaderKeyProvider) -> Bool { found }
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
+    var unconfirmed = false
+    func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { unconfirmed }
     var refused = false
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
@@ -244,12 +252,32 @@ private actor KeyEngine: EngineClient {
         XCTAssertFalse(status.inKeychain)
         XCTAssertEqual(manager.snapshot()["savesInKeychain"] as? Bool, true)
         XCTAssertEqual(try zcodeRow(manager)["savedInKeychain"] as? Bool, false)
+        // The row names where this key is, not where the next one would go.
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        page.preview.reveal("zai")
+        let words = try page.words("zai")
+        let file = ["The API key is kept in a restricted local file and used only for quota", "密钥存于本机受限文件，只用来问额度"]
+        let keychain = ["The API key is kept in the macOS Keychain and used only for quota", "密钥存在 macOS 钥匙串，只用来问额度"]
+        XCTAssertTrue(words.contains(where: file.contains), "\(words)")
+        XCTAssertFalse(words.contains(where: keychain.contains), "\(words)")
     }
 
     func testTESubscriptionsOffersSecureKeyEntryWithLocalHistoryAlreadyReading() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-key-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
-        let (manager, _, client) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
+        let (manager, entry, client) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        tearDownOnMain { page.close() }
+        page.preview.reveal("zai")
+        try page.press("key.zai")
+        let sheet = try XCTUnwrap(page.window.attachedSheet)
+        let fields = descendants(try XCTUnwrap(sheet.contentView)).compactMap { $0 as? NSSecureTextField }
+        XCTAssertEqual(fields.count, 1)
+        XCTAssertTrue(fields.first?.stringValue.isEmpty == true)
+        page.window.endSheet(sheet, returnCode: .alertSecondButtonReturn)
         let row = try zcodeRow(manager)
         XCTAssertEqual(row["status"] as? String, "reading")
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("key"))
@@ -262,7 +290,7 @@ private actor KeyEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-found-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var context = SettingsPageContext()
-        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "keychain_not_found", tool: "zai")]
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, cause: .words("keychain_not_found", tool: "zai"), tool: "zai")]
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
         let keys = ComparedKeys()
         entry.readerKeys = keys
@@ -270,10 +298,123 @@ private actor KeyEngine: EngineClient {
         keys.found = true
         XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
         keys.found = false
+        // #4292: an unconfirmed Save has the key step too, where both keys can be removed.
+        keys.unconfirmed = true
+        XCTAssertTrue(try XCTUnwrap(try zcodeRow(manager)["actions"] as? [String]).contains("key"))
+        keys.unconfirmed = false
         let signedAppLines = [ReaderKeyStatus.keptBySignedAppLine.english, ReaderKeyStatus.keptBySignedAppLine.chinese]
         XCTAssertFalse(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
         keys.signedAppKeeps = true
         XCTAssertTrue(signedAppLines.contains(try XCTUnwrap(try zcodeRow(manager)["reasonLabel"] as? String)))
+    }
+
+    /// #4269: "Test and add" of a first key whose answer is lost goes on to the step that says the key is there, with
+    /// Use and Remove, and not to a result that says it was not saved. The site chosen for the paste stays chosen.
+    func testTESubscriptionsOffersTheKeyThatALostFirstSaveLeft() async throws {
+        try await withLostFirstSaveSheet()
+    }
+
+    func withLostFirstSaveSheet(language requestedLanguage: SettingsLanguage? = nil,
+                                capture: ((NSWindow) async throws -> Void)? = nil) async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-lost-first-" + UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .unset, history: .allowed), root: root)
+        entry.readerKeys = await lostFirstSaveBackend()
+        if let language = requestedLanguage {
+            try await manager.editor.store.update {
+                $0.language = language
+                $0.followsSystemLanguage = false
+            }
+        }
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        defer { page.close() }
+        page.preview.reveal("zai")
+        try page.press("key.zai")
+        let paste = try XCTUnwrap(page.window.attachedSheet)
+        let inputs = descendants(try XCTUnwrap(paste.contentView))
+        let field = try XCTUnwrap(inputs.compactMap { $0 as? NSSecureTextField }.first)
+        let site = try XCTUnwrap(inputs.compactMap { $0 as? NSPopUpButton }.first)
+        field.stringValue = fakeKey
+        site.selectItem(at: 1)
+        page.window.endSheet(paste, returnCode: .alertFirstButtonReturn)
+        try await page.wait { page.window.attachedSheet != nil && page.window.attachedSheet !== paste }
+        let offer = descendants(try XCTUnwrap(page.window.attachedSheet?.contentView))
+        let language = manager.editor.snapshot?.preferences.language ?? .fallback
+        XCTAssertTrue(offer.contains { ($0 as? NSTextField)?.stringValue == ReaderKeyStatus.foundLine.value(language) })
+        let titles = offer.filter { !($0 is NSPopUpButton) }.compactMap { ($0 as? NSButton)?.title }
+        for title in [SettingsText("Use this key", "使用这个密钥"), SettingsText("Remove", "移除")] {
+            XCTAssertTrue(titles.contains(title.value(language)), title.english)
+        }
+        XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.indexOfSelectedItem, 1)
+        if let capture {
+            XCTAssertEqual(language, requestedLanguage)
+            XCTAssertTrue(titles.contains(SettingsText("Cancel", "取消").value(language)))
+            XCTAssertEqual(offer.compactMap { $0 as? NSPopUpButton }.first?.titleOfSelectedItem,
+                           ReaderKeyRegion.china.title.value(language))
+            try await capture(XCTUnwrap(page.window.attachedSheet))
+        }
+    }
+
+    /// #4292: two keys wait. The sheet asks for no third one, only for their removal, and Return presses nothing.
+    func testTheUnconfirmedKeySheetOffersOnlyRemoveAndCancel() throws {
+        _ = NSApplication.shared
+        for (language, titles) in [(SettingsLanguage.english, ["Remove", "Cancel"]), (.chinese, ["移除", "取消"])] {
+            for provider in ReaderKeyProvider.allCases {
+                let alert = TEManagedSubscriptions.unconfirmedKeyAlert(provider, language: language)
+                let views = descendants(try XCTUnwrap(alert.window.contentView))
+                XCTAssertFalse(views.contains { $0 is NSSecureTextField }); XCTAssertFalse(views.contains { $0 is NSPopUpButton })
+                XCTAssertNil(alert.accessoryView)
+                XCTAssertEqual(alert.buttons.map { $0.title }, titles)
+                XCTAssertEqual(alert.buttons.map { $0.keyEquivalent }, ["", "\u{1b}"])
+                XCTAssertNil(alert.window.defaultButtonCell)
+                XCTAssertEqual(alert.informativeText, ReaderKeyStatus.unconfirmedLine.value(language))
+            }
+        }
+    }
+
+    /// #4292: the row's key step opens that sheet, Remove there takes the pair away, and a pair the engine can decide by
+    /// now gets the ordinary sheet.
+    func testTESubscriptionsNamesAnUnconfirmedSaveAndOpensItsOwnSheet() async throws {
+        // The engine's own reason, and the one of an earlier reading, which only says that no key was given.
+        for code in ["key_save_unconfirmed", "keychain_not_found"] {
+            let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-unconfirmed-" + UUID().uuidString)
+            defer { try? FileManager.default.removeItem(at: root) }
+            var context = SettingsPageContext()
+            context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, cause: .words(code, tool: "zai"), tool: "zai")]
+            let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
+            let keys = ComparedKeys()
+            keys.unconfirmed = true; keys.refused = true
+            entry.readerKeys = keys
+            await manager.editor.reload()
+            let row = try zcodeRow(manager), actions = try XCTUnwrap(row["actions"] as? [String])
+            XCTAssertEqual(row["reason"] as? String, "key_save_unconfirmed", code)
+            let reasons = [ReaderKeyStatus.unconfirmedReason.english, ReaderKeyStatus.unconfirmedReason.chinese]
+            XCTAssertTrue(reasons.contains(try XCTUnwrap(row["reasonLabel"] as? String)), code)
+            XCTAssertEqual(row["keyUnconfirmed"] as? Bool, true, code); XCTAssertNil(row["keyRefused"], code)
+            XCTAssertTrue(actions.contains("key"), code); XCTAssertFalse(actions.contains("retry"), code)
+
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            page.preview.reveal("zai")
+            try page.press("key.zai")
+            try await page.wait { page.window.attachedSheet != nil }
+            let sheet = try XCTUnwrap(page.window.attachedSheet)
+            XCTAssertFalse(descendants(try XCTUnwrap(sheet.contentView)).contains { $0 is NSSecureTextField }, code)
+            page.window.endSheet(sheet, returnCode: .alertFirstButtonReturn)
+            try await page.wait { keys.removals == 1 }
+            // The result of that Remove.
+            try await page.wait { page.window.attachedSheet != nil && page.window.attachedSheet !== sheet }
+            page.window.endSheet(try XCTUnwrap(page.window.attachedSheet), returnCode: .alertFirstButtonReturn)
+            try await page.wait { page.window.attachedSheet == nil }
+
+            keys.decided = true
+            try page.press("key.zai")
+            try await page.wait { page.window.attachedSheet != nil }
+            let ordinary = try XCTUnwrap(page.window.attachedSheet)
+            XCTAssertTrue(descendants(try XCTUnwrap(ordinary.contentView)).contains { $0 is NSSecureTextField }, code)
+            page.window.endSheet(ordinary, returnCode: .cancel)
+        }
     }
 
     /// #2986: the Deck's list names a refused saved key and offers the key step, not a retry, also while another source reads.
@@ -281,13 +422,24 @@ private actor KeyEngine: EngineClient {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
         var context = SettingsPageContext()
-        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, causeCode: "saved_key_refused", tool: "zai")]
+        context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable, cause: .words("saved_key_refused", tool: "zai"), tool: "zai")]
         let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
         entry.readerKeys = ComparedKeys()
         let row = try zcodeRow(manager), actions = try XCTUnwrap(row["actions"] as? [String])
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        tearDownOnMain { page.close() }
+        page.preview.reveal("zai")
+        try page.press("key.zai")
+        let sheet = try XCTUnwrap(page.window.attachedSheet)
+        let buttons = descendants(try XCTUnwrap(sheet.contentView)).compactMap { ($0 as? NSButton)?.title }
+        let english = manager.editor.snapshot?.preferences.language == .english
+        XCTAssertTrue(buttons.contains(english ? "Replace" : "更换"))
+        XCTAssertTrue(buttons.contains(english ? "Remove" : "移除"))
+        page.window.endSheet(sheet, returnCode: .alertThirdButtonReturn)
         XCTAssertEqual(row["status"] as? String, "failed"); XCTAssertEqual(row["keyRefused"] as? Bool, true)
         XCTAssertTrue(actions.contains("key")); XCTAssertFalse(actions.contains("retry"))
-        XCTAssertTrue([ReaderCauseTable.savedKeyRefused.english, ReaderCauseTable.savedKeyRefused.chinese].contains(try XCTUnwrap(row["reasonLabel"] as? String)))
+        XCTAssertTrue([ReaderKeyStatus.refusedLine.english, ReaderKeyStatus.refusedLine.chinese].contains(try XCTUnwrap(row["reasonLabel"] as? String)))
 
         let other = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-reading-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: other) }
@@ -307,9 +459,15 @@ private actor KeyEngine: EngineClient {
         let row = try zcodeRow(manager)
         XCTAssertEqual(row["status"] as? String, "reading")
         XCTAssertTrue(try XCTUnwrap(row["actions"] as? [String]).contains("history"))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        manager.perform(tool: "zai", action: "history", window: window)
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        tearDownOnMain { page.close() }
+        let window = page.window
+        page.preview.reveal("zai")
+        XCTAssertNil(page.find("subscriptions.confirm.zai"))
+        try page.press("history.zai")
+        XCTAssertTrue(try page.words("zai").contains("~/.zcode/cli/db/db.sqlite"))
+        XCTAssertNotNil(page.find("subscriptions.confirm.zai"))
         XCTAssertEqual(manager.snapshot()["subscriptionPending"] as? [String: String], ["id": "zai", "action": "history"])
         guard case .confirmation(let confirmation) = entry.controller.phase else { return XCTFail("expected separate history confirmation") }
         XCTAssertEqual(confirmation.intent.allowIDs, ["zai.local_history"])
@@ -322,6 +480,7 @@ private actor KeyEngine: EngineClient {
 
         entry.acceptedFacts(try zcodeFacts(key: .allowed, history: .denied))
         manager.factsChanged()
+        XCTAssertNil(page.find("subscriptions.confirm.zai"))
         XCTAssertNil(manager.snapshot()["subscriptionPending"])
         let denied = try zcodeRow(manager)
         XCTAssertFalse(try XCTUnwrap(denied["actions"] as? [String]).contains("history"))
@@ -349,7 +508,7 @@ private actor KeyEngine: EngineClient {
         let bundle = directory.appendingPathComponent("ModelPlan.app")
         try FileManager.default.createDirectory(at: bundle.appendingPathComponent("Contents"), withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
-        // A TE build: only there does the Subscriptions window exist.
+        // A TE build: only there does Settings offer Hide.
         try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true], format: .xml, options: 0)
             .write(to: bundle.appendingPathComponent("Contents/Info.plist"))
         let store = try SettingsStore(url: directory.appendingPathComponent("preferences.json"))
@@ -363,7 +522,7 @@ private actor KeyEngine: EngineClient {
         context.subscriptions = [
             .init(id: stable, name: .init("Codex", "Codex"), source: .unavailable, tool: "codex"),
             .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
-                  causeCode: "file_unreadable", tool: "cursor"),
+                  cause: .words("file_unreadable", tool: "cursor"), tool: "cursor"),
         ]
         app.update(context: context)
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -371,10 +530,11 @@ private actor KeyEngine: EngineClient {
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
         let entry = ScopeConsentEntry(client: SettingsJourneyClient(store: EngineStore(), rows: rows), ready: { true })
         let panel = TEManagedSubscriptions(entry: entry, editor: app.editor, focus: nil)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.orderFront(nil)
-        defer { window.orderOut(nil) }
+        let fact = try WireConsentScope(scope: "cursor.runtime_usage", tool: "cursor", route: .runtimeRpc,
+            detected: true, retired: false, state: .unset, defaultCheck: false, cleanupPending: false)
+        entry.acceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [fact]))
+        let page = try SubscriptionPage(panel, entry: entry)
+        tearDownOnMain { page.close() }
         func sent(_ expected: [String]) async throws {
             for _ in 0..<200 {
                 if owner.appearance.hiddenMembers == expected { return }
@@ -383,28 +543,23 @@ private actor KeyEngine: EngineClient {
             XCTAssertEqual(owner.appearance.hiddenMembers, expected)
         }
 
-        panel.perform(tool: "cursor", action: "dismiss", window: window)
+        try page.press("details.cursor")
+        try page.press("dismiss.cursor")
         try await sent(["cursor"])
-        panel.perform(tool: stable, action: "dismiss", window: window)
+        try page.press("details." + stable)
+        try page.press("dismiss." + stable)
         try await sent([stable, "cursor"])
         // A cockpit opened later starts from the saved settings.
         owner.adoptAppearance(await store.snapshot(), applied: nil)
         XCTAssertEqual(owner.appearance.hiddenMembers, [stable, "cursor"])
-        panel.perform(tool: "cursor", action: "restore", window: window)
+        try page.press("restore.cursor")
         try await sent([stable])
-        panel.perform(tool: stable, action: "restore", window: window)
+        try page.press("restore." + stable)
         try await sent([])
     }
 
     func testPermissionSheetsReportFailureAndKeepTheDenialUntilAgreement() async throws {
         let id = "0000000000000011"
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: .titled,
-                              backing: .buffered, defer: false)
-        window.orderFront(nil)
-        defer {
-            if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
-            window.orderOut(nil)
-        }
         for (action, state, message) in [("remove", WireConsentState.allowed, "没有移除，请再试一次"),
                                          ("allow", .denied, "没有允许读取，请再试一次")] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
@@ -414,7 +569,11 @@ private actor KeyEngine: EngineClient {
             if action == "allow" { try await manager.editor.commit(TESurfaceEdit.removedSubscription("codex", true)) }
             var spoken: [String] = []
             manager.announce = { _, text in spoken.append(text) }
-            manager.perform(tool: id, action: action, window: window)
+            let page = try SubscriptionPage(manager, entry: entry)
+            defer { page.close() }
+            let window = page.window
+            page.preview.reveal(id)
+            try page.press(action + "." + id)
             let sheet = try XCTUnwrap(window.attachedSheet)
             let before = await client.grantCount()
             XCTAssertEqual(before, 0)
@@ -424,10 +583,14 @@ private actor KeyEngine: EngineClient {
             XCTAssertEqual(spoken, ["Codex。" + message])
             let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
             XCTAssertEqual(rows.first?["notice"] as? String, message)
-            XCTAssertEqual(rows.first?["attached"] as? Bool, true)
+            XCTAssertTrue(try page.words(id).contains(message))
+            // #4078: a grant that was not sent leaves the removed mark as it was. A failed removal keeps the
+            // subscription listed; adding a removed one again keeps it removed.
+            let listed = action == "remove"
+            XCTAssertEqual(rows.first?["attached"] as? Bool, listed)
             let (restarted, _, _) = try await TEManagedSubscriptionsTests.manager(state, directory: root)
-            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, true)
-            XCTAssertNil(restarted.editor.snapshot?.preferences.te.removedSubscriptions)
+            XCTAssertEqual(try TEManagedSubscriptionsTests.row(restarted)["attached"] as? Bool, listed)
+            XCTAssertEqual(restarted.editor.snapshot?.preferences.te.removedSubscriptions, listed ? nil : ["codex"])
             XCTAssertEqual(entry.controller.isReading("codex.runtime_usage"), state == .allowed)
             let calls = await client.grantCount()
             XCTAssertEqual(calls, 1)
@@ -459,13 +622,14 @@ private actor KeyEngine: EngineClient {
             detected: true, retired: false, state: .allowed, defaultCheck: false, cleanupPending: false)
         entry.controller.receiveAcceptedFacts(try WireConsentFacts(consentTextVersion: 17, scopes: [scope]))
         let manager = TEManagedSubscriptions(entry: entry, editor: editor, focus: id)
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.orderFront(nil)
-        defer {
+        let page = try SubscriptionPage(manager, entry: entry)
+        let window = page.window
+        tearDownOnMain {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertThirdButtonReturn) }
-            window.orderOut(nil)
+            page.close()
         }
+        XCTAssertNil(page.find("subscriptions.remove." + id))
+        try page.press("details." + id)
 
         func isHidden() -> Bool { editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
         func until(_ predicate: () -> Bool) async throws {
@@ -475,7 +639,7 @@ private actor KeyEngine: EngineClient {
             }
             XCTFail("Subscription visibility action did not finish")
         }
-        manager.perform(tool: id, action: "remove", window: window)
+        try page.press("remove." + id)
         let cancelled = try XCTUnwrap(window.attachedSheet)
         XCTAssertNil(cancelled.defaultButtonCell)
         window.endSheet(cancelled, returnCode: .alertThirdButtonReturn)
@@ -485,7 +649,7 @@ private actor KeyEngine: EngineClient {
         }
         XCTAssertFalse(isHidden())
 
-        manager.perform(tool: id, action: "remove", window: window)
+        try page.press("remove." + id)
         window.endSheet(try XCTUnwrap(window.attachedSheet), returnCode: .alertSecondButtonReturn)
         try await until { isHidden() }
         let stored = await editor.store.snapshot()
@@ -495,13 +659,16 @@ private actor KeyEngine: EngineClient {
         XCTAssertEqual(managed.first?["actions"] as? [String], ["move", "alias", "restore"])
         XCTAssertTrue(entry.controller.isAllowed(scope.scope))
 
-        manager.move(tool: id, to: other, window: window)
+        let toggle = try XCTUnwrap(page.find("subscriptions.visible." + id) as? NSSwitch)
+        XCTAssertEqual(toggle.state, .off)
+        let move = try XCTUnwrap(toggle.accessibilityCustomActions()?.first)
+        XCTAssertTrue(move.handler?() == true)
         try await until {
             (try? editor.snapshot?.preferences.presentedSubscriptionIDs([id, other], includingHidden: true)) == [other, id]
         }
         XCTAssertTrue(isHidden())
 
-        manager.perform(tool: id, action: "restore", window: window)
+        try page.press("restore." + id)
         try await until { !isHidden() }
         let restored = await editor.store.snapshot()
         XCTAssertEqual(try restored.preferences.presentedSubscriptionIDs([id, other]), [other, id])
@@ -522,15 +689,18 @@ private actor KeyEngine: EngineClient {
         let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
         let row = try XCTUnwrap(rows.first { ($0["id"] as? String) == "claude" })
         XCTAssertTrue(try XCTUnwrap(row["location"] as? String).contains("Keychain"))
-        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 300, height: 200), styleMask: [.titled],
-                              backing: .buffered, defer: false)
-        window.orderFront(nil)
-        defer {
+        await manager.editor.reload()
+        let page = try SubscriptionPage(manager, entry: entry)
+        let window = page.window
+        tearDownOnMain {
             if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .alertSecondButtonReturn) }
-            window.orderOut(nil)
+            page.close()
         }
+        try page.press("connect")
+        try page.press("details.claude")
+        XCTAssertNil(page.find("subscriptions.key.claude"))
         func openSheet() throws -> NSWindow {
-            manager.perform(tool: "claude", action: "allow", window: window)
+            try page.press("allow.claude")
             return try XCTUnwrap(window.attachedSheet)
         }
         func waitForCompletion(_ predicate: () async -> Bool) async throws {
@@ -619,14 +789,27 @@ private actor KeyEngine: EngineClient {
         // SET-9-41: open the app's own Settings window (the production rows layout, with the production row actions) and drive
         // the key entry there, not a standalone consent view.
         let before = Set(NSApplication.shared.windows.map(ObjectIdentifier.init))
+        tearDownOnMain { app.settingsHost.suspend() }
         await app.settingsHost.present(paneID: "subscriptions", origin: .userInitiated)
         let window = try XCTUnwrap(NSApplication.shared.windows.first { !before.contains(ObjectIdentifier($0)) && $0.isVisible }, "Settings opens")
-        addTeardownBlock { @MainActor in window.close() }
         let pane = try XCTUnwrap(window.contentView)
+        // The detected tools are behind the page's Add control. Wait for the engine's
+        // accepted facts before opening it, then use the row's own secure key action.
+        let ready = {
+            app.scopeConsentEntry.controller.settingsTools.contains { $0.tool == "zai" && $0.detected && $0.keyMissing }
+                && app.scopeConsentEntry.readerKeys != nil
+        }
+        for _ in 0..<500 where !ready() { try await Task.sleep(for: .milliseconds(10)) }
+        XCTAssertTrue(ready(), "ZCode is detected, the key is missing and the engine supports key entry")
+        let add = try XCTUnwrap(find(pane, "subscriptions.connect", as: NSButton.self))
+        XCTAssertEqual(add.title, "Add…")
+        XCTAssertTrue(add.isEnabled)
+        if find(pane, "subscriptions.row.zai", as: NSView.self) == nil { add.performClick(nil) }
         for _ in 0..<500 { if find(pane, "subscriptions.fix.zai", as: ConnectionButton.self) != nil { break }; try await Task.sleep(for: .milliseconds(10)) }
         // SET-9-41: ZCode is detected but no key is found: its own row says so and offers Add key.
         let addKey = try XCTUnwrap(find(pane, "subscriptions.fix.zai", as: ConnectionButton.self), "the detected ZCode row offers Add key once the engine supports it")
         XCTAssertEqual(addKey.title, "Add key")
+        XCTAssertTrue(addKey.isEnabled)
         XCTAssertNotNil(find(pane, "subscriptions.row.zai", as: NSView.self))
         XCTAssertNil(find(pane, "readerkey.opencodego.field", as: NSSecureTextField.self), "a tool that is not detected gets no key entry")
         XCTAssertNil(find(pane, "readerkey.zai.field", as: NSSecureTextField.self), "closed until Add key is pressed")

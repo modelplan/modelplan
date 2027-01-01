@@ -41,7 +41,7 @@ var kimiReader = &nativeReader{
 }
 
 // KimiKeyEnv returns only the route name, and only for a non-blank key.
-// Used at grant time and to reject a competing login mode during a read.
+// Used at grant time, during route selection and to reject a competing login mode during a read.
 func KimiKeyEnv() string {
 	if strings.TrimSpace(os.Getenv(kimiKeyName)) == "" {
 		return ""
@@ -84,8 +84,21 @@ func (kimiAdapter) SelectedRoute(p Paths) string {
 }
 
 func (kimiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{} }
-func (kimiAdapter) DiagnosticRoute() string              { return "none" }
 func (kimiAdapter) Read() *nativeReader                  { return kimiReader }
+
+// The legacy selector chooses the key path even when the selected variable is empty.
+// Use the planner's presence flag so diagnostics never need to read a secret.
+func (a kimiAdapter) DiagnosticRoute(p Paths, keySet bool) string {
+	switch a.SelectedRoute(p) {
+	case routeKimiSavedLogin:
+		return "saved-login"
+	case routeKimiAPIKey:
+		if keySet {
+			return "detected-key"
+		}
+	}
+	return "none"
+}
 
 func (kimiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
 	return parseKimi(raw, now)

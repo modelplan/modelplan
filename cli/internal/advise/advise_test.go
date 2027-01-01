@@ -3,6 +3,7 @@ package advise
 import (
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/lineup"
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetevents"
+	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
 var now = time.Date(2026, 10, 14, 10, 0, 0, 0, time.UTC)
@@ -164,6 +166,67 @@ func TestTightStepsDown(t *testing.T) {
 	if es[0].Suggest.Effort != "low" || *es[0].Suggest.AbilityDelta != -10 {
 		t.Fatalf("medium: %+v", es[0].Suggest)
 	}
+}
+
+func TestClaudeResetAdviceFreshness(t *testing.T) {
+	a := claude("medium", 100, 3*time.Hour, 300)
+	a.Via = "native"
+	a.ObservedAt = now
+	a.Cards = []quota.Card{{Kind: "full", Count: n(1), ExpiresAt: at(48 * time.Hour)}}
+	a.ResetCards = &rows.ResetCards{
+		State: rows.ResetCardComplete, Count: a.Cards[0].Count,
+		Items:   []rows.ResetCardItem{{ID: strings.Repeat("a", 64), ExpiresAt: a.Cards[0].ExpiresAt}},
+		Sources: []rows.ResetCardSource{{Source: rows.ResetCardClaudeAccount, ObservedAt: now}},
+	}
+	report := quota.Report{Accounts: []quota.Account{a}}
+	check := func(attempt time.Time, wantCards bool) {
+		t.Helper()
+		report.EvaluatedAt = attempt
+		in := rows.Input{
+			Now:       attempt,
+			Catalogue: []rows.CatalogueEntry{{ToolID: "claude", Detected: true, ReaderExists: true}},
+			Consents:  []rows.ConsentRecord{{ToolID: "claude", State: rows.ConsentAllowed}},
+		}
+		quota.AppendReportRows(&in, report, false)
+		row := rows.Build(in).Rows[0].Accounts[0]
+		wantState := rows.ResetCardUnknown
+		if wantCards {
+			wantState = rows.ResetCardComplete
+		}
+		if row.ResetCards.State != wantState {
+			t.Fatalf("%s: row reset state %s", attempt, row.ResetCards.State)
+		}
+		es := Derive(Input{Report: report, Now: attempt})
+		if len(es) == 0 || es[0].Type != WindowExhausted || es[0].Stale != report.Accounts[0].Stale {
+			t.Fatalf("%s: lost exhausted window or stale marker: %+v", attempt, es)
+		}
+		var expiring, useCard bool
+		for _, e := range es {
+			expiring = expiring || e.Type == CardsExpiring
+			useCard = useCard || e.Suggest != nil && e.Suggest.Action == "use_card"
+		}
+		if expiring != wantCards || useCard != wantCards {
+			t.Errorf("%s: cards_expiring=%v use_card=%v, want both %v", attempt, expiring, useCard, wantCards)
+		}
+	}
+	check(now, true)
+	// The failed attempt retains the original inventory and observation.
+	report.Sources = []quota.SourceStatus{{Source: "native:claude", ErrorCode: "http_5xx"}}
+	report.Accounts[0].Stale = true
+	check(now.Add(5*time.Minute), false)
+	// A successful retry confirms the same grant.
+	recovered := now.Add(20 * time.Minute)
+	report.Sources = nil
+	report.Accounts[0].ObservedAt = recovered
+	report.Accounts[0].ResetCards.Sources[0].ObservedAt = recovered
+	quota.Evaluate(&report.Accounts[0], recovered)
+	check(recovered, true)
+	deadline := recovered.Add(quota.ObservationFreshness)
+	boundaries := Boundaries(Input{Report: report, Now: recovered})
+	if len(boundaries) == 0 || !boundaries[0].Equal(deadline) {
+		t.Fatalf("missing reset freshness deadline %s in %v", deadline, boundaries)
+	}
+	check(deadline, false)
 }
 
 func TestExhaustedSuggestsCardThenAllowanceBack(t *testing.T) {
@@ -953,5 +1016,52 @@ func TestAnnouncedHintIsSavedPerAccount(t *testing.T) {
 		if es := Derive(in); len(es) != 1 || es[0].Type != SwitchBack || es[0].Suggest.Effort != want {
 			t.Fatalf("%s: %+v", ref, es)
 		}
+	}
+}
+
+// #4078: the weekly window decides that there is room to spend. A fresh five-hour reading beside an
+// old weekly one does not show that there still is.
+func TestSpendNeedsAFreshDecidingWindow(t *testing.T) {
+	read := func(account, week time.Time, retained bool) quota.Account {
+		a := quota.Account{Source: "claude-code", Subscription: &quota.Binding{Status: "verified", Ref: "account-a"}, ObservedAt: account,
+			Windows: []quota.Window{
+				{Kind: "five_hour", UsedPercent: f(5), ResetsAt: at(time.Hour), WindowMinutes: 300, ResetMode: "fixed", ObservedAt: now},
+				{Kind: "weekly", UsedPercent: f(10), ResetsAt: at(72 * time.Hour), WindowMinutes: 10080, ResetMode: "fixed", ObservedAt: week}}}
+		quota.Evaluate(&a, now)
+		a.Stale = a.Stale || retained
+		if a.Headroom != "spend" || a.Deciding != "weekly" {
+			t.Fatalf("fixture: headroom %q by %q", a.Headroom, a.Deciding)
+		}
+		return a
+	}
+	old := now.Add(-quota.ObservationFreshness - time.Minute)
+	for _, tc := range []struct {
+		name string
+		a    quota.Account
+		want string // the window the hint names
+		// brief: the task-start brief's verdict. With an old or kept account reading it stays as the
+		// windows give it.
+		brief string
+	}{
+		{"both fresh", read(now, now, false), "five_hour", "spend"},
+		{"old week", read(now, old, false), "", "unknown"},
+		{"old account reading", read(old, now, false), "", "spend"},
+		{"kept account reading", read(now, now, true), "", "spend"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if b := TaskStart(&tc.a, quota.Report{}, fixtureDigest(), now); b == nil || b.Headroom != tc.brief {
+				t.Fatalf("brief headroom, want %q: %+v", tc.brief, b)
+			}
+			es := derive(t, nil, fixtureDigest(), tc.a)
+			got := ""
+			for _, e := range es {
+				if e.Type == ResetSoonSurplus {
+					got = e.Window
+				}
+			}
+			if got != tc.want {
+				t.Fatalf("surplus hint for %q, want %q: %+v", got, tc.want, es)
+			}
+		})
 	}
 }

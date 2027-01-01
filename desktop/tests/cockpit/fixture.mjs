@@ -69,17 +69,6 @@ export function currentSample() {
   }
   return value;
 }
-// The porthole flicker (owner D39/D-H) is the one continuous decoration; c-porthole-still.spec.mjs owns its
-// gates (active, open, Reduce Motion) and counts it there. Specs about other motion see the page without it.
-export async function excludePortholeFlicker(page){
-  await page.addInitScript(()=>{
-    const own=Document.prototype.getAnimations;
-    Document.prototype.getAnimations=function(){return own.call(this).filter(a=>!a.effect?.target?.closest?.('.ck-still'));};
-    const style=window.getComputedStyle;
-    window.getComputedStyle=function(element,pseudo){const s=style.call(window,element,pseudo);return element?.closest?.('.ck-still')?new Proxy(s,{get:(t,k)=>k==='animationIterationCount'?'1':Reflect.get(t,k)}):s;};
-  });
-}
-
 // A client that negotiated details, with the shape the engine sends: the verified publication and
 // no session or Today producer yet (#549, #548). Unlike visualFixture(), this models the normal entry.
 export function sampleWithDetails(){
@@ -89,4 +78,22 @@ export function sampleWithDetails(){
   {id:'model-b',name:'Bravo',developerId:'anthropic',recommended:'high',efforts:[{effort:'high',label:'High',star:true,ability:50,cost:3,time:null}]},
  ]}};
  return data;
+}
+
+/** This device's recorded history of the given sessions, with their totals as the tokens of every range. Only a history
+ * session states the tokens of the shown range (#4078); a live or recent session's total spans all its recorded days. */
+export function historyOfSessions(recent){
+ const sums=total=>({total,input:total,output:0,cacheRead:0,cacheWrite:0,complete:true});
+ const none={tokens:sums(0),costUsd:null,costState:'unpriced',count:0,share:0};
+ const sessions=recent.map(({sessionRef,source,subscriptionRef,model,effort,lastObservedAt,totalTokens})=>({
+  sessionRef,source,subscriptionRef,model,effort,lastObservedAt,firstObservedAt:lastObservedAt,tokens:sums(totalTokens),
+  projectRef:null,projectKind:'none',projectState:'none',projectLabel:null,title:model,modelApprox:false,
+  costUsd:null,costState:'unpriced',running:false,share:0.25}));
+ const usage={tokens:sums(recent.reduce((sum,session)=>sum+session.totalTokens,0)),costUsd:null,costState:'unpriced',
+  projectCount:0,sessionCount:sessions.length,projects:[],sessions,otherProjects:none,otherSessions:none,backgroundReview:null};
+ const entity={entities:0,top:[],totalObservedOutputTokens:0};
+ const ranking={attribution:'source',measure:'observed-output-tokens',recent7d:entity,recent30d:entity};
+ return {version:1,coverage:'local-history',dailyFrom:null,recordingSince:null,cycles:[],daily:[],hourly:[],
+  sources:['codex'],tools:ranking,models:ranking,projects:{recent7d:[],recent30d:[]},subscriptions:[],
+  usage:{measure:'total-tokens',today:usage,recent7d:usage,recent30d:usage}};
 }

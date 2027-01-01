@@ -2,6 +2,7 @@
 import AppKit
 import Metal
 import ModelPlanSettings
+import ModelPlanShellInterface
 import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
@@ -33,14 +34,19 @@ import XCTest
 
     /// The native readings beside a scene's rows, which only bring the card, the lamp and the window of a refill: one for
     /// each tile, and as many more as its last tile counts.
-    private static func readings(_ surface: WireSurface, now: Date) throws -> [DockInstrumentReading] {
+    private static func readings(_ surface: WireSurface, now: Date, working: Bool = false) throws -> [DockInstrumentReading] {
         let shown = surface.rows.map(\.memberId).filter { !$0.isEmpty }
         let hidden = surface.rows.first { $0.kind == .rest }.flatMap { Int($0.value.en.dropFirst()) } ?? 0
         return try (shown + (0..<hidden).map { "hidden-\($0)" }).map { id in
-            let input = DockInstrumentInput(id: id, name: id, windows: [
+            var input = DockInstrumentInput(id: id, name: id, windows: [
                 DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 34,
                                      resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil),
             ])
+            if working {
+                input.dataState = .fresh
+                input.working = .init(subscriptionID: id, bindingVerified: true, fresh: true, observedOutput: true,
+                                      expiresAt: now.addingTimeInterval(60))
+            }
             return try DockInstrumentProjection.evaluate(input, now: now)
         }
     }
@@ -445,9 +451,17 @@ import XCTest
     /// where the engine says that the user has to act.
     func testAKeptReadingIsGreyBesideItsWord() throws {
         let kept = try Self.widget("tile-failed-must-act-kept-reading").0
-        let wallet = try editedTEWidget(Self.widget("tile-prepaid").0) { rows in
-            let index = try XCTUnwrap(rows.firstIndex { ($0["label"] as? [String: String])?["en"] == "Balance" })
-            rows = [rows[index].merging(["tile": "kept", "emphasis": "none", "label": ["en": "old", "zh": "旧"]]) { _, new in new }]
+        let current = try Self.widget("tile-prepaid").0
+        let wallet = try teWidgetScene("wallet_kept")
+        for surface in [current, wallet] {
+            let row = try XCTUnwrap(surface.rows.first { $0.rowId == "deepseek" })
+            for chinese in [true, false] {
+                for side in Self.sides {
+                    let drawn = try picture(face(surface, chinese: chinese), row, side: side)
+                    XCTAssertTrue(drawn.texts.contains("$18.46"), "\(drawn.texts)")
+                    assertLaidOut(drawn, side, "\(row.tile) \(side) zh \(chinese)")
+                }
+            }
         }
         XCTAssertEqual(kept.rows.filter { $0.mark == .question }.count, 1, "one of them needs the user")
         for row in kept.rows + wallet.rows {
@@ -464,32 +478,81 @@ import XCTest
         }
     }
 
-    /// Today's spend of a pay-as-you-go account stands in the engine's row with its word, and VoiceOver says it.
-    func testATileWithTodaysSpendShowsAndSaysThatAmount() throws {
-        let surface = try teWidgetScene("spent_today")
-        let row = try XCTUnwrap(surface.rows.first { $0.label.en == "today" })
+    /// `wallet_kept` (#3744): a kept wallet keeps the word under its amount, whole and where the current tile has it.
+    func testAKeptWalletKeepsItsWordWhereTheCurrentOneHasIt() throws {
+        let current = try Self.widget("tile-prepaid").0, now = try XCTUnwrap(current.rows.first { $0.tile == .amount })
+        let wallet = try teWidgetScene("wallet_kept")
+        XCTAssertEqual(wallet.rows.map(\.tile), [.kept])
+        // As after a failure that the user must act on, and as one of two of its provider.
+        let asks = try ["$18.46", "$88.88", "$40.00"].map { amount in
+            try editedTEWidget(wallet) { rows in
+                rows[0]["mark"] = "question"
+                rows[0]["needsUser"] = true
+                rows[0]["value"] = ["en": amount, "zh": amount]
+            }
+        }
+        let twin = try editedTEWidget(wallet) { rows in rows[0]["plan"] = ["en": "Pro", "zh": "Pro"] }
         for chinese in [true, false] {
-            let face = face(surface, chinese: chinese), value = chinese ? row.value.zh : row.value.en
-            for side in Self.sides { XCTAssertTrue(try picture(face, row, side: side).texts.contains(value), "\(side)") }
-            let spoken = try XCTUnwrap(face.tiles.facts.first { $0.tile == .subscription(row.memberId) }).spoken
-            XCTAssertTrue(spoken.contains(chinese ? "今天" : "today"), spoken)
+            let word = chinese ? "余额" : "Balance", old = chinese ? "旧" : "old"
+            for side in Self.sides {
+                let there = try XCTUnwrap(try picture(face(current, chinese: chinese), now, side: side).lines.first { $0.text == word },
+                                          "\(side) zh \(chinese)")
+                // At small the twin's plan word takes the place of "old".
+                let cases = [(wallet, true), (twin, side > 48)] + asks.map { ($0, true) }
+                for (surface, saysOld) in cases {
+                    let row = surface.rows[0], place = "\(side) zh \(chinese) \(row.plan.en) \(row.mark) \(row.value.en)"
+                    let drawn = try picture(face(surface, chinese: chinese), row, side: side)
+                    let here = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(place): \(drawn.texts)")
+                    XCTAssertFalse(here.cut, place)
+                    XCTAssertEqual(here.frame, there.frame, place)
+                    XCTAssertEqual(drawn.texts.contains(old), saysOld, "\(place): \(drawn.texts)")
+                    let amount = try XCTUnwrap(drawn.lines.first { $0.text == row.value.en }, place)
+                    if let badge = drawn.lines.first(where: { $0.text == "?" }) {
+                        XCTAssertLessThanOrEqual(amount.frame.maxX, badge.frame.minX, place)
+                        XCTAssertFalse(badge.frame.intersects(here.frame), place)
+                    }
+                    assertLaidOut(drawn, side, place)
+                    XCTAssertEqual(drawn.texts.contains("?"), row.mark == .question, place)
+                }
+            }
         }
     }
 
-    /// The running lamp is the dot of the state table (`tile-running`) and nothing round it: a tile with it differs from the
-    /// same tile without it in those three points alone (design ruling on #3331).
-    func testTheRunningLampIsADotAndNothingRoundIt() throws {
+    /// The shared Glance scene has spend, but the widget has no wallet balance for this account.
+    func testATileWithoutABalanceShowsADashAndOmitsSpend() throws {
+        let surface = try teWidgetScene("spent_today")
+        let row = try XCTUnwrap(surface.rows.first { $0.memberId == "0000000000000001" })
+        XCTAssertEqual(row.tile, .nothing)
+        for chinese in [true, false] {
+            let face = face(surface, chinese: chinese), today = chinese ? "今天" : "today"
+            for side in Self.sides {
+                let texts = try picture(face, row, side: side).texts
+                XCTAssertTrue(texts.contains("—"), "\(side)")
+                XCTAssertFalse(texts.contains(today), "\(side)")
+            }
+            let spoken = try XCTUnwrap(face.tiles.facts.first { $0.tile == .subscription(row.memberId) }).spoken
+            XCTAssertFalse(spoken.contains(today), spoken)
+            XCTAssertFalse(spoken.contains("$"), spoken)
+        }
+    }
+
+    /// The 3 pt core stays in place. Only the Deck's two glows may reach beyond it.
+    func testTheRunningLampHasTheDeckGlowWithoutMovingTheWords() throws {
         for name in ["tile-running", "tile-counted-used"] {
             let (surface, _) = try Self.widget(name)
             for side in Self.sides {
-                let dot = TEWidgetTileLayout.of(side: side).lampRect.insetBy(dx: -0.5, dy: -0.5)
+                let dot = TEWidgetTileLayout.of(side: side).lampRect
                 let lit = try picture(face(surface), surface.rows[0], side: side, moment: .init(lamp: 1))
                 let dark = try picture(face(surface), surface.rows[0], side: side)
                 assertLaidOut(lit, side, name)
                 XCTAssertEqual(lit.lines, dark.lines, "\(name) \(side): the lamp moves no word")
                 XCTAssertGreaterThan(lit.red(dot.midX, dot.midY), 200, "\(name) \(side)")
+                for distance: CGFloat in [2, 4] {
+                    XCTAssertGreaterThan(lit.red(dot.midX, dot.midY - distance), dark.red(dot.midX, dot.midY - distance))
+                }
+                let reach = CGFloat(try XCTUnwrap(TEDesignParams.LampInk.radii.last))
                 for y in stride(from: CGFloat(0.25), to: side, by: 0.5) {
-                    for x in stride(from: CGFloat(0.25), to: side, by: 0.5) where !dot.contains(CGPoint(x: x, y: y)) && lit.red(x, y) != dark.red(x, y) {
+                    for x in stride(from: CGFloat(0.25), to: side, by: 0.5) where hypot(x - dot.midX, y - dot.midY) > reach && lit.red(x, y) != dark.red(x, y) {
                         return XCTFail("\(name) \(side): the lamp reaches \(x), \(y)")
                     }
                 }
@@ -625,6 +688,40 @@ import XCTest
         XCTAssertFalse(try shell() === shorter, "another direction")
     }
 
+    func testHorizontalWidgetShowsBothGlassEdgesOnAllThreeCells() throws {
+        let (surface, now) = try Self.widget("tile-used-up")
+        XCTAssertEqual(surface.rows.count, 3)
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        for dark in [false, true] {
+            func plate(horizontal: Bool) throws -> NSBitmapImageRep {
+                try apply(surface, to: view, now: now, dark: dark, horizontal: horizontal)
+                _ = try Self.rendered(view, scale: 2)
+                let image = try XCTUnwrap(view.tePlateForChecks, "The picture test requires a Metal-rendered plate")
+                return NSBitmapImageRep(cgImage: try XCTUnwrap(image.cgImage(forProposedRect: nil, context: nil, hints: nil)))
+            }
+            func pixel(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) -> [Int] {
+                var rgba = [Int](repeating: 0, count: 4)
+                image.getPixel(&rgba, atX: x, y: y)
+                return rgba
+            }
+            let vertical = try plate(horizontal: false)
+            let reference = TEWidgetLayout(side: 56, count: 3)
+            let upper = pixel(vertical, 56, Int(reference.tiles[0].minY * 2))
+            let lower = pixel(vertical, 56, Int(reference.tiles[2].maxY * 2) - 1)
+            let glass = pixel(vertical, 56, Int(reference.tiles[1].midY * 2))
+            XCTAssertNotEqual(upper, glass)
+            XCTAssertNotEqual(lower, glass)
+
+            let horizontal = try plate(horizontal: true)
+            for cell in TEWidgetLayout(side: 56, count: 3, horizontal: true).tiles {
+                let x = Int(cell.midX * 2)
+                XCTAssertEqual(pixel(horizontal, x, 0), upper, "upper edge at \(x), dark=\(dark)")
+                XCTAssertEqual(pixel(horizontal, x, horizontal.pixelsHigh - 1), lower, "lower edge at \(x), dark=\(dark)")
+            }
+        }
+    }
+
     /// The one orange line and the lit cell of #2645 belong to the widget, whoever draws the tile.
     func testTheOrangeLineAndTheLitCellStayWithTheWidget() throws {
         let (surface, now) = try Self.widget("tile-orange-line")
@@ -744,7 +841,7 @@ import XCTest
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, dockEnvironment: { desk.read() },
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: finished) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         await app.prepare()
         let dock = app.composition.dock, view = dock.dockView
         dock.teStatedRowsForChecks = nil
@@ -813,6 +910,72 @@ import XCTest
     }
 
     // MARK: The pictures
+
+    /// One engine scene and one heartbeat for all four presentations. The left crop is the actual
+    /// Deck subscription key. The right side is the whole bar, including the working tile.
+    static func compareLamps(into folder: URL? = nil) throws {
+        let (surface, now) = try widget("tile-running")
+        let rows = try readings(surface, now: now, working: true)
+        let layout = TEWidgetLayout(side: 56, count: surface.rows.count)
+        let path = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .appendingPathComponent("../../../../../desktop/shared/te/layout/deck.layout.json")
+        let deck = try XCTUnwrap(TELayout.decode(Data(contentsOf: path)).surfaces.first { $0.id == "range-lever" })
+        let key = try XCTUnwrap(deck.parts.first { $0.id == "key-sub-1" }).rect
+        let renderer = try TEShellRenderer()
+        for theme in ["silver", "black"] {
+            let scene = try TEShellScene.bundled(theme)
+            let origin = try XCTUnwrap(scene.uniforms["uOrigin"])
+            for language in ["en", "zh"] {
+                let face = TEWidgetTileFace(surface, chinese: language == "zh", zaiMarkEnabled: true)
+                let view = DockInstrumentView(frame: .zero)
+                defer { view.dispose() }
+                try view.applyTEWidget(face.tiles, rows: rows, layout: layout, dark: theme == "black", locale: language,
+                                       topMark: StaticDockPreviewHost.teWidgetTopMark, now: now, deckOpen: false)
+                view.teActivityTimeForChecks = 0
+                XCTAssertEqual(view.teTilesForChecks.map(\.spoken), surface.rows.map { language == "zh" ? $0.spoken.zh : $0.spoken.en })
+                for (name, state) in [("off", HardwareLampState.off), ("unread", .white), ("deck-open", .orange)] {
+                    view.setTEWidgetUnread(state == .white)
+                    view.setTEWidgetDeckOpen(state == .orange)
+                    let animator = TEShellAnimator(clock: TEManualClock())
+                    animator.reduceMotion = true
+                    animator.setHardwareLamps([.init(partId: "key-sub-1-lamp", state: state)], disabled: [])
+                    let frame = try XCTUnwrap(animator.nextFrame())
+                    for scale in [1, 2] {
+                        let image = try renderer.render(scene, dpr: Double(scale), frame: frame, layout: deck).cgImage()
+                        let crop = CGRect(x: (origin[0] + key.x) * Double(scale), y: (origin[1] + key.y) * Double(scale),
+                                          width: key.w * Double(scale), height: key.h * Double(scale))
+                        let left = try XCTUnwrap(image.cropping(to: crop))
+                        let bar = try rendered(view, scale: CGFloat(scale))
+                        let right = try XCTUnwrap(bar.cgImage)
+                        let tile = try XCTUnwrap(layout.tiles.first)
+                        let dot = TEWidgetTileLayout.of(side: tile.width).lampCenter
+                        let working = try XCTUnwrap(bar.colorAt(x: Int((tile.minX + dot.x) * CGFloat(scale)),
+                                                              y: Int((tile.minY + dot.y) * CGFloat(scale))))
+                        XCTAssertGreaterThan(working.redComponent, 0.8, "\(theme) \(language) \(name) \(scale)x")
+                        if let folder {
+                            let file = "lamps-\(name)-\(theme)-\(language)-\(scale)x.png"
+                            try writeComparison(left, right, to: folder.appendingPathComponent(file))
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static func writeComparison(_ key: CGImage, _ bar: CGImage, to file: URL) throws {
+        let gap = 8
+        let context = try XCTUnwrap(CGContext(data: nil, width: key.width + gap + bar.width, height: bar.height,
+            bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
+            bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        context.draw(key, in: CGRect(x: 0, y: bar.height - key.height, width: key.width, height: key.height))
+        context.draw(bar, in: CGRect(x: key.width + gap, y: 0, width: bar.width, height: bar.height))
+        let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+        try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    func testDeckAndQuotaBarLampsAtBothScales() throws {
+        try Self.compareLamps()
+    }
 
     /// Stable picture names. The two extra pictures exercise a multiple-lane peak and a kept reading in counted mode.
     private static let captureScenes = ["normal", "used_up", "used_up_unknown", "paid_use", "unreadable", "old", "months", "twins",

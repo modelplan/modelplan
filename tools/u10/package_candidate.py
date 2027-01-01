@@ -120,7 +120,7 @@ def stage_resources(app, root=ROOT):
         (resources / 'Cockpit/index.html').write_text(
             '<!doctype html><meta charset="utf-8"><title>ModelPlan candidate</title>'
             '<h1>Cockpit unavailable</h1><p>U10 interface placeholder. '
-            'The U11 web bundle and private porthole art are not included. '
+            'The U11 web bundle is not included. '
             'This page is not a cockpit acceptance result.</p>\n')
         cockpit_state = 'placeholder'
     # Static resources only; runtime lookup/bridge integration remains with the owning units.

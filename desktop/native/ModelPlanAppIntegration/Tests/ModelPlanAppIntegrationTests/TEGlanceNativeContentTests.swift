@@ -8,15 +8,17 @@ import XCTest
 @MainActor final class TEGlanceNativeContentTests: XCTestCase {
     private var routed: [TEEntry] = []
     private var surface = WireOfflineSurfaces.loading.glance
+    private var countsUsed = false
     private var unread: [String] = []
     private var acknowledged: [[String]] = []
     private var wanted: [Bool] = []
     private var settings = 0
+    private var managed = 0
     private var reviewed: [String] = []
     private var opened: [TEGlanceWindow] = []
 
     override func setUp() async throws {
-        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; reviewed = []
+        routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
     }
 
@@ -36,16 +38,19 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false) -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
-            surface: { [unowned self] in surface },
+            display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
-            alerts: { [unowned self] _, _, chinese in
-                TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") }, ids: unread, update: nil, chinese: chinese)
+            alerts: { [unowned self] _, _, chinese, used in
+                onAlerts(used)
+                return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
+                                      ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
             chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date(timeIntervalSince1970: 1_797_000_000) },
             addSubscription: { [unowned self] in settings += 1 },
+            manageSubscriptions: { [unowned self] in managed += 1 },
             reviewConsent: { [unowned self] in reviewed.append($0) }))
         content.enabled = true
         return content
@@ -91,6 +96,25 @@ import XCTest
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
 
+    func testFullPanelOpensOnReleaseAndSlidingOffCancels() throws {
+        let content = content()
+        let (_, panel) = try open(content)
+        var presses: [Bool] = []
+        content.panelPress = { presses.append($0) }
+        panel.sendEvent(try mouse(.mouseMoved, panelKey, panel))
+        XCTAssertTrue(presses.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDown, panelKey, panel))
+        XCTAssertEqual(presses, [true])
+        XCTAssertTrue(routed.isEmpty)
+        panel.sendEvent(try mouse(.leftMouseDragged, secondRow, panel))
+        XCTAssertEqual(presses, [true, false])
+        panel.sendEvent(try mouse(.leftMouseDragged, panelKey, panel))
+        panel.sendEvent(try mouse(.leftMouseUp, panelKey, panel))
+        XCTAssertTrue(routed.isEmpty)
+        try click(panelKey, panel)
+        XCTAssertEqual(routed, [.glanceToDeck])
+    }
+
     func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() throws {
         surface = try Self.scene("nine")
         let content = content()
@@ -109,6 +133,23 @@ import XCTest
         }
         try click(panelKey, panel)
         XCTAssertEqual(routed.last, .glanceToDeck)
+    }
+
+    func testOpenAlertsFollowTheAcceptedDisplayOnRefresh() throws {
+        var alertModes: [Bool] = []
+        let content = content(onAlerts: { alertModes.append($0) })
+        content.willShow(offersDeck: false) {}
+        defer { content.didHide() }
+        content.perform(.toggleAlerts)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, false)
+        surface = try Self.scene("counted_used")
+        countsUsed = true
+        content.refresh()
+        XCTAssertEqual(view.face?.countsUsed, true)
+        XCTAssertNotNil(view.face?.alerts)
+        XCTAssertEqual(alertModes.last, true)
     }
 
     func testAnAlertArrivingInAnEmptyOpenListStaysUnread() throws {
@@ -308,6 +349,16 @@ import XCTest
         try click(alertsKey, panel)
         try click(CGPoint(x: 100, y: 52 + 232 + 37 + 10), panel)
         XCTAssertEqual(routed, [.glanceOpenMember("a")])
+    }
+
+    func testSubscriptionsRowBypassesTheAddFlow() throws {
+        surface = try Self.scene("nothing_to_show")
+        let content = content()
+        let (_, panel) = try open(content)
+        try click(CGPoint(x: 100, y: 52 + 40 + 20), panel)
+        XCTAssertEqual(routed, [.glanceDismiss])
+        XCTAssertEqual(settings, 0, "never enter the add flow")
+        XCTAssertEqual(managed, 1)
     }
 
     func testAddOpensSettingsAndConsentOpensTheDeckOnTheTool() throws {

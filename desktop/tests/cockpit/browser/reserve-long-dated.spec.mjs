@@ -1,10 +1,9 @@
 // SPDX-License-Identifier: MIT
 // #2704 (supersedes D474's 48-hour limit for the alert list): the built list shows a banked reset that expires later than
-// 48 hours as a line of its own, in the ordinary grey, without a lit mark and outside the counts. Both TE finishes, the
-// older list, both languages. Built page, normal bridge, synthetic data only.
+// 48 hours as a line of its own, in the ordinary grey, without a lit mark and outside the counts. Both TE finishes,
+// both languages. Built page, normal bridge, synthetic data only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { appearance, commands, excludePortholeFlicker, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { visualFixture } from '../visual-fixture.mjs';
+import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -69,8 +68,8 @@ for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) for (cons
     const { list, receive } = await openTE(page, teData([23, LONG]), locale, theme);
     await expect(rows(list)).toHaveCount(2);
     const [soon, long] = [rows(list).nth(0), rows(list).nth(1)];
-    await expect(soon.locator('span')).toHaveText(TE[locale].soon);
-    await expect(long.locator('span')).toHaveText(TE[locale].long);
+    await expect(soon.locator(':scope > span')).toHaveText(TE[locale].soon);
+    await expect(long.locator(':scope > span')).toHaveText(TE[locale].long);
     await expect(long).toHaveAttribute('data-level', 'grey');
     await expect(long).toHaveAttribute('data-unread', 'false');
     await expect(long).toHaveAttribute('data-forecast', 'false');
@@ -78,43 +77,43 @@ for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) for (cons
     expect(await look(long)).toEqual(await look(soon));
     expect((await look(long)).mark).toBe('none');
     await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('data-unread', '0');
-    expect(await long.locator('span').evaluate(node => node.getClientRects().length && node.offsetHeight < 2 * parseFloat(getComputedStyle(node).lineHeight))).toBe(true);
+    expect(await long.locator(':scope > span').evaluate(node => node.getClientRects().length && node.offsetHeight < 2 * parseFloat(getComputedStyle(node).lineHeight))).toBe(true);
     await page.screenshot({ path: info.outputPath(`te-${finish}-${locale}.png`) });
 
     // Alone it is still listed; two are counted on one row, dated by the soonest.
     expect(await receive('display', { data: teData([20 * 24, LONG]) })).toBe(true);
     await expect(rows(list)).toHaveCount(1);
-    await expect(rows(list).locator('span')).toHaveText(TE[locale].many);
+    await expect(rows(list).locator(':scope > span')).toHaveText(TE[locale].many);
     // An incomplete list claims no count.
     expect(await receive('display', { data: teData([LONG], 'partial') })).toBe(true);
-    await expect(rows(list).locator('span')).toHaveText(TE[locale].some);
+    await expect(rows(list).locator(':scope > span')).toHaveText(TE[locale].some);
     // An expired one is not listed.
     expect(await receive('display', { data: teData([-1]) })).toBe(true);
     await expect(rows(list)).toHaveCount(0);
   });
 }
 
-// The older list (no TE skin) counts its rows in its header and shows list-only lines on the overview too.
-const OLD = {
-  en: { long: 'Codex · 1 reset expires in 16d23h', head: 'Notices · 1' },
-  'zh-CN': { long: 'Codex · 额外重置有 1 次将在 16d23h 后到期', head: '提醒 · 1' },
-};
-for (const [finish, theme] of [['day', 'day'], ['night', 'night']]) for (const locale of ['en', 'zh-CN']) {
-  test(`#2704 older list ${finish} ${locale}: listed, uncounted, not on the overview`, async ({ page }, info) => {
-    await excludePortholeFlicker(page);
-    const data = visualFixture().data;
-    data.projection.rows[0].accounts[0].windows[0].remainingPercent = 10;
-    data.details.subscriptions[0].resetCards = cardsOf([LONG]);
-    await openPage(page, '/?', data, locale, theme, { width: 636, height: 890 });
-    await expect(page.locator('.pg-overview')).toBeVisible();
-    await expect(page.locator('.pg-overview .mfd-alerts li.al-t-reserve')).toHaveCount(0);
-    await expect(page.locator('.pg-overview .mfd-alerts')).not.toContainText('16d23h');
-    await page.locator('[data-role=alert-control]').click();
-    const row = page.locator('.mfd-alerts.all li.al-t-reserve');
-    await expect(row).toHaveText(OLD[locale].long);
-    await expect(row).toHaveClass(/\bal-grey\b/);
-    await expect(row.locator('.al-dot, .al-sq')).toHaveCount(0);
-    await expect(page.locator('.pg-alerts .al-head')).toHaveText(OLD[locale].head);
-    await page.screenshot({ path: info.outputPath(`older-${finish}-${locale}.png`) });
+// Beside a low window: the reset is listed after it, uncounted, and the Quota page says nothing of it.
+for (const [finish, theme] of [['silver', 'day'], ['black', 'night']]) for (const locale of ['en', 'zh-CN']) {
+  test(`#2704 TE ${finish} ${locale}: beside a low window it is listed, uncounted, not on the Quota page`, async ({ page }, info) => {
+    const data = teData([LONG]);
+    const [row] = data.projection.rows, [account] = row.accounts, [week] = account.windows;
+    week.remainingPercent = 10;
+    data.projection.unread = { records: [{ id: 'a'.repeat(32), source: row.id, subscriptionRef: account.subscriptionRef,
+      windowId: week.id, severity: 'critical', expiresAt: week.validUntil }] };
+    const { list } = await openTE(page, data, locale, theme);
+    await expect(rows(list)).toHaveCount(2);
+    const [low, long] = [rows(list).nth(0), rows(list).nth(1)];
+    await expect(low).toHaveAttribute('data-level', 'red');
+    await expect(long.locator(':scope > span')).toHaveText(TE[locale].long);
+    await expect(long).toHaveAttribute('data-level', 'grey');
+    await expect(long).toHaveAttribute('data-unread', 'false');
+    expect((await look(long)).mark).toBe('none');
+    await expect(page.locator('[data-role=te-alert]')).toHaveAttribute('data-unread', '1');
+    await page.screenshot({ path: info.outputPath(`te-low-${finish}-${locale}.png`) });
+    await page.locator('[data-role=te-alert]').press('Enter');
+    await expect(list).toBeHidden();
+    await expect(page.locator('[data-role=quota-tape]')).toBeVisible();
+    await expect(page.locator('.te-screen')).not.toContainText(/16d|16天/);
   });
 }

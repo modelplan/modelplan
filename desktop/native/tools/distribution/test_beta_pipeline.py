@@ -121,7 +121,8 @@ print(signature.base64EncodedString())
             with self.subTest(corruption=corruption), self.assertRaises(ValueError):
                 self.appcast('2', ET.tostring(root))
 
-    def test_history_bootstrap_requires_explicit_opt_in_and_confirmed_404(self):
+    @patch('time.sleep', return_value=None)
+    def test_history_bootstrap_requires_explicit_opt_in_and_confirmed_404(self, sleep):
         output = self.root / 'history.xml'
         with patch.dict(os.environ, {'MACOS_BETA_FEED_URL': self.feed}, clear=True):
             for code, bootstrap in ((404, False), (403, True), (500, True)):
@@ -137,6 +138,15 @@ print(signature.base64EncodedString())
 
 
 class FailClosedTests(unittest.TestCase):
+    def test_retired_beta_stages_are_absent_from_help(self):
+        result = subprocess.run([sys.executable, release.__file__, '--help'], env={},
+                                capture_output=True, text=True, check=True)
+        for stage in ('adhoc_appcast', 'fetch-beta-history', 'publish-beta', '--previous-appcast', '--bootstrap'):
+            with self.subTest(stage=stage):
+                self.assertNotIn(stage, result.stdout)
+        for stage in ('fetch-cli', 'check-archive', 'fetch-sparkle', 'sign', 'notarize', 'appcast'):
+            self.assertIn(stage, result.stdout)
+
     def test_v1_workflow_does_not_prepare_sparkle_or_access_signing_secrets(self):
         workflow = (Path(__file__).resolve().parents[4] / '.github/workflows/macos-distribution.yml').read_text()
         self.assertNotIn('SPARKLE', workflow)

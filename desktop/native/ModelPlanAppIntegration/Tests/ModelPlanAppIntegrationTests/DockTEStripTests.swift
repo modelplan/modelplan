@@ -22,7 +22,7 @@ import XCTest
 
     /// The view's own drawing at four pixels a point: the sRGB context's own RGBA bytes. They are not read through
     /// `NSBitmapImageRep.colorAt`, which on hosted macOS took them for gamma 1.8 RGB and so lightened every value.
-    private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+    static func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
         let width = Int(view.bounds.width * 4), height = Int(view.bounds.height * 4)
         let context = try XCTUnwrap(CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4,
             space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
@@ -38,6 +38,10 @@ import XCTest
         return (0..<4).map { Int(bytes[start + $0]) }
     }
 
+    private func pixel(_ view: NSView, _ x: CGFloat, _ y: CGFloat) throws -> [Int] {
+        try Self.pixel(view, x, y)
+    }
+
     private func assertColour(_ actual: [Int], _ expected: [Int], _ message: String, file: StaticString = #filePath, line: UInt = #line) {
         for (got, want) in zip(actual, expected) {
             XCTAssertLessThanOrEqual(abs(got - want), 4, "\(message): \(actual) is not \(expected)", file: file, line: line)
@@ -45,7 +49,7 @@ import XCTest
     }
 
     func testSilverAndBlackAreAnEvenBodyWithAnInnerEdgeAndADarkSlot() throws {
-        for (dark, body) in [(false, [206, 207, 208]), (true, [52, 53, 55])] {
+        for (dark, body) in [(false, [213, 215, 217]), (true, [48, 49, 52])] {
             let view = try strip(dark: dark)
             assertColour(try pixel(view, 1.25, 10), body, "body, dark=\(dark)")
             assertColour(try pixel(view, 1.25, 110), body, "one even tone, dark=\(dark)")
@@ -77,15 +81,98 @@ import XCTest
             XCTAssertEqual(place.minX, expected.minX, accuracy: 0.001); XCTAssertEqual(place.minY, expected.minY, accuracy: 0.001)
             XCTAssertEqual(place.width, expected.width, accuracy: 0.001); XCTAssertEqual(place.height, expected.height, accuracy: 0.001)
         }
-        XCTAssertEqual(drawn.unreadRect(in: view.bounds), CGRect(x: 2, y: 4, width: 2, height: 3))
+        XCTAssertEqual(drawn.unreadRect(in: view.bounds), CGRect(x: 2, y: 6, width: 2, height: 3))
         assertColour(try pixel(view, 3, 36), [240, 240, 236], "runs out early: white")
         assertColour(try pixel(view, 3, 60), [90, 90, 87], "used up: #5a5a57")
         assertColour(try pixel(view, 3, 84), [149, 149, 146], "could not be read: #959592")
-        assertColour(try pixel(view, 3, 5.5), [240, 240, 236], "unread: white at the top")
+        assertColour(try pixel(view, 3, 7.5), [240, 240, 236], "unread: white at the top")
         XCTAssertLessThan(try pixel(view, 3, 20)[0], 30, "nothing else in the slot")
         // On a horizontal edge the same marks run along x.
         let bottom = try self.strip(dark: false, edge: .bottom, marked: true)
         assertColour(try pixel(bottom, 36, 3), [240, 240, 236], "horizontal")
+    }
+
+    func testUnreadMarkHasDarkSlotOnBothSides() throws {
+        for dark in [false, true] {
+            for edge in [DockEdge.left, .right, .top, .bottom] {
+                let view = try strip(dark: dark, edge: edge, unread: 2)
+                let face = try XCTUnwrap(view.teStrip)
+                let expected = edge.isHorizontal ? CGRect(x: 6, y: 2, width: 3, height: 2)
+                                                 : CGRect(x: 2, y: 6, width: 2, height: 3)
+                XCTAssertEqual(face.unreadRect(in: view.bounds), expected)
+                func sample(_ distance: CGFloat) throws -> [Int] {
+                    try pixel(view, edge.isHorizontal ? distance : 3, edge.isHorizontal ? 3 : distance)
+                }
+                XCTAssertLessThan(try sample(5.5)[0], 30, "dark slot before the mark")
+                assertColour(try sample(7.5), [240, 240, 236], "white unread mark")
+                XCTAssertLessThan(try sample(9.5)[0], 30, "dark slot after the mark")
+            }
+        }
+    }
+
+    func testTuckedRefillLightsOnlyItsCellForOneSecondOnceInBothFinishes() throws {
+        let now = Date(timeIntervalSince1970: 1_800_000_000)
+        for dark in [false, true] {
+            let edge: DockEdge = dark ? .bottom : .right
+            let strip = try strip(dark: dark, edge: edge)
+            let widget = DockInstrumentView(frame: .zero)
+            defer { widget.dispose(); strip.dispose() }
+            var clock: TimeInterval = 10
+            strip.stripClockForChecks = { clock }
+            func deliver(_ seconds: TimeInterval, tucked: Bool = true, reset: Bool = false,
+                         reduceMotion: Bool = false, playsRefills: Bool = false) throws {
+                let rows = try ["a", "b"].map { id in
+                    var input = DockInstrumentInput(id: id, name: id, windows: [
+                        DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: 100,
+                                             resetsAt: now.addingTimeInterval(86_400), durationSeconds: nil)
+                    ])
+                    input.dataState = .fresh
+                    return try DockInstrumentProjection.evaluate(input, now: now)
+                }
+                let face = TEWidgetTileFace(try TEWidgetRowsForChecks.surface(rows), chinese: false, zaiMarkEnabled: false)
+                let layout = TEWidgetLayout(side: 56, count: rows.count, horizontal: edge.isHorizontal)
+                let fact = TEWidgetRefillFact(windowID: "week", at: now.addingTimeInterval(seconds), fromEmpty: reset)
+                try widget.applyTEWidget(face.tiles, rows: rows, layout: layout, dark: dark, locale: "en",
+                                         topMark: nil, now: now, deckOpen: false, reduceMotion: reduceMotion,
+                                         refills: ["b": fact], playsRefills: playsRefills,
+                                         refillStrip: tucked ? strip : nil)
+                strip.teStrip = DockTEStrip(dark: dark, edge: edge, marks: widget.teStripMarks(), unread: 0,
+                                            cells: widget.teStripCells())
+            }
+            func slot(_ id: String) throws -> [Int] {
+                let cell = try XCTUnwrap(widget.teStripCells()[id])
+                let center = CGFloat(cell.lowerBound + cell.upperBound) * 60
+                return try edge.isHorizontal ? pixel(strip, center, 3) : pixel(strip, 3, center)
+            }
+
+            try deliver(0)
+            XCTAssertLessThan(try slot("b")[0], 30, "first snapshot")
+            try deliver(1)
+            assertColour(try slot("b"), [240, 240, 236], "refill")
+            XCTAssertLessThan(try slot("a")[0], 30, "neighbour")
+            clock = 10.999
+            try deliver(1)
+            assertColour(try slot("b"), [240, 240, 236], "still lit")
+            clock = 11
+            XCTAssertLessThan(try slot("b")[0], 30, "one second, even after redelivery")
+            try deliver(2, reset: true)
+            assertColour(try slot("b"), [240, 240, 236], "reset at the same amount")
+            strip.clearStripRefills()
+            XCTAssertLessThan(try slot("b")[0], 30, "leaving the strip cancels the flash")
+            try deliver(3, tucked: false)
+            XCTAssertLessThan(try slot("b")[0], 30, "hidden")
+            try deliver(3)
+            XCTAssertLessThan(try slot("b")[0], 30, "no delayed flash on return")
+
+            // Offer a reset that would fill all twelve segments if the bar replay were allowed.
+            try deliver(4, reset: true, reduceMotion: true, playsRefills: true)
+            assertColour(try slot("b"), [240, 240, 236], "Reduce Motion still lights the strip")
+            XCTAssertLessThan(try slot("a")[0], 30, "Reduce Motion leaves the neighbour dark")
+            XCTAssertNil(widget.teRefillIDForChecks)
+            XCTAssertFalse(widget.teRefillTimerRunsForChecks)
+            clock += 1
+            XCTAssertLessThan(try slot("b")[0], 30, "Reduce Motion flash ends after one second")
+        }
     }
 
     func testTheSpokenLabelUsesTheStateTableWords() {

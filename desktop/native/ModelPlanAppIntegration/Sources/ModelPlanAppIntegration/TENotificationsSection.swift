@@ -40,11 +40,12 @@ import ModelPlanTEShell
               let catalogue = try? SettingsCatalogue.rows(preferences: p, context: editor.context,
                                                           paneID: "notifications", structure: .te) else { return }
         let authorization = editor.context.notificationAuthorization
-        let key = ([p.language.rawValue, authorization.rawValue]
+        let canAsk = p.notifications.optedIn && authorization == .notDetermined
+        let key = ([p.language.rawValue, authorization.rawValue, String(canAsk)]
                    + catalogue.map { "\($0.key.rawValue) \($0.availability) \($0.subtitle.value(p.language))" }).joined(separator: "|")
         if key != structure {
             structure = key
-            build(catalogue, language: p.language, authorization: authorization)
+            build(catalogue, language: p.language, authorization: authorization, canAsk: canAsk)
         }
         for row in catalogue {
             if case .toggle(let on) = row.value { rockers[row.key]?.selectDetent(on ? 1 : 0) }
@@ -57,7 +58,7 @@ import ModelPlanTEShell
         }
     }
 
-    private func build(_ catalogue: [SettingsRow], language: SettingsLanguage, authorization: NotificationAuthorization) {
+    private func build(_ catalogue: [SettingsRow], language: SettingsLanguage, authorization: NotificationAuthorization, canAsk: Bool) {
         let t = TESettingsText(english: language == .english)
         rockers = [:]
         rows = catalogue.map { row in
@@ -77,7 +78,14 @@ import ModelPlanTEShell
             // The opt-in says what macOS answered; a copy that cannot notify says why instead.
             let note = row.key == .notificationConsent && !unavailable
                 ? authorization.settingsStatus.value(language) : row.subtitle.value(language)
-            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: [rocker], enabled: !unavailable)
+            var controls: [NSView] = [rocker]
+            if row.key == .notificationConsent && !unavailable && canAsk {
+                let ask = TEWindowFrame.makeKey(t("请求权限", "Ask for permission"), style: .grey, finish: finish)
+                ask.target = self
+                ask.action = #selector(askPermission)
+                controls.insert(ask, at: 0)
+            }
+            return TESettingsRow(id: row.key.rawValue, title: title, note: note, controls: controls, enabled: !unavailable)
         }
         page.setGroups([.init(id: "notifications", title: t("通知", "NOTIFICATIONS"), rows: rows)])
     }
@@ -90,6 +98,11 @@ import ModelPlanTEShell
             await status.save { _ = try await self.editor.commit(edit) }
             refresh()
         }
+    }
+
+    @objc private func askPermission() {
+        do { try editor.request(.requestNotificationPermission) }
+        catch { status.report(.init("Could not ask for notification permission.", "无法请求通知权限。")) }
     }
 
     @objc private func openNotificationSettings() { openSystemSettings(.notifications) }

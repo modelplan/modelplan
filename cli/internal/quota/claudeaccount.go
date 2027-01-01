@@ -62,7 +62,48 @@ func (claudeAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEn
 	if !ok {
 		return codexbarEntry{Status: "error", ErrorCode: "schema_changed"}
 	}
-	return codexbarEntry{Status: "ok", Windows: windows}
+	return codexbarEntry{Status: "ok", Windows: windows, Cards: claudeResetCards(payload["cedar_ember"], now)}
+}
+
+// CodexBar 4fe80b9893462a85ea3a472f76afdcba2d913a27, ClaudeRateLimitResetCredits.swift.
+// Decode only display facts. The redemption handle has no field in this projection.
+func claudeResetCards(raw json.RawMessage, now time.Time) []Card {
+	var status struct {
+		Eligible bool              `json:"eligible"`
+		Grants   []json.RawMessage `json:"grants"`
+	}
+	if json.Unmarshal(raw, &status) != nil || !status.Eligible || len(status.Grants) > 200 {
+		return nil
+	}
+	var expiries []*time.Time
+	for _, record := range status.Grants {
+		var grant struct {
+			Left   int        `json:"resets_left"`
+			Total  *int       `json:"resets_total"`
+			Starts *time.Time `json:"starts_at"`
+			Ends   *time.Time `json:"ends_at"`
+			Paused *bool      `json:"paused"`
+		}
+		if json.Unmarshal(record, &grant) != nil || grant.Paused == nil || *grant.Paused ||
+			grant.Left <= 0 || grant.Total != nil && grant.Left > *grant.Total ||
+			grant.Starts != nil && grant.Starts.After(now) || grant.Ends != nil && !grant.Ends.After(now) {
+			continue
+		}
+		if grant.Ends != nil {
+			end := grant.Ends.UTC()
+			if end.Year() < 1 || end.Year() > 9999 {
+				continue
+			}
+			grant.Ends = &end
+		}
+		if grant.Left > 50-len(expiries) {
+			return nil
+		}
+		for range grant.Left {
+			expiries = append(expiries, grant.Ends)
+		}
+	}
+	return creditCards(len(expiries), expiries)
 }
 
 // The file credential, besides the account file in the profile (#911).
@@ -364,7 +405,10 @@ func collectClaudeAccount(ctx context.Context, c *http.Client, r readerContext) 
 	if out, gone := discarded(); gone {
 		return out
 	}
-	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Subscription: binding}
+	a := &Account{Source: "claude-code", Plan: meta.Plan, Via: "native", ObservedAt: r.Now.UTC(), Windows: reading.Windows, Cards: reading.Cards, Subscription: binding}
+	for i := range a.Windows {
+		a.Windows[i].savedLogin = true
+	}
 	// D99: the model access Claude Code itself cached locally; only that field, read-only, no extra request.
 	models := claudeModelAccess
 	if meta.FromKeychain {
@@ -525,6 +569,9 @@ func claudeGet(ctx context.Context, c *http.Client, path, token string, usable f
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, claudeOAuthHost+path, nil)
 	if err != nil {
 		return "unavailable", time.Time{}, "other"
+	}
+	if path == "/api/oauth/usage" {
+		req.URL.RawQuery = "cedar_ember=1"
 	}
 	req.Header.Set("Authorization", "Bearer "+token)
 	req.Header.Set("Accept", "application/json")
@@ -745,6 +792,7 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 		}
 		listPresent = true
 		have := map[string]bool{}
+		scopedSpent := map[string]bool{}
 		totals := map[string]Window{}
 		for _, w := range ws {
 			have[strings.ToLower(w.Limit)] = true
@@ -803,17 +851,12 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			if label == "" || claudeAllModels(claudeSlug(v.Scope.Model.DisplayName)) || claudeAllModels(idSlug) {
 				continue
 			}
-			// A scoped entry can mark an existing window even without its own measurement.
-			for i := range ws {
-				if spent && ws[i].Kind == "weekly" && strings.EqualFold(ws[i].Limit, name) {
-					markSpent(&ws[i])
-				}
+			// A marker can precede or follow the measurement, including a flat window.
+			if spent {
+				scopedSpent[strings.ToLower(name)] = true
 			}
 			if v.Percent == nil || have[strings.ToLower(name)] || idSlug != "" && have["id:"+idSlug] {
 				continue
-			}
-			if spent {
-				markSpent(&window)
 			}
 			have[strings.ToLower(name)] = true
 			if idSlug != "" {
@@ -821,6 +864,11 @@ func parseClaudeUsage(raw map[string]json.RawMessage, now time.Time) ([]Window, 
 			}
 			window.Limit, window.ScopeName, window.ModelIDs = name, name, claudeScopeModels(name)
 			ws = append(ws, window)
+		}
+		for i := range ws {
+			if ws[i].Kind == "weekly" && scopedSpent[strings.ToLower(ws[i].Limit)] {
+				markSpent(&ws[i])
+			}
 		}
 		// Prefer a measured list total for its own window. Keep legacy windows
 		// for pools the list omits, including distinct model-scoped limits.

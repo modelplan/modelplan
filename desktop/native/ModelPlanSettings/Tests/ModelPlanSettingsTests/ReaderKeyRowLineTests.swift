@@ -116,6 +116,9 @@ import ModelPlanWire
                 await entry.entry.load()
             } else {
                 try await Task.sleep(for: .milliseconds(50))
+                if present { // the saved key draws the row again from its own job (#4477)
+                    try await waitForState { views(view).contains { $0.accessibilityIdentifier() == "readerkey.opencodego.field" } }
+                }
             }
             let status = try XCTUnwrap(text(view, "subscriptions.status.opencodego"), "present=\(present)")
             XCTAssertTrue(status.contains("OPENCODE_API_KEY"), status)
@@ -172,6 +175,66 @@ import ModelPlanWire
     private func press(_ root: NSView, _ id: String) throws {
         let button = try XCTUnwrap(element(root, id) as? ConnectionButton, id)
         try XCTUnwrap(button.invoke, id)()
+    }
+
+    func testHostedAddOffersDeepSeekKeyOnTheFirstPress() throws {
+        let view = try deepSeekPage(keySaved: false)
+        view.look = PlainHostedLook()
+        view.setManagement(["deepseek": .init(tool: "deepseek", details: [], actions: ["key", "paths"], notice: nil,
+                                              needsInspection: false, removed: false, pending: false, request: nil,
+                                              perform: { _, _ in })])
+        XCTAssertNil(element(view, "subscriptions.row.deepseek"))
+        view.toggleAvailableTools()
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        XCTAssertEqual(text(row, "subscriptions.status.deepseek"), "No API key in use")
+        let add = try XCTUnwrap(element(row, "subscriptions.fix.deepseek") as? NSButton)
+        XCTAssertEqual(add.title, "Add key")
+        XCTAssertTrue(add.isEnabled)
+        try press(row, "subscriptions.fix.deepseek")
+        XCTAssertNotNil(element(view, "readerkey.deepseek.field"))
+        XCTAssertNil(element(view, "subscriptions.fix.deepseek"))
+    }
+
+    func testHostedDeepSeekRowContainsTheWrappedSaveResult() async throws {
+        let view = try deepSeekPage(keySaved: true)
+        view.look = PlainHostedLook()
+        view.toggleAvailableTools()
+        if element(view, "readerkey.deepseek") == nil { try press(view, "subscriptions.fix.deepseek") }
+        try await loadEntry(view, "deepseek")
+        // Give the field room for its 280 points but force the English result to wrap.
+        // As in the hosted pane, leave the stack free to grow vertically.
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 350, height: 900), styleMask: .titled,
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        let host = try XCTUnwrap(window.contentView)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        host.addSubview(view)
+        NSLayoutConstraint.activate([
+            view.topAnchor.constraint(equalTo: host.topAnchor),
+            view.leadingAnchor.constraint(equalTo: host.leadingAnchor),
+            view.widthAnchor.constraint(equalTo: host.widthAnchor),
+        ])
+        let row = try XCTUnwrap(element(view, "subscriptions.row.deepseek"))
+        let entry = try XCTUnwrap(element(row, "readerkey.deepseek") as? ReaderKeyEntryView)
+        entry.entry.setTyped("synthetic")
+        host.layoutSubtreeIfNeeded()
+        let initialHeight = row.bounds.height
+        await entry.entry.save()
+        host.layoutSubtreeIfNeeded()
+        host.layoutSubtreeIfNeeded()
+
+        let result = try XCTUnwrap(element(entry, "readerkey.deepseek.result") as? NSTextField)
+        XCTAssertFalse(result.isHidden)
+        let box = result.convert(result.bounds, to: row)
+        let cell = try XCTUnwrap(result.cell)
+        let needed = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: box.width, height: 10_000))
+        let single = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: 10_000, height: 10_000))
+        let geometry = "row \(row.bounds), entry \(entry.frame), result \(box), needed \(needed)"
+        XCTAssertGreaterThan(needed.height, single.height, geometry)
+        XCTAssertGreaterThanOrEqual(box.height + 0.5, needed.height, geometry)
+        XCTAssertGreaterThan(row.bounds.height, initialHeight, geometry)
+        XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), geometry)
     }
 
     /// #3404: DeepSeek's open key field is its "Add key", and without a key it has no reading, so the key is not

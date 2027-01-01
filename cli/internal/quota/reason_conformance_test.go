@@ -256,7 +256,7 @@ func TestReaderReasonCodexBarExitConformance(t *testing.T) {
 // reader without an error fixture is a failure, not an implicit exemption.
 func TestReaderReasonRegisteredHTTPConformance(t *testing.T) {
 	runtimeCases := map[string]bool{"kiro": true, "copilot": true, "antigravity": true}
-	for id := range nativeReaders {
+	for id := range sharedReaders {
 		if runtimeCases[id] {
 			continue
 		} // Separate actual-runtime tables below/in runtime_error_output_test.go.
@@ -337,7 +337,7 @@ func TestReaderReasonRuntimeConformance(t *testing.T) {
 		},
 	}
 	for id, setup := range fixtures {
-		if nativeReaders[id] == nil {
+		if nativeFor(id) == nil {
 			t.Fatal("runtime fixture no longer names a registered reader", id)
 		}
 		for index, canary := range append(append([]string{}, runtimeErrorCanaries...), "arbitrary vendor prose") {
@@ -347,7 +347,7 @@ func TestReaderReasonRuntimeConformance(t *testing.T) {
 				t.Setenv("MODELPLAN_HISTORY", "off")
 				setup(t, canary)
 				productionConsent(t, id, true)
-				n := nativeReaders[id]
+				n := nativeFor(id)
 				e := n.Fetch(context.Background(), nativeClient, "local", "", acctNow)
 				if e.Status == "ok" || e.ErrorCode == "" || ReaderErrorCode(e.ErrorCode) != e.ErrorCode {
 					t.Fatal("runtime did not return a coded failure")

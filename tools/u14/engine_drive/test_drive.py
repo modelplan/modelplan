@@ -472,6 +472,68 @@ class DriveTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'release-download-http-error: HTTP 429 retry-after=5'):
                 release.download('v0.5.47', 'checksums.txt', 65536)
 
+    # #4275: a broken connection or a server error is asked again, a refusal never.
+    def ask_with(self, *answers):
+        pause = patch.object(release, 'pause')
+        opened = patch.object(release.urllib.request, 'urlopen', side_effect=list(answers))
+        self.addCleanup(patch.stopall)
+        return opened.start(), pause.start()
+
+    def http_error(self, code):
+        return release.urllib.error.HTTPError('https://example.invalid/x', code, 'status', {}, io.BytesIO(b''))
+
+    def commit_answer(self):
+        return io.BytesIO(json.dumps(dict(object=dict(type='commit', sha='b' * 40))).encode())
+
+    def test_dropped_connection_is_asked_again_until_answered(self):
+        drops = (release.http.client.RemoteDisconnected('closed'), release.urllib.error.URLError('reset'))
+        opened, pause = self.ask_with(*drops, self.commit_answer())
+        self.assertEqual(release.resolve_commit('v0.5.47'), 'b' * 40)
+        self.assertEqual(opened.call_count, 3)
+        self.assertEqual([call.args[0] for call in pause.call_args_list], [2, 6])
+
+    def test_server_error_is_asked_again(self):
+        for code in (500, 502, 503, 504):
+            with self.subTest(code=code):
+                opened, _ = self.ask_with(self.http_error(code), io.BytesIO(b'data'))
+                self.assertEqual(release.download('v0.5.47', 'checksums.txt', 65536), b'data')
+                self.assertEqual(opened.call_count, 2)
+                patch.stopall()
+
+    def test_body_cut_short_is_asked_again(self):
+        cut = io.BytesIO(b'da')
+        cut.length = 2  # http.client leaves the unread Content-Length here when the peer closes early
+        for first in (cut, release.http.client.IncompleteRead(b'da', 2), TimeoutError('timed out')):
+            with self.subTest(first=type(first).__name__):
+                opened, _ = self.ask_with(first, io.BytesIO(b'data'))
+                self.assertEqual(release.download('v0.5.47', 'checksums.txt', 65536), b'data')
+                self.assertEqual(opened.call_count, 2)
+                patch.stopall()
+
+    def test_third_failure_is_final_and_says_how_often_it_was_asked(self):
+        drop = release.http.client.RemoteDisconnected('Remote end closed connection without response')
+        opened, _ = self.ask_with(drop, drop, drop)
+        with self.assertRaisesRegex(ValueError, r'github-api-connection-error: .*without response \(asked 3 times\)'):
+            release.resolve_commit('v0.5.47')
+        self.assertEqual(opened.call_count, 3)
+        patch.stopall()
+        opened, _ = self.ask_with(*[self.http_error(503) for _ in range(3)])
+        with self.assertRaisesRegex(ValueError, r'release-download-http-error: HTTP 503 \(asked 3 times\)'):
+            release.download('v0.5.47', 'checksums.txt', 65536)
+        self.assertEqual(opened.call_count, 3)
+
+    def test_refusal_and_size_limit_are_asked_once(self):
+        opened, pause = self.ask_with(self.http_error(404))
+        with self.assertRaisesRegex(ValueError, r'github-api-http-error: HTTP 404.* \(asked 1 time\)'):
+            release.resolve_commit('v0.5.47')
+        self.assertEqual(opened.call_count, 1)
+        patch.stopall()
+        opened, pause = self.ask_with(io.BytesIO(b'too large'))
+        with self.assertRaisesRegex(ValueError, 'release-download-bound'):
+            release.download('v0.5.47', 'checksums.txt', 4)
+        self.assertEqual(opened.call_count, 1)
+        pause.assert_not_called()
+
 
 if __name__ == '__main__':
     unittest.main()

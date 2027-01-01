@@ -135,8 +135,9 @@ type historyState struct {
 	// KimiDecoder: 0 for legacy session/message keys, 1 for a key shared by both stores.
 	KimiDecoder          int      `json:"kimiDecoder,omitempty"`
 	KimiImportedProfiles []string `json:"kimiImportedProfiles,omitempty"`
-	CopilotReceipts      bool     `json:"copilotReceipts,omitempty"`
-	CopilotStartTimes    bool     `json:"copilotStartTimes,omitempty"`
+	// CopilotCallIDs: the stored rows carry receipts, full session start
+	// times and the call ID a receipt leaves in accounting.usageId.
+	CopilotCallIDs bool `json:"copilotCallIds,omitempty"`
 }
 
 // Version 4 replays files that could have stopped at an invalid count.
@@ -986,16 +987,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	gate := historyGate{SchemaVersion: 1}
 	s := historyState{SchemaVersion: 1, Files: map[string]historyCursor{}, Entries: map[string]historyStored{}}
 	if !checking {
-		_ = os.MkdirAll(filepath.Dir(lockPath), 0700)
-		if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-			_ = os.Remove(lockPath)
-		}
-		lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-		if err != nil {
+		unlock, ok := consent.TryCacheLock(lockPath)
+		if !ok {
 			return ReadHistoryCache(cache, tool, a, now)
 		}
-		lock.Close()
-		defer os.Remove(lockPath)
+		defer unlock()
 		if _, err := os.Lstat(gatePath); err == nil {
 			if !historyLoad(gatePath, &gate, 4096) || gate.SchemaVersion != 1 {
 				r := ReadHistoryCache(cache, tool, a, now)
@@ -1036,12 +1032,11 @@ func refreshHistory(ctx context.Context, tool, root, cache string, a HistoryAcce
 	if tool == "kimi" {
 		upgradeKimiHistoryDecoder(&s)
 	}
-	if tool == "copilot" && (!s.CopilotReceipts || !s.CopilotStartTimes) {
-		// Revisit unchanged files once to recover receipts and full session
-		// start times. Keep unavailable files' rows.
+	if tool == "copilot" && !s.CopilotCallIDs {
+		// Revisit unchanged files once to recover receipts, full session
+		// start times and receipt call IDs. Keep unavailable files' rows.
 		clear(s.Files)
-		s.CopilotReceipts = true
-		s.CopilotStartTimes = true
+		s.CopilotCallIDs = true
 	}
 	if tool == "grok" && s.GrokDecoder < grokDecoderVersion {
 		// Unchanged files would otherwise keep rows decoded by the older rules. Re-reading a
@@ -1677,18 +1672,14 @@ func ForgetHistoryProfile(cache, tool string, a HistoryAccess) error {
 		return fmt.Errorf("local history profile unavailable")
 	}
 	_, lockPath := historyGatePaths(cache, tool)
-	if info, err := os.Stat(lockPath); err == nil && time.Since(info.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
 	if _, err := os.Stat(filepath.Dir(lockPath)); os.IsNotExist(err) {
 		return nil
 	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return fmt.Errorf("local history refresh must finish before cleanup")
 	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	if err := os.Remove(historyPath(cache, tool, a)); err != nil && !os.IsNotExist(err) {
 		return fmt.Errorf("local history cleanup unavailable")
 	}

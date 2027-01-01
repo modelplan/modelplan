@@ -43,7 +43,7 @@ jobs:
     # A train call inherits the push event but keeps train.yml as the caller.
     if: ${{ (github.event_name != 'push' || vars.MAIN_TRAIN != 'on' || startsWith(github.workflow_ref, 'modelplan/modelplan/.github/workflows/train.yml@')) }}
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     outputs:
       notices-mac: ${{ steps.scope.outputs.notices-mac }}
       current: ${{ steps.metadata.outputs.current }}
@@ -212,14 +212,6 @@ jobs:
             exit 0
           fi
           node "$RUNNER_TEMP/approved-target.mjs"
-      - name: Provider literal inventory and shrink-only baseline
-        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
-        env:
-          # PR merge commits and historical train dispatches use their own first parent.
-          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
-        run: |
-          git rev-parse --verify "$PROVIDER_LITERAL_BASE^{commit}" >/dev/null
-          node desktop/tests/cockpit/unit/provider-literal-baseline.test.mjs --check-inventory
       - name: "source-policy: i18n pairs (D18)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node scripts/check-i18n-pairs.mjs && node --test scripts/tests/i18n-pairs.test.mjs
@@ -358,6 +350,9 @@ jobs:
       - name: "source-policy: red train attribution and revert (D587 WP3)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         run: node --test scripts/tests/train-red.test.mjs
+      - name: "source-policy: release-stop and the final approval (#4338)"
+        if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
+        run: node --test scripts/tests/release-stop.test.mjs
       - name: "source-policy: merge-gates visual check (D489)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' && steps.scope.outputs.process-tests != 'false' }}
         run: node --test scripts/tests/merge-gates-visual.test.mjs
@@ -409,6 +404,10 @@ jobs:
       - name: "source-policy: cockpit unit tests (#2933)"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}
         timeout-minutes: 10
+        env:
+          # PR merge commits and historical train dispatches use their own first parent.
+          PROVIDER_LITERAL_BASE: ${{ github.event_name == 'merge_group' && github.event.merge_group.base_sha || github.event_name == 'push' && github.event.before || 'HEAD^1' }}
+          PROVIDER_LITERAL_CHECK_INVENTORY: '1'
         run: npm ci --ignore-scripts --no-audit --no-fund --prefix desktop/cockpit && npm test --prefix desktop/cockpit
       - name: "source-policy: reader tests"
         if: ${{ !cancelled() && steps.proof.outputs.reuse != 'true' }}

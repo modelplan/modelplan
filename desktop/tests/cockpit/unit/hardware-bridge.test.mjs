@@ -121,13 +121,26 @@ test('clear starts a new view: old inputs are refused, the old picture keeps the
   assert.equal(f.taken.length, 1);
 });
 
+test('#4273: the shell sends each value of the small display, and a frame may ask for the button', () => {
+  const f = fixture();
+  for (const display of ['preparing', 'waiting', 'three', 'two', 'one', 'normal']) {
+    assert.equal(f.receive(f.input({ kind: 'launchDisplay', display })), true, display);
+    assert.equal(f.taken.at(-1).display, display);
+  }
+  const frame = { context: CONTEXT, viewRevision: 3, lamps: [], disabled: [], a11ySummary: '' };
+  const valid = value => conforms(value, { $ref: '#/$defs/HardwareFrame' }, definitions);
+  assert.equal(valid(frame), true, 'a page that does not ask keeps the knob');
+  for (const knobFace of ['knob', 'button']) assert.equal(valid({ ...frame, knobFace }), true, knobFace);
+  for (const knobFace of ['rocket', '', null, true]) assert.equal(valid({ ...frame, knobFace }), false, String(knobFace));
+});
+
 test('only an input of the v1 schema reaches the page', () => {
   const f = fixture();
   const bad = [
     { ...commit(1), extra: true }, commit(-1), commit(1.5), commit(1, ''), { kind: 'press', partId: 'key-next', pointerGen: 1 }, { kind: 'commit', partId: 'key-next' },
     { kind: 'slider', partId: 'range-lever', phase: 'committed', position: 3 }, { kind: 'knobStep', partId: 'knob', tier: 'XL' },
     { kind: 'key', key: 'l', code: 'KeyL', modifiers: ['hyper'], isRepeat: false },
-    { kind: 'lockedKeyHint', partId: '' },
+    { kind: 'lockedKeyHint', partId: '' }, { kind: 'launchDisplay' }, { kind: 'launchDisplay', display: 'four' }, { kind: 'launchDisplay', display: 'one', seconds: 1 },
   ];
   for (const event of bad) {
     assert.equal(f.receive(f.input(event)), false, JSON.stringify(event));
@@ -136,7 +149,7 @@ test('only an input of the v1 schema reaches the page', () => {
   assert.equal(f.receive(f.send('hardware', { visible: true, occluded: false, input: { context: CONTEXT, viewRevision: 3, event: commit(1) } })), false, 'no key state');
   assert.deepEqual(f.taken, []);
   const shapes = JSON.parse(JSON.stringify(definitions.HardwareInputEvent.oneOf)).map(choice => choice.$ref);
-  assert.equal(shapes.length, 13);
+  assert.equal(shapes.length, 14);
   assert.ok(shapes.includes('#/$defs/HardwareTapeScroll'));
   const hint = { kind: 'lockedKeyHint', partId: 'key-next' };
   assert.equal(f.receive(f.input(hint)), true);

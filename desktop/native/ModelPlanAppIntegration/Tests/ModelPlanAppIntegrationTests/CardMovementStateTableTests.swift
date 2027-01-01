@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: MIT
 // #3020: the movements of the widget's hover card, against desktop/tests/shared/states/movements.json, on the normal
-// entry with native panels. A movement main does not meet is an expected failure that names its repair. #3048 made the
-// card move to another cell; only closing under Reduce Motion is still expected to fail.
+// entry with native panels.
 import AppKit
+import ModelPlanTEShell
 import QuartzCore
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -121,7 +121,7 @@ private enum CardMovementPlace { case right, left, floating }
             #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
         let off: @convention(block) (AnyObject) -> Bool = { _ in false }
         let original = method_setImplementation(method, imp_implementationWithBlock(off))
-        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+        tearDownOnMain { _ = method_setImplementation(method, original) }
     }
 
     /// The TE widget, on the right edge unless `place` says else, with three cells and no card.
@@ -156,7 +156,7 @@ private enum CardMovementPlace { case right, left, floating }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); dock.close() }
+        tearDownOnMain { await app.stopLifecycle(); dock.close() }
         for _ in 0..<1000 {
             if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
             try await Task.sleep(for: .milliseconds(10))
@@ -209,11 +209,11 @@ private enum CardMovementPlace { case right, left, floating }
         XCTAssertEqual(fade.duration, row.seconds, accuracy: 1e-9)
     }
 
-    /// The screen frame of a cell's card ring; its top is where the card's top rests.
+    /// The card starts six points above the tile.
     private func cellFrame(_ id: String, _ shown: Shown) throws -> CGRect {
         let window = try XCTUnwrap(shown.view.window)
         let anchor = try XCTUnwrap(shown.view.cardRingAnchor(id))
-        return window.convertToScreen(shown.view.convert(anchor, to: nil))
+        return window.convertToScreen(shown.view.convert(anchor, to: nil)).offsetBy(dx: 0, dy: 6)
     }
 
     /// The plate fills the card's window, and the shadow panel lies around that window, so the shadow is the plate's.
@@ -266,6 +266,8 @@ private enum CardMovementPlace { case right, left, floating }
                 shown.dock.card.layer?.removeAllAnimations()
                 let from = panel.frame, words = shown.dock.card.accessibilityLabel()
                 try await point(at: shown.ids[index], shown)
+                XCTAssertIdentical(shown.dock.cardPanelForChecks, panel, "\(label): reuse the same window")
+                XCTAssertTrue(panel.isVisible, label)
                 XCTAssertNil(animation("te.drawer.opacity", shown), "\(label): no opening animation on a changed cell")
                 XCTAssertNil(animation("te.drawer.shift", shown), "\(label): no opening slide on a changed cell")
                 XCTAssertEqual(shown.dock.card.layer?.opacity, 1, label)
@@ -425,11 +427,18 @@ private enum CardMovementPlace { case right, left, floating }
         let closing = try XCTUnwrap(found, "the closing moves")
         XCTAssertEqual(closing.duration, row.seconds, accuracy: 1e-9)
 
-        let still = try await widget(reduceMotion: true)
-        try await point(at: still.ids[0], still)
-        let faded = try await leave(still)
-        XCTExpectFailure("card-close [Reduce Motion]: \(row.repair ?? "")") {
-            XCTAssertEqual(faded?.duration ?? 0, row.reducedSeconds, accuracy: 1e-9)
+        for place in [CardMovementPlace.right, .left, .floating] {
+            let still = try await widget(reduceMotion: true, place: place)
+            try await point(at: still.ids[0], still)
+            let found = try await leave(still)
+            let group = try XCTUnwrap(found as? CAAnimationGroup, "\(place): the card fades before dismissal")
+            XCTAssertEqual(group.duration, row.reducedSeconds, accuracy: 1e-9)
+            let parts = try XCTUnwrap(group.animations)
+            XCTAssertEqual(parts.count, 1, "\(place): no slide")
+            let fade = try XCTUnwrap(parts.first as? CABasicAnimation)
+            XCTAssertEqual(fade.keyPath, "opacity")
+            XCTAssertEqual(fade.toValue as? Double, 0)
+            XCTAssertEqual(fade.duration, row.reducedSeconds, accuracy: 1e-9)
         }
     }
 
@@ -469,13 +478,9 @@ private enum CardMovementPlace { case right, left, floating }
         }
 
         let closing = try await leave(shown)
-        if reduceMotion {
-            XCTAssertNil(closing, label)
-        } else {
-            XCTAssertEqual(layer.opacity, 0, "\(label): goes with the card")
-            XCTAssertEqual(layer.animation(forKey: "te.shadow.fade")?.duration ?? 0, try XCTUnwrap(closing).duration,
-                           accuracy: 1e-9, "\(label): goes in the card's time")
-        }
+        XCTAssertEqual(layer.opacity, 0, "\(label): goes with the card")
+        XCTAssertEqual(layer.animation(forKey: "te.shadow.fade")?.duration ?? 0, try XCTUnwrap(closing).duration,
+                       accuracy: 1e-9, "\(label): goes in the card's time")
         for _ in 0..<200 where shown.dock.cardPlateForChecks != nil { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertFalse(panel.isVisible, "\(label): the card is gone")
         XCTAssertFalse(shadow.isVisible, "\(label): and no shadow is left")

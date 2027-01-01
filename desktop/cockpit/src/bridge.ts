@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: MIT
 import {withinIdBound} from './caution-ack.js';
-import { definitions, type WireCockpitData, type WireText } from '../generated/wire.js';
+import { definitions, displayMessages, type WireCockpitData, type WireText } from '../generated/wire.js';
 import { definitions as hardwareDefinitions, type HardwareFrame, type HardwareInput } from '../generated/hardware.js';
 import {websiteFields} from './website-link.js';
 import { conforms, exact, parseMessage, record } from './schema.js';
 import { cockpitMembers } from './members.js';
-import {forgetReserveReadings} from './reset-evidence.js';
 import {effectiveRedBelow,effectiveYellowBelow,type RedBelow} from './threshold.js';
 import {isCockpitRange,type CockpitRange} from './range.js';
 import {parsePluginState,pluginStateFault,type PluginState} from './plugin-state.js';
@@ -21,15 +20,13 @@ export type Skin = 'graphite'|'grey';
 const validSkin=(value:unknown):boolean=>value===undefined||value==='graphite'||value==='grey';
 /** CKP-SHELL-50: `range` is the app's time range, sent with every shell (absent only from an older host: 7d). */
 export interface ShellState { readonly profile:'open'|'closed'; readonly attached:boolean; readonly forcedClosed:boolean; readonly tier:'tall'; readonly scope:string; readonly scopeRevision?:number; readonly glanceOffset?:number; readonly range?:CockpitRange; readonly refreshing?:boolean; readonly busy?:boolean; readonly updateAvailable?:boolean; readonly readersOffText?:WireText }
-export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openField'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
+export type PageAction = 'chooseSetup'|'openSettings'|'openSettingsSubscriptions'|'openSettingsRow'|'openSettingsUpdate'|'openHistory'|'close'|'detach'|'putBack'|'shutterToggle'|'scopeSelect'|'rangeSelect'|'openWebsite'|'retryReadings'|'refreshMember'|'deckConsent'|'historyConsent'|'deckDetent'|'deckTape'|'teTourDone'|'teCheckUpdates'|'teAcknowledgeUpdate'|'openReaderPermissions';
 export interface Header extends Context { readonly version:2; readonly pageId:string; readonly requestId:string; readonly sequence:string }
 export type HostMessage = Header & (
   {readonly type:'load'; readonly appearance:Appearance; readonly shell:ShellState; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly ackedCautions?:unknown; readonly pinnedModels?:unknown; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} |
   ({readonly type:'appearance'; readonly skin?:Skin; readonly redBelow?:unknown; readonly yellowBelow?:unknown; readonly showUsedPercent?:boolean; readonly showAllModels?:boolean; readonly memberOrder?:readonly string[]; readonly hiddenMembers?:readonly string[]} & LiveAppearance) |
   ({readonly type:'shell'} & ShellState) |
   {readonly type:'ignition'; readonly on:boolean} |
-  {readonly type:'select'; readonly model:string|null} |
-  {readonly type:'fieldClosed'} |
   {readonly type:'endFailedPreview'; readonly atUnixMs:string} |
   /** #1756 (TE Deck): open the consent disclosure of this detected tool (a surface outside the Deck handed it over). No receipt. */
   {readonly type:'consentReview'; readonly tool:string} |
@@ -39,7 +36,7 @@ export type HostMessage = Header & (
    *  `hardwareFrame` names in `through` the last input the page took. */
   {readonly type:'hardware'; readonly visible:boolean; readonly occluded:boolean; readonly key:boolean; readonly input:HardwareInput} |
   {readonly type:'tick'; readonly nowUnixMs:string; readonly reason:'deadline'|'show'|'wake'|'unlock'|'clockChange'} |
-  {readonly type:'clear'} | {readonly type:'unload'} |
+  {readonly type:'clear'; readonly dismissed?:true} | {readonly type:'unload'} |
   /** Plugin columns (D293): the host's saved plugin choices (CockpitPluginPreferences). */
   {readonly type:'plugins'; readonly plugins:PluginState} |
   /** Plugin columns: a reading the host sampled for a running plugin. */
@@ -68,17 +65,13 @@ export interface CockpitView {
   skin?(value:Skin):void;
   /** CKP-SHELL-33 (D178/D186): the host lights every base bell with the amber nozzle glow during a rack put-back or key detach. */
   ignite?(on:boolean):void;
-  /** WP-22 (macrevb-1062-3): the enlarged field's selection, a public model id or null when it was cleared there. */
-  selectModel?(id:string|null):void;
-  /** Owner 11-19 (#1062): the enlarged field just closed (any close path); the porthole ignores its bounce. */
-  fieldClosed?():void;
   endFailedPreview?(at:number):void;
   /** P2-22: present only while the native shell draws the machine (te-hardware v1, skins/te/hardware.ts). */
   readonly hardware?:{view(context:string,viewRevision:number):void;receive(input:HardwareInput):boolean}|undefined;
   /** #1756 (TE Deck): show the consent disclosure of this tool, replacing the current page or subscription. */
   consentReview?(tool:string):void;
   render(data:WireCockpitData,now:number):void;
-  clear():void;
+  clear(dismissed?:boolean):void;
   nextDeadline():number|null;
   tick(now:number, reason?: Extract<HostMessage, {type:'tick'}>['reason']):void;
   /** Review 11-24 #11: ends an expired history hold at once; every accepted host message calls it first, so no redraw or reveal shows held history past its end. */
@@ -100,6 +93,8 @@ export interface CockpitView {
   /** `idle`: the host knows no reading path is allowed, so the engine will not answer; the page shows the connect guide, not "Reading". */
   /** `reading`: a delivered list that is not idle means a tool reads. The host writes `idle` only when it is true. */
   detected?(tools:readonly DetectedTool[],idle?:boolean,reading?:boolean):void;
+  /** Only bundled presentations implemented by the active skin. Absent means none. */
+  readonly pluginScreens?:readonly string[];
   /** Opens an enabled plugin's big screen (CKP-PLG-53); false when it is not enabled or the page cannot show it. */
   openPluginScreen?(id:string):boolean;
   dispose():void;
@@ -112,6 +107,17 @@ const uint=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9][0-9]{0,19})$
 const timestamp=(v:unknown):v is string=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)&&v.length<=16&&BigInt(v)<=8640000000000000n;
 const same=(a:Context,b:Context)=>a.sessionId===b.sessionId&&a.storeEpoch===b.storeEpoch&&a.generation===b.generation&&a.viewRevision===b.viewRevision;
 let why='none';
+// A newer engine may name a summary outside this catalog. Check the envelope and
+// arguments before omitting that optional hint, then validate the entire display.
+function compatibleDisplay(value:unknown):unknown {
+  if(!record(value)||!record(value.summaryMessage)) return value;
+  const {summaryMessage,...display}=value;
+  const {key}=summaryMessage;
+  if(typeof key!=='string'||!key||Object.hasOwn(displayMessages,key)) return value;
+  const schema=definitions.DisplayMessage;
+  const newer={...schema,properties:{...schema.properties,key:{type:'string'}}};
+  return conforms(summaryMessage,newer,definitions) ? display : value;
+}
 function validData(value:unknown):value is WireCockpitData {
   const bad=(code:string):false=>{why=code;return false;};
   if(!conforms(value,{$ref:'#/$defs/CockpitData'},definitions)) return bad('data.schema');
@@ -150,7 +156,7 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.
   const validOrder=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&validScope(k))&&new Set(v).size===v.length;
-  // The hidden list also names a tool by its id: the Subscriptions window's Hide for an entry with no member key.
+  // The hidden list also names a tool by its id: Hide in Settings for an entry with no member key.
   const validHidden=(v:unknown):boolean=>Array.isArray(v)&&v.length>0&&v.length<=256&&v.every(k=>k!=='all'&&(validScope(k)||typeof k==='string'&&/^[a-z0-9][a-z0-9_.-]{0,127}$/.test(k)))&&new Set(v).size===v.length;
   const shellFields = ['profile','attached','forcedClosed','tier','scope'];
   const optionalShellFields = ['range','refreshing','busy','updateAvailable','scopeRevision','glanceOffset','readersOffText'];
@@ -172,14 +178,20 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
     case 'shell': if(!keys(shellFields,optionalShellFields)||!validShell(Object.fromEntries([...shellFields,...optionalShellFields].filter(key=>Object.hasOwn(m,key)).map(key=>[key,m[key]])))) return no('shell.fields'); break;
     case 'ignition': if(!keys(['on'])||typeof m.on!=='boolean') return no('ignition.fields'); break;
     case 'endFailedPreview': if(!keys(['atUnixMs'])||!timestamp(m.atUnixMs)) return no('endFailedPreview.fields'); break;
-    case 'fieldClosed': if(!keys()) return no('fieldClosed.keys'); break;
     case 'consentReview': if(!keys(['tool'])||!identity(m.tool)) return no('consentReview.fields'); break;
-    case 'select': if(!keys(['model'])||(m.model!==null&&!identity(m.model))) return no('select.fields'); break;
-    case 'display': if(!keys(['data']))return no('display.keys');if(quarantined?.(m.data))return no('display.quarantined');if(!validData(m.data)){refused?.(m.data);return null;} break;
+    case 'display': {
+      if(!keys(['data']))return no('display.keys');
+      if(quarantined?.(m.data))return no('display.quarantined');
+      const data=compatibleDisplay(m.data);
+      if(!validData(data)){refused?.(m.data);return null;}
+      m.data=data;
+      break;
+    }
     case 'visibility': if(!keys(['visible','occluded','key'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')) return no('visibility.fields'); break;
     case 'hardware': if(!keys(['visible','occluded','key','input'])||[m.visible,m.occluded,m.key].some(v=>typeof v!=='boolean')||!conforms(m.input,{$ref:'#/$defs/HardwareInput'},hardwareDefinitions)) return no('hardware.fields'); break;
     case 'tick': if(!keys(['nowUnixMs','reason'])||!timestamp(m.nowUnixMs)||!['deadline','show','wake','unlock','clockChange'].includes(m.reason as string)) return no('tick.fields'); break;
-    case 'clear': case 'unload': if(!keys()) return no('clear.keys'); break;
+    case 'clear': if(!keys([],['dismissed']) || (m.dismissed!==undefined && m.dismissed!==true)) return no('clear.keys'); break;
+    case 'unload': if(!keys()) return no('clear.keys'); break;
     case 'plugins': {
       if(!keys(['plugins'])) return no('plugins.fields.keys');
       const fault=pluginStateFault(m.plugins);if(fault) return no('plugins.fields.'+fault);
@@ -208,8 +220,12 @@ export class CockpitBridge {
   private outputSequence=0n;
   /** P2-22: the last hardware input this page took, applied or refused. */
   private hardwareThrough='0';
+  private hardwareClose=false;
   private loaded=false;
   private ended=false;
+  // Only the synchronous clear of the displayed view may report a dismissal
+  // after the native window has lost key focus.
+  private dismissing=false;
   private visible=false;
   private occluded=true;
   private key=false;
@@ -280,7 +296,7 @@ export class CockpitBridge {
     if(m.type==='load') {
       if(this.loaded) return this.no('load.again');
       // First load is also an explicit privacy barrier.
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
+      this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
       this.sequence=BigInt(m.sequence); this.loaded=true;this.cleared=false;this.loadRequestId=m.requestId;
       this.hiddenMembers=new Set(m.hiddenMembers??[]);
@@ -294,11 +310,14 @@ export class CockpitBridge {
       const old=this.context;
       if(BigInt(m.viewRevision)<=BigInt(old.viewRevision)||this.retiredSessions.has(m.sessionId)||this.retiredEpochs.has(m.storeEpoch)||
         (m.storeEpoch===old.storeEpoch&&BigInt(m.generation)<BigInt(old.generation))) return this.no('clear.barrier');
+      if(m.dismissed && (m.sessionId!==old.sessionId || m.storeEpoch!==old.storeEpoch || m.generation!==old.generation)) return this.no('clear.barrier');
       // Epochs are equality-only. Only this explicit host barrier can adopt one.
       // A generation or epoch change is the store/consent barrier: the page forgets what was acknowledged before it. A
       // session-only clear keeps it (the owner's pressed cautions must not blink again).
       if(m.storeEpoch!==old.storeEpoch||m.generation!==old.generation){this.view.forgetAcked?.();this.pendingAck=null;}
-      forgetReserveReadings();this.view.clear(); this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
+      this.dismissing=m.dismissed===true && this.hasDisplay && !this.cleared;
+      try {this.view.clear(this.dismissing);} finally {this.dismissing=false;}
+      this.historyTools.clear();this.scopeMembers.clear();this.allScopeMembers.clear();this.hasDisplay=false;this.quarantine=null;if(this.shellState)this.shellState={...this.shellState,scope:'all'};this.cleared=true;
       if(m.sessionId!==old.sessionId) this.retiredSessions.add(old.sessionId);
       if(m.storeEpoch!==old.storeEpoch) this.retiredEpochs.add(old.storeEpoch);
       this.context={sessionId:m.sessionId,storeEpoch:m.storeEpoch,generation:m.generation,viewRevision:m.viewRevision};
@@ -330,16 +349,9 @@ export class CockpitBridge {
       case 'endFailedPreview':
         try {this.view.endFailedPreview?.(Number(m.atUnixMs));} catch {return this.no('endFailedPreview.view');}
         this.sequence=BigInt(m.sequence);return true;
-      case 'fieldClosed':
-        try {this.view.fieldClosed?.();} catch {return this.no('fieldClosed.view');}
-        this.sequence=BigInt(m.sequence);return true;
       case 'consentReview':
         // #1756: presentation only; a page without the disclosure (or a tool not pending) ignores it.
         try {this.view.consentReview?.(m.tool);} catch {return this.no('consentReview.view');}
-        this.sequence=BigInt(m.sequence);return true;
-      case 'select':
-        // A selection is presentation only: a view that cannot apply it is refused, never an unload.
-        try {this.view.selectModel?.(m.model);} catch {return this.no('select.view');}
         this.sequence=BigInt(m.sequence);return true;
       case 'display':
         if(!this.domReady) return this.no('display.notReady');
@@ -365,7 +377,15 @@ export class CockpitBridge {
         // page and do nothing. So the input brings the state itself, and `through` moves only after it is in force.
         if(m.visible!==this.visible||m.occluded!==this.occluded||m.key!==this.key)this.setVisibility(m);
         this.hardwareThrough=m.sequence;
-        try {return this.view.hardware.receive(m.input)||this.no('hardware.refused');} catch {return this.no('hardware.view');}
+        const event=m.input.event;
+        // Only this synchronous native dismissal may arrive without key focus.
+        this.hardwareClose=!this.key&&(event.kind==='commit'&&event.partId==='key-close'||
+          event.kind==='key'&&event.key==='w'&&event.modifiers.includes('meta'));
+        try {
+          if(!this.view.hardware.receive(m.input))return this.no('hardware.refused');
+          return !this.hardwareClose||this.no('hardware.closeRefused');
+        } catch {return this.no('hardware.view');}
+        finally {this.hardwareClose=false;}
       case 'visibility':
         this.sequence=BigInt(m.sequence);this.setVisibility(m);return true;
       case 'unload': this.sequence=BigInt(m.sequence);this.unload();return true;
@@ -381,7 +401,8 @@ export class CockpitBridge {
         this.sequence=BigInt(m.sequence);return true;
       case 'pluginScreen':
         // Only for a host that negotiated plugins; presentation only, so a screen the page cannot open is refused, never an unload.
-        if(!this.pluginsNegotiated||!this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
+        if(!this.pluginsNegotiated||!this.view.pluginScreens?.includes(m.id)||
+          !this.view.openPluginScreen?.(m.id))return this.no('pluginScreen.refused');
         this.sequence=BigInt(m.sequence);return true;
       case 'news':
         // D466: a host that sends the shared news clock also takes the page's first looks (newsLook).
@@ -432,7 +453,7 @@ export class CockpitBridge {
     this.pendingAck=null;this.emit('action',this.requestId(),{action:'cautionAck',ids});return true;
   }
   acknowledgeUnread(ids: string[]): boolean {
-    if (!this.isActive() || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
+    if ((!this.isActive() && !this.dismissing) || !this.hasDisplay || this.cleared || !ids.length || ids.length > 128 ||
         new Set(ids).size !== ids.length || ids.some(id => id.length !== 32 || !/^[a-f0-9]{32}$/.test(id))) return false;
     this.emit('action', this.requestId(), { action: 'unreadAck', ids });
     return true;
@@ -441,7 +462,8 @@ export class CockpitBridge {
   private detectedIds=new Set<string>();
   action(action:PageAction,tool?:string,sources?:readonly string[]):boolean {
     const resetsTape = action === 'deckTape' && tool === 'now' && !this.ended && !this.cleared;
-    if((!this.isActive()&&!resetsTape)||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openField','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
+    const dismissal=action==='close'&&this.hardwareClose&&this.isVisible();
+    if((!this.isActive()&&!resetsTape&&!dismissal&&!(this.dismissing&&action==='teAcknowledgeUpdate'))||!['chooseSetup','openSettings','openSettingsSubscriptions','openSettingsRow','openSettingsUpdate','openHistory','close','detach','putBack','shutterToggle','scopeSelect','rangeSelect','openWebsite','retryReadings','refreshMember','deckConsent','historyConsent','deckDetent','deckTape','teTourDone','teCheckUpdates','teAcknowledgeUpdate','openReaderPermissions'].includes(action)) return false;
     if (action === 'teAcknowledgeUpdate') {
       if (!tool || !uuid(tool)) return false;
       this.emit('action', this.requestId(), { action, key: tool });
@@ -486,18 +508,15 @@ export class CockpitBridge {
       if(!this.hasDisplay||!tool||tool!=='all'&&!this.scopeMembers.has(tool))return false;
       this.emit('action',this.requestId(),{action,key:tool});return true;
     }
-    // D63: a click on a still rocket opens the field focused on it, by the published display name the still and the
-    // publication share. Native resolves the name against the published models and ignores anything else.
-    if(action==='openField'&&tool!==undefined) {
-      if(typeof tool!=='string'||!tool.trim()||tool.length>64)return false;
-      this.emit('action',this.requestId(),{action,key:tool});return true;
-    }
     if(action==='openWebsite') {
       const link=tool?websiteFields(tool):null;
       if(!link)return false;
       this.emit('action',this.requestId(),{action,...link});return true;
     }
     if(action==='openHistory'?(!tool||!this.historyTools.has(tool)):tool!==undefined) return false;
+    if(dismissal)this.hardwareClose=false;
+    // The host may show the Deck again while it still fades out: the next visible state is then an open.
+    if(action==='close')this.closed=true;
     this.emit('action',this.requestId(),{action,...(tool?{tool}:{})});return true;
   }
   /** D466: a look recorded outside a host message (paging, opening the alert list) changed the news deadline. */

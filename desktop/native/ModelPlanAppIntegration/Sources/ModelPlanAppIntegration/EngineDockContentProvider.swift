@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import AppKit
+import CoreText
 import ModelPlanEngineStore
 import ModelPlanDock
 import ModelPlanWire
@@ -190,9 +191,11 @@ public enum EngineDeadlineFacts {
     /// Master spec §2.1 / DOCK-3.8-51 (D474, C23): a verified subscription's today figures from `cost.daily` (total tokens,
     /// priced + unpriced, and the ≈$ text when any usage is priced); nil without a cost section. Keyed by subscription ref.
     public var todayFigures: ((String) -> (tokens: Int64, cost: String?)?)?
+    var cardSpend: ((String, Date) -> (today: String?, week: String?))?
     /// Consumers must discard session placement and scope for these members on every refresh.
     public private(set) var memberInstability:[String:Bool] = [:]
     public var language="en"
+    var percentageMode: PercentageMode = .remaining
     var teWidgetEnabled = false
     /// D466 / DOCK-3.7-05: the shared news clock (also handed to the Dock host, which records looks). Every refresh ticks
     /// it with the items drawn; an item it retired is left out of the dot, the card block and the alert row alike.
@@ -216,6 +219,10 @@ public enum EngineDeadlineFacts {
     /// only when a count read at or after the confirmation exceeds the latest count read before it (never from the
     /// confirmation alone, never without a baseline). Independent of the direct-reset dot-retirement predicate.
     private var reserveReadings: [String: [(count: Int, at: Date)]] = [:]
+    // #3820: a failed or waiting read can drop the entire observation. The card's date is kept with the record of
+    // subscriptions read on this Mac; without that record (previews, tests) only for as long as the app runs.
+    private let unsavedReadDates = DockSeenSubscriptionsStore()
+    private var readDates: DockSeenSubscriptionsStore { seenSubscriptions ?? unsavedReadDates }
     nonisolated static func reserveRose(_ readings: [(count: Int, at: Date)], confirmedAt: Date) -> Bool {
         guard let baseline = readings.last(where: { $0.at < confirmedAt }),
               let latest = readings.last(where: { $0.at >= confirmedAt }) else { return false }
@@ -303,11 +310,48 @@ public enum EngineDeadlineFacts {
     private func text(_ value:RowsName) -> String { english ? value.en : value.zh }
     private let liveMenus = LivePrivateMenus()
     func bindDockMenuTracking(_ host: StaticDockPreviewHost) { liveMenus.watch(host) }
-    func scrubInvalidatedMenus() { if source.dockContent.status == .cleared { liveMenus.scrubAll() } }
+    func scrubInvalidatedMenus() {
+        guard source.dockContent.status == .cleared else { return }
+        // The saved dates go with their record (Forget, privacy clear); a quit or a lost engine clears the views only.
+        unsavedReadDates.clear()
+        liveMenus.scrubAll()
+    }
     public let source: EngineDockMenuProvider
     /// Legacy snapshots omit the Go verdict and keep the local dial's hold.
     private let windowMemories = DockWindowSelectionMemories()
     public init(source: EngineDockMenuProvider) { self.source = source }
+    /// #3820: the saved dates of the last successful reads, brought up to this pass from the rows of every surface. The
+    /// engine takes a subscription it cannot read off the widget (G3-38), and lists one without a reading without naming
+    /// it, so a subscription that is not named keeps its date. It loses it only when the rows show it is gone: its tool
+    /// names a subscription for every account it lists and not this one, or the tool's consent is withdrawn. A new date
+    /// comes from a row on the widget only. The tool is saved with the date, so a list without the subscription removes it
+    /// right after a reopen too.
+    private func lastReadDates(_ value: DockContentSnapshot, now: Date) -> (dates: [String: Date], tools: [String: String]) {
+        var dates = readDates.savedReads.filter { $0.value <= now }
+        var tools = readDates.savedReadTools
+        var passed = Set<String>()
+        for row in value.dockRows + value.menuRows + value.settingsRows where passed.insert(row.id).inserted {
+            let consented = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            let named = row.accounts.compactMap(\.subscriptionRef)
+            let allNamed = !named.isEmpty && named.count == row.accounts.count
+            for (ref, tool) in tools where tool == row.id && (!consented || (allNamed && !named.contains(ref))) {
+                dates[ref] = nil
+            }
+            guard consented else { continue }
+            let failedRow = row.state == .failed || row.state == .needsAction
+            for account in row.accounts {
+                guard let ref = account.subscriptionRef else { continue }
+                tools[ref] = row.id
+                let hasReading = account.valueState == .current || account.valueState == .retained
+                let failureCode = account.lastFailure?.code.rawValue
+                if row.surfaces.contains(.dock), hasReading || failedRow || (failureCode != nil && failureCode != "ok"),
+                   let observed = date(account.observedAt), observed <= now {
+                    dates[ref] = max(observed, dates[ref] ?? observed)
+                }
+            }
+        }
+        return (dates, tools)
+    }
     public func makeContentAndDeadline(_ context: DockContentContext) -> EngineContentAndDeadline {
         project(context)
     }
@@ -345,6 +389,7 @@ public enum EngineDeadlineFacts {
         var passSignals:[DockSubscriptionSignal] = []
         var passNewsKeys:[String] = []
         var passSeen:[(key:String,durable:Bool)] = []
+        let (successfulReads, readTools) = lastReadDates(value, now: context.now)
         let wirePeaks=value.peaks
         for member in members {
             let row=member.row
@@ -367,6 +412,10 @@ public enum EngineDeadlineFacts {
             let hasReading = member.account.valueState == .current || member.account.valueState == .retained
             let goodNow = value.status == .ready && hasReading
             if goodNow { passSeen.append((member.id, member.isStable)) }
+            let failureCode = member.account.lastFailure?.code.rawValue
+            let readFailed = row.state == .failed || row.state == .needsAction ||
+                (failureCode != nil && failureCode != "ok")
+            // A last successful date supplies card copy only. It cannot grant a widget slot.
             // D943: the engine's placeholder of a subscription that was read before on this Mac and needs the user now. The
             // engine decides that by the cause, for every tool; it keeps its ring and shows "?".
             let establishedPlaceholder = member.account.route.rawValue == "unknown" &&
@@ -374,18 +423,16 @@ public enum EngineDeadlineFacts {
             if teWidgetEnabled {
                 let needsConsent = row.consent == .denied || row.consent == .unset || row.state == .needsConsent ||
                     row.reason.code.rawValue == "consent_changed"
-                let lastFailure = member.account.lastFailure?.code.rawValue
-                let unreadable = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
-                    (lastFailure != nil && lastFailure != "ok")
+                let unreadable = readFailed || row.state == .needsKeychain
                 // Older snapshots can still mark an admitted reading "off" with a successful reason.
                 // The account keeps its slot; makeInput still checks whether its quota is current.
                 let inactive = row.state == .off && (row.reason.code.rawValue != "ok" || !hasReading)
                 if !establishedPlaceholder && (needsConsent || inactive || row.state == .unsupported ||
                     (unreadable && !hasReading)) { continue }
             }
-            if let seen = seenSubscriptions, value.status == .ready, !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
+            if let seen = seenSubscriptions, value.status == .ready,
+               !seen.shows(member.id, goodNow: goodNow || establishedPlaceholder) { continue }
             inputs.append(input)
-            let message = message(row, now: context.now)
             let account=member.account
             let hasWindowSources = account.windows.contains { $0.source != nil }
             var resets:[String:Date]=[:]
@@ -456,13 +503,34 @@ public enum EngineDeadlineFacts {
                         DockInstrumentProjection.admittedRemaining(window, in: input, now: context.now) != nil
                 }
                 let showDetail = arrivedAt == nil || (reading == .observed && showsWeek)
-                reserve.append(.init(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
+                var notice = DockCardRow(id: "reset-event:" + event.id + ":" + event.status, kind: .notice,
                     label: wording.label(event), value: wording.cardTitle(event, arrivedAt: arrivedAt, now: context.now),
                     detail: showDetail ? wording.detail(event, reading: reading, now: context.now) : "",
                     // D466: the state is a dot and a word: hollow = announced, solid = confirmed (one rule on every surface).
                     pill: event.status == "confirmed" ? (english ? (isNews ? "● Confirmed" : "Confirmed") : (isNews ? "● 已确认" : "已确认"))
                         : pending ? (english ? "Pending" : "待确认")
-                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告"))))
+                        : (english ? (isNews ? "○ Announced" : "Announced") : (isNews ? "○ 已公告" : "已公告")))
+                notice.teResetArrived = arrivedAt != nil
+                if arrivedAt == nil, event.status == "confirmed" {
+                    let clock = TEWidgetCardWords.resetClock(event.confirmedAt ?? event.publishedAt, now: context.now, chinese: !english)
+                    notice.teNotice = english ? "extra reset \(clock) (confirmed)" : "\(clock) 额外重置（已确认）"
+                } else if arrivedAt == nil, let date = event.scheduledFrom, date == event.scheduledThrough, !pending {
+                    // The title already carries the deadline qualifier. Keep it with the clock
+                    // when the compact card replaces the separate title and detail fields.
+                    let deadline = event.schedulePrecision == "deadline"
+                    let clock = deadline ? notice.value : TEWidgetCardWords.resetClock(date, now: context.now, chinese: !english)
+                    let prefix = deadline ? "announced reset · " : "announced reset "
+                    let line = english ? prefix + clock + " (unconfirmed)" : "官宣 \(clock) 重置（待确认）"
+                    let font = DockCardStyle.teRowFont(StaticDockPreviewHost.teWidgetFont(10, .medium))
+                    let text = CTLineCreateWithAttributedString(NSAttributedString(string: line, attributes: [.font: font]))
+                    if CTLineGetTypographicBounds(text, nil, nil, nil) > 212, let time = line.range(of: clock) {
+                        let timed = String(line[time.lowerBound...])
+                        notice.teNotice = english ? "Reset · " + timed : timed
+                    } else {
+                        notice.teNotice = line
+                    }
+                }
+                reserve.append(notice)
             }
             if let today { reserve.append(today) }
             let resetCount = resetCountRow(member, now: context.now)
@@ -474,7 +542,8 @@ public enum EngineDeadlineFacts {
                     (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                     (date(account.freshUntil).map { context.now >= $0 } ?? false)
                 func reserveDetail(_ detail: String = "") -> String {
-                    [detail, lastKnown ? (english ? "Last known reading" : "上次读数") : ""].filter { !$0.isEmpty }.joined(separator: " · ")
+                    [detail, lastKnown ? WidgetCardText.lastKnownReading.value(english ? .english : .chinese) : ""]
+                        .filter { !$0.isEmpty }.joined(separator: " · ")
                 }
                 switch credits.unit {
                 case "credits":
@@ -515,19 +584,23 @@ public enum EngineDeadlineFacts {
                     }
                 }
             }
-            // D228/D233: a reading with a balance but no usage percentage needs no action, so the shared cause
-            // table's sentence is only a small grey footnote at the bottom of the card (no fix line, no button).
-            if row.reason.code == .usageNotReported, account.kind != .api,
-               let entry = ReaderCauseTable.entry(code: "usage_not_reported", tool: row.id, toolName: member.name(english: english)) {
-                reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: entry.reason.value(english ? .english : .chinese)))
+            // D228/D233: a reading with a balance but no usage percentage needs no action, so the engine's sentence is only a
+            // small grey footnote at the bottom of the card (no fix line, no button).
+            if row.reason.code == .usageNotReported, account.kind != .api {
+                reserve.append(.init(id: "usage-not-reported", kind: .footnote, label: "", value: text(row.reason.text)))
             }
+            let cause = cause(member, now: context.now)
+            let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain
             let cardState: DockCardReadingState
             if row.consent != .allowed && row.consent != .implicit && row.consent != .notRequired {
                 cardState = .error
             } else if row.state == .pending {
                 cardState = .loading
-            } else if row.state == .failed {
+            } else if failed {
                 cardState = account.valueState == .retained && account.observedAt != nil ? .errorLastGood : .error
+            } else if account.valueState == .none {
+                // An expired freshness deadline cannot turn an absent reading into a kept one.
+                cardState = .error
             } else if row.state == .stale || account.valueState == .retained ||
                         (date(row.expiresAt).map { context.now >= $0 } ?? false) ||
                         (date(account.freshUntil).map { context.now >= $0 } ?? false) {
@@ -548,40 +621,16 @@ public enum EngineDeadlineFacts {
                                                  observedAt: observed, verifiedRetained: verifiedRetained)
                 }
                 : nil
-            // D41: one plain sentence and one button, whatever the Keychain outcome was.
+            // The engine words the cause and its one step (ADR 0002). A kept reading says its age with it.
+            let language: SettingsLanguage = english ? .english : .chinese
             let needsKeychain = row.id == "claude" && row.state == .needsKeychain
-            let cause = needsKeychain ? nil : causeLine(member, now: context.now)
-            let keychainReason: String = english ? "Keychain access needed" : "需要允许读取钥匙串"
-            let messageReason: String = text(message.0.text)
-            var reasonText: String
-            if needsKeychain {
-                reasonText = keychainReason
-            } else if let causeReason = cause?.reason {
-                reasonText = causeReason
-            } else {
-                reasonText = messageReason
+            var reasonText = cause.reason.value(language)
+            let keptAfterFailure = !needsKeychain && (row.state == .stale || account.valueState == .retained) &&
+                account.lastFailure.map { $0.code != .ok } ?? false
+            if keptAfterFailure, let observed = date(account.observedAt) {
+                reasonText = cause.keptLine(ageSeconds: Int(max(0, context.now.timeIntervalSince(observed))), language: language)
             }
-            var nextStepText: String
-            if let causeNext = cause?.nextStep {
-                nextStepText = causeNext
-            } else if let messageNext = message.1 {
-                nextStepText = text(messageNext.text)
-            } else {
-                nextStepText = ""
-            }
-            // Master spec §3.4 (D474): an unreadable card says its rung of the one reading ladder ("读不到 · 需要登录") and the
-            // one step ("打开 Codex"). A step the card's own button already is ("重新读取", D41 "允许读取") is not repeated.
-            let ladderCodes = needsKeychain ? ["keychain_unset"] : [message.0.code.rawValue] + (account.lastFailure.map { [$0.code.rawValue] } ?? [])
-            if cardState == .error, let rung = ladderCodes.lazy.compactMap({ ReadingLadder.entry(code: $0, tool: row.id, toolName: member.name(english: self.english)) }).first {
-                let language: SettingsLanguage = english ? .english : .chinese
-                reasonText = rung.title.value(language)
-                switch rung.kind {
-                case .cannotParse: nextStepText = ""
-                case .notReported: nextStepText = rung.detail?.value(language) ?? ""
-                case .needsPermission where needsKeychain: nextStepText = ""
-                default: nextStepText = rung.action.value(language)
-                }
-            }
+            let nextStepText = cause.stepBesideReason?.value(language) ?? ""
             // D544: an API account's plan line says how it is paid ("API · 按量付费"), never a subscription plan.
             let planName: String = account.kind == .api ? APIBalanceRing.planLine(english: english) : account.plan.name.map { text($0) } ?? ""
             // The kept card item carries the same sources as the news item did (original, official, AIHot).
@@ -594,12 +643,31 @@ public enum EngineDeadlineFacts {
                 runOutTimes: runOutTimes(member, forecasts: value.forecasts, now: context.now),
                 fullWindowIDs: fullWindowIDs(member, forecasts: value.forecasts))
             presentation.expiryTimes=expiries
+            if readFailed && !hasReading {
+                presentation.cardFailure = DockCardFailure(lastSuccessfulReadAt: successfulReads[member.id])
+            }
             presentation.mayRunOverWindowIDs = Set(account.windows.filter { $0.full == true }.map(\.id))
             presentation.lastingWindowIDs = lastingWindowIDs(member, forecasts: value.forecasts, now: context.now)
             presentation.payAsYouGo = account.kind == .api
-            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref,
-               let figures = todayFigures?(ref), figures.tokens > 0 {
-                presentation.paidToday = figures.cost
+            if presentation.payAsYouGo, let credits = displayableCredits(account, now: context.now), credits.unit == "money" {
+                presentation.walletObservedAt = date(credits.observedAt)
+            }
+            if account.kind == .api, member.isStable, let ref = member.subscriptionRef, member.id == ref {
+                let spend = cardSpend?(ref, context.now)
+                presentation.paidToday = spend?.today
+                presentation.paidWeek = spend?.week
+                if spend == nil, let figures = todayFigures?(ref), figures.tokens > 0 {
+                    presentation.paidToday = figures.cost
+                }
+                // A fresh API row can have no wallet for this member. Only its own priced
+                // history can fill the card, and only while the read is authorized and successful.
+                presentation.spendOnly = value.status == .ready && row.state == .fresh &&
+                    (row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired) &&
+                    (row.reason.code == .usageNotReported || row.reason.code == .ok) &&
+                    account.valueState == .none && account.credits == nil && account.lastFailure == nil &&
+                    (date(row.expiresAt).map { context.now < $0 } ?? true) &&
+                    (date(account.freshUntil).map { context.now < $0 } ?? true) &&
+                    (presentation.paidToday != nil || presentation.paidWeek != nil)
             }
             if account.valueState == .current, let refill = account.widgetRefill, let at = date(refill.at) {
                 presentation.widgetRefill = TEWidgetRefillFact(windowID: refill.windowId, at: at, fromEmpty: refill.fromEmpty ?? false)
@@ -612,10 +680,13 @@ public enum EngineDeadlineFacts {
             let arrivedIDs = Set(memberEvents.filter { $0.arrivedAt(for: member.account) != nil }.map(\.id))
             presentation.officialResets = Self.nextOfficialResets(memberEvents, excluding: confirmedIDs.union(arrivedIDs), cardOnly: cardOnlyEventID)
             presentation.hasPeakRules = memberPeaks.hasRules
+            // An unavailable card can also be a successful observation with no usable quota.
+            if failed || keptAfterFailure || cardState == .error { presentation.failureCause = cause }
             reasons[member.id] = presentation
             if needsKeychain { reasons[member.id]?.actionLabel = english ? "Allow reading" : "允许读取" }
-            // DOCK-3.8-53 (WP-15; was D87 slice 9's Settings link): any other named cause offers one more read.
-            else if cause != nil { reasons[member.id]?.actionLabel = WidgetCardText.readAgain.value(english ? .english : .chinese) }
+            else if presentation.allowsRetry && (keptAfterFailure || row.state == .failed || row.state == .needsAction) {
+                reasons[member.id]?.actionLabel = WidgetCardText.readAgain.value(language)
+            }
         }
         let status: String
         switch value.status {
@@ -625,14 +696,19 @@ public enum EngineDeadlineFacts {
         case .cleared: status = english ? "Readings cleared. Waiting for current data." : "读数已清除，正在等待当前数据。"
         case .ready: status = value.summary.map { text($0.text) } ?? (english ? "Readings" : "读数")
         }
-        let lines = EngineAccountMemberCatalogue(rows:value.menuRows).members.map { member -> String in
-            let row=member.row
-            let reading = try? DockInstrumentProjection.evaluate(makeInput(member, now: context.now), now: context.now)
-            let number = reading?.remainingPercent.map { " · \(Int($0.rounded()))%" } ?? ""
-            // G3-218: the menu line names the cause the way the card does (ReaderCauseTable: Antigravity "not running",
-            // not the engine's generic runtime sentence), from the same causeLine. Keychain rows keep the engine text.
-            let cause = row.id == "claude" && row.state == .needsKeychain ? nil : causeLine(member, now: context.now)?.reason
-            return member.name(english:english) + number + " · " + (cause ?? text(message(row, now: context.now).0.text))
+        let lines = EngineAccountMemberCatalogue(rows: value.menuRows).members.map { member -> String in
+            let row = member.row
+            let input = makeInput(member, now: context.now)
+            let reading = try? DockInstrumentProjection.evaluate(input, now: context.now)
+            let number = reading?.remainingPercent.map { remaining in
+                " · " + EngineMenuBarTitle.menuPercentage(remaining: remaining, input: input)
+            } ?? ""
+            let language: SettingsLanguage = english ? .english : .chinese
+            let cause = cause(member, now: context.now)
+            let failed = row.state == .failed || row.state == .needsAction || row.state == .needsKeychain ||
+                ((row.state == .stale || member.account.valueState == .retained) && member.account.lastFailure.map { $0.code != .ok } == true)
+            let step = failed ? cause.stepBesideReason?.value(language) : nil
+            return [member.name(english: english) + number, cause.reason.value(language), step].compactMap { $0 }.joined(separator: " · ")
         }
         // S9 (#1099 D322-2): a row on the Settings surface only (a free $0 Grok Build balance) has accounts but no
         // Dock member; its Settings line comes from the same account projection, from the Settings surface.
@@ -642,23 +718,28 @@ public enum EngineDeadlineFacts {
         }).members.filter { !memberIDs.contains($0.id) }
         let settingsOnlyIDs = Set(settingsOnly.map(\.id))
         let subscriptions: [SettingsSubscription] = (members + settingsOnly).map { member -> SettingsSubscription in
-            let retainedFailure = (member.row.state == .stale || member.account.valueState == .retained)
-                ? member.account.lastFailure?.code.rawValue : nil
             let failing = member.row.state == .failed || member.row.state == .needsAction
-            let causeCode: String?
+            let stated: ReaderCause = ReaderCause(member.row.reason, nextStep: member.row.nextStep)
+            let retainedFailure = member.row.state == .stale || member.account.valueState == .retained
+                ? ReaderCause(member.account.lastFailure, row: stated) : nil
+            let cause: ReaderCause?
             // Only a member that is failing carries a cause; a stale but live row keeps its own status.
-            if let retainedFailure {
-                causeCode = retainedFailure
+            if retainedFailure != nil, member.row.state == .needsKeychain {
+                // What the user must do now, not why an older read failed.
+                cause = stated
+            } else if let retainedFailure {
+                cause = retainedFailure
             } else if failing {
-                causeCode = message(member.row, now: context.now).0.code.rawValue
+                let (reason, nextStep) = message(member.row, now: context.now)
+                cause = ReaderCause(reason, nextStep: nextStep)
             } else if member.row.reason.code == .neverRead {
                 // #3001: a paused tool is no failure, but its Settings line says why and offers the two ways out.
-                causeCode = member.row.reason.code.rawValue
+                cause = stated
             } else if settingsOnlyIDs.contains(member.id), member.row.reason.code == .usageNotReported {
                 // The Settings line is the one place it is shown, so it says why (no usage percentage).
-                causeCode = member.row.reason.code.rawValue
+                cause = stated
             } else {
-                causeCode = nil
+                cause = nil
             }
             var planName: String = member.account.plan.name.map { text($0) } ?? ""
             // S9: "only the balance is shown" (usage_not_reported) holds on the Settings line too.
@@ -671,9 +752,8 @@ public enum EngineDeadlineFacts {
                 name: .init(member.name(english: true), member.name(english: false)),
                 plan: planName, vendor: member.row.vendorKey ?? "",
                 source: sourceState(member, now: context.now), isUnstable: !member.isStable,
-                causeCode: causeCode, tool: member.row.id, readRoute: member.account.route,
-                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api,
-                lastCauseCode: member.row.reason.lastCause?.rawValue)
+                cause: cause, tool: member.row.id, readRoute: member.account.route,
+                observedAt: date(member.account.observedAt), payAsYouGo: member.account.kind == .api)
         }
         // SET-9-42: a reader that failed before any account or reading exists has no Dock member, yet its tool
         // still owns a Settings row carrying the cause. Build those rows from the Settings surface, not the Dock.
@@ -682,9 +762,9 @@ public enum EngineDeadlineFacts {
                   row.state == .failed || row.state == .needsAction || row.state == .needsKeychain || row.state == .unsupported ||
                     row.reason.code == .neverRead else { return nil }
             let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired
+            let (reason, nextStep) = message(row, now: context.now)
             return SettingsSubscription(id: row.id, name: .init(row.name.en, row.name.zh), vendor: row.vendorKey ?? row.id,
-                source: authorized ? .unavailable : .denied, isUnstable: true, causeCode: message(row, now: context.now).0.code.rawValue,
-                lastCauseCode: message(row, now: context.now).0.lastCause?.rawValue)
+                source: authorized ? .unavailable : .denied, isUnstable: true, cause: ReaderCause(reason, nextStep: nextStep))
         }
         if teWidgetEnabled {
             let readTimes = passWindows.compactMap { fact in
@@ -702,6 +782,8 @@ public enum EngineDeadlineFacts {
         let content = DockContent(snapshot: .init(inputs: inputs, subscriptions: subscriptions + accountless,presentationRows: reasons),
                      menuStatusLines: lines.isEmpty ? [status] : lines, emptyText: status, signals:passSignals)
         seenSubscriptions?.record(passSeen)
+        // Only a ready pass knows which subscriptions are still there; any other one keeps what is saved.
+        if value.status == .ready { readDates.keepLastReads(successfulReads, tools: readTools) }
         newsClock.tick(shown:passNewsKeys,present:isPresent(),at:context.now)
         onNewsTick?()
         verifiedWindows = passWindows; retainedWindows = passRetained; recomputeDeadline = passDeadline
@@ -816,7 +898,7 @@ public enum EngineDeadlineFacts {
         if account.valueState == .retained || row.state != .fresh ||
             (date(row.expiresAt).map { now >= $0 } ?? false) ||
             (date(account.freshUntil).map { now >= $0 } ?? false) {
-            details.append(english ? "Last known reading" : "上次读数")
+            details.append(WidgetCardText.lastKnownReading.value(english ? .english : .chinese))
         }
         return (.init(id: "reset-count", kind: .reserve, label: english ? "Reserve" : "储备", value: title, detail: details.joined(separator: " · ")),
                 date(facts.earliestExpiresAt))
@@ -926,23 +1008,17 @@ public enum EngineDeadlineFacts {
         case .none, .unknown: return sourceName(.knownUnknown)
         }
     }
-    /// D87 slice 4: a failed or stale row says its own cause from the shared table, in place of the
-    /// engine's generic sentence. A stale reading names its age and the cause of the failed refresh.
-    /// A code without a table entry returns nil and keeps the engine's text.
-    private func causeLine(_ member: EngineAccountMember, now: Date) -> (reason: String, nextStep: String)? {
-        let row = member.row, account = member.account
-        let language: SettingsLanguage = english ? .english : .chinese
-        let name = member.name(english: english)
-        if row.state == .stale || account.valueState == .retained,
-           let failure = account.lastFailure,
-           let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(failure.code.rawValue), tool: row.id, toolName: name),
-           let observed = date(account.observedAt) {
-            return (ReaderCauseTable.staleLine(entry: entry, ageSeconds: Int(max(0, now.timeIntervalSince(observed))), language: language),
-                    entry.action.value(language))
+    /// Why this member has no new reading: its account's own failure, else what its row says. A row that needs the Keychain
+    /// waits for the user whatever the last read said. The widget and the Glance take the same one (cli/internal/surfaces, `cause`).
+    private func cause(_ member: EngineAccountMember, now: Date) -> ReaderCause {
+        let (reason, nextStep) = message(member.row, now: now), stated = ReaderCause(reason, nextStep: nextStep)
+        let failing: Bool
+        switch member.row.state {
+        case .needsKeychain: return stated
+        case .failed, .stale, .needsAction: failing = true
+        default: failing = member.account.valueState == .retained
         }
-        guard row.state == .failed || row.state == .needsAction,
-              let entry = ReaderCauseTable.entry(code: ReaderCauseTable.outsideSettings(message(row, now: now).0.code.rawValue), tool: row.id, toolName: name) else { return nil }
-        return (entry.reason.value(language), entry.action.value(language))
+        return failing ? ReaderCause(member.account.lastFailure, row: stated) ?? stated : stated
     }
     private func message(_ row: RowsRow, now: Date) -> (RowsReason, RowsNextStep?) {
         if let expiry = date(row.expiresAt), now >= expiry, let after = row.stateAfterExpiry {
@@ -998,6 +1074,7 @@ public enum EngineDeadlineFacts {
         input.duplicateAccountTag=member.duplicateTag
         // D661a: the window tag follows the interface language. Only the widget dial opts into the binding-window choice, through forWidgetDial() (ruling 1646b).
         input.englishLabels=english
+        input.showUsedPercent = percentageMode == .used
         // A non-fresh row remains non-fresh. The Dock model currently cannot
         // display a current weekly window while its overall input is non-fresh.
         let authorized = row.consent == .allowed || row.consent == .implicit || row.consent == .notRequired

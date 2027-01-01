@@ -85,6 +85,21 @@ test("the checked-in registry is well formed and names the existing harness file
   }
 });
 
+test("#4230 captures both Deck windows from release, with a timing record even for missed pictures", () => {
+  const result = plan("Visual-change: place cue\nDesign-captures: 4230-deck-first-frame", registry);
+  assert.equal(result.error, undefined);
+  const [scene] = result.scenarios;
+  assert.equal(scene.npmBuild, true);
+  // #4268: the Deck before the page's first frame, in both finishes and languages.
+  assert.deepEqual(scene.outputs, ["frames.json", "names-silver-en.png", "names-silver-zh-CN.png",
+    "names-black-en.png", "names-black-zh-CN.png"]);
+  const swift = fs.readFileSync(new URL("../../" + scene.harnessFiles[0], import.meta.url), "utf8");
+  assert.ok(swift.includes(`func ${scene.filter.split("/")[1]}()`));
+  assert.match(swift, /\[0, 16, 33, 66, 100, 200, 400\]/);
+  assert.match(swift, /including: \[under, body\]/);
+  assert.doesNotMatch(swift, /HostedDesignCapture\(/);
+});
+
 test("registry validation rejects unsafe or malformed entries", () => {
   const entry = registry.scenarios["settings-general"];
   const make = (patch) => ({ default: "x", scenarios: { x: { ...entry, ...patch } } });
@@ -142,7 +157,35 @@ test("the plan carries the registry entry and whether npm is needed", () => {
   const p = plan("Design-captures: 2417-settings-alerts", registry);
   assert.equal(p.npm, true);
   assert.equal(p.scenarios[0].filter, "G1SettingsJourneys/testHostedDesignCapture2417");
+  assert.deepEqual(p.scenarios[0].outputs, ["manifest.json"]);
   assert.equal(plan("", registry).npm, false);
+});
+
+test("Glance captures the kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  const outputs = p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-dense-kept-week-"));
+  assert.deepEqual(outputs, [
+    "glance-face-dense-kept-week-silver-en.png",
+    "glance-face-dense-kept-week-silver-zh.png",
+    "glance-face-dense-kept-week-black-en.png",
+    "glance-face-dense-kept-week-black-zh.png",
+    "glance-face-dense-kept-week-tooltip-silver-en.png",
+    "glance-face-dense-kept-week-tooltip-silver-zh.png",
+    "glance-face-dense-kept-week-tooltip-black-en.png",
+    "glance-face-dense-kept-week-tooltip-black-zh.png",
+  ]);
+});
+
+test("Glance captures three rows with one kept week in both finishes and languages", () => {
+  const p = plan("Design-captures: glance-face", registry);
+  assert.equal(p.error, undefined);
+  assert.deepEqual(p.scenarios[0].outputs.filter(name => name.startsWith("glance-face-kept-week-three-")), [
+    "glance-face-kept-week-three-silver-en.png",
+    "glance-face-kept-week-three-silver-zh.png",
+    "glance-face-kept-week-three-black-en.png",
+    "glance-face-kept-week-three-black-zh.png",
+  ]);
 });
 
 test("the 2404 Settings pages run from the head's harness and require their pictures", () => {
@@ -160,12 +203,51 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   }
   const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
-  const permissionPictures = ["stopped", "allow-failed", "allow-unknown", "removed"].flatMap(state =>
+  const connectionPictures = ["add", "connect"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
   const settings = ["silver", "black"].flatMap((finish) => states.map((state) => `${state}-${finish}.png`));
-  const retry = ["subscriptions-retry", "subscriptions-manager-retry", "subscriptions-retry-held", "subscriptions-manager-retry-held"].flatMap((surface) =>
+  const retry = ["subscriptions-retry", "subscriptions-retry-held"].flatMap((surface) =>
     ["silver", "black"].flatMap((finish) => ["en", "zh"].map((language) => `${surface}-${finish}-${language}.png`)));
-  assert.deepEqual(pages.outputs, [...settings, ...permissionPictures, ...retry]);
+  // #3313, #3496: what a press of Retry, Read again or Refresh that started no read shows, in both languages.
+  const answers = ["card-retry", "status-menu-retry", "status-menu-retry-problem", "status-menu-retry-problem-several",
+    "status-menu-retry-general", "status-menu-retry-general-te"];
+  const nativeAnswers = ["silver", "black"].flatMap((finish) =>
+    ["en", "zh"].flatMap((lang) => answers.map((name) => `${name}-${lang}-${finish}.png`)));
+  assert.deepEqual(pages.outputs, [...settings, ...connectionPictures, ...retry, ...nativeAnswers]);
+});
+
+test("#4409 registers the empty Deck, Where and the setup tooltip", () => {
+  const scenes = [
+    ["4409-te-deck-no-tool", ["deck-no-tool"]],
+    ["4409-te-where-no-project", ["where-no-project"]],
+    ["4409-te-setup-menu-tip", []],
+  ];
+  for (const [id, stems] of scenes) {
+    const result = plan("Design-captures: " + id, registry);
+    assert.equal(result.error, undefined);
+    const [scene] = result.scenarios;
+    const source = scene.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+    assert.ok(source.includes(`func ${scene.filter.split("/")[1]}()`), id);
+    const pictures = stems.flatMap(stem => ["silver", "black"].flatMap(finish =>
+      ["en-US", "zh-CN"].map(locale => `${stem}-${finish}-${locale}.png`)));
+    assert.deepEqual(scene.outputs, stems.length ? ["manifest.json", ...pictures] : ["status-tooltip-zh-CN.png"]);
+  }
+});
+
+test("Where captures unassigned rows in both finishes and languages", () => {
+  const p = plan("Design-captures: te-where-unassigned", registry);
+  assert.equal(p.error, undefined);
+  const [s] = p.scenarios;
+  assert.equal(s.filter, "G1SettingsJourneys/testHostedDesignCaptureWhereUnassigned");
+  const harness = s.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, /func testHostedDesignCaptureWhereUnassigned\(\).*edgeCaptures\("where-unassigned"\)/);
+  const body = harness.split('case "where-unassigned":')[1].split(/\n        (?:case|default)/)[0];
+  assert.match(body, /press\("key-page-where"\)/);
+  assert.match(body, /waitDOM\(.*length === 4/);
+  assert.match(body, /image\("where-unassigned"\)/);
+  assert.deepEqual(s.outputs, ["manifest.json",
+    "where-unassigned-silver-en-US.png", "where-unassigned-silver-zh-CN.png",
+    "where-unassigned-black-en-US.png", "where-unassigned-black-zh-CN.png"]);
 });
 
 test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both finishes and languages", () => {
@@ -181,9 +263,36 @@ test("the count-only scenarios cover TE Quota, Usage, Where and Models, in both 
     const body = harness.split(`case "${area}":`)[1].split(/\n        (?:case|default)/)[0];
     const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
     assert.deepEqual(images, pages[i]);
-    assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+    assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
       ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
   });
+});
+
+test("the unsubscribed counts scenario captures exactly the fourteen Deck states at 2x", () => {
+  const id = "3635-te-unsubscribed-counts";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8")).join("\n");
+  assert.match(harness, new RegExp(`func ${scenario.filter.split("/")[1]}\\(\\).*edgeCaptures\\("unsubscribed-counts"\\)`));
+  const body = harness.split('case "unsubscribed-counts":')[1].split("\n        default:")[0];
+  const names = [
+    "deck-unsubscribed-usage-today", "deck-unsubscribed-usage-stale-7d", "deck-unsubscribed-usage-stale-7d-alerts",
+    "deck-unsubscribed-where", "deck-all-hidden-counts-usage", "deck-all-hidden-counts-where",
+    "deck-readers-off-counts-usage", "deck-readers-off-counts-where",
+    "deck-unsubscribed-nothing-today-usage", "deck-unsubscribed-nothing-today-where",
+    "deck-unsubscribed-unattributed-only-usage", "deck-unsubscribed-counts-only-where",
+    "deck-unsubscribed-unassigned-usage-7d", "deck-unsubscribed-unassigned-where-7d",
+  ];
+  assert.deepEqual([...body.matchAll(/image\("([\w-]+)"\)/g)].map(m => m[1]), names);
+  assert.match(harness, /let captureScale: CGFloat = [^\n]*area == "unsubscribed-counts" \? 2 : scale\n[^\n]*\n[^\n]*scale: captureScale\)/);
+  assert.match(body, /edgeData\("unsubscribed-unassigned", clock: clock\)/);
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...names.flatMap(name => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)))]);
+  for (const surface of registry.surfaces.filter(s => s.path.includes("Shell/") || s.path.includes("CockpitWeb/"))) {
+    assert.ok(surface.scenarios.includes(id), surface.path);
+  }
 });
 
 test("the mixed count scenario pictures Quota, Usage and Where from the mixed fixture, in both finishes and languages", () => {
@@ -196,7 +305,7 @@ test("the mixed count scenario pictures Quota, Usage and Where from the mixed fi
   const body = harness.split('case "mixed-counts":')[1].split(/\n        (?:case|default)/)[0];
   const images = [...body.matchAll(/image\("([\w-]+)"\)/g)].map((m) => m[1]);
   assert.deepEqual(images, ["deck-mixed-quota", "deck-mixed-usage", "deck-mixed-where"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
+  assert.deepEqual(s.outputs, ["manifest.json", ...images.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)))]);
 });
 
@@ -208,19 +317,11 @@ test("the Deck light scenario takes both finishes at the three far places, in on
   assert.match(harness, new RegExp(`func ${s.filter.split("/")[1]}\\(\\).*edgeCaptures\\("deck-light"\\)`));
   const places = [...harness.matchAll(/\("(deck-light-[\w-]+)", /g)].map((m) => m[1]);
   assert.deepEqual(places, ["deck-light-far-left", "deck-light-far-right", "deck-light-low"]);
-  assert.deepEqual(s.outputs, ["manifest.json", "contact-sheet.html", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
+  assert.deepEqual(s.outputs, ["manifest.json", ...["silver", "black"].flatMap((finish) => places.map((place) => `${place}-${finish}-en-US.png`))]);
   const app = fs.readFileSync(new URL("../../desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityCockpitApplicationFactory.swift", import.meta.url), "utf8");
   assert.match(app, /deckLightFollowsKey = "experimentalDeckLightFollows"/);
   assert.ok(harness.includes("set(true, forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
   assert.ok(harness.includes("removeObject(forKey: CockpitConsoleOwner.deckLightFollowsKey)"));
-});
-
-test("a harness that reads the window layout imports its package (#3796)", () => {
-  const pilot = new URL("../../desktop/native/tools/ci/design-capture-pilot/", import.meta.url);
-  const users = fs.readdirSync(pilot).filter((name) => name.endsWith(".swift")).map((name) => [name, fs.readFileSync(new URL(name, pilot), "utf8")])
-    .filter(([, text]) => text.includes("TEWindowLayoutResource"));
-  assert.ok(users.length, "no harness reads the layout: delete this test");
-  for (const [name, text] of users) assert.match(text, /^import ModelPlanTEWindowLayout$/m, name);
 });
 
 test("the Where notices wait accepts the account line a full list states below the projects", () => {
@@ -272,8 +373,13 @@ test("the strip and face scenarios name tests of their harness, and every pictur
   const [strip, face] = p.scenarios;
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const same = (a, b) => assert.deepEqual([...a].sort(), [...b].sort());
-  same(strip.outputs, of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]));
+  same(strip.outputs, [
+    ...of("strip", ["rest", "focus", "hover", "open"], ["silver", "black"], ["display", "2x"]),
+    ...of("strip", ["rest"], ["silver", "black"], ["bottom-2x"]),
+    ...of("strip", ["refill"], ["silver", "black"], ["2x"]),
+  ]);
   same(face.outputs, [...of("widget-face", ["1", "3", "8"], ["silver", "black"], ["small", "medium", "large"], ["en-US", "zh-CN"]),
+    ...of("widget-face-3-horizontal", ["silver", "black"], ["medium"], ["en-US"]),
     // The used-up tile with the engine's return time and in a time-strip preview (#2850).
     ...of("widget-face", ["engine140h", "preview"], ["black"], ["small", "medium", "large"], ["en-US", "zh-CN"])]);
 });
@@ -292,8 +398,9 @@ test("the widget tile scenario pictures the engine's own scenes at three sizes, 
   for (const name of names) assert.ok(engine.has(name), name);
   assert.deepEqual(s.outputs, [...names.flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
     ["en", "zh"].map((locale) => `widget-${size}-${name.replaceAll("_", "-")}-${finish}-${locale}.png`)))),
-    ...["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
-      ["en", "zh"].map((locale) => ["widget", size, "kept-balance", finish, locale].join("-") + ".png"))),
+    ...["kept-balance", "kept-balance-hidden", "kept-balance-must-act", "kept-balance-must-act-hidden", "kept-balance-twins"]
+      .flatMap((name) => ["small", "medium", "large"].flatMap((size) => ["silver", "black"].flatMap((finish) =>
+        ["en", "zh"].map((locale) => ["widget", size, name, finish, locale].join("-") + ".png")))),
   ]);
   assert.ok(harness.includes("drawKeptBalance(into: out)"));
 });
@@ -313,14 +420,22 @@ test("the widget state scenario names a test of its harness, and every picture t
   const widgets = [...harness.matchAll(/WidgetScene\(name: "([a-z-]+)"([^\n]*(?:\n {24}[^\n]*)?)/g)];
   const cards = [...harness.matchAll(/^ {12}\("([a-z-]+)", \.(?:table|subs)\(/gm), ...harness.matchAll(/SuppliedScene\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   const emptyCards = widgets.filter((m) => m[2].includes("emptyCard: true")).map((m) => m[1]);
+  // The cards with a saved date after a longer cause.
+  const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, emptyCards.length], [11, 21, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 33, 2, 6]);
+  for (const name of ["long-names", "lasts", "deck-overlap"]) assert.ok(cards.includes(name), name);
+  for (const name of ["kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated",
+    "daily-only", "named-window"]) assert.ok(cards.includes(name), name);
+  for (const name of ["monthly-only", "monthly-lasts", "fallback-five-hour", "fallback-daily", "fallback-named"]) {
+    assert.ok(cards.includes(name), name);
+  }
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);
   const finishes = ["silver", "black"], locales = ["en-US", "zh-CN"];
   assert.deepEqual([...s.outputs].sort(), [
     ...of("widget-states", widgets.map((m) => m[1]), finishes, ["small", "medium", "large"], locales),
-    ...of("card-states", [...cards, ...emptyCards], finishes, locales),
+    ...of("card-states", [...cards, ...dated, ...emptyCards], finishes, locales),
     "states.json",
   ].sort());
 });
@@ -343,7 +458,7 @@ test("the Glance fallback plate scenario names a test of its harness, and every 
 
 // Runs the Mac job's capture step with stubbed tools for a non-2417 PR that lists both scenarios. The step runs in the
 // pull request's checkout. The scripts are in $TRUSTED and the head's archive is in $SCENES.
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
@@ -352,6 +467,7 @@ const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const HAVE_JQ = spawnSync("jq", ["--version"]).status === 0;
 const jobSteps = () => parseWorkflowYaml(fs.readFileSync(new URL("../../.github/workflows/mac-compile-pr-job.yml", import.meta.url), "utf8")).doc.jobs.build.steps;
 const stepEnv = (dir) => ({ TRUSTED: path.join(dir, "trusted"), SCENES: path.join(dir, "own-scenes"), GITHUB_ENV: path.join(dir, "env"),
+  GITHUB_STEP_SUMMARY: path.join(dir, "summary"),
   HEADLESS_SCRATCH: path.join(dir, "headless"), STARTED: String(Math.floor(Date.now() / 1000)) });
 
 test("the Mac job bootstraps the scene reader before main has the directory and uses main's reader afterwards", { skip: !HAVE_YAML }, t => {
@@ -414,7 +530,7 @@ test("the Mac job bootstraps the scene reader before main has the directory and 
   }
 });
 
-function stagedRun(t, { realVerifier = false } = {}) {
+function stagedRun(t, { realVerifier = false, basePilot = false } = {}) {
     const step = jobSteps().find((item) => item.name === "Capture the declared scenarios");
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), "design-captures-step-"));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
@@ -441,7 +557,7 @@ function stagedRun(t, { realVerifier = false } = {}) {
     stub("swift", String.raw`
 d=${tests}
 { echo "ARGS $*"; for f in $(ls $d); do echo "FILE $f=$(cat $d/$f)"; done; } >> "$LOG"
-for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
+for f in settings-general.png manifest.json; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done`.replace("${tests}", tests));
     if (realVerifier) {
       const ci = "desktop/native/tools/ci";
       const planner = "scripts/design-captures-plan.mjs";
@@ -450,12 +566,50 @@ for f in settings-general.png manifest.json contact-sheet.html; do echo x > "$MO
       for (const file of ["design-capture-pilot/verify.py", "design-capture-pilot/verify2487.py"]) {
         fs.copyFileSync(new URL(`../../${ci}/${file}`, import.meta.url), path.join(stepEnv(dir).SCENES, ci, file));
       }
+      if (basePilot) {
+        // The verifier on #4232's base ignores --picture-names.
+        const file = registry.scenarios["2417-settings-alerts"].verifier;
+        const base = execFileSync("git", ["show", `c0753163e2f1bca228b8c2df903d62cf11d3632c:${file}`], {
+          cwd: fileURLToPath(new URL("../../", import.meta.url)),
+        });
+        fs.writeFileSync(path.join(stepEnv(dir).SCENES, file), base);
+      }
     } else {
-      stub("python3", 'echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"');
+      stub("python3", 'if [ "$2" = --picture-names ]; then echo pilot.png; else echo "VERIFY $* PR=$MODELPLAN_DESIGN_CAPTURE_PR" >> "$LOG"; fi');
     }
     const head = spawnSync("git", ["-C", path.join(dir, "capture-subject"), "rev-parse", "HEAD"], { encoding: "utf8" }).stdout.trim();
     return { dir, head, bin, tests, step, stub };
 }
+
+test("prepare uses the merged harness when the PR trails main", { skip: !HAVE_YAML || !HAVE_JQ }, t => {
+  const { dir, tests, step } = stagedRun(t);
+  const cwd = path.join(dir, "capture-subject");
+  const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { cwd });
+  const shared = path.join(tests, "HostedDesignCapture.swift");
+  const changed = "desktop/native/tools/ci/design-capture-pilot/DesignCapture2417.swift";
+  const write = (file, content) => fs.writeFileSync(path.join(cwd, file), content);
+  const lines = (first, last) => [first, "a", "b", "c", "d", last, ""].join("\n");
+  write(changed, lines("base", "base"));
+  git("commit", "-qam", "base");
+  git("switch", "-qc", "pr");
+  write(changed, lines("pr", "base"));
+  git("commit", "-qam", "pr");
+  const { SCENES } = stepEnv(dir);
+  fs.cpSync(path.join(cwd, "desktop"), path.join(SCENES, "desktop"), { recursive: true });
+  git("switch", "-qc", "main", "HEAD^");
+  write(shared, "main");
+  write(changed, lines("base", "main"));
+  git("commit", "-qam", "main");
+  git("merge", "-q", "--no-edit", "pr");
+  const prepare = step.run.match(/^prepare\(\) \{[\s\S]*?^\}/m)[0];
+  const result = spawnSync("bash", ["-ec", prepare + "\nprepare"], {
+    cwd, encoding: "utf8",
+    env: { ...process.env, SCENES, MERGED: "HEAD", s: JSON.stringify(registry.scenarios["2417-settings-alerts"]) },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(fs.readFileSync(path.join(cwd, shared), "utf8"), "main");
+  assert.equal(fs.readFileSync(path.join(cwd, tests, path.basename(changed)), "utf8"), lines("pr", "main"));
+});
 
 for (const order of [["2417-settings-alerts", "settings-general"], ["settings-general", "2417-settings-alerts"]]) {
   test(`scenarios isolate their harness files and carry the PR number (${order.join(", ")})`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
@@ -490,6 +644,11 @@ for (const order of [["2417-settings-alerts", "settings-general"], ["settings-ge
 function runStep(t, ids, override = {}, options = {}) {
   const { dir, head, bin, step, stub } = stagedRun(t, options);
   for (const [name, body] of Object.entries(override)) stub(name, body);
+  for (const folder of ["design-captures", "design-captures-passed"]) {
+    const stale = path.join(dir, folder, "settings-general");
+    fs.mkdirSync(stale, { recursive: true });
+    fs.writeFileSync(path.join(stale, "settings-general.png"), "old head");
+  }
   const log = path.join(dir, "log");
   const result = spawnSync("bash", ["--noprofile", "--norc", "-e", "-o", "pipefail", "-c", step.run], {
     cwd: path.join(dir, "capture-subject"), encoding: "utf8",
@@ -558,7 +717,8 @@ for (const empty of [false, true]) {
 test("a missing side file before the registered pictures keeps the full set", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const id = "2487-te-deck";
   const outputs = registry.scenarios[id].outputs;
-  const side = outputs.find((name) => name.endsWith(".html"));
+  const side = "manifest.json";
+  assert.equal(outputs[0], side);
   const made = outputs.filter((name) => name !== side);
   const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
     for file in ${made.join(" ")}; do echo x > "$file"; done`;
@@ -581,8 +741,8 @@ test("a verifier rejecting an incomplete inventory still leaves the finished pic
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [made]);
 });
 
-function assertVerifierFailure(t, id, swift, reason, pictures) {
-  const { result, out, dir } = runStep(t, id, { swift }, { realVerifier: true });
+function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false) {
+  const { result, out, dir } = runStep(t, id, { swift }, { realVerifier: true, basePilot });
   assert.equal(result.status, 1, out);
   assert.ok(out.includes(`::error title=Design capture ${id}::${id}: verifier: ${reason}`), out);
   const steps = jobSteps();
@@ -593,13 +753,21 @@ function assertVerifierFailure(t, id, swift, reason, pictures) {
   assert.ok(fs.existsSync(scene), `No partial upload for ${id}`);
   assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
   for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
+  const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
+  assert.ok(summary.includes(`${id}: ${id === "2417-settings-alerts" ? "partial (51/52)" : "complete"} (failed)`), summary);
 }
 
 for (const empty of [false, true]) {
   test(`the models verifier rejects ${empty ? "an empty" : "a missing"} manifest and all pictures reach the partial upload`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
     const id = "2525-te-models";
     const pictures = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-    assert.equal(pictures.length, 112);
+    assert.equal(pictures.length, 184);
+    for (const locale of ["en-US", "zh-CN"]) {
+      for (const state of ["pending", "successor", "earlier-score", "earlier-score-successor", "undrawn-3d"])
+        assert.ok(pictures.includes(`deck-models-${state}-silver-${locale}.png`));
+    }
+    assert.equal(pictures.filter(name => name.includes("compare-close")).length, 2);
+    assert.ok(!pictures.some(name => name.includes("preview-restored")));
     const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
       for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
       touch empty.png
@@ -608,27 +776,86 @@ for (const empty of [false, true]) {
   });
 }
 
-test("the pilot verifier rejects an incomplete inventory and keeps the unregistered pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const id = "2417-settings-alerts";
-  assert.ok(registry.scenarios[id].outputs.every((name) => !name.endsWith(".png")));
+function pilotInventory() {
   const scenes = ["about-current", "about-checking", "about-available", "about-automatic-off", "about-updater-unavailable",
     "about-after-read", "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
     "te-deck-closed-read", "te-deck-alerts-read"];
   const ids = scenes.flatMap((scene) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${scene}-${finish}-${locale}`)));
-  const pictures = ids.slice(1).map((name) => `${name}.png`);
-  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+  return ids.map((scenarioID) => {
+    const name = `${scenarioID}.png`;
+    const teFinish = scenarioID.includes("-black-") ? "black" : "silver";
+    const dark = teFinish === "black" || scenarioID.startsWith("te-deck-");
+    return {
+      scenarioID, teFinish, runAttempt: 1,
+      appearance: dark ? "NSAppearanceNameDarkAqua" : "NSAppearanceNameAqua",
+      locale: scenarioID.endsWith("-zh-CN") ? "zh-CN" : "en-US",
+      sha256: { [name]: createHash("sha256").update(name).digest("hex") },
+    };
+  });
+}
+
+for (const basePilot of [true, false]) {
+  const version = basePilot ? "base" : "updated";
+  const id = "2417-settings-alerts";
+  const captures = pilotInventory();
+  const pictures = captures.map(({ scenarioID }) => `${scenarioID}.png`);
+  const swift = `case "$*" in *SettingsGeneral*) echo "error: settings failed"; exit 1;; esac
+    cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
     for name in ${pictures.join(" ")}; do printf %s "$name" > "$name"; done
-    jq -n --arg head "$MODELPLAN_DESIGN_CAPTURE_SHA" --argjson captures '${JSON.stringify(ids.map((scenarioID) => ({ scenarioID })))}' \
-      '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: $captures}' > manifest.json`;
-  assertVerifierFailure(t, id, swift, "Capture directory does not match the pilot inventory", pictures);
-});
+    jq -n --arg head "$MODELPLAN_DESIGN_CAPTURE_SHA" --argjson captures '${JSON.stringify(captures)}' \
+      '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: ($captures | map(.headSHA = $head))}' > manifest.json`;
+
+  test(`#4232: a later failure keeps the ${version} pilot's verified pictures and supporting files`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    assert.equal(pictures.length, 52);
+    const { result, out, dir } = runStep(t, `${id}, settings-general`, { swift }, { realVerifier: true, basePilot });
+    assert.equal(result.status, 1, out);
+    assert.match(out, /Design capture settings-general::.*settings failed/);
+    assert.doesNotMatch(out, /::error title=Design capture 2417-settings-alerts/);
+    const scene = path.join(dir, "design-captures-passed", id);
+    const expected = [...pictures, "manifest.json"];
+    if (basePilot) {
+      // The historical verifier also writes a supporting file. Check that it reaches the upload.
+      const source = path.join(dir, "design-captures", id);
+      const extra = fs.readdirSync(source).filter(name => !expected.includes(name));
+      assert.equal(extra.length, 1);
+      assert.deepEqual(fs.readFileSync(path.join(scene, extra[0])), fs.readFileSync(path.join(source, extra[0])));
+      expected.push(extra[0]);
+    }
+    assert.deepEqual(fs.readdirSync(scene).sort(), expected.sort());
+    for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
+    const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
+    assert.equal(manifest.captures.length, 52);
+    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete\n/);
+  });
+
+  test(`#4232: the ${version} pilot verifier rejects an incomplete inventory and keeps the unregistered pictures`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    assert.ok(registry.scenarios[id].outputs.every((name) => !name.endsWith(".png")));
+    assertVerifierFailure(t, id, `${swift}\nrm ${pictures[0]}`, "Capture directory does not match the pilot inventory", pictures.slice(1), basePilot);
+  });
+
+  test(`#4232: the ${version} pilot keeps finished pictures when Swift fails before the manifest`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+    const { result, out, dir } = runStep(t, id, {
+      swift: `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+        echo finished > ${pictures[0]}
+        touch ${pictures[1]}
+        ln -s ${pictures[0]} ${pictures[2]}
+        echo unrelated > unrelated.png
+        exit 1`,
+    }, { realVerifier: true, basePilot });
+    assert.equal(result.status, 1, out);
+    assert.match(out, /Design capture 2417-settings-alerts::.*swift test failed/);
+    assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [pictures[0]]);
+    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: partial \(1\/52\) \(failed\)/);
+  });
+}
 
 test("a scene that made nothing fails without staging an upload", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
   const { result, out, dir } = runStep(t, "settings-general", { swift: "true" });
   assert.equal(result.status, 1, out);
   assert.match(out, /missing or empty output settings-general.png/);
   assert.equal(fs.existsSync(path.join(dir, "design-captures-passed")), false);
+  assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /settings-general: none \(failed\)/);
   assert.equal(jobSteps().at(-1).with["if-no-files-found"], "ignore");
 });
 
@@ -638,9 +865,9 @@ test("a failed verifier names the scenario and what it said", { skip: !HAVE_YAML
   assert.match(out, /::error title=Design capture 2417-settings-alerts::.*does not match the registered inventory/);
 });
 
-test("the images of scenarios that passed survive a later failure, and nothing of the failed one", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-  const swift = 'case "$*" in *SettingsGeneral*) echo half > "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
-    + 'for f in manifest.json contact-sheet.html; do echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/$f"; done';
+test("the images of scenarios that passed survive a later failure with no finished pictures", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const swift = 'case "$*" in *SettingsGeneral*) touch "$MODELPLAN_DESIGN_CAPTURE_OUT/settings-general.png"; exit 1;; esac\n'
+    + 'echo x > "$MODELPLAN_DESIGN_CAPTURE_OUT/manifest.json"';
   const { result, out, dir } = runStep(t, "2417-settings-alerts, settings-general", { swift });
   assert.notEqual(result.status, 0, out);
   assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed")), ["2417-settings-alerts"]);
@@ -649,6 +876,50 @@ test("the images of scenarios that passed survive a later failure, and nothing o
   assert.equal(upload.if, "${{ !cancelled() && steps.capture.outcome == 'failure' }}");
   assert.match(upload.with.name, /^design-captures-partial-pr-/);
   assert.equal(upload.with.path, "${{ runner.temp }}/design-captures-passed/");
+});
+
+test("#4228: all failures are reported even when the last scene passes", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const { result, out } = runStep(t, "settings-general, 3561-te-knob-focus, 2417-settings-alerts", {
+    swift: 'case "$*" in *2417*) echo picture > "$MODELPLAN_DESIGN_CAPTURE_OUT/pilot.png";; *KnobFocus*) exit 7;; esac',
+  });
+  assert.equal(result.status, 1, out);
+  assert.match(out, /Design capture settings-general::.*missing or empty output/);
+  assert.match(out, /Design capture 3561-te-knob-focus::.*swift test failed/);
+  assert.match(out, /::group::2417-settings-alerts/);
+});
+
+test("#4228: a failed Swift scene keeps its finished pictures and the next scene runs once", { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
+  const middle = "3561-te-knob-focus";
+  const pictures = registry.scenarios[middle].outputs.filter(name => name.endsWith(".png"));
+  const swift = `cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
+    echo "${'$'}{PWD##*/}" >> "$LOG"
+    echo side > manifest.json
+    case "$*" in
+      *KnobFocus*)
+        echo "$MODELPLAN_DESIGN_CAPTURE_SHA" > ${pictures[0]}
+        touch ${pictures[1]}
+        ln -s manifest.json ${pictures[2]}
+        echo unfinished > frame.png.tmp
+        echo unrelated > unrelated.png
+        echo "error: timed out"
+        exit 1;;
+      *SettingsGeneral*) echo first > settings-general.png;;
+      *) echo last > pilot.png;;
+    esac`;
+  const ids = ["settings-general", middle, "2417-settings-alerts"];
+  const { result, out, dir, log } = runStep(t, ids.join(", "), { swift });
+  assert.equal(result.status, 1, out);
+  assert.match(out, /Design capture 3561-te-knob-focus::.*timed out/);
+  assert.deepEqual(log.trim().split("\n").filter(line => !line.startsWith("VERIFY")), ids);
+  const partial = path.join(dir, "design-captures-passed");
+  assert.deepEqual(fs.readdirSync(path.join(partial, middle)), [pictures[0]]);
+  assert.match(fs.readFileSync(path.join(partial, middle, pictures[0]), "utf8"), /^[0-9a-f]{40}\n$/);
+  assert.ok(fs.existsSync(path.join(partial, ids[0], "settings-general.png")));
+  assert.ok(fs.existsSync(path.join(partial, ids[2], "pilot.png")));
+  const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
+  assert.match(summary, /settings-general.*complete/);
+  assert.ok(summary.includes(`${middle}: partial (1/${pictures.length})`), summary);
+  assert.match(summary, /2417-settings-alerts.*complete/);
 });
 
 test("a registry entry cannot name another scenario's id", () => {
@@ -685,6 +956,7 @@ test("the job's declaration step fails before any capture on a missing declarati
       env: { PATH: `${dir}:${process.env.PATH}`, RUNNER_TEMP: dir, GITHUB_OUTPUT: output, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: "HEAD", ...stepEnv(dir) } });
     assert.equal(r.status, status, body + r.stdout + r.stderr);
     assert.equal(/^::error::This PR changes .*Design-captures: <id>/m.test(r.stdout), body === "Visual-change: deck", r.stdout);
+    assert.equal(fs.readFileSync(output, "utf8").includes("missing_declaration=true"), body === "Visual-change: deck");
     assert.equal(fs.readFileSync(output, "utf8").includes("plan="), status === 0);
   }
 });
@@ -767,6 +1039,9 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.deepEqual(scenario.harnessFiles, [file, drawing, "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"]);
   const source = fs.readFileSync(new URL("../../" + drawing, import.meta.url), "utf8");
   assert.ok(source.includes("settings-subs-wallet-"));
+  assert.ok(source.includes("settings-subs-wallet-kept-"));
+  assert.ok(source.includes("settings-subs-hidden-"));
+  assert.ok(source.includes("settings-diag-hidden-"));
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
@@ -776,7 +1051,10 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = JSON.parse(fs.readFileSync(new URL("../../schema/app-cli/surfaces/scenes.json", import.meta.url), "utf8"));
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "models", "privacy", "diag", "diag-unconfirmed", "about",
+  const names = ["general", "appearance", "widget", "subs", "subs-wallet", "subs-wallet-kept", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about",
+    "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
+    "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
+    "subs-hidden", "diag-hidden",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
     ...notices.map((name) => `notify-${name}`)];
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
@@ -797,20 +1075,22 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });
 
 test("the review scenarios require every finish, language and widget size (#3660)", () => {
   const states = {
-    "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater", "subscriptions-manager-kiro-format",
+    "3593-te-kiro-format": ["deck-kiro-format-update", "deck-kiro-format-no-updater",
       "settings-subs-kiro-format-none", "settings-subs-kiro-format-old"],
+    "3593-te-kiro-kept": ["deck-kiro-kept", "deck-kiro-kept-no-updater", "deck-parse-kept", "deck-parse-kept-no-updater", "deck-retired-kept", "deck-option-rejected-kept"],
     "3028-te-mcp-allowance": ["all-fresh-3", "all-fresh-1000", "all-kept-3", "all-kept-1000", "single-3", "single-0",
       "single-1000", "single-percentage", "single-window-kept"].map((state) => "deck-mcp-" + state),
     "3313-te-cause-words": ["card-long-kept-retired", "card-long-kept-keychain", "card-long-kept-network",
       "card-long-failed-retired", "card-long-failed-keychain", "empty-long-cause-retired", "empty-long-cause-keychain",
-      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network"],
+      "deck-unread-retired", "deck-unread-retired-kept", "deck-unread-keychain", "deck-unread-network",
+      "card-permission-system", "card-failed-signed-out", "glance-cause-saved-key-kept", "glance-cause-saved-key-no-reading"],
     "3229-te-deck-counted-used": ["quota-counted-used-all", "quota-counted-used-single",
       "quota-counted-used-glance-four", "quota-counted-used-glance-eight"],
     "3576-te-quota-status": ["quota-all-named-countdown", "quota-all-failed", "quota-all-spare-resets"],
@@ -837,7 +1117,6 @@ test("the review scenarios require every finish, language and widget size (#3660
     const expected = widget ? [] : ["manifest.json"];
     if (id === "3576-te-quota-status" || id === "3582-te-quota-rows" || id === "te-quota-payg-spend") {
       assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify2487.py");
-      expected.push("contact-sheet.html");
     }
     for (const name of names) {
       for (const finish of ["silver", "black"]) {
@@ -848,7 +1127,7 @@ test("the review scenarios require every finish, language and widget size (#3660
     }
     assert.deepEqual(scenario.outputs, expected, id);
     for (const surface of registry.surfaces) {
-      assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id === "3593-te-kiro-format"));
+      assert.equal(surface.scenarios.includes(id), !widget && (!surface.path.includes("ModelPlanSettings/") || id.startsWith("3593-te-kiro-")));
     }
   }
 });
@@ -876,7 +1155,8 @@ test("the review fixtures carry the engine readings that the Deck needs (#3660)"
   const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
   const reviewScene = Function(script + "\nreturn reviewScene")();
   const noon = "2026-12-24T12:00:00Z";
-  const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" });
+  const { causes } = JSON.parse(fs.readFileSync(new URL("../../desktop/tests/shared/cause-words.json", import.meta.url), "utf8"));
+  const scene = (name) => reviewScene(teEdgeFixture, name, noon, "zai", { en: "ZCode", zh: "ZCode" }, causes);
   const accounts = (name) => scene(name).projection.rows.map((row) => row.accounts[0]);
   for (const variant of ["alone", "shared"]) {
     const data = scene("quota-payg-" + variant);
@@ -1021,12 +1301,12 @@ test("the confirmed extra reset with an unchanged count has four card pictures (
 });
 
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
-  const about = ["about-automatic-off-current", "about-automatic-off-failed"];
+  const about = ["about-automatic-off-current", "about-automatic-off-failed", "about-restart-tried", "about-automatic-off-offered"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
-  assert.deepEqual(te.outputs, ["manifest.json", "contact-sheet.html",
-    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh"])]);
+  assert.deepEqual(te.outputs, ["manifest.json",
+    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh", "diagnostics-deck-refresh-skipped"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
   const harness = te.harnessFiles.find((file) => file.endsWith("/DesignCapture2487.swift"));
@@ -1069,6 +1349,33 @@ test("a silver manual-result picture that came out dark is refused (#3687)", (t)
   assert.match(same.stderr, /the silver picture is the black one/);
 });
 
+test("the unconfirmed key scenario presents the app's own sheet, dialog and entry, and measures the entry's sentences (#4292)", () => {
+  const p = plan("Design-captures: te-reader-key-unconfirmed", registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true, "the Deck page is the official bundle");
+  const [scenario] = p.scenarios;
+  const names = ["sheet-unconfirmed", "dialog-paste-refused", "subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed",
+    "entry-test-typed-unconfirmed", "entry-paste-refused", "entry-reply-lost", "deck-unconfirmed"];
+  const pictures = names.flatMap(name => ["silver", "black"].flatMap(finish => ["en-US", "zh-CN"].map(locale => `${name}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.equal(scenario.verifier, "desktop/native/tools/ci/design-capture-pilot/verify_reader_key_unconfirmed.py");
+  const read = file => fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
+  const [settings, deck, harness] = ["SettingsWindowCaptureTests", "DesignCapture2487", "DesignCaptureReaderKeyUnconfirmed"]
+    .map(name => read(scenario.harnessFiles.find(file => file.endsWith(`/${name}.swift`))));
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  assert.match(harness, /TEManagedSubscriptions\.unconfirmedKeyAlert\(\.zai, language: language\)/);
+  assert.match(harness, /TEManagedSubscriptions\.keyResultAlert\(message, language: language\)/);
+  assert.match(harness, /edgeDeck\(capture, area: "unconfirmed"/);
+  assert.match(deck, /"unconfirmed": "key_save_unconfirmed"/);
+  const entries = ["subs-row-unconfirmed", "entry-unconfirmed", "entry-test-unconfirmed", "entry-test-typed-unconfirmed",
+    "entry-paste-refused", "entry-reply-lost"];
+  for (const name of entries) assert.ok(settings.includes(`("${name}", [`), name);
+  assert.match(harness, /losesReply: true\) \{ await lostReplyBackend\(\) \}/);
+  // The verifier counts every measured picture, so a family that is dropped or not measured fails the job.
+  const count = entries.length * 4;
+  assert.match(read(scenario.verifier), new RegExp(`len\\(measured\\) != ${count}:`));
+});
+
 test("the three later scenarios are offered for the registered directories they show (#3621, #3515)", () => {
   const offered = (id) => registry.surfaces.filter((s) => s.scenarios.includes(id)).map((s) => s.path.split("/")[2]);
   assert.deepEqual(offered("3621-te-remove-subscription"), ["ModelPlanSettings"]);
@@ -1077,16 +1384,82 @@ test("the three later scenarios are offered for the registered directories they 
   assert.deepEqual(offered("3515-te-reset-arrival-deck"), ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
 });
 
+test("the refill scene restarts the same window from 7% and captures both Deck finishes (#3798)", async () => {
+  const result = plan("Design-captures: 3798-te-refill", registry);
+  assert.equal(result.error, undefined);
+  const [scenario] = result.scenarios;
+  const pictures = (name, locales) => ["silver", "black"].flatMap(finish => locales.map(locale => `${name}-${finish}-${locale}.png`));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures("deck-refill", ["en-US", "zh-CN"]),
+    ...pictures("deck-refill-long-name", ["en-US"])]);
+  const harness = fs.readFileSync(new URL("../../" + scenario.harnessFiles.at(-1), import.meta.url), "utf8");
+  assert.ok(harness.includes('func testHostedDesignCapture3798() async throws { try await edgeCaptures("refill") }'));
+  const script = harness.split('private static let reviewScenes = """')[1].split('"""')[0];
+  const reviewScene = Function(script + "\nreturn reviewScene")();
+  const { teEdgeFixture } = await import("../../desktop/tests/cockpit/te-edge-fixture.mjs");
+  const reading = name => reviewScene(teEdgeFixture, name, "2026-12-24T12:00:00Z").projection.rows[0].accounts[0].windows[0];
+  const before = reading("refill"), after = reading("refilled");
+  assert.equal(before.id, after.id);
+  assert.deepEqual([before.remainingPercent, after.remainingPercent], [7, 100]);
+  assert.ok(Date.parse(after.resetsAt) > Date.parse(before.resetsAt));
+  // The harness draws Chinese too, and the long name only in English, at 2x.
+  assert.ok(harness.includes('let locales = area == "no-usage-source" ? ["zh-CN"] : area == "deck-light" ? ["en-US"] : ["en-US", "zh-CN"]'));
+  assert.ok(harness.includes('for variant in locale == "en-US" ? ["refill", "refill-long-name"] : ["refill"]'));
+  assert.ok(harness.includes('images.append(try await image("deck-" + area, scale: 2))'));
+  // One picture that fails leaves the others.
+  assert.ok(harness.includes('XCTFail("deck-\\(variant)-\\(suffix).png: \\(error)")'));
+  // A hosted Mac has Reduce Motion on: the scene says that motion was chosen, or no FULL display is drawn.
+  assert.ok(harness.includes('teMotionOff: area.hasPrefix("refill"),'));
+  // What the Mac waits for is what te-deck.spec.mjs checks on this data.
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text[y=\\"56\\"]\')?.textContent === \'FULL\'")'));
+  assert.ok(harness.includes('try await waitDOM("document.querySelector(\'.te-dot svg text.name\')?.textContent === \'GitHub Copilot\'")'));
+  // The harness takes the long name from the app's own title of the tool.
+  assert.ok(harness.includes('let longName: SettingsConnectionTool? = name.hasSuffix("-long-name") ? .copilot : nil'));
+  assert.ok(harness.includes("longName.map { SettingsText($0.title, $0.title) }"));
+  const title = { en: "GitHub Copilot", zh: "GitHub Copilot" };
+  const row = name => reviewScene(teEdgeFixture, name, "2026-12-24T12:00:00Z", "long-tool", title).projection.rows[0];
+  for (const name of ["refill-long-name", "refilled-long-name"]) {
+    assert.deepEqual([row(name).id, row(name).name], ["long-tool", title]);
+  }
+  const long = [row("refill-long-name"), row("refilled-long-name")].map(value => value.accounts[0].windows[0]);
+  assert.equal(long[0].id, long[1].id);
+  assert.deepEqual(long.map(window => window.remainingPercent), [7, 100]);
+  assert.ok(Date.parse(long[1].resetsAt) > Date.parse(long[0].resetsAt));
+  // Only a plan-wide window brings the FULL display.
+  assert.deepEqual([long[0].poolKey, before.poolKey], ["main", "main"]);
+});
+
+test("#3720 captures Usage All without a total in three ranges, both finishes and both languages", () => {
+  const id = "3720-usage-all-no-total";
+  const p = plan("Design-captures: " + id, registry);
+  assert.equal(p.error, undefined);
+  assert.equal(p.npm, true);
+  const [scenario] = p.scenarios;
+  const harness = scenario.harnessFiles.map(file => fs.readFileSync(new URL("../../" + file, import.meta.url), "utf8")).join("\n");
+  assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
+  const states = ["usage-all-today", "usage-all-7d-record-inside-range", "usage-all-30d-record-before-range"];
+  for (const state of states) assert.ok(harness.includes(`"${state}"`));
+  const pictures = states.flatMap(state => ["silver", "black"].flatMap(finish =>
+    ["en-US", "zh-CN"].map(locale => `deck-${state}-${finish}-${locale}.png`)));
+  assert.deepEqual(scenario.outputs, ["manifest.json", ...pictures]);
+  assert.deepEqual(registry.surfaces.filter(s => s.scenarios.includes(id)).map(s => s.path.split("/")[2]),
+    ["ModelPlanTEShell", "ModelPlanCockpitShell", "ModelPlanCockpitWeb"]);
+});
+
 test("the edge-case verifier takes the records-without-an-account pictures at 2x and every other at 1x (#3293)", (t) => {
   const id = "2487-te-usage";
   const names = registry.scenarios[id].outputs.filter((name) => name.endsWith(".png"));
-  const verify = (scaleOf) => {
+  for (const finish of ["silver", "black"]) {
+    for (const locale of ["en-US", "zh-CN"]) {
+      assert.ok(names.includes(`usage-unlisted-effort-${finish}-${locale}.png`));
+    }
+  }
+  const verify = (scaleOf, missing) => {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), "verify2487-"));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     const output = path.join(root, id);
     fs.mkdirSync(output);
     const captures = names.map((name) => {
-      fs.writeFileSync(path.join(output, name), name);
+      if (name !== missing) fs.writeFileSync(path.join(output, name), name);
       const scale = scaleOf(name);
       return { scenarioID: name.slice(0, -4), headSHA: "head", runAttempt: 1, locale: name.endsWith("zh-CN.png") ? "zh-CN" : "en-US",
         displayScale: scale, teFinish: name.includes("-black-") ? "black" : "silver", windowSizePoints: { width: 580, height: 528 },
@@ -1101,6 +1474,7 @@ test("the edge-case verifier takes the records-without-an-account pictures at 2x
   const asked = (name) => name.includes("-unconfirmed-") ? 2 : 1;
   const passed = verify(asked);
   assert.equal(passed.status, 0, passed.stderr);
+  assert.match(verify(asked, "usage-unlisted-effort-black-zh-CN.png").stderr, /directory does not match the registered inventory/);
   for (const wrong of [() => 1, () => 2]) assert.match(verify(wrong).stderr, /capture metadata does not match/);
 });
 

@@ -230,7 +230,7 @@ import ModelPlanWire
             settingsStore: try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"]),
             createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment, edition: .official,
             makeClient: { _, store in SettingsJourneyClient(store: store, rows: rows) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.removeStatusItem(); await app.composition.stop() }
+        tearDownOnMain { app.removeStatusItem(); await app.composition.stop() }
         await app.prepare(); await app.composition.start()
         app.usesPackagedTEDeck = true
         app.installStatusItem()
@@ -264,39 +264,38 @@ import ModelPlanWire
 
     func testD831TEStatusMenuOrderAndShortcuts() {
         let menu = DockStatusMenu(labels: [:], handlers: [:])
-        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english, deck: {},
-            glance: nil, close: nil, quotaBarShown: false, toggleQuotaBar: nil, reset: nil,
-            settings: {}, about: {}, help: nil, feedback: {}))
+        menu.replace(with: SurfaceMenu.status(hasUpdate: false).items(language: .english,
+            actions: [.openDeck: {}, .settings: {}, .about: {}, .feedback: {}], checked: [.showQuotaBar: false]))
         XCTAssertEqual(menu.menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
-            "Open Deck", "Open Glance", "Close", "—", "Show Quota Bar", "Reset Position", "—",
+            "Open Deck", "Open Glance", "Show Quota Bar", "—",
             "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
         ])
         let shortcuts = menu.menu.items.filter { !$0.keyEquivalent.isEmpty }
-        XCTAssertEqual(shortcuts.map(\.keyEquivalent), ["\r", "w", ",", "q"])
+        XCTAssertEqual(shortcuts.map(\.keyEquivalent), ["\r", ",", "q"])
         XCTAssertTrue(shortcuts.allSatisfy { $0.keyEquivalentModifierMask == .command })
         XCTAssertFalse(menu.menu.items[1].isEnabled)
-        XCTAssertFalse(menu.menu.items[2].isEnabled, "Close is disabled when all TE windows are closed")
-        XCTAssertEqual(menu.menu.items[4].state, .off)
+        XCTAssertFalse(menu.menu.items[2].isEnabled)
+        XCTAssertEqual(menu.menu.items[2].state, .off)
     }
 
     func testD695_TEStatusMenuDispatchesCommandsAndShowsUpdateFirst() {
         let menu = DockStatusMenu(labels: [:], handlers: [:])
         var dispatches: [String] = []
-        menu.replace(with: EngineDockMenuApplication.teStatusMenu(language: .english,
-            deck: { dispatches.append("deck") }, glance: { dispatches.append("glance") },
-            close: { dispatches.append("close") }, quotaBarShown: true,
-            toggleQuotaBar: { dispatches.append("bar") }, reset: { dispatches.append("reset") },
-            settings: { dispatches.append("settings") }, about: { dispatches.append("about") },
-            help: { dispatches.append("help") }, feedback: { dispatches.append("feedback") },
+        menu.replace(with: SurfaceMenu.status(hasUpdate: true).items(language: .english, actions: [
+            .openDeck: { dispatches.append("deck") }, .openGlance: { dispatches.append("glance") },
+            .showQuotaBar: { dispatches.append("bar") },
+            .settings: { dispatches.append("settings") }, .about: { dispatches.append("about") },
+            .help: { dispatches.append("help") }, .feedback: { dispatches.append("feedback") }],
+            checked: [.showQuotaBar: true],
             update: .init(title: "New Version 1.0 Available…", action: { dispatches.append("update") })))
         XCTAssertEqual(menu.menu.items.first?.title, "New Version 1.0 Available…")
         XCTAssertTrue(menu.menu.items[1].isSeparatorItem)
-        XCTAssertEqual(menu.menu.items[6].state, .on)
+        XCTAssertEqual(menu.menu.items[4].state, .on)
         for (index, item) in menu.menu.items.enumerated() where !item.isSeparatorItem && item.title != "Quit ModelPlan" {
             XCTAssertTrue(item.isEnabled)
             menu.menu.performActionForItem(at: index)
         }
-        XCTAssertEqual(dispatches, ["update", "deck", "glance", "close", "bar", "reset", "settings", "about", "help", "feedback"])
+        XCTAssertEqual(dispatches, ["update", "deck", "glance", "bar", "settings", "about", "help", "feedback"])
     }
 
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }

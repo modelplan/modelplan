@@ -4,6 +4,7 @@ import ModelPlanDock
 
 public enum TESurfaceEdit: Sendable {
     case appearance(SettingsTheme), contrast(Bool), keySounds(Bool), haptics(Bool), selfTest(Bool), runLamp(TERunLamp), tourSeen(Bool)
+    case models3DSeen
     case dismissSubscription(String, Bool)
     case removedSubscription(String, Bool)
 
@@ -30,6 +31,7 @@ public enum TESurfaceEdit: Sendable {
         case .selfTest(let value): preferences.te.selfTest = value
         case .runLamp(let value): preferences.te.runLamp = value
         case .tourSeen(let value): preferences.te.tourSeen = value
+        case .models3DSeen: preferences.te.models3DSeen = true
         case .dismissSubscription(let key, let dismiss):
             var dismissed = Set(preferences.te.dismissedSubscriptions ?? [])
             if dismiss { dismissed.insert(key) } else { dismissed.remove(key) }
@@ -397,6 +399,10 @@ extension SettingsEditor {
             intent = .action(.clearAppCache)
         case .openLink(let link): intent = .openPublicLink(link)
         case .openSystemSettings(let pane): intent = .openSystemSettings(pane)
+        case .requestNotificationPermission:
+            guard snapshot.preferences.notifications.optedIn, context.notificationAuthorization == .notDetermined,
+                  context.unavailableControls[.notificationConsent] == nil else { throw SettingsEditorError.actionUnavailable }
+            intent = .requestNotificationPermission
         case .checkForUpdates:
             guard context.capabilities.updateServiceAvailable, context.updateState != .checking else { throw SettingsEditorError.actionUnavailable }
             intent = .checkForUpdates

@@ -82,7 +82,7 @@ func TestD507RetentionTransitions(t *testing.T) {
 			}
 
 			// Account switch: another key, then a failed read. The previous account's numbers never show.
-			t.Setenv(nativeReaders[id].KeyEnv, "synthetic-other-account-key")
+			t.Setenv(nativeFor(id).KeyEnv, "synthetic-other-account-key")
 			d.fault(lcHTTP5xx)
 			refresh(nativeRetryAfter + 20*time.Minute)
 			if s := observe(nativeRetryAfter + 21*time.Minute); s.account != nil {

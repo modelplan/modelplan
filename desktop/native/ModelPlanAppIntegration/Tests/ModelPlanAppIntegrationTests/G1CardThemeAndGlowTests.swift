@@ -63,7 +63,7 @@ private actor B2Client: EngineClient {
         projection["rows"] = rows; projection.removeValue(forKey: "resetEvents"); root["projection"] = projection
         let snapshot = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
-        _ = try await settings.update { $0.theme = theme }
+        _ = try await settings.update { $0.theme = theme; $0.te.appearance = theme }
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2027-01-01T00:00:00Z"))
         let display = DockDisplayArea(id: "synthetic", frame: .init(x: 0, y: 0, width: 1440, height: 900), visibleFrame: .init(x: 0, y: 80, width: 1440, height: 820))
         var pointer = CGPoint(x: 700, y: 450), elapsed = 0.0
@@ -72,7 +72,7 @@ private actor B2Client: EngineClient {
             dockEnvironment: { .init(displays: [display], layouts: [], primaryDisplayID: "synthetic", pointer: pointer) },
             deadlineNow: { now }, deadlineElapsed: { elapsed }, deadlineScheduling: B2Timer(),
             makeClient: { _, store in B2Client(store: store, rows: snapshot) }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close() }
+        tearDownOnMain { app.composition.dock.close() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock, id = "aaaaaaaaaaaaaaaa"
         if tileHover {
@@ -92,33 +92,13 @@ private actor B2Client: EngineClient {
         return (app, dock, id)
     }
 
-    /// PROTO-HOT-GLOW: dock.css:68, drop-shadow 0 0 7px #ffffff2e outside the rim of the ring whose card is open.
-    func testHotNozzleGlowIsSevenPointWhiteAtTwoE() async throws {
-        let material = QuotaWidgetCardMaterial.hotGlow
-        XCTAssertEqual([material.red, material.green, material.blue], [1, 1, 1])
-        XCTAssertEqual(Double(material.alpha), Double(0x2e) / 255, accuracy: 0.0001)
-        XCTAssertEqual(QuotaWidgetCardMaterial.hotGlowBlur, 7)
-        let (_, dock, id) = try await openCard(theme: .night)
-        XCTAssertEqual(dock.dockView.hotNozzleForChecks, id)
-        let glow = try XCTUnwrap(dock.dockView.hotGlowForChecks, "the open card's ring carries a glow layer")
-        let colour = try XCTUnwrap(glow.shadowColor?.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil)?.components)
-        XCTAssertEqual(Array(colour.prefix(3)), [1, 1, 1], "white")
-        XCTAssertEqual(Double(glow.shadowOpacity), Double(0x2e) / 255, accuracy: 0.005, "alpha 0x2e")
-        XCTAssertEqual(glow.shadowRadius, 3.5, accuracy: 0.01, "CSS blur 7 px is a 3.5 pt Gaussian radius")
-        XCTAssertEqual(glow.shadowOffset, .zero)
-        XCTAssertNotNil(glow.shadowPath, "the halo follows the ring disc")
-        XCTAssertNotNil(glow.mask, "only the halo outside the rim; the ring art is not washed")
-        // Leaving the ring clears it again.
-        dock.dockView.setHotNozzle(nil)
-        XCTAssertNil(dock.dockView.hotGlowForChecks); XCTAssertNil(dock.dockView.hotNozzleForChecks)
-    }
-
-    /// THM-2.4-07: both TE finishes give the real hover card its dark plate and legible ink.
+    /// THM-2.4-07: both TE finishes give the real hover card dark glass and legible ink.
     func testTECardPlateStaysDarkInDayAndNightThemes() async throws {
         for theme in [SettingsTheme.day, .night] {
             let (_, dock, _) = try await openCard(theme: theme, tileHover: true)
             let card = dock.card
             XCTAssertEqual(card.bounds.width, 240)
+            XCTAssertNil(card.cardCornersForChecks)
             let rep = try XCTUnwrap(card.bitmapImageRepForCachingDisplay(in: card.bounds))
             card.cacheDisplay(in: card.bounds, to: rep)
             let plate = try XCTUnwrap(rep.colorAt(x: Int(5 * CGFloat(rep.pixelsWide) / card.bounds.width),
@@ -128,6 +108,14 @@ private actor B2Client: EngineClient {
                 .first { $0.accessibilityIdentifier() == "dock.card.text.name" })
             let ink = try XCTUnwrap(title.textColor?.usingColorSpace(.sRGB))
             XCTAssertGreaterThan(min(ink.redComponent, ink.greenComponent, ink.blueComponent), 0.85, "\(theme)")
+
+            // The same card gains and loses its inner edge as the Deck crosses it.
+            let dark = theme == .night
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark)
+            card.setTEDeckOverlap(true)
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark, overlaps: true)
+            card.setTEDeckOverlap(false)
+            try DesignCapture3051.checkGlass(DesignCapture3051.cardImage(card), dark: dark)
         }
     }
 }

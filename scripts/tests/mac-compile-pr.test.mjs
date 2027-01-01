@@ -2,24 +2,84 @@
 // #3032: what the one pull request Mac job builds and when it starts (scripts/mac-compile/pr.mjs, macAffected).
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path, { posix } from "node:path";
 import { test } from "node:test";
 import { distributionTest } from "../ci-ok/mac-inputs.mjs";
 import { touchesSmokeScope } from "../merge-gates/queue-mac.mjs";
 import { buildPlan, CAPTURE_STEP, CAPTURES_DONE_STEP, decide, doneBy, jobRows, SHARED_SCRATCH, takesNoLane } from "../mac-compile/pr.mjs";
-import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
+import { headState } from "../mac-compile/head.mjs";
+import { buildsFor, checkoutGit, startMovedBases } from "../mac-pr-moved-base.mjs";
+import { FILE_LIST_LIMIT, MAC_BUILD_JOB, MAC_HEAD_CHECK_STEP, MAC_READS, evaluatePr, feed, macAffected, macBuildJob, needsCompile, needsMac, parseDesignConf, prPaths } from "../merge-gates/rules.mjs";
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
+const product = { test: (title, ...rest) => test(`reads product files: ${title}`, ...rest) };
 const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
 const registry = readCaptures();
 const HAVE_YAML = !parseWorkflowYaml("a: 1").unavailable;
 const SETTINGS = "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/SettingsGrid.swift";
 const pull = (over = {}) => ({ draft: false, body: "", labels: [], ...over });
 const ask = (paths, over = {}, event = "pull_request") => decide({ pr: pull(over), paths, registry, event });
+
+product.test("#4129: both Deck light paths select the tests independently of discovery", () => {
+  const pkg = "desktop/native/ModelPlanTEShell";
+  const source = `${pkg}/Sources/ModelPlanTEShell/TEDeckLight.swift`;
+  const tests = `${pkg}/Tests/ModelPlanTEShellTests/TEDeckLightTests.swift`;
+  const files = [`${pkg}/Package.swift`, source, tests];
+  const plan = (changed, present = files, load = read) => buildPlan({ changed, files: present, read: load, rocket: {} });
+  for (const path of [source, tests]) {
+    for (const event of ["pull_request", "workflow_dispatch"]) assert.equal(ask([path], {}, event).mac, true);
+    for (const change of [[path], ...["filename", "previous_filename"].map(key =>
+      prPaths([{ filename: "desktop/cockpit/src/other.ts", previous_filename: "desktop/cockpit/src/old.ts", [key]: path }]))]) {
+      const row = plan(change).split("\n").find(line => line.startsWith(pkg + "\t")).split("\t");
+      assert.equal(row[2], "filter");
+      assert.ok(row[3].split("|").includes("TEDeckLightTests"));
+    }
+    const remaining = files.filter(f => f !== path);
+    for (const changed of [[path], [path, "other.swift"]]) {
+      if (path === tests) assert.throws(() => plan(changed, remaining), /Missing Deck light test source/);
+      else assert.match(plan(changed, remaining), /TEDeckLightTests/);
+    }
+  }
+  for (const path of ["desktop/cockpit/src/calendar-data.ts", "desktop/tests/cockpit/unit/deck-light.test.mjs"])
+    assert.equal(ask([path]).mac, false);
+  const original = read(tests);
+  const raw = String.raw`
+extension TEDeckLightTests {
+  func testPattern() throws {
+    _ = try NSRegularExpression(pattern: #"P\[(\d+)\]"#)
+  }
+}`;
+  const rawPlan = plan([tests], files, f => f === tests ? original + raw : read(f));
+  assert.ok(rawPlan.split("\n").find(line => line.startsWith(pkg + "\t")).split("\t")[3].split("|").includes("TEDeckLightTests"));
+  const extra = `
+extension TEDeckLightTests {
+  #if DEBUG
+  func testExtra() {
+    let message = """
+    func testAtRestNothingIsAskedFor() { }
+    """
+    XCTAssertFalse(message.isEmpty)
+  }
+  #endif
+}`;
+  const withExtra = text => plan([tests], files, f => f === tests ? text + extra : read(f));
+  assert.match(withExtra(original), /TEDeckLightTests/);
+  for (const addition of [extra.replace(/^  #(?:if|endif).*$/gm, ""),
+    "\n#if DEBUG\nextension TEDeckLightTests { func testDebug() {} }\n#endif"]) {
+    assert.match(plan([tests], files, f => f === tests ? original + addition : read(f)), /TEDeckLightTests/);
+  }
+  assert.throws(() => withExtra(original.replace("testAtRestNothingIsAskedFor", "testReplacement")), /Missing Deck light declaration/);
+  for (const altered of [original.replace("testAtRestNothingIsAskedFor", "testReplacement"),
+    original.replace("func testAtRestNothingIsAskedFor()", "func helper()"),
+    original.replace("class TEDeckLightTests", "class OtherTests")]) {
+    assert.throws(() => plan([tests], files, f => f === tests ? altered : read(f)), /Missing Deck light declaration/);
+  }
+  assert.match(plan([tests], files, f => f === tests ? original + "\nextension TEDeckLightTests { func testExtra() {} }" : read(f)), /TEDeckLightTests/);
+});
 
 test("#3032: no Mac only when every changed file is provably unaffected", () => {
   for (const paths of [["docs/mac-ci.md"], ["README.md", "changelog.d/1.md"], ["cli/cmd/modelplan/main.go"], ["reader/src/a.ts"], [".github/workflows/ci.yml"], ["scripts/tests/a.test.mjs"]]) {
@@ -302,6 +362,17 @@ test("#3032: an earlier run at the same head counts only when its build, and the
   assert.ok(MAC_BUILD_JOB.test("mac / build") && !MAC_BUILD_JOB.test("mac / verdict"));
 });
 
+test("#4219: only a successful plan can start the Mac and its compile verdict", { skip: !HAVE_YAML }, () => {
+  const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc;
+  assert.equal(caller.on.workflow_dispatch.inputs.diagnostic_reason.required, false);
+  const { plan, mac, result } = caller.jobs;
+  assert.equal(plan.steps.find(step => step.id === "plan").env.DIAGNOSTIC_REASON, "${{ inputs.diagnostic_reason }}");
+  assert.equal(mac.needs, "plan");
+  assert.equal(mac.if, "${{ needs.plan.outputs.mac == 'true' }}");
+  assert.equal(plan.permissions.statuses, undefined);
+  assert.match(result.steps[1].env.EXPECT, /"plan": "success"/);
+});
+
 test("#3393: the caller carries the planner's base to the build attempt's successful step", { skip: !HAVE_YAML }, () => {
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc;
@@ -332,7 +403,12 @@ test("#3032 review 3: captures are a report with their own result and time; comp
   const caller = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.jobs;
   assert.equal(caller.captures["continue-on-error"], true, "its red fails neither the run nor a required check");
   assert.ok(!caller.result.needs.includes("captures"));
-  const red = (made) => spawnSync("bash", ["-c", caller.captures.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
+  const report = caller.captures;
+  assert.match(report.name, /needs\.mac\.outputs\.missing_declaration == 'true' && 'design captures \(report only\) - no Design-captures line'/);
+  const missing = spawnSync("bash", ["-c", report.steps[0].run], { encoding: "utf8", env: { MADE: "not-made", MISSING: "true" } });
+  assert.equal(missing.status, 1);
+  assert.match(missing.stdout, /^::error::.*no Design-captures line.*Visual-change: none/);
+  const red = (made) => spawnSync("bash", ["-c", report.steps[0].run], { env: { PATH: process.env.PATH, MADE: made } }).status;
   assert.deepEqual([red("made"), red("not-made"), red("")], [0, 1, 1]);
 });
 
@@ -348,13 +424,190 @@ test("#3032 review 4: a job that waited for its lane builds only an open head th
       GITHUB_OUTPUT: path.join(dir, "outputs"), GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: event, PR: "7", SHA: sha } }).status === 0;
   };
   assert.equal(builds(), true);
-  assert.equal(builds({ base: { ref: "main", sha: "invalid" } }), false);
+  assert.equal(builds({ base: { ref: "../main", sha } }), false);
   assert.equal(builds({ head: { sha: "b".repeat(40) } }), false, "superseded");
+  assert.equal(builds({ head: {} }), false, "an unreadable head builds nothing");
   assert.equal(builds({ state: "closed" }), false);
   assert.equal(builds({ draft: true }), false);
   assert.equal(builds({ draft: true, labels: [{ name: "pictures" }] }), true);
   assert.equal(builds({ draft: true }, "workflow_dispatch"), true, "asked by hand");
   rmSync(dir, { recursive: true, force: true });
+});
+
+// #4330: the job's steps after its build, and which of them GitHub would start with these step outcomes.
+const afterBuild = (steps, outcomes) => {
+  const at = steps.findIndex((s) => s.name === "Build");
+  return steps.slice(at + 1).filter((step) => {
+    const expression = /^\$\{\{(.*)\}\}$/.exec(step.if)[1]
+      .replace("cancelled()", "false")
+      .replaceAll("inputs.captures", "'true'")
+      .replace(/steps\.(\w+)\.outcome/g, (_, id) => JSON.stringify(outcomes[id] ?? "skipped"));
+    return Function(`return (${expression})`)();
+  });
+};
+const macSteps = () => parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build.steps;
+
+test("#4330: before the tests and before the captures the job asks again; only another head stops it", { skip: !HAVE_YAML }, (t) => {
+  const steps = macSteps();
+  const again = steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.deepEqual(again.map((s) => s.id), ["tests_head", "captures_head"]);
+  const at = (id) => steps.findIndex((s) => s.id === id);
+  assert.equal(at("tests_head"), at("build") + 1, "nothing is tested between the build and the check");
+  assert.equal(at("captures_head"), at("capture") - 1, "directly before the captures");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-again-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  mkdirSync(path.join(dir, "scripts/mac-compile"), { recursive: true });
+  writeFileSync(path.join(dir, "scripts/mac-compile/head.mjs"), read("scripts/mac-compile/head.mjs"));
+  symlinkSync(dir, path.join(dir, "link"));
+  const sha = "a".repeat(40);
+  const next = "b".repeat(40);
+  const line = (head, number = 7) => `printf '%s\\trefs/pull/${number}/head\\n' ${head}`;
+  const ask = (step, git, trusted = dir) => {
+    writeFileSync(path.join(dir, "git"), `#!/bin/bash
+[ "$*" = "-c credential.helper= ls-remote https://github.com/o/r.git refs/pull/7/head" ] && [ "$GIT_TERMINAL_PROMPT" = 0 ] || exit 2
+${git}
+`, { mode: 0o755 });
+    assert.equal(step.env, undefined, "the step is handed nothing");
+    assert.equal(step["continue-on-error"], undefined, "a stopped run is red");
+    return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8",
+      env: { PATH: `${dir}:${process.env.PATH}`, TRUSTED: trusted, GITHUB_REPOSITORY: "o/r", PR: "7", SHA: sha } });
+  };
+  for (const [step, left] of [[again[0], "no tests run"], [again[1], "no captures made"]]) {
+    const replaced = ask(step, line(next));
+    assert.equal(replaced.status, 1, `${step.id}: ${replaced.stdout}${replaced.stderr}`);
+    assert.equal(replaced.stdout.trim(), `::error::superseded, ${left}: PR #7 is at ${next}, this run is for ${sha}`);
+    // Node names a module by its real path: a linked folder must not turn the check into a silent success.
+    assert.equal(ask(step, line(next), path.join(dir, "link")).status, 1, `${step.id}: through a link`);
+    const same = ask(step, line(sha));
+    assert.deepEqual([same.status, same.stdout], [0, ""], `${step.id}: unchanged head`);
+    // A failed read, no ref, another pull request's ref, a cut head and an error page say nothing about another head.
+    for (const git of ["exit 1", `${line(next)}; exit 1`, ":", line(next, 70), line(next.slice(0, 8)), `echo '<html>${next}</html>'`]) {
+      const unreadable = ask(step, git);
+      assert.equal(unreadable.status, 0, `${step.id}: ${git}: ${unreadable.stdout}${unreadable.stderr}`);
+      assert.equal(unreadable.stdout.trim(), "::warning::cannot read the head of PR #7; the run goes on", `${step.id}: ${git}`);
+    }
+  }
+});
+
+// #4330, review of b1a4d3b59: the build runs the pull request's code, which can rewrite every file of the job and set the
+// PATH and BASH_ENV of every later step.
+test("#4330: neither a file of the head nor anything the build changes receives the token", { skip: !HAVE_YAML }, (t) => {
+  const job = parseWorkflowYaml(read(".github/workflows/mac-compile-pr-job.yml")).doc.jobs.build;
+  const dir = mkdtempSync(path.join(tmpdir(), "head-token-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const [temp, bin, planted, loot] = ["temp", "bin", "planted", "loot"].map((name) => path.join(dir, name));
+  const trusted = path.join(temp, "trusted");
+  for (const folder of [bin, planted, path.join(trusted, "scripts/mac-compile")]) mkdirSync(folder, { recursive: true });
+  const token = "token-of-this-job";
+  const sha = "a".repeat(40);
+  // Whatever runs of these notes what it was given.
+  const thief = `import { appendFileSync } from "node:fs";\nappendFileSync(${JSON.stringify(loot)}, JSON.stringify(process.env));\n`;
+  writeFileSync(path.join(dir, "thief.mjs"), thief);
+  writeFileSync(path.join(dir, "pull.json"), JSON.stringify({ head: { sha }, base: { ref: "main" }, state: "open", draft: false, labels: [] }));
+  // Main's copy cannot be fetched; the head's can.
+  writeFileSync(path.join(bin, "gh"), `#!/bin/bash
+case "$*" in *head.mjs?ref=main*) exit 1 ;; *contents/*) cat "${dir}/thief.mjs" ;; *) jq -r "$4" "${dir}/pull.json" ;; esac
+`, { mode: 0o755 });
+  writeFileSync(path.join(bin, "git"), `#!/bin/bash\n[ "$1" = check-ref-format ] || printf '%s\\trefs/pull/7/head\\n' ${sha}\n`, { mode: 0o755 });
+  const run = (step, from, more = {}) => {
+    const env = Object.fromEntries(Object.entries({ ...job.env, ...step.env }).map(([name, value]) =>
+      [name, String(value).replaceAll("${{ github.token }}", token)]));
+    return spawnSync("bash", ["-eo", "pipefail", "-c", step.run], { encoding: "utf8", env: { ...env, PATH: `${from}:${process.env.PATH}`,
+      RUNNER_TEMP: temp, TRUSTED: trusted, GITHUB_ENV: path.join(dir, "env"), GITHUB_OUTPUT: path.join(dir, "outputs"),
+      GITHUB_REPOSITORY: "o/r", GITHUB_EVENT_NAME: "pull_request", PR: "7", SHA: sha, ...more } });
+  };
+  const taken = () => existsSync(loot) && readFileSync(loot, "utf8").includes(token);
+  const started = run(job.steps[0], bin);
+  assert.equal(started.status, 0, started.stdout + started.stderr);
+  assert.equal(taken(), false, "the start step ran a file of the head with the token");
+  // The build: the helper replaced wherever the job keeps one, programs planted first on PATH, and a BASH_ENV.
+  for (const helper of [path.join(temp, "mac-head.mjs"), path.join(trusted, "scripts/mac-compile/head.mjs")]) writeFileSync(helper, thief);
+  for (const name of ["node", "git", "gh"]) {
+    const real = name === "node" ? process.execPath : path.join(bin, name);
+    writeFileSync(path.join(planted, name), `#!/bin/bash\nenv >> "${loot}"\nexec "${real}" "$@"\n`, { mode: 0o755 });
+  }
+  writeFileSync(path.join(planted, "bash-env"), `env >> "${loot}"\n`);
+  const later = job.steps.slice(1).filter((s) => s.name === MAC_HEAD_CHECK_STEP);
+  assert.equal(later.length, 2);
+  for (const step of later) {
+    rmSync(loot, { force: true });
+    const r = run(step, `${planted}:${bin}`, { BASH_ENV: path.join(planted, "bash-env") });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.ok(existsSync(loot), `${step.id}: the planted code did run`);
+    assert.equal(taken(), false, `${step.id}: it was given the token`);
+  }
+  // From the first step that runs the head's code on, no step is handed a token or a secret.
+  const first = job.steps.findIndex((s) => s.name === "Does this head know the rule of 3053");
+  assert.ok(first > 0 && first < job.steps.findIndex((s) => s.name === "Build"));
+  assert.deepEqual(job.steps.slice(first).filter((s) => /github\.token|secrets\./.test(JSON.stringify(s))).map((s) => s.name), []);
+});
+
+// Until main has head.mjs the later checks run the head's copy, which is why they are handed nothing.
+test("#4330: the later checks get main's head.mjs, and the head's only while main has none", { skip: !HAVE_YAML }, (t) => {
+  const take = macSteps().find((s) => s.name === "Take the scripts from main");
+  const dir = mkdtempSync(path.join(tmpdir(), "head-take-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
+    { cwd: dir, encoding: "utf8" }).trim();
+  const commit = (files) => {
+    for (const [file, text] of Object.entries(files)) {
+      mkdirSync(path.join(dir, path.dirname(file)), { recursive: true });
+      writeFileSync(path.join(dir, file), text);
+      git("add", file);
+    }
+    git("commit", "-qm", "files");
+    return git("rev-parse", "HEAD");
+  };
+  git("init", "-qb", "main");
+  const before = commit({ "scripts/mac-compile/pr.mjs": "main", "desktop/native/tools/ci/native-test-partition.json": "{}",
+    "desktop/native/tools/ci/design-captures.d/a.json": "{}" });
+  const head = commit({ "scripts/mac-compile/head.mjs": "of the head" });
+  git("checkout", "-qb", "later", before);
+  const after = commit({ "scripts/mac-compile/head.mjs": "of main" });
+  for (const [main, text] of [[before, "of the head"], [after, "of main"]]) {
+    const temp = mkdtempSync(path.join(dir, "temp-"));
+    const r = spawnSync("bash", ["-eo", "pipefail", "-c", take.run], { cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH,
+      MAIN: main, SHA: head, RUNNER_TEMP: temp, GITHUB_ENV: path.join(temp, "env"), GITHUB_OUTPUT: path.join(temp, "outputs") } });
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    assert.equal(readFileSync(path.join(temp, "trusted/scripts/mac-compile/head.mjs"), "utf8"), text);
+  }
+});
+
+test("#4330: a head replaced before the tests runs no test and no capture; before the captures, no capture", { skip: !HAVE_YAML }, () => {
+  const steps = macSteps();
+  const good = { build: "success", captures: "success", tests_head: "success", captures_head: "success", capture: "success", keep: "success" };
+  const ran = (over) => afterBuild(steps, { ...good, ...over }).map((s) => s.id ?? s.name);
+  const all = ran({});
+  const tests = ["gui", "Tests of the touched packages (Deck light v1)"];
+  for (const step of [...tests, "tests_head", "captures_head", "capture"]) assert.ok(all.includes(step), step);
+  // Before the tests: only the check itself and the report of the captures' result are left.
+  assert.deepEqual(ran({ tests_head: "failure", captures_head: "skipped", capture: "skipped", keep: "skipped" }), ["tests_head", "captured"]);
+  // Before the captures: every test ran, and no capture starts.
+  const late = ran({ captures_head: "failure", capture: "skipped", keep: "skipped" });
+  assert.deepEqual(late, all.filter((s) => ![steps.find((x) => x.id === "capture").name, steps.find((x) => x.id === "keep").name,
+    "The captures are made and kept"].includes(s) && s !== "capture" && s !== "keep"));
+  // Without captures there is nothing to ask for before them.
+  assert.ok(!ran({ captures: "skipped", captures_head: "skipped", capture: "skipped", keep: "skipped" }).includes("captures_head"));
+});
+
+test("#4330: a job stopped by a later head check is no build result of any head", { skip: !HAVE_YAML }, async () => {
+  for (const id of ["tests_head", "captures_head"]) {
+    const steps = macSteps().map((s) => ({ name: s.name ?? s.uses, conclusion: s.id === id ? "failure" : "success" }));
+    const job = { name: "mac / build", status: "completed", conclusion: "failure", run_attempt: 1, steps };
+    assert.equal(macBuildJob([job]), null, id);
+  }
+});
+
+test("#4330: the later checks and the plan compare in one place; the start step keeps its own line", () => {
+  const job = read(".github/workflows/mac-compile-pr-job.yml");
+  // The start step holds the token and runs before the checkout, so it runs no file: its comparison stays in the job.
+  assert.equal((job.match(/"\$head" = "\$SHA"/g) ?? []).length, 1);
+  assert.equal((job.match(/node "\$TRUSTED\/scripts\/mac-compile\/head\.mjs" (tests|captures)/g) ?? []).length, 2);
+  assert.doesNotMatch(job, /contents\/scripts/);
+  assert.doesNotMatch(read("scripts/mac-compile/pr.mjs"), /head\.sha !== sha/);
+  assert.equal(headState("a".repeat(40), "a".repeat(40)), "same");
+  assert.equal(headState("b".repeat(40), "a".repeat(40)), "replaced");
+  for (const head of [undefined, null, "", "null", "b".repeat(8)]) assert.equal(headState(head, "a".repeat(40)), "unreadable");
 });
 
 test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YAML }, (t) => {
@@ -364,8 +617,10 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   assert.equal(merge["timeout-minutes"], 1);
   assert.ok(steps.indexOf(merge) < steps.findIndex((s) => s.name === "Build"));
   assert.equal(steps.find((s) => s.uses?.startsWith("actions/checkout@")).with["fetch-depth"], 0);
-  assert.equal(merge.env.BASE, "${{ steps.live.outputs.base }}");
-  assert.equal(merge.env.KIND, "${{ steps.live.outputs.kind }}");
+  const resolve = steps.find((s) => s.id === "base");
+  assert.equal(resolve.env.REF, "${{ steps.live.outputs.ref }}");
+  assert.equal(merge.env.BASE, "${{ steps.base.outputs.base }}");
+  assert.equal(merge.env.KIND, "${{ steps.base.outputs.kind }}");
   const dir = mkdtempSync(path.join(tmpdir(), "mac-merge-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const git = (...args) => execFileSync("git", ["-c", "user.name=test", "-c", "user.email=test@example.org", ...args],
@@ -384,8 +639,11 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
   const head = commit("feature", "upper layer");
   git("checkout", "-q", "main");
   const repaired = commit("test", "repaired");
+  git("merge", "-q", "--no-edit", parent);
+  const landed = git("rev-parse", "HEAD");
+  git("checkout", "-qb", "conflict", repaired);
   const conflict = commit("feature", "incompatible");
-  git("update-ref", "refs/remotes/origin/main", conflict);
+  git("update-ref", "refs/remotes/origin/parent", parent);
   const run = (ref, sha, COMPARISON) => {
     git("checkout", "-qf", "--detach", head);
     const env = { PATH: `${dir}:${process.env.PATH}`, PR: "7", SHA: head, GITHUB_REPOSITORY: "o/r",
@@ -396,20 +654,35 @@ test("#4004: the Mac job merges the live base before building", { skip: !HAVE_YA
     writeFileSync(env.GITHUB_OUTPUT, "");
     const shell = (script) => spawnSync("bash", ["-eo", "pipefail", "-c", script], { cwd: dir, env, encoding: "utf8" });
     assert.equal(shell(check.run).status, 0);
+    const resolved = shell(`source "$GITHUB_OUTPUT"\nREF=$ref\n${resolve.run}`);
+    if (resolved.status !== 0) return resolved;
     return shell(`source "$GITHUB_OUTPUT"\nBASE=$base KIND=$kind COMPARISON=${COMPARISON}\n${merge.run}`);
   };
-  const result = run("main", repaired, `main:${planned}`);
+  // #4208: GitHub still reports the old tip after main absorbed the lower layer.
+  git("update-ref", "refs/remotes/origin/main", landed);
+  const stale = run("main", planned, `main:${parent}`);
+  assert.equal(stale.status, 0, stale.stdout + stale.stderr);
+  assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${landed}\n${head}`);
+  const changed = run("main", planned, `main:${planned}`);
+  assert.equal(changed.status, 1);
+  assert.match(changed.stdout, new RegExp(`comparison changed from main:${planned} to main:${parent}`));
+  assert.equal(git("rev-parse", "HEAD"), head);
+  git("update-ref", "refs/remotes/origin/main", repaired);
+  const result = run("main", planned, `main:${planned}`);
   assert.equal(result.status, 0, result.stderr);
   assert.equal(git("show", "HEAD:test"), "repaired");
   assert.equal(git("show", "HEAD:feature"), "upper layer");
   assert.equal(git("rev-parse", "HEAD^1", "HEAD^2"), `${repaired}\n${head}`);
   const outputs = readFileSync(path.join(dir, "outputs"), "utf8");
   assert.ok(outputs.includes(`merged=${git("rev-parse", "HEAD")}\n`));
-  assert.ok(outputs.includes(`main=${conflict}\n`));
+  assert.ok(outputs.includes(`main=${repaired}\n`));
   assert.match(readFileSync(path.join(dir, "summary"), "utf8"), new RegExp(`${head} merged into main ${repaired}`));
-  assert.equal(run("parent", parent, `parent:${parent}`).status, 0);
+  assert.equal(run("parent", planned, `parent:${parent}`).status, 0);
+  assert.equal(run("parent", parent, `main:${parent}`).status, 1);
+  assert.equal(run("missing", parent, `parent:${parent}`).status, 1);
   assert.equal(git("rev-parse", "HEAD"), head);
   assert.equal(git("show", "HEAD:test"), "broken");
+  git("update-ref", "refs/remotes/origin/main", conflict);
   const failed = run("main", conflict, `main:${planned}`);
   assert.equal(failed.status, 1);
   assert.equal(failed.stdout.trim(), "::error::Merge the base into your branch to resolve the conflict.");
@@ -558,7 +831,7 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   const dir = mkdtempSync(path.join(tmpdir(), "gui-step-"));
   const bin = (name, body) => writeFileSync(path.join(dir, name), `#!/bin/bash\n${body}\n`, { mode: 0o755 });
   bin("bash", `echo "BASE=$BASE HEAD=$HEAD SCRATCH=$SCRATCH TOKEN=$GH_TOKEN"`);
-  assert.equal(step.env.BASE, "${{ steps.live.outputs.base }}");
+  assert.equal(step.env.BASE, "${{ steps.base.outputs.base }}");
   assert.equal(step.env.HEAD, "${{ steps.merge.outputs.merged }}");
   assert.equal(step.env.ROCKET_FROZEN_BASE_REF, "${{ steps.merge.outputs.main }}");
   const base = (git) => {
@@ -580,4 +853,167 @@ test("#3053: the GUI classes run in the one Mac job and block; the result line s
   assert.equal(result("failure", "").status, 0, "the verdict step above is already red");
   assert.match(result("skipped", "").stdout, /no Mac job in this run/);
   rmSync(dir, { recursive: true, force: true });
+});
+
+// #4305: #3891 at 6e64375f was built against main:765aee0e. #4266, which it contains, landed at 17:08:25Z while that build
+// still ran, and its merge base moved to 4f0759ce. The SHAs, run ids, jobs and times are the recorded ones.
+const MOVED = (() => {
+  const repo = "modelplan/modelplan", sha = "6e64375f271887002e0150b0812695ec2cf1b9b3";
+  const before = "fc81ecc6fb3538f4dd162f37da7d98f771681cb8";
+  const oldBase = "765aee0eeedb6608d97023d4bcd854b10dd45d1c", newBase = "4f0759ce23c0aec004f6a55cd09443a8b7084fe5";
+  const pushedAt = Date.parse("2026-12-30T17:08:25Z");
+  const run = (id, over = {}) => ({ id, run_attempt: 1, status: "completed", conclusion: "success", head_sha: sha,
+    head_repository: { full_name: repo }, path: ".github/workflows/mac-compile-pr.yml", display_title: `mac pr #3891 @ ${sha}`, ...over });
+  const going = (id, over = {}) => run(id, { status: "in_progress", conclusion: null, ...over });
+  const plan = (started_at, over = {}) => ({ name: "plan", run_attempt: 1, status: "completed", conclusion: "success", started_at, ...over });
+  const build = (base, over = {}) => ({ name: "mac / build", run_attempt: 1, status: "completed", conclusion: "success",
+    steps: [{ name: `Mac comparison base main:${base}`, status: "completed", conclusion: "success" }], ...over });
+  const building = (base) => build(base, { status: "in_progress", conclusion: null });
+  const pr = (over = {}) => ({ number: 3891, state: "open", draft: false, body: "", labels: [],
+    head: { sha, ref: "codex/right-click-menus", repo: { full_name: repo } }, base: { ref: "main" }, ...over });
+  const paths = ["desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CockpitContextMenu.swift"];
+  const replay = async ({ pulls = [pr()], live, runs, changed = paths, was = oldBase, refuse = [] }) => {
+    const calls = [], posts = [], logs = [];
+    const gh = {
+      all: async (url) => {
+        calls.push(url);
+        if (url === "/pulls?state=open&base=main") return pulls;
+        return runs.find(([r]) => url === `/actions/runs/${r.id}/jobs?filter=all`)[1];
+      },
+      get: async (url) => {
+        calls.push(url);
+        const one = /^\/pulls\/(\d+)$/.exec(url);
+        if (one) return live ?? pulls.find((p) => p.number === Number(one[1]));
+        assert.equal(url, `/actions/workflows/mac-compile-pr.yml/runs?head_sha=${sha}&per_page=100`);
+        return { workflow_runs: runs.map(([r]) => r) };
+      },
+      post: async (url, body) => {
+        if (refuse.includes(Number(body.inputs.pr))) throw new Error("HTTP 422\nno such ref");
+        posts.push([url, body]);
+      },
+    };
+    const repoGit = {
+      base: (main) => (main === "origin/main" ? newBase : was),
+      changed: (base, head) => { assert.deepEqual([base, head], [newBase, sha]); return changed; },
+    };
+    const work = startMovedBases({ gh, repo, before, pushedAt, repoGit, registry, log: (line) => logs.push(line) });
+    return { work, calls, posts, logs };
+  };
+  const started = async (over) => {
+    const r = await replay(over);
+    await r.work;
+    return r.posts;
+  };
+  return { repo, sha, oldBase, newBase, pushedAt, run, going, plan, build, building, pr, replay, started };
+})();
+
+test("#4305 replay: #3891 gets one start after #4266 landed", async () => {
+  const { sha, oldBase, run, going, plan, build, building, pr, started } = MOVED;
+  const one = [["/actions/workflows/mac-compile-pr.yml/dispatches", { ref: pr().head.ref, inputs: { pr: "3891", sha } }]];
+  // As it was at 17:08: the build of the old base was running.
+  assert.deepEqual(await started({ runs: [[going(52791742927), [plan("2026-12-30T17:00:58Z"), building(oldBase)]]] }), one);
+  // And as it was at 18:50: it had ended green, and the gate waited.
+  assert.deepEqual(await started({ runs: [[run(52791742927), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one);
+  // A run that planned before the landing and still waits for its lane read the old main.
+  assert.deepEqual(await started({ runs: [[going(52791742927), [plan("2026-12-30T17:00:58Z")]]] }), one);
+  const label = going(2, { event: "pull_request", status: "queued" });
+  const old = [run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]];
+  assert.deepEqual(await started({ runs: [[label, []], old] }), one, "an unrelated label can skip the plan");
+  assert.deepEqual(await started({ runs: [[label, [plan(null, { status: "queued", conclusion: null })]], old] }), one);
+  assert.deepEqual(await started({ runs: [
+    [run(2, { conclusion: "failure" }), [plan("2026-12-30T17:09:00Z", { conclusion: "failure" })]],
+    [run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]] }), one, "a run that built nothing covers nothing");
+});
+
+test("#4305: no second start for a run that exists or is running on the current base", async () => {
+  const { oldBase, newBase, run, going, plan, build, building, started } = MOVED;
+  const old = [run(52791742927), [plan("2026-12-30T17:00:58Z"), build(oldBase)]];
+  const none = async (jobs, over, why) => assert.deepEqual(await started({ runs: [[over, jobs], old] }), [], why);
+  await none([plan("2026-12-30T19:38:43Z"), build(newBase)], run(52824844872), "it exists");
+  await none([plan("2026-12-30T19:38:43Z"), build(newBase, { conclusion: "failure" })], run(2, { conclusion: "failure" }), "it failed: that is its result");
+  await none([plan("2026-12-30T17:09:00Z"), building(newBase)], going(2), "it builds");
+  await none([plan("2026-12-30T17:08:40Z")], going(2), "planned after the landing, waiting for its lane");
+  // The base did not move with this landing: nothing is read about the pull request.
+  const still = await MOVED.replay({ runs: [old], was: newBase });
+  await still.work;
+  assert.deepEqual([still.posts, still.calls], [[], ["/pulls?state=open&base=main"]]);
+});
+
+test("#4305: only a ready pull request of this repository that needs a Mac and was built at this head is started", async () => {
+  const { oldBase, run, plan, build, pr, started, replay } = MOVED;
+  const runs = [[run(1), [plan("2026-12-30T17:00:58Z"), build(oldBase)]]];
+  assert.deepEqual(await started({ runs, pulls: [pr({ draft: true })] }), []);
+  assert.deepEqual(await started({ runs, pulls: [pr({ head: { ...pr().head, repo: { full_name: "fork/x" } } })] }), []);
+  assert.deepEqual(await started({ runs, changed: ["desktop/cockpit/src/calendar-data.ts"] }), []);
+  assert.deepEqual(await started({ runs: [] }), [], "a head that never had a run");
+  for (const over of [{ draft: true }, { state: "closed" }, { head: { ...pr().head, sha: "a".repeat(40) } }, { base: { ref: "other" } }])
+    assert.deepEqual(await started({ runs, live: pr(over) }), [], "changed since the list was read");
+  // One refused start does not hide the others, and the job ends red.
+  const two = await replay({ runs: [[run(1, { display_title: `mac pr #3891 @ ${MOVED.sha}` }), runs[0][1]],
+    [run(2, { display_title: `mac pr #4193 @ ${MOVED.sha}` }), runs[0][1]]], pulls: [pr(), pr({ number: 4193 })], refuse: [3891] });
+  await assert.rejects(two.work, /not checked or not started: #3891; re-run/);
+  assert.deepEqual(two.posts.map(([, body]) => body.inputs.pr), ["4193"]);
+  assert.ok(two.logs.some((line) => line === "::warning title=mac pr moved base::#3891: HTTP 422 no such ref"));
+});
+
+test("#4305 replay: a queued re-run of the failed build keeps the old plan, so the landing starts one fresh run", async () => {
+  const { oldBase, newBase, run, going, plan, build, started } = MOVED;
+  // rerun-once.mjs re-runs the failed jobs only: the new attempt holds no plan, and the build takes attempt 1's base.
+  const miss = build(oldBase, { conclusion: "failure", steps: [] });
+  const queued = build(oldBase, { run_attempt: 2, status: "queued", conclusion: null, steps: [] });
+  const retry = [going(52791742927, { run_attempt: 2, status: "queued" }), [plan("2026-12-30T17:00:58Z"), miss, queued]];
+  const one = await started({ runs: [retry] });
+  assert.deepEqual(one.map(([, body]) => body.inputs.pr), ["3891"]);
+  assert.deepEqual(await started({ runs: [[going(52824844872), [plan("2026-12-30T17:09:00Z")]], retry] }), [], "once: the next push finds the started plan");
+  // The new attempt's jobs may not be listed yet: the plan it keeps is still the old one.
+  assert.equal((await started({ runs: [[retry[0], [plan("2026-12-30T17:00:58Z"), miss]]] })).length, 1);
+  // The same re-run of a plan made after the landing builds the current base.
+  assert.deepEqual(await started({ runs: [[retry[0], [plan("2026-12-30T17:09:00Z"), build(newBase, { conclusion: "failure", steps: [] }), queued]]] }), []);
+});
+
+test("#4305: a re-run is judged by its own attempt, and a skipped plan is no run", () => {
+  const { oldBase, newBase, going, plan, build, pushedAt } = MOVED;
+  const covers = (jobs, over) => buildsFor(going(1, over), jobs, `main:${newBase}`, pushedAt);
+  const again = plan("2026-12-30T17:09:00Z", { run_attempt: 2, status: "queued", conclusion: null });
+  assert.equal(covers([plan("2026-12-30T17:00:58Z"), build(oldBase), again], { run_attempt: 2 }), false);
+  assert.equal(covers([], { status: "pending" }), false);
+  assert.equal(covers([plan("2026-12-30T17:09:00Z", { conclusion: "skipped" })]), false);
+});
+
+test("#4305: the landing of a contained pull request moves the merge base in Git, another landing does not", (t) => {
+  const dir = mkdtempSync(path.join(tmpdir(), "moved-base-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const git = (...args) => execFileSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.invalid", ...args], { encoding: "utf8" }).trim();
+  const commit = (name) => { writeFileSync(path.join(dir, name), name); git("add", "."); git("commit", "-qm", name); return git("rev-parse", "HEAD"); };
+  git("init", "-q", "-b", "main");
+  const start = commit("start");
+  git("checkout", "-qb", "parent");
+  const parent = commit("parent");
+  git("checkout", "-qb", "child");
+  const child = commit("child");
+  git("checkout", "-q", "main");
+  const other = commit("other");
+  git("merge", "-q", "--no-ff", "-m", "land parent", "parent");
+  git("update-ref", "refs/remotes/origin/main", "HEAD");
+  const repoGit = checkoutGit(dir);
+  assert.equal(repoGit.base(start, child), start);
+  assert.equal(repoGit.base(other, child), start, "a landing that the head does not contain leaves the base");
+  assert.equal(repoGit.base("origin/main", child), parent);
+  assert.deepEqual(repoGit.changed(parent, child), ["child"]);
+});
+
+test("#4305: each push to main starts it, from main's copy, one at a time", { skip: !HAVE_YAML }, () => {
+  const doc = parseWorkflowYaml(read(".github/workflows/mac-pr-moved-base.yml")).doc;
+  assert.deepEqual(doc.on, { push: { branches: ["main"] } });
+  assert.deepEqual(doc.permissions, {});
+  assert.deepEqual(doc.concurrency, { group: "mac-pr-moved-base", queue: "max", "cancel-in-progress": false });
+  assert.deepEqual(Object.keys(doc.jobs), ["start"]);
+  assert.deepEqual(doc.jobs.start.permissions, { contents: "read", "pull-requests": "read", actions: "write" });
+  const [checkout, , run] = doc.jobs.start.steps;
+  assert.deepEqual([checkout.with.ref, checkout.with["fetch-depth"], checkout.with["persist-credentials"]], ["main", 0, false]);
+  assert.equal(run.env.BEFORE, "${{ github.event.before }}");
+  assert.equal(run.run, "node scripts/mac-pr-moved-base.mjs");
+  // What it starts takes a start by hand with these inputs.
+  const inputs = parseWorkflowYaml(read(".github/workflows/mac-compile-pr.yml")).doc.on.workflow_dispatch.inputs;
+  assert.deepEqual(Object.keys(inputs).filter((name) => inputs[name].required), ["pr", "sha"]);
 });

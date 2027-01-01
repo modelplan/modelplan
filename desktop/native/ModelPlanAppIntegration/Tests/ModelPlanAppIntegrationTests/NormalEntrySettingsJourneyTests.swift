@@ -250,15 +250,12 @@ actor SettingsJourneyClient: EngineClient {
         XCTAssertTrue(englishMenu.delegate is DockStatusMenu, "The normal status menu must use the shared component")
         let englishDockMenu = dock.menu()
         XCTAssertTrue(englishDockMenu.delegate is DockSliverMenu, "The Dock menu must use the shared component")
-        // MENU-50 (WP-09): range selector, the range's total line (only with cockpit figures), then the fixed items.
-        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["Time range", "Open Deck", "Bring Deck Back", "Center", "Show Quota Bar", "Find Quota Bar", "Reset Position", "Settings…", "Help…", "Send Feedback…", "Quit ModelPlan"])
-        XCTAssertNotNil(englishMenu.items.first?.view, "The range selector row is the first item")
-        XCTAssertEqual(Array(englishDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["Open Deck", "Auto-Collapse", "Settings…", "Reset Position", "Quit ModelPlan"])
+        XCTAssertEqual(englishMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertNil(englishMenu.items.first?.view)
+        XCTAssertEqual(englishDockMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["Size", "Auto-collapse", "Hide Quota Bar", "Settings…", "Help…"])
         let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Deck" })
         _ = (try XCTUnwrap(statusCockpit.target as? NSObject)).perform(try XCTUnwrap(statusCockpit.action), with: statusCockpit)
-        let dockCockpit = try XCTUnwrap(englishDockMenu.items.first { $0.title == "Open Deck" })
-        _ = (try XCTUnwrap(dockCockpit.target as? NSObject)).perform(try XCTUnwrap(dockCockpit.action), with: dockCockpit)
-        XCTAssertEqual(appearanceConsumer.shows, 2, "Both shared menu components must dispatch the retained cockpit route")
+        XCTAssertEqual(appearanceConsumer.shows, 1, "The status menu dispatches the retained cockpit route")
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Settings…" })
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Deck" })
         XCTAssertFalse(englishMenu.items.contains { $0.title.contains(" / ") })
@@ -335,8 +332,8 @@ actor SettingsJourneyClient: EngineClient {
         XCTAssertTrue(chineseMenu.delegate is DockStatusMenu)
         let chineseDockMenu = dock.menu()
         XCTAssertTrue(chineseDockMenu.delegate is DockSliverMenu)
-        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem && $0.accessibilityIdentifier() != "status.rangeTotal" }.map(\.title), ["时间段", "打开完整面板", "找回完整面板", "居中", "显示额度条", "找到额度条", "重置位置", "设置…", "帮助…", "发送反馈…", "退出 ModelPlan"])
-        XCTAssertEqual(Array(chineseDockMenu.items.filter { !$0.isSeparatorItem }.suffix(5)).map(\.title), ["打开完整面板", "自动收起", "设置…", "重置位置", "退出 ModelPlan"])
+        XCTAssertEqual(chineseMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"])
+        XCTAssertEqual(chineseDockMenu.items.filter { !$0.isSeparatorItem }.map(\.title), ["大小", "自动收起", "隐藏额度条", "设置…", "帮助…"])
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "设置…" })
         XCTAssertTrue(chineseMenu.items.contains { $0.title == "打开完整面板" })
         XCTAssertFalse(chineseMenu.items.contains { $0.title.contains(" / ") || $0.title.contains("Dock") })
@@ -537,17 +534,19 @@ actor SettingsJourneyClient: EngineClient {
         nozzle.hoverNozzle("0123456789abcdef")
         elapsed += 0.301; dock.interactionControllerForChecks?.refresh()
         XCTAssertFalse(dock.card.isHidden)
-        func field(_ view: NSView) -> NSTextField? {
-            if let value = view as? NSTextField, value.accessibilityIdentifier() == "dock.card.text.plan" { return value }
-            return view.subviews.lazy.compactMap(field).first
+        func field(_ name: String) throws -> String {
+            let fields = dock.card.subviews.compactMap { $0 as? NSTextField }
+            let value = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text." + name })
+            XCTAssertFalse(value.isHidden)
+            return value.stringValue
         }
-        let age = try XCTUnwrap(field(dock.card)?.stringValue)
-        // #2088: the capture's freshness has passed, so this is an old reading: its age sits beside the plan name.
-        XCTAssertEqual(age, "synthetic · 5 分钟前读到", "Fresh Chinese entry must render the actual card age in Chinese")
+        // Line 1 carries the plan. The expired quota's observation is on the grey line.
+        XCTAssertEqual(try field("plan"), "synthetic")
+        XCTAssertEqual(try field("te.basis"), "5 分钟前读到", "Fresh Chinese entry must render the actual card age in Chinese")
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         XCTAssertFalse(dock.card.isHidden, "The hovered card must survive the language change")
-        let englishAge = try XCTUnwrap(field(dock.card)?.stringValue)
-        XCTAssertEqual(englishAge, "synthetic · read 5 min ago", "The same reading age must follow an explicit English choice")
+        XCTAssertEqual(try field("plan"), "synthetic")
+        XCTAssertEqual(try field("te.basis"), "read 5 min ago", "The same reading age must follow an explicit English choice")
         await app.composition.stop()
     }
 }

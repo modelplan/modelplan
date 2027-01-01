@@ -4,6 +4,18 @@ import type { QuotaRow } from './quota.js';
 export const escapeHTML = (value: unknown) => String(value ?? '').replace(/[&<>"']/g, char =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char] ?? char);
 
+/** Keep the full word in the DOM and reserve space for its chevron when the column clips it. */
+export function leadName(word: string, linked: boolean) {
+  return linked ? `<span class="te-lead-name">${word}<span class="te-lead-mark" aria-hidden="true"></span></span>` : word;
+}
+
+/** The row identity survives repaints, including several sessions or alerts with the same destination. */
+export function leadRow(id: string, member?: string, model?: string) {
+  if (!member && !model) return '';
+  const destination = member ? `data-member="${escapeHTML(member)}"` : `data-model="${escapeHTML(model)}"`;
+  return ` data-lead="${escapeHTML(id)}" ${destination} tabindex="-1"`;
+}
+
 /** Keep the full name in the accessibility tree and let the column clip only its paint. */
 export function nameHTML(name: string, tag: 'b' | 'small' | 'span' = 'span', className = '') {
   const text = escapeHTML(name);
@@ -31,9 +43,9 @@ export function unlistedNameHTML(name: string, marker: string, tag: 'b' | 'span'
 }
 
 /** SVG labels use the prototype's measured ellipsis, retaining a trailing version and tier. */
-export function fitName(name: string, suffix: string, fits: (text: string) => boolean) {
+export function fitName(name: string, suffix: string, fits: (text: string) => boolean, keepVersion = true) {
   if (fits(name + suffix)) return name + suffix;
-  const trailingVersion = name.match(/ (\S*\d\S*)$/)?.[0] ?? '';
+  const trailingVersion = keepVersion ? name.match(/ (\S*\d\S*)$/)?.[0] ?? '' : '';
   const prefix = [...(trailingVersion ? name.slice(0, -trailingVersion.length) : name)];
   const end = '…' + trailingVersion + suffix;
   while (prefix.length && !fits(prefix.join('') + end)) prefix.pop();

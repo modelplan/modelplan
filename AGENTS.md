@@ -26,7 +26,7 @@ Public clients render published verdicts. Method explanations and source weights
 
 ## Implementation and verification
 
-Before every push run `node scripts/preflight.mjs` and fix all findings. Never run the whole browser suite locally. The branch stays on its chosen base, and main is not merged again only to stay current.
+Before every push run `node scripts/preflight.mjs`, with the actual PR body once there is one, and fix all findings. A pull request that needs a Mac gets one push per review round: collect the actionable findings (design, code review, known conflicts), then push once and let the automatic event start the Mac, with no speculative manual start and no push for a single remark. Push at once for a real blocker or when fresh diagnostic evidence is needed; a late reviewer does not hold up a round that can be acted on. Never run the whole browser suite locally. The branch stays on its chosen base, and main is not merged again only to stay current.
 
 Commit first. Preflight (D481) refuses uncommitted changes and checks the diff against `origin/main` in a detached snapshot. It runs relevant checks, including the cockpit unit suite for changes under `desktop/`, `schema/` or `testdata/`, selected WebKit specs, related script tests and Go package checks. Independent Node test files run with bounded concurrency. A missing tool, timeout or incomplete check prevents a pass stamp. Swift is not checked on Linux. TE visual PRs can add the opt-in `--te-proto-diff` step (prototype vs build report, [desktop/cockpit/README.md](desktop/cockpit/README.md)).
 

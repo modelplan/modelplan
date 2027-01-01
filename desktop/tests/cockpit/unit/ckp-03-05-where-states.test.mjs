@@ -31,7 +31,8 @@ const nextDay = new Date(2026, 10, 5, 0, 1).getTime();
 function render(data, { locale = 'en', range = 'today', now = sameDay, selected = row, detected = [] } = {}) {
   const c = { glance: false, detected, screenPage: 2, appearance: { locale, showProjectNames: true },
     local: name => locale === 'en' ? name.en : name.zh, text: () => 'All' };
-  return createWherePage().render(c, { model: { data }, appearance: c.appearance, rows: [row], visible: [row], selected: selected ?? undefined, range, now });
+  return createWherePage().render(c, { model: { data }, appearance: c.appearance, rows: [row], visible: [row],
+    models: [], selected: selected ?? undefined, range, now });
 }
 
 const words = {

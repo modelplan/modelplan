@@ -34,7 +34,7 @@ import ModelPlanWire
             cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
             makeClient: { _, store in EntrySyntheticClient(store: store, rows: snapshot) },
             makeConsole: { _ in console }, activateSettings: {})
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         app.teEntry.doubleClickMs = { 0 }    // every press below is a press of its own, not half of a double click
 
@@ -74,7 +74,7 @@ import ModelPlanWire
             let started = ProcessInfo.processInfo.systemUptime
             ignition.highlight(true)
             try await Task.sleep(for: .milliseconds(half))
-            let opens = console.opens.count, closes = console.closes, pose = dock.ignitionPoseForChecks.pose
+            let opens = console.opens.count, closes = console.closes, pose = dock.ignitionPoseForChecks
             try await Task.sleep(for: .milliseconds(half))
             ignition.highlight(false)
             XCTAssertTrue(ignition.sendAction(ignition.action, to: ignition.target), "The ignition's press reaches its target")

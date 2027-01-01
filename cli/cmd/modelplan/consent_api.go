@@ -225,6 +225,12 @@ func consentCmd(args []string, stdin io.Reader, stdout io.Writer, st *store.Stor
 		}
 		return printJSON(stdout, map[string]any{"storeEpoch": s.StoreEpoch, "generation": s.Generation})
 	}
+	if c.json && len(args) == 1 && args[0] == "first-run" {
+		if err := consent.PrepareFirstRun(consent.Path()); err != nil {
+			return consentFailure(stdout, "consent_unavailable")
+		}
+		return printJSON(stdout, map[string]bool{"ok": true})
+	}
 	if c.json && len(args) == 2 && args[0] == "reset" && args[1] == "confirmed" {
 		s, err := consent.Reset(consent.Path())
 		if err != nil {

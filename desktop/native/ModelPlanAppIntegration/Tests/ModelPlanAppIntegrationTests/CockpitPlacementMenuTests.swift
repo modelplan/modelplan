@@ -6,7 +6,9 @@ import ModelPlanSettings
 @testable import ModelPlanAppIntegration
 
 @MainActor private final class PlacementConsole: EngineRowsConsoleSurface {
-    var showing = false, detached = false
+    var showing = false, detached = false, minimized = false
+    var isVisibleToUser: Bool { showing && !minimized }
+    var closeRequests = 0
     var centered: [CGRect?] = [], broughtBack = 0
     var ownedWindow: NSWindow?
     var onShowingChanged: (() -> Void)?
@@ -15,7 +17,7 @@ import ModelPlanSettings
     func hide() { showing = false }
     var isShowing: Bool { showing }
     var isDetached: Bool { detached }
-    func requestClose() { showing = false; onShowingChanged?() }
+    func requestClose() { closeRequests += 1; showing = false; onShowingChanged?() }
     func centerCockpit(onDisplay displayFrame: CGRect?) { centered.append(displayFrame) }
     func bringCockpitBack() { broughtBack += 1 }
     func ownsWindow(_ window: NSWindow?) -> Bool { window != nil && window === ownedWindow }
@@ -36,13 +38,12 @@ import ModelPlanSettings
             settingsStore: store, createsNativePanels: false, cockpitEntryEnabled: true, dockEnvironment: normalEntryTestEnvironment,
             makeConsole: { [weak self] _ in let surface = PlacementConsole(); self?.console = surface; return surface }, activateSettings: {})
         await app.prepare(); app.allowDockPresentation()
-        addTeardownBlock { @MainActor in app.composition.dock.close() }
+        tearDownOnMain { app.composition.dock.close() }
         let (first, second) = (left, right)
         app.displayList = { [(name: "Built-in Display", frame: first), (name: "Studio Display", frame: second)] }
         app.windowCommandTargetProvider = { nil }
         return app
     }
-    private func titleList(_ items: [DockMenuPresentationItem]) -> [String] { items.map { (item: DockMenuPresentationItem) -> String in item.title ?? "" } }
 
     func testTheAppMenuBarHasTheStandardWindowMenu() async throws {
         _ = NSApplication.shared
@@ -55,6 +56,8 @@ import ModelPlanSettings
         XCTAssertEqual(titles, ["Minimize", "Zoom", "Fill", "Center", "Move to Built-in Display", "Move to Studio Display", "Bring All to Front"])
         let byTitle = Dictionary(uniqueKeysWithValues: app.applicationWindowMenu.items.filter { !$0.isSeparatorItem }.map { ($0.title, $0) })
         XCTAssertEqual(byTitle["Minimize"]?.action, #selector(NSWindow.performMiniaturize(_:)))
+        XCTAssertEqual(byTitle["Minimize"]?.keyEquivalent, "m")
+        XCTAssertEqual(byTitle["Minimize"]?.keyEquivalentModifierMask, .command)
         XCTAssertEqual(byTitle["Zoom"]?.action, #selector(NSWindow.performZoom(_:)))
         XCTAssertEqual(byTitle["Bring All to Front"]?.action, #selector(NSApplication.arrangeInFront(_:)))
         XCTAssertEqual((byTitle["Move to Studio Display"]?.representedObject as? NSValue)?.rectValue, right)
@@ -92,27 +95,51 @@ import ModelPlanSettings
         XCTAssertFalse(app.validateMenuItem(try XCTUnwrap(fill)), "Fill is for resizable windows, not the cockpit")
     }
 
+    func testDockIconClosesOnlyTheOpenDeckAcrossReopens() async throws {
+        let application = NSApplication.shared
+        for (language, title) in [(SettingsLanguage.english, "Close Deck"), (.chinese, "收起大面板")] {
+            let app = try await makeApp(language: language)
+            XCTAssertNil(app.applicationDockMenu(application))
+            app.showConsole()
+            let deck = try XCTUnwrap(console)
+            deck.detached = true
+            for attempt in 1...2 {
+                if attempt == 2 {
+                    app.showConsole()
+                    // Stated by the console: AppKit minimises with an animation a test process may never finish.
+                    deck.minimized = true
+                    XCTAssertTrue(deck.isShowing)
+                    XCTAssertFalse(deck.isVisibleToUser)
+                }
+                let menu = try XCTUnwrap(app.applicationDockMenu(application))
+                XCTAssertEqual(menu.items.map(\.title), [title])
+                XCTAssertTrue(menu.items[0].isEnabled)
+                XCTAssertTrue(menu.items[0].keyEquivalent.isEmpty)
+                menu.performActionForItem(at: 0)
+                XCTAssertFalse(deck.isShowing)
+                XCTAssertNil(app.applicationDockMenu(application))
+                menu.performActionForItem(at: 0)
+                XCTAssertEqual(deck.closeRequests, attempt, "a stale command cannot close the Deck twice")
+            }
+        }
+    }
+
     func testTheIconMenuOffersTheCockpitPlacementItemsAttachedAndDetached() async throws {
         _ = NSApplication.shared
         let app = try await makeApp()
-        // Closed: Bring Cockpit Back opens it; Center and Move to wait for an open cockpit.
-        var items = app.cockpitPlacementMenuItems(english: true, available: true)
-        XCTAssertEqual(titleList(items), ["Bring Deck Back", "Center", "Move to Built-in Display", "Move to Studio Display"])
-        XCTAssertNotNil(items[0].action); XCTAssertNil(items[1].action); XCTAssertNil(items[2].action)
-        items[0].action?()
+        app.renderMenu()
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        let titles = menu.items.map(\.title)
+        XCTAssertEqual(titles.first, "Open Deck")
+        XCTAssertFalse(titles.contains("Center"))
+        XCTAssertFalse(titles.contains { $0.hasPrefix("Move to ") })
+        menu.performActionForItem(at: 0)
         let console = try XCTUnwrap(console)
         XCTAssertTrue(console.isShowing, "a closed cockpit opens")
         for detached in [false, true] {
-            console.detached = detached; console.centered = []; console.broughtBack = 0
-            items = app.cockpitPlacementMenuItems(english: true, available: true)
-            XCTAssertTrue(items.allSatisfy { $0.action != nil }, "detached \(detached): every item is live")
-            items[0].action?(); items[1].action?(); items[3].action?()
-            XCTAssertEqual(console.broughtBack, 1, "detached \(detached)")
-            XCTAssertEqual(console.centered.count, 2)
-            let centeredNow: CGRect? = console.centered[0] ?? nil, movedTo: CGRect? = console.centered[1] ?? nil
-            XCTAssertNil(centeredNow); XCTAssertEqual(movedTo, Optional(right))
+            console.detached = detached
+            app.renderMenu()
+            XCTAssertEqual(menu.items.map(\.title), titles)
         }
-        XCTAssertEqual(titleList(app.cockpitPlacementMenuItems(english: false, available: true)), ["找回完整面板", "居中", "移到 Built-in Display", "移到 Studio Display"])
-        XCTAssertTrue(app.cockpitPlacementMenuItems(english: true, available: false).allSatisfy { $0.action == nil }, "paused: nothing acts")
     }
 }

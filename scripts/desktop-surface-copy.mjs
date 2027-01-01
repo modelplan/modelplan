@@ -4,8 +4,8 @@ import { readFileSync } from 'node:fs';
 // Importing the test itself would register its tests in the selector.
 export const roots = [
   'desktop/cockpit/src', 'desktop/cockpit/web', 'desktop/cockpit/shared/runtime/strings',
-  'desktop/cockpit/study/rocket-r1/strings', 'desktop/native',
-  'cli/internal/surfaces', 'cli/internal/rows', 'desktop/tests/shared/states',
+  'desktop/native',
+  'cli', 'clients', 'desktop/tests/shared/states',
 ];
 
 export const copyTest = 'scripts/tests/desktop-surface-copy.test.mjs';

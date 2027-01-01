@@ -26,8 +26,10 @@ import ModelPlanTEShell
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
             body.draw(bounds)
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+            // The fifth point below a key is y=49, the shaded lip just above the glass
+            // at y=50. Keep that lip in both images so only the key cast differs.
             let unshaded = try XCTUnwrap(empty.image(.glance, size: size, radius: TEGlanceGeometry.cornerRadius,
-                dark: finish == .black, scale: 1, keys: []))
+                dark: finish == .black, scale: 1, keys: [], glass: TEGlanceFace.glass))
             let reference = NSBitmapImageRep(cgImage: try XCTUnwrap(unshaded.cgImage(forProposedRect: nil, context: nil, hints: nil)))
             func red(_ image: NSBitmapImageRep, _ x: Int, _ y: Int) throws -> CGFloat {
                 try XCTUnwrap(image.colorAt(x: x, y: y)?.usingColorSpace(.sRGB)).redComponent
@@ -38,7 +40,7 @@ import ModelPlanTEShell
                 XCTAssertEqual(try red(actual, x, y), try red(reference, x, y), accuracy: 2.0 / 255, "\(finish)")
             }
             // The caps end at the keys' own edges. The slot is the first point outside them; a key is low, so its shadow
-            // still shows two points under it and the plate is clear again four points under it.
+            // still shows two points under it and its cast is gone at the screen lip five points under it.
             func points(_ key: CGRect) -> [(Int, Int)] {
                 [(Int(key.minX) + 40, Int(key.maxY)),
                  (Int(key.maxX), Int(key.midY)),
@@ -57,7 +59,7 @@ import ModelPlanTEShell
                 XCTAssertEqual(alertShade, expandShade, accuracy: 0.06, "\(finish)")
             }
             for key in keys {
-                let x = Int(key.minX) + 40, shaded = Int(key.maxY) + 2, clear = Int(key.maxY) + 4
+                let x = Int(key.minX) + 40, shaded = Int(key.maxY) + 2, clear = Int(key.maxY) + 5
                 XCTAssertLessThan(try red(actual, x, shaded), try 0.95 * red(reference, x, shaded), "\(finish), \(x)")
                 XCTAssertEqual(try red(actual, x, clear), try red(reference, x, clear), accuracy: 2.0 / 255, "\(finish), \(x)")
             }
@@ -91,10 +93,12 @@ import ModelPlanTEShell
             body.finish = finish
             let actual = try bitmap { _ in body.draw(bounds) }
             let hull = try bitmap { TEGlancePlate.draw(in: $0, size: size, finish: finish) }
-            // `uCol[2]` of the approved scene is the function key's colour: three values per colour, so red is at 6.
-            let colors = try XCTUnwrap(TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms["uCol"])
+            // Without Metal use the midpoint of the approved grey key.
+            let colors = try TEShellScene.bundled(finish == .black ? "black" : "silver").uniforms
+            let top = try XCTUnwrap(colors["uGreyTop"]), bottom = try XCTUnwrap(colors["uGreyBottom"])
             let face = try bitmap {
-                $0.setFillColor(CGColor(srgbRed: colors[6], green: colors[7], blue: colors[8], alpha: 1))
+                let rgb = zip(top, bottom).map { CGFloat(($0 + $1) / 510) }
+                $0.setFillColor(CGColor(srgbRed: rgb[0], green: rgb[1], blue: rgb[2], alpha: 1))
                 $0.fill(bounds)
             }
             // A key's maxY is the first row under it.

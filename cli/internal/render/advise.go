@@ -10,12 +10,14 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/quota"
 	"github.com/modelplan/modelplan/cli/internal/resetevents"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/toolid"
 )
 
 type adviceText struct {
 	None, Tentative, Cards, Unknown   string
 	Exhausted, Wait, UseCard          string
 	OnCredits, OnUnlimited, CardToo   string
+	UseCardIn                         string
 	ReadingAge                        string
 	Tight, TightOut, Down, Stay       string
 	ModelFirst                        string
@@ -36,8 +38,9 @@ type adviceText struct {
 
 var adviceZH = adviceText{
 	None: "现在没有需要提醒的事。", Tentative: "（待确认）", Unknown: "未知",
-	Exhausted: "%s额度已用完，%s后重置", Wait: "等重置或换用其他套餐", UseCard: "有额外重置次数可用（需在 Codex 里自己使用）",
-	OnCredits: "继续用会扣点数，剩 %s", OnUnlimited: "继续用会扣点数（不限量）", CardToo: "；另有额外重置次数可用（需在 Codex 里自己使用）", ReadingAge: "（%s前的读数）",
+	Exhausted: "%s额度已用完，%s后重置", Wait: "等重置或换用其他套餐", UseCard: "有额外重置次数可用",
+	OnCredits: "继续用会扣点数，剩 %s", OnUnlimited: "继续用会扣点数（不限量）", CardToo: "；另有额外重置次数可用", ReadingAge: "（%s前的读数）",
+	UseCardIn: "（需在 %s 里自己使用）",
 	Tight: "%s额度偏紧（剩 %s，%s后重置）", TightOut: "%s额度偏紧（剩 %s，按最近的用量约 %s后用完，%s后才重置）", Down: "降到 %s%s",
 	EffortFree: "这个套餐按请求次数计，降档不省额度；重活可以留到重置后", WaitOffpeak: "这个套餐按请求次数计，降档不省额度；%s后进入低倍率时段（%s → %s），不急的活可以等", Stay: "保持当前档，重活留给强模型",
 	ModelFirst: "换 %s %s%s，能力不降（这个任务确实需要当前模型的话就不换）；不换就%s",
@@ -60,8 +63,9 @@ var adviceZH = adviceText{
 
 var adviceEN = adviceText{
 	None: "Nothing to flag right now.", Tentative: " (tentative)", Unknown: "unknown",
-	Exhausted: "%s used up, resets in %s", Wait: "wait for the reset or use another plan", UseCard: "a banked reset is available (use it in Codex)",
-	OnCredits: "further use draws on credits, %s left", OnUnlimited: "further use draws on credits (unlimited)", CardToo: "; a banked reset is also available (use it in Codex)", ReadingAge: " (read %s ago)",
+	Exhausted: "%s used up, resets in %s", Wait: "wait for the reset or use another plan", UseCard: "a banked reset is available",
+	OnCredits: "further use draws on credits, %s left", OnUnlimited: "further use draws on credits (unlimited)", CardToo: "; a banked reset is also available", ReadingAge: " (read %s ago)",
+	UseCardIn: " (use it in %s)",
 	Tight: "%s is tight (%s left, resets in %s)", TightOut: "%s is tight (%s left; at the recent rate it runs out in %s, before the reset in %s)", Down: "step down to %s%s",
 	EffortFree: "this plan counts requests, so a lower effort saves no quota; save heavy work for after the reset", WaitOffpeak: "this plan counts requests, so a lower effort saves no quota; the rate drops in %s (%s → %s), so work that can wait is cheaper then", Stay: "stay at this effort and keep the strong model for the hard parts",
 	ModelFirst: "switch to %s %s%s, which scores as high (unless this task needs the current model); otherwise %s",
@@ -157,8 +161,8 @@ func rateX(v *float64, unknown string) string {
 	return "×" + strings.TrimRight(strings.TrimRight(fmt.Sprintf("%.2f", *v), "0"), ".")
 }
 
-// The event carries the countdown at derivation, so a saved hint can still
-// render its local day and time without consulting a second clock.
+// now is the time the hint was derived at, carried by the event: a saved hint renders its local
+// day and time without consulting a second clock. A countdown in whole minutes cannot give it back.
 func (s Style) announcedClock(now, at time.Time) string {
 	now, at = now.Local(), at.Local()
 	clock := at.Format("15:04")
@@ -182,7 +186,7 @@ func (s Style) announcedClock(now, at time.Time) string {
 }
 
 func (s Style) announcedQuota(e advise.Event, action string) string {
-	now := e.At.Add(-time.Duration(*e.InMinutes) * time.Minute)
+	now := e.DerivedAt
 	when := s.announcedClock(now, *e.AnnouncedAt)
 	kind := s.qt().Kinds[e.Window]
 	if s.T == EN && (e.Window == "weekly" || e.Window == "monthly") {
@@ -279,9 +283,6 @@ func (s Style) AdviceLine(e advise.Event) string {
 			return s.announcedQuota(e, "")
 		}
 		act := t.Wait
-		if st.Action == "use_card" {
-			act = t.UseCard
-		}
 		if c := e.Credits; c != nil {
 			if c.Balance != nil {
 				act = fmt.Sprintf(t.OnCredits, Thousands(*c.Balance))
@@ -291,8 +292,16 @@ func (s Style) AdviceLine(e advise.Event) string {
 			if c.AgeMinutes != nil && *c.AgeMinutes >= int(quota.CreditsFresh/time.Minute) {
 				act += fmt.Sprintf(t.ReadingAge, s.dur(c.AgeMinutes))
 			}
-			if st.Action == "use_card" {
+		}
+		if st.Action == "use_card" {
+			if e.Credits == nil {
+				act = t.UseCard
+			} else {
 				act += t.CardToo
+			}
+			switch e.Source {
+			case toolid.Codex, toolid.ClaudeCodeSource:
+				act += fmt.Sprintf(t.UseCardIn, s.qt().Source[e.Source])
 			}
 		}
 		return fmt.Sprintf(t.Exhausted, s.who(e), s.dur(e.InMinutes)) + sep + act

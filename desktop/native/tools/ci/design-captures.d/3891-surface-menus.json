@@ -1,0 +1,39 @@
+{
+  "id": "3891-surface-menus",
+  "surfaces": [],
+  "filter": "CommunityCockpitEntryTests/testHostedDesignCapture3891SurfaceMenus",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture3891.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/StatusHelpMenuTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CockpitContextMenusTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CommunityCockpitEntryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/CockpitConsoleRecoveryTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/OwnerTestCockpitPageTests.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/NormalEntryTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+  ],
+  "swiftFlags": ["-DMODELPLAN_TEST_ONLY_SPI"],
+  "npmBuild": true,
+  "outputs": [
+    "menu-status-normal-en.png",
+    "menu-status-normal-en.txt",
+    "menu-status-normal-zh.png",
+    "menu-status-normal-zh.txt",
+    "menu-status-paused-en.png",
+    "menu-status-paused-en.txt",
+    "menu-status-paused-zh.png",
+    "menu-status-paused-zh.txt",
+    "menu-app-en.png",
+    "menu-app-en.txt",
+    "menu-app-zh.png",
+    "menu-app-zh.txt",
+    "menu-dock-en.png",
+    "menu-dock-en.txt",
+    "menu-dock-zh.png",
+    "menu-dock-zh.txt"
+  ],
+  "verifier": null
+}

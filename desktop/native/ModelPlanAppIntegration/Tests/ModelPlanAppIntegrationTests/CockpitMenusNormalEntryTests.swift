@@ -7,6 +7,22 @@ import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
+/// AppKit sends a targetless Close up the key window's responder chain. When the hosted test process has
+/// no key window, start the same walk at the window the test put in front.
+@MainActor func chooseClose(_ close: NSMenuItem, in menu: NSMenu, front: NSWindow, line: UInt = #line) throws {
+    XCTAssertNil(close.target, line: line)
+    let action = try XCTUnwrap(close.action, line: line)
+    if NSApp.isActive, NSApp.keyWindow === front {
+        menu.performActionForItem(at: menu.index(of: close))
+        return
+    }
+    var responder: NSResponder? = front.firstResponder ?? front
+    while let current = responder, !current.responds(to: action) { responder = current.nextResponder }
+    let receiver = try XCTUnwrap(responder, "nothing in the front window takes Close", line: line)
+    XCTAssertTrue(receiver === front, "Close reaches the front window itself", line: line)
+    XCTAssertTrue(NSApp.sendAction(action, to: receiver, from: close), line: line)
+}
+
 #if MODELPLAN_TEST_ONLY_SPI
 /// CKP-SHELL-28..31 at the normal entry: `EngineRowsEntry.make` with `cockpitEntryEnabled: true`, the production
 /// factory, the real CLI on synthetic data and the real cockpit page and window. They need the same canonical
@@ -53,7 +69,7 @@ extension CommunityCockpitEntryTests {
             createsNativePanels: false, bundleURL: bundle, cockpitEntryEnabled: true,
             dockEnvironment: normalEntryTestEnvironment, edition: .official,
             isolatedResetNotificationLedger: root.appendingPathComponent("reset-notifications.json"))
-        addTeardownBlock { @MainActor in await entry.composition.stop() }
+        tearDownOnMain { await entry.composition.stop() }
         await entry.prepare()
         entry.allowDockPresentation()
         await entry.composition.start()
@@ -84,14 +100,15 @@ extension CommunityCockpitEntryTests {
         XCTAssertEqual(page.window?.contentView?.subviews.contains { $0 is NativeDeckMount }, page.hasNativeDeck)
         func checkScope(_ selector: String, lamp: String) async throws {
             let script = "document.querySelector('#cockpit.te-deck [data-role=\(selector)][aria-pressed=true]') !== null"
-            let deadline = ContinuousClock.now + .seconds(10)
-            while ContinuousClock.now < deadline {
+            let deadline = ContinuousClock.now + .seconds(20)
+            while true {
                 // A close may discard the page; the next open then shows a new one.
                 let page = entry.currentCockpitPage?()
                 let deck = page?.window?.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first
                 let selected = (try? await page?.verificationWebView?.evaluateJavaScript(script)) as? Bool == true
                 let nativeLamp = deck?.lastFrame?.lamps.contains { $0.partId == lamp && $0.state == .orange }
                 if selected, deck == nil || nativeLamp == true { return }
+                guard ContinuousClock.now < deadline else { break }
                 try await Task.sleep(for: .milliseconds(25))
             }
             XCTFail("The actual Deck did not select \(selector)")
@@ -167,6 +184,9 @@ extension CommunityCockpitEntryTests {
     /// are the monitor's own entry points (`localPress`, `widgetPointer`, `outsidePress`).
     @MainActor func testAPressElsewhereLeavesTheDeckOpenAndTheWidgetMarkClosesIt() async throws {
         try await withComposedCockpit(edition: .official) { entry, page, _ in
+            XCTAssertNotNil(entry.teGlance)
+            let menu = try XCTUnwrap(page.contextMenuProvider?())
+            XCTAssertTrue(try XCTUnwrap(menu.items.first { $0.title == "Open Glance" }).isEnabled)
             entry.teEntry.doubleClickMs = { 0 }
             page.verificationIgnoreDesktopOcclusion = true
             let window = try XCTUnwrap(page.window)
@@ -219,7 +239,7 @@ extension CommunityCockpitEntryTests {
 
             startClear()
             try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
-            try openFromMenu(entry.composition.dock.menu())
+            try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
             try pressStatusIcon()
             XCTAssertTrue(page.isClosing)
             try await waitUntil("the status icon canceled the reopen") { !page.isClearingAfterClose }
@@ -229,7 +249,7 @@ extension CommunityCockpitEntryTests {
             try await waitUntil("the shortcut opens the same Deck") { window.isVisible }
             XCTAssertTrue(entry.currentCockpitPage?() === page)
             startClear()
-            try openFromMenu(entry.composition.dock.menu())
+            try openFromMenu(try XCTUnwrap(entry.statusMenuForTesting))
             try pressStatusIcon()
             XCTAssertTrue(page.isClosing)
             entry.performShortcut(.openCockpit)
@@ -241,7 +261,7 @@ extension CommunityCockpitEntryTests {
     }
 
     @MainActor private func withComposedCockpit(
-        edition: ProductionEdition = .current,
+        edition: ProductionEdition = .current, viaQuotaBarHelp: Bool = false, takesKeys: Bool = false,
         _ body: (_ entry: EngineDockMenuApplication, _ page: CockpitWindowController, _ settings: SettingsStore) async throws -> Void
     ) async throws {
         let official = Self.repoRoot().appendingPathComponent("desktop/cockpit/.tmp/official")
@@ -257,26 +277,66 @@ extension CommunityCockpitEntryTests {
         let environment = try await Self.syntheticHome(root, helper: helper)
         let probe = MenuProbe()
         let saved = CommunityCockpitApplicationFactory.verificationPage
-        CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in probe?.made.append(page) }
+        CommunityCockpitApplicationFactory.verificationPage = { [weak probe] page in
+            if viaQuotaBarHelp || takesKeys {
+                // The test process is never the active app, and a page that is not active ignores the Deck's keys.
+                page.verificationIgnoreDesktopOcclusion = true
+                page.verificationApplicationActive = { true }
+            }
+            probe?.made.append(page)
+        }
         defer { CommunityCockpitApplicationFactory.verificationPage = saved }
         let settings = try await completedOnboarding(try EngineRowsEntry.makeSettingsStore(applicationSupport: root.appendingPathComponent("support"), preferredLanguages: ["en"]))
+        _ = try await settings.update {
+            if viaQuotaBarHelp {
+                $0.showDock = true
+                $0.autoHide = false
+            }
+            // The first-run tour also owns the drag area and the status menu's Settings action.
+            $0.te.tourSeen = true
+            $0.te.selfTest = false
+        }
         let entry = EngineRowsEntry.make(configuration: .init(executableURL: helper, applicationVersion: "synthetic-shell-menus",
             allowedEnvironment: environment, offline: true, readOnly: true), settingsStore: settings,
             createsNativePanels: false, bundleURL: app, cockpitEntryEnabled: true, edition: edition)
+        let previous = NSApp.activationPolicy()
+        defer { NSApp.setActivationPolicy(previous) }
         await entry.prepare()
+        tearDownOnMain { entry.settingsHost.suspend() }
         await entry.composition.start()
         entry.composition.dock.setPresentationAllowed(true)
         for _ in 0..<1500 where entry.composition.store.snapshot.delivery == nil { try await Task.sleep(for: .milliseconds(10)) }
-        entry.showConsole()
+        if viaQuotaBarHelp {
+            XCTAssertTrue(entry.usesPackagedTEDeck)
+            entry.requestHelpMap = { XCTFail("Quota Bar Help requested the old overlay"); return false }
+            let menu = entry.composition.dock.menu()
+            let help = try XCTUnwrap(menu.item(withTitle: "Help…"))
+            XCTAssertTrue(help.isEnabled)
+            menu.performActionForItem(at: menu.index(of: help))
+        } else {
+            entry.showConsole()
+        }
         func shown() -> CockpitWindowController? {
             guard let page = probe.made.last, page.bridge.ready, page.window?.isVisible == true else { return nil }
             return page
         }
         for _ in 0..<3000 where shown() == nil { try await Task.sleep(for: .milliseconds(10)) }
-        let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
-        try await Task.sleep(for: .milliseconds(500))
-        do { try await body(entry, page, settings) }
-        catch { await entry.composition.stop(); throw error }
+        do {
+            let page = try XCTUnwrap(shown(), "the click shows the real cockpit page")
+            if !viaQuotaBarHelp {
+                try await waitUntil("the Deck has arrived with a frame and free input") {
+                    let frameReady = page.deck == nil || (page.deck as? NativeDeckMount)?.lastFrame != nil
+                    return page.shown && !page.awaitingShown && !page.arriving && frameReady && !page.deckInputOwned &&
+                        page.fadeEntranceTiming == nil && !page.animation.isMoving && page.window?.alphaValue == 1
+                }
+            }
+            try await body(entry, page, settings)
+        } catch {
+            entry.settingsHost.suspend()
+            await entry.composition.stop()
+            throw error
+        }
+        entry.settingsHost.suspend()
         await entry.composition.stop()
     }
 
@@ -293,25 +353,59 @@ extension CommunityCockpitEntryTests {
         let area = try dragArea(window)
         let start = CGPoint(x: area.frame.midX, y: area.frame.midY)
         area.mouseDown(with: try event(.leftMouseDown, window, at: start))
+        guard area.isDragging else {
+            XCTFail("The Deck rejected the press on its drag area")
+            return
+        }
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 90, y: start.y - 120)))
         area.mouseDragged(with: try event(.leftMouseDragged, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
         area.mouseUp(with: try event(.leftMouseUp, window, at: CGPoint(x: start.x - 180, y: start.y - 240)))
     }
     @MainActor private func waitUntil(_ what: String, _ condition: () -> Bool) async throws {
-        for _ in 0..<300 where !condition() { try await Task.sleep(for: .milliseconds(10)) }
+        let deadline = ContinuousClock.now + .seconds(3)
+        while !condition(), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertTrue(condition(), what)
     }
     @MainActor private func newVisibleWindows(since before: Set<Int>, except window: NSWindow) -> [NSWindow] {
         NSApp.windows.filter { $0.isVisible && $0 !== window && !before.contains($0.windowNumber) }
     }
 
+    @MainActor private func press(_ key: String, code: UInt16, in page: CockpitWindowController, line: UInt = #line) throws {
+        let deck = try XCTUnwrap(page.deck as? NativeDeckMount, line: line)
+        let event = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+            timestamp: 0, windowNumber: try XCTUnwrap(page.window, line: line).windowNumber, context: nil, characters: key,
+            charactersIgnoringModifiers: key, isARepeat: false, keyCode: code), line: line)
+        XCTAssertTrue(deck.routeKey(event), line: line)
+    }
+
+    @MainActor func testQuotaBarHelpOpensTheDeckDialogWithoutTheGaugeOverlay() async throws {
+        try await withComposedCockpit(edition: .official, viaQuotaBarHelp: true) { entry, page, _ in
+            let web = try XCTUnwrap(page.verificationWebView)
+            try await g1Wait("the Deck's keyboard help", seconds: 10) {
+                let heading = try? await web.evaluateJavaScript("document.querySelector('dialog.te-keyboard-help[open] h2')?.textContent")
+                return heading as? String == "Keyboard shortcuts"
+            }
+            XCTAssertNil(page.attachmentHintAnchor, "the TE Deck has no detach key for a hint to name")
+            XCTAssertNil(entry.helpPanelForChecks)
+            XCTAssertFalse(entry.composition.dock.helpMapHold)
+            XCTAssertNil(entry.statusHelpRequestID)
+        }
+    }
+
     /// CKP-SHELL-28: the right-click menu of the composed cockpit and what each item does.
     @MainActor func testShell28CockpitRightClickMenuItemsAndActions() async throws {
-        try await withComposedCockpit { entry, page, settings in
+        try await withComposedCockpit(edition: .official, takesKeys: true) { entry, page, settings in
             let window = try XCTUnwrap(page.window)
+            // The neutral edition never opens the Deck (#3465). Glance goes when its packaged Deck is unavailable.
+            XCTAssertNotNil(entry.teGlance)
+            entry.usesPackagedTEDeck = false
+            entry.renderMenu()
             let menu = try XCTUnwrap(page.contextMenuProvider?(), "the composed cockpit supplies its own right-click menu")
-            XCTAssertEqual(titles(menu), ["Settings…", "Reset Position", "Quota Bar Size", "—", "Help…"])
-            let sizes = try XCTUnwrap(menu.items[2].submenu)
+            XCTAssertEqual(titles(menu), ["Open Glance", "Close", "—", "Settings…", "Help…"])
+            XCTAssertNil(entry.teGlance)
+            XCTAssertFalse(menu.items[0].isEnabled, "Open Glance requires a live Glance host")
+            XCTAssertNil(menu.items[0].action)
+            let sizes = try XCTUnwrap(entry.composition.dock.menu().items[0].submenu)
             XCTAssertEqual(sizes.items.map(\.title), ["Small", "Medium", "Large"])
             XCTAssertEqual(sizes.items.map(\.state), [.off, .on, .off], "the stored size (Medium by default) is checked")
             sizes.performActionForItem(at: 2)
@@ -329,37 +423,49 @@ extension CommunityCockpitEntryTests {
                 if !delivered { try await Task.sleep(for: .milliseconds(10)) }
             }
             XCTAssertTrue(delivered, "Help sends the Option key to the page")
+            // The open dialog owns the Deck's input, and Settings stays shut until Escape gives it back (#3303).
+            try await waitUntil("Help owns the keyboard") { page.deckInputOwned }
+            try press("\u{1b}", code: 53, in: page)
+            try await waitUntil("Escape releases the keyboard") { !page.deckInputOwned }
             // Settings opens the Settings window (the app becomes a regular app while it is open).
             let before = Set(NSApp.windows.map(\.windowNumber))
-            menu.performActionForItem(at: 0)
+            menu.performActionForItem(at: 3)
             try await waitUntil("Settings opens") { !self.newVisibleWindows(since: before, except: window).isEmpty }
             newVisibleWindows(since: before, except: window).forEach { $0.close() }
             _ = entry
         }
     }
 
-    /// CKP-SHELL-29: Reset Position in the cockpit, widget and status menus returns the cockpit to its anchor.
-    /// With the packaged TE Deck (D24, D695) the status menu is the TE entry menu, which has no Reset Position yet. The
-    /// owner-approved window family (D831, todo parity2-N-10) adds Show Quota Gauges, Reset Position, Help and Send Feedback
-    /// to it; re-enable the status-menu reset step below when that lands. Until then the test checks that the TE menu is
-    /// shown and resets from the cockpit and widget menus.
+    /// Only the moved Deck offers Put back.
     @MainActor func testShell29ResetPositionInAllThreeMenusReturnsTheCockpitToItsAnchor() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            let home = window.frame.origin
-            let cockpitMenu = try XCTUnwrap(page.contextMenuProvider?())
-            let status = try XCTUnwrap(entry.liveStatusMenu)
-            let widget = entry.composition.dock.menu()
-            let menus: [(String, NSMenu)] = [("cockpit", cockpitMenu), ("status", status), ("widget", widget)]
-            for (name, menu) in menus {
-                try dragAway(window)
-                XCTAssertGreaterThan(hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y), 20, "\(name): the cockpit was dragged away")
-                let index = try XCTUnwrap(menu.items.firstIndex { $0.title == "Reset Position" }, "\(name) menu has Reset Position")
-                menu.performActionForItem(at: index)
-                try await waitUntil("\(name): the cockpit returns to its anchor") {
-                    abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
-                }
+            @MainActor func canDrag() -> Bool {
+                !page.deckInputOwned && !page.isAwayFromMark && !page.isClosing && !page.animation.isMoving
             }
+            try await waitUntil("the attached Deck can receive the drag") { canDrag() }
+            guard canDrag() else { return }
+            let home = window.frame.origin
+            let title = "Put back under the menu bar"
+            XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
+            try dragAway(window)
+            @MainActor func distanceFromHome() -> CGFloat {
+                hypot(window.frame.origin.x - home.x, window.frame.origin.y - home.y)
+            }
+            @MainActor func moved() -> Bool {
+                page.isAwayFromMark && !page.animation.isMoving && distanceFromHome() > 20
+            }
+            try await waitUntil("the drag detaches the Deck and moves it over 20 points") { moved() }
+            guard moved() else { return }
+            let menu = try XCTUnwrap(page.contextMenuProvider?())
+            XCTAssertFalse(titles(try XCTUnwrap(entry.liveStatusMenu)).contains(title))
+            XCTAssertFalse(titles(entry.composition.dock.menu()).contains(title))
+            menu.performActionForItem(at: try XCTUnwrap(menu.items.firstIndex { $0.title == title }))
+            try await waitUntil("the cockpit returns to its anchor") {
+                !page.isAwayFromMark && !page.animation.isMoving &&
+                    abs(window.frame.origin.x - home.x) < 1.5 && abs(window.frame.origin.y - home.y) < 1.5
+            }
+            XCTAssertFalse(titles(try XCTUnwrap(page.contextMenuProvider?())).contains(title))
         }
     }
 
@@ -367,24 +473,87 @@ extension CommunityCockpitEntryTests {
     @MainActor func testShell30SettingsOpenActivationPolicyRoundTrip() async throws {
         try await withComposedCockpit { entry, page, _ in
             let window = try XCTUnwrap(page.window)
-            let previous = NSApp.activationPolicy()
-            defer { NSApp.setActivationPolicy(previous) }
             NSApp.setActivationPolicy(.accessory)
             let before = Set(NSApp.windows.map(\.windowNumber))
             let status = try XCTUnwrap(entry.liveStatusMenu)
             let settingsIndex = try XCTUnwrap(status.items.firstIndex { $0.title == "Settings…" })
             status.performActionForItem(at: settingsIndex)
-            try await waitUntil("Settings is open") { !self.newVisibleWindows(since: before, except: window).isEmpty }
+            try await waitUntil("Settings is open") {
+                guard let settings = entry.settingsHost.window else { return false }
+                return self.newVisibleWindows(since: before, except: window).contains { $0 === settings }
+            }
             XCTAssertEqual(NSApp.activationPolicy(), .regular, "while Settings is open the app has a Dock icon and the standard menu")
             // The standard main menu is installed at launch (applicationDidFinishLaunching), which the test host never runs.
             let main = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
             XCTAssertTrue(main.items.contains { $0.keyEquivalent == "," }, "Command-comma opens Settings")
             let close = try XCTUnwrap(main.items.first { $0.keyEquivalent == "w" }, "Command-W closes the window")
             XCTAssertEqual(close.action, #selector(NSWindow.performClose(_:)))
-            XCTAssertTrue(["Close Window", "关闭窗口"].contains(close.title), "Close Window is localized like the rest of the app menu")
+            XCTAssertTrue(["Close", "关闭"].contains(close.title), "Close is localized like the rest of the app menu")
             XCTAssertTrue(main.items.contains { $0.keyEquivalent == "q" }, "Command-Q quits")
-            newVisibleWindows(since: before, except: window).forEach { $0.close() }
+            let settings = try XCTUnwrap(entry.settingsHost.window)
+            settings.makeKeyAndOrderFront(nil)
+            try chooseClose(close, in: main, front: settings)
             try await waitUntil("closing Settings returns the app to an accessory") { NSApp.activationPolicy() == .accessory }
+            XCTAssertFalse(settings.isVisible)
+            XCTAssertTrue(window.isVisible, "the Deck behind Settings stays open")
+        }
+    }
+
+    @MainActor func testDockCloseDeckLeavesSettingsAndTheQuotaBarRunning() async throws {
+        try await withComposedCockpit(edition: .official) { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            page.setAttached(false)
+            try await waitUntil("the Deck is detached") { page.isAwayFromMark }
+            await entry.presentSettings()
+            let settings = try XCTUnwrap(entry.settingsHost.window)
+            settings.makeKeyAndOrderFront(nil)
+            let status = try XCTUnwrap(entry.liveStatusMenu)
+            let delivery = try XCTUnwrap(entry.composition.store.snapshot.delivery)
+            let widget = entry.composition.dock
+            let showing = try XCTUnwrap(widget.currentMenuBarPreferences).showDock
+            let menu = try XCTUnwrap(entry.applicationDockMenu(NSApp))
+            XCTAssertEqual(menu.items.map(\.title), ["Close Deck"])
+            menu.performActionForItem(at: 0)
+            try await waitUntil("only the Deck closes") { !window.isVisible }
+            XCTAssertTrue(settings.isVisible)
+            XCTAssertNil(entry.applicationDockMenu(NSApp))
+            XCTAssertTrue(entry.liveStatusMenu === status)
+            XCTAssertEqual(widget.currentMenuBarPreferences?.showDock, showing)
+            XCTAssertEqual(entry.composition.store.snapshot.delivery, delivery)
+            XCTAssertTrue(entry.composition.client.isCurrent(delivery))
+            settings.close()
+        }
+    }
+
+    @MainActor func testApplicationCloseItemRoutesToTheDeckWithAndWithoutPageInput() async throws {
+        try await withComposedCockpit(edition: .official, takesKeys: true) { entry, page, _ in
+            let window = try XCTUnwrap(page.window)
+            let menu = try XCTUnwrap(entry.applicationMenu.items.first?.submenu)
+            let close = try XCTUnwrap(menu.items.first { $0.keyEquivalent == "w" })
+            window.makeKeyAndOrderFront(nil)
+            try press("?", code: 44, in: page)
+            try await waitUntil("the page owns the keyboard") { page.deckInputOwned }
+            let panel = try XCTUnwrap(window as? CockpitPanel)
+            let forward = try XCTUnwrap(panel.onOwnedClose)
+            var forwarded = 0
+            panel.onOwnedClose = { forwarded += 1; forward() }
+            defer { panel.onOwnedClose = forward }
+            try chooseClose(close, in: menu, front: window)
+            XCTAssertEqual(forwarded, 1, "the menu sends Close to the input owner")
+            let dockMenu = try XCTUnwrap(entry.applicationDockMenu(NSApp))
+            dockMenu.performActionForItem(at: 0)
+            XCTAssertTrue(page.deckInputOwned)
+            XCTAssertTrue(window.isVisible)
+            XCTAssertFalse(page.isClosing)
+            XCTAssertEqual(forwarded, 1, "the Dock routes to the page without performing the front window command")
+            // Keyboard Help consumes Command-W and stays open until Escape.
+            try press("\u{1b}", code: 53, in: page)
+            try await waitUntil("Escape releases the keyboard") { !page.deckInputOwned }
+            XCTAssertTrue(window.isVisible)
+            XCTAssertFalse(page.isClosing)
+            try chooseClose(close, in: menu, front: window)
+            try await waitUntil("the Deck closes") { !window.isVisible }
+            XCTAssertEqual(forwarded, 1, "the unowned Deck closes directly")
         }
     }
 

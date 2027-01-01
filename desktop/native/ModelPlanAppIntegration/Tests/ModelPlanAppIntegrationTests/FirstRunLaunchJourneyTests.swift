@@ -65,9 +65,10 @@ private actor LaunchEngine: EngineClient {
 /// In place of the first-run window: what the launch shows, hides and focuses.
 @MainActor private final class FirstRunProbe: SettingsWindowSurface, FirstRunFrontRaising, FirstRunClosing, FirstRunFocusing {
     var shows = 0, hides = 0, raises = 0, focus: String?
+    var shownPanes: [String?] = []
     var onClosed: (@MainActor () -> Void)?
     func prepare() async {}
-    func show(paneID: String?) { shows += 1 }
+    func show(paneID: String?) { shows += 1; shownPanes.append(paneID) }
     func hide() { hides += 1 }
     func raiseToFront() { raises += 1 }
 }
@@ -86,8 +87,7 @@ private actor GateProbe {
         calls.append(arguments)
         if held { await withCheckedContinuation { waiting.append($0) } }
         if fails { throw FirstRunConsentGate.Failure.refused }
-        return Data(arguments == ["consent", "--json"]
-            ? #"{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}"#.utf8 : #"{"storeEpoch":"new"}"#.utf8)
+        return Data(#"{"ok":true}"#.utf8)
     }
     nonisolated var gate: FirstRunConsentGate { .init { [self] in try await run($0) } }
 }
@@ -139,12 +139,37 @@ private actor GateProbe {
         app.makeFirstRunSurface = { _ in page }
         app.firstRunConsentGate = gate?.gate
         if let recoveryNotices { app.presentSettingsRecoveryNotice = recoveryNotices }
-        if prepares { await app.prepare() }
-        addTeardownBlock { @MainActor in
+        tearDownOnMain {
+            app.settingsHost.suspend()
+            app.settingsHost.closeFirstRun()
+            await gate?.letGo()
             await app.stopLifecycle(); await app.composition.stop(); app.composition.dock.close()
         }
+        if prepares { await app.prepare() }
         return Launch(app: app, engine: try XCTUnwrap(holder.engine), page: page, settings: settings, profile: profile)
     }
+    /// Keep the real status item in setup for the duration of the tooltip capture.
+    func withSetupTooltip(_ capture: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
+        let gate = GateProbe()
+        await gate.hold()
+        let app = try await make(gate: gate, locale: "zh-CN").app
+        app.installStatusItem()
+        defer { app.removeStatusItem() }
+        let setup = Task { await app.beginSetupAtLaunch() }
+        do {
+            try await wait { app.setupActive }
+            let button = try XCTUnwrap(app.statusButtonForTesting)
+            XCTAssertEqual(button.toolTip, "还没设置完 · 点按回到首次设置")
+            try await capture(button)
+        } catch {
+            await gate.letGo()
+            await setup.value
+            throw error
+        }
+        await gate.letGo()
+        await setup.value
+    }
+
     private func startLifecycle(_ app: EngineDockMenuApplication, local: NotificationCenter = NotificationCenter(),
                                 displayIDs: @escaping @MainActor () -> Set<UInt32> = { [1] }, preparing: Bool = false) {
         app.startLifecycle(workspace: NotificationCenter(), local: local, lockEvents: NotificationCenter(),
@@ -185,7 +210,7 @@ private actor GateProbe {
         await app.beginSetupAtLaunch()
         XCTAssertEqual(launch.page.shows, 1); XCTAssertEqual(launch.page.raises, 1, "it comes to the front")
         let asked = await gate.calls
-        XCTAssertEqual(asked, [["consent", "--json"], ["consent", "reset", "confirmed", "--json"]], "every tool waits for its own consent")
+        XCTAssertEqual(asked, [["consent", "first-run", "--json"]], "every tool waits for its own consent")
         let startsBefore = await launch.engine.starts
         XCTAssertEqual(startsBefore, 0, "nothing was read when the page came up")
         let isSaved = await saved(app)
@@ -211,10 +236,13 @@ private actor GateProbe {
         startLifecycle(next.app); await next.engine.release()
         try await wait { !next.app.lifecyclePaused && self.widgetIsPainted(next.app) }
         try await Task.sleep(for: .milliseconds(200))
+        // The menu is written after the widget paints; a busy Mac does this late (#4477).
+        try await wait(seconds: 10) { next.app.liveStatusMenu?.items.contains { $0.title == "Open Deck" } == true }
         XCTAssertEqual(next.page.shows, 0, "a second launch shows no invitation")
         let secondCalls = await secondGate.calls
         XCTAssertTrue(secondCalls.isEmpty, "a profile that has seen it keeps its permission store untouched")
-        XCTAssertTrue(try menuTitles(next.app).contains("Time range"), "the normal menu (MENU-50)")
+        XCTAssertFalse(next.app.setupActive)
+        XCTAssertTrue(try menuTitles(next.app).contains("Open Deck"), "the normal menu")
     }
 
     /// The gate is part of the shipped entry, not of a test's wiring.
@@ -226,7 +254,7 @@ private actor GateProbe {
         try Data("""
         #!/bin/sh
         echo "$@" >> "$0.calls"
-        if [ "$2" = reset ]; then echo '{"storeEpoch":"new"}'; else echo '{"storeEpoch":"","mode":"automatic","scopes":[],"tools":[]}'; fi
+        if [ "$2" = first-run ]; then echo '{"ok":true}'; else exit 1; fi
         """.utf8).write(to: engine)
         try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: engine.path)
         let app = EngineRowsEntry.make(configuration: .init(executableURL: engine, applicationVersion: "synthetic", allowedEnvironment: [:]),
@@ -236,7 +264,7 @@ private actor GateProbe {
         let passed = await app.passFirstRunConsentGate()
         XCTAssertTrue(passed)
         XCTAssertEqual(try String(contentsOf: root.appendingPathComponent("engine.calls"), encoding: .utf8),
-                       "consent --json\nconsent reset confirmed --json\n")
+                       "consent first-run --json\n")
     }
 
     /// No confirmed permission store: no page that promises to wait, no engine, and nothing saved. The menu says that setup
@@ -389,12 +417,15 @@ private actor GateProbe {
         XCTAssertTrue(app.pendingFirstWidget)
         XCTAssertEqual(app.spotlight.shownCount, 0)
         try await launch.engine.deliverRows(try rows())
+        try await wait { app.hasReadings }
+        XCTAssertTrue(app.pendingFirstWidget)
+        XCTAssertEqual(app.spotlight.shownCount, 0)
+        launch.page.onClosed?()
         try await wait { !app.pendingFirstWidget }
     }
 
-    /// The Deck and Glance name the tool (`settingsRow`), the widget's empty station has none to name. Each opens the
-    /// consent page; none of them allows anything.
-    func testEveryEmptySurfaceLeadsToTheConsentPage() async throws {
+    /// A management link after launch opens the same Settings page without granting a path.
+    func testEveryEmptySurfaceLeadsToSubscriptions() async throws {
         let launch = try await make(emptyRows: true, state: "denied")
         let app = launch.app, page = launch.page
         await app.beginSetupAtLaunch()
@@ -403,17 +434,31 @@ private actor GateProbe {
         page.onClosed?()
         let shown = page.shows
         await app.presentSettingsRow("codex")
-        XCTAssertEqual(page.shows, shown + 1); XCTAssertEqual(page.focus, "codex", "it opens on that tool")
-        page.onClosed?()
+        XCTAssertEqual(launch.settings.shownPanes, ["subscriptions"], "Deck")
         try XCTUnwrap(app.composition.dock.showConsent)()
-        try await wait { page.shows == shown + 2 }
-        XCTAssertNil(page.focus)
-        page.onClosed?()
+        try await wait { launch.settings.shows == 2 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Widget")
         app.openEmptyGlanceTarget()
-        try await wait { page.shows == shown + 3 }
-        XCTAssertEqual(launch.settings.shows, 0)
+        try await wait { launch.settings.shows == 3 }
+        XCTAssertEqual(launch.settings.shownPanes.last!, "subscriptions", "Glance")
+        XCTAssertEqual(page.shows, shown)
         let grants = await launch.engine.recordedGrants()
         XCTAssertTrue(grants.isEmpty)
+    }
+
+    func testReturningUserSeesNoFirstRunAndNormalMenu() async throws {
+        let first = try await make()
+        try await first.app.settingsHost.application.editor.recordFirstRunShown()
+        let again = try await make(profile: first.profile, prepares: false)
+        startLifecycle(again.app, preparing: true)
+        await again.app.startEngineAlongsidePreparation()
+        await again.app.prepare()
+        await again.app.beginSetupAtLaunch()
+        startLifecycle(again.app); await again.engine.release()
+        try await wait { !again.app.lifecyclePaused && self.widgetIsPainted(again.app) }
+        XCTAssertEqual(again.page.shows, 0, "a returning user never sees first run")
+        XCTAssertFalse(again.app.setupActive)
+        XCTAssertTrue(try menuTitles(again.app).contains("Open Deck"), "the normal menu")
     }
 
     /// An upgraded profile whose tool is already allowed: the reason for an empty widget is in Settings, not a new question.

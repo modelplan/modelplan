@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
+import AppKit
 import Foundation
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanWire
 import ModelPlanSettings
 import ModelPlanEngineClient
@@ -156,7 +157,7 @@ import ModelPlanEngineStore
             app.composition.setResetNotificationDelivery { [weak self] episode, title in self?.sent.append(episode + "|" + title) }
         }
         await app.prepare(); await app.composition.start()
-        addTeardownBlock { @MainActor in app.composition.dock.close(); await app.composition.stop() }
+        tearDownOnMain { app.composition.dock.close(); await app.composition.stop() }
         return app
     }
 
@@ -179,6 +180,66 @@ import ModelPlanEngineStore
         app.composition.resetSignals.first { $0.id == member }?.reset
     }
 
+    func testCompactAnnouncementKeepsTheDeadlineOrExactTimeInBothLanguages() async throws {
+        let time = scene.iso(5 * 3600)
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            for precision in ["deadline", "window"] {
+                var announcement = event(first, "announced", published: -60)
+                announcement["schedule"] = ["precision": precision, "from": time, "through": time]
+                let app = try await launch(rows([announcement]), language: language)
+                let notice = try card(app, a, first)
+                let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
+                let view = DockCardView(frame: .zero)
+                var style = DockCardStyle()
+                style.width = 240
+                style.teFont = StaticDockPreviewHost.teWidgetFont
+                try view.apply(content, style: style)
+                let field = try XCTUnwrap(view.subviews.compactMap { $0 as? NSTextField }.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.row." + notice.id + ".value"
+                })
+                let line = field.stringValue
+                XCTAssertEqual(line, notice.teNotice)
+                if precision == "deadline" {
+                    let deadline = english ? "By Today 17:00" : "今天 17:00 前"
+                    XCTAssertEqual(notice.value, deadline)
+                    XCTAssertTrue(line.contains(deadline), line)
+                } else {
+                    XCTAssertEqual(line, english ? "announced reset 17:00 (unconfirmed)" : "官宣 17:00 重置（待确认）")
+                }
+                XCTAssertEqual(field.bounds.width - 4, 212)
+                XCTAssertLessThanOrEqual(field.attributedStringValue.size().width, 212, line)
+                await app.composition.stop()
+            }
+        }
+    }
+
+    private func checkArrivalOrder(_ app: EngineDockMenuApplication, _ notice: DockCardRow) throws {
+        let host = app.composition.dock
+        let content = try XCTUnwrap(host.cardContent(for: a))
+        let view = DockCardView(frame: .zero)
+        try view.apply(content, style: host.teGlassCardStyle)
+        let prefix = "dock.card.text.row." + notice.id + "."
+        let fields: [NSTextField] = view.subviews.compactMap { $0 as? NSTextField }
+        let lines: [NSTextField] = fields.filter { ($0.accessibilityIdentifier() ?? "").hasPrefix(prefix) }
+        func baseline(_ field: NSTextField) -> CGFloat { field.frame.minY + field.firstBaselineOffsetFromTop }
+        let ordered = lines.sorted {
+            if baseline($0) == baseline($1) { return $0.frame.minX < $1.frame.minX }
+            return baseline($0) < baseline($1)
+        }
+        let title = try XCTUnwrap(ordered.first)
+        let status = try XCTUnwrap(ordered.dropFirst().first)
+        XCTAssertEqual(baseline(title), baseline(status))
+        XCTAssertEqual(view.teLinesForChecks("row." + notice.id + ".label").map(\.text), [notice.label])
+        XCTAssertEqual(view.teLinesForChecks("row." + notice.id + ".pill").map(\.text), [notice.pill])
+        XCTAssertEqual(title.textColor, host.teGlassCardStyle.ink)
+        XCTAssertGreaterThan(try XCTUnwrap(title.font).pointSize, try XCTUnwrap(status.font).pointSize)
+        XCTAssertLessThanOrEqual(title.frame.maxX, status.frame.minX)
+        let shown: [String] = ordered.map { $0.stringValue }
+        let parts: [String] = [notice.label, notice.pill, notice.value, notice.detail]
+        XCTAssertEqual(shown, parts.filter { !$0.isEmpty })
+    }
+
     func testAnArrivalBeforeTheConfirmationNotifiesThatAccountOnce() async throws {
         let announced = event(first, "announced", published: -3_600, through: 3_600,
                               arrivals: [arrived(a, at: -600), answer(b, "not_arrived")])
@@ -188,6 +249,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Announced")
+        try checkArrivalOrder(app, mine)
         XCTAssertEqual(mine.detail, "This Mac now reads the new weekly period")
         XCTAssertNil(dot(app, a), "an arrived reset leaves no dot")
         let other = try card(app, b, first)
@@ -227,8 +289,12 @@ import ModelPlanEngineStore
         _ = try await notifications(1)
         let arrival = try card(app, a, first)
         let known = try XCTUnwrap(app.composition.dock.cardContent(for: a))
-        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Quota available")
-        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value, "Week: 80% left, 43% of the time left")
+        XCTAssertEqual(known.rows.first { $0.id == "te.conclusion" }?.value, "Can't tell yet if it will last")
+        XCTAssertEqual(known.teMainRowID, "quota:week")
+        XCTAssertEqual(known.teLegend?.quota, "quota left 80%")
+        XCTAssertEqual(known.teLegend?.time, "time left 43%")
+        XCTAssertEqual(known.rows.first { $0.id == "te.basis" }?.value,
+                       TEWidgetCardWords.reset(now.addingTimeInterval(3 * 86_400), now: now, chinese: false))
         XCTAssertEqual(known.rows.first { $0.id == "quota:week" }?.value, "80%")
         XCTAssertEqual(arrival.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")
@@ -271,6 +337,7 @@ import ModelPlanEngineStore
         let mine = try card(app, a, first)
         XCTAssertEqual(mine.value, "Reset on this account since " + clockText(-600))
         XCTAssertEqual(mine.pill, "Confirmed")
+        try checkArrivalOrder(app, mine)
         XCTAssertNil(dot(app, a))
     }
 

@@ -6,6 +6,8 @@ import { teHardwareWords } from '../../strings/te/hardware.js';
 import { ladderAngles } from './controls.js';
 import { effortMark } from './dot.js';
 import { allowsAction, dialModel, inputOwner, keyInput, lockedKeyReason, modelsWaiting, showLockedKeyHint } from './input.js';
+import { knobFace, launchShown, setLaunchDisplay } from './launch-display.js';
+import { glassTab } from './navigation.js';
 import type { TE } from './state.js';
 import { leverPosition } from './tape-push.js';
 
@@ -81,7 +83,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       // An empty place (no subscription, no model, no further models) has no lamp at all.
       if (button.disabled && (id.startsWith('key-sub-') || id.startsWith('key-model-'))) continue;
       const partId = id + '-lamp';
-      if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
+      if (id === 'key-page-models' && c.screenPage === 3 && c.pages.models.wireframe) {
+        list.push({ partId, state: 'orange', breathing: false });
+      } else if (button.getAttribute('aria-pressed') === 'true') list.push({ partId, state: 'orange' });
       else if (button.dataset.running === 'true') list.push({ partId, state: 'white', breathing: c.root.dataset.reduceMotion !== 'true' && c.root.dataset.steadyLamp !== 'true' });
       else list.push({ partId, state: Number(button.dataset.unread) > 0 ? 'white' : 'off' });
     }
@@ -153,6 +157,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       ...(tour ? { tour: { ...tour, lockedParts, lockReason: words.tour } } : {}),
       ...(currentTier ? { currentTier } : {}), ...(previewTier ? { previewTier } : {}), ...(recommendedTier ? { recommendedTier } : {}),
       ...(fallbackTier ? { fallbackTier } : {}),
+      ...(knobFace(c) === 'button' ? { knobFace: 'button' as const } : {}),
       sliderPosition: COCKPIT_RANGES.indexOf(c.range),
       ...(c.tapeOffset ? { sliderPreview: Math.round(1000 * leverPosition(c.tapeOffset)) } : {}),
       a11ySummary: [c.top, c.get('te-dot')].map(element => element.getAttribute('aria-label')).filter(Boolean).join(' · '),
@@ -259,7 +264,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       case 'knobHold': hold(event.phase === 'started'); return true;
       case 'knobPreviewExit':
         hold(false);
+        // The shell's clock has ended it for good, so it also ends in a page that is not key, is covered or shows an overlay.
         if (c.preview && available(dial)) c.act('dial');
+        else if (c.preview) { c.preview = null; c.refresh(); }
         return true;
       case 'tapeScroll': c.nativeTapeScroll?.(event); return true;
       case 'slider': {
@@ -267,7 +274,9 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
         if (event.phase === 'committed' && range && (range !== c.range || c.tapeHome !== null) && available(c.buttons('te-range-key')[event.position])) c.act(range);
         return true;
       }
-      case 'key': if (c.active) press(event); return true;
+      case 'key':
+        if (c.active || event.key === 'w' && event.modifiers.includes('meta')) press(event);
+        return true;
       case 'lockedKeyHint': {
         // A printed tier is no part of its own: its line comes from the web dial's detent key.
         const button = parts.get(event.partId) ?? tierKeys.find((_, index) => tierPartId(index) === event.partId);
@@ -276,6 +285,13 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       }
       case 'focusChanged': focusPart = event.partId; unconfirmed = undefined; return true;
       case 'knobEndStop': return true;
+      case 'launchDisplay':
+        if (setLaunchDisplay(c, event.display)) {
+          // The knob that ends a preview is gone, and the small display no longer shows it.
+          if (launchShown(c)) c.preview = null;
+          c.refresh();
+        }
+        return true;
     }
   }
 
@@ -285,11 +301,8 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
     const { activeElement } = document;
     if (activeElement !== document.body && !c.screen.contains(activeElement)) return;
     event.preventDefault();
-    const stops = [...c.screen.querySelectorAll<HTMLElement>('button:not(:disabled), a[href], [tabindex]:not([tabindex="-1"])')]
-      .filter(element => element.getClientRects().length > 0 && getComputedStyle(element).visibility === 'visible');
-    const index = stops.indexOf(activeElement as HTMLElement);
-    const next = index < 0 ? (event.shiftKey ? stops.length - 1 : 0) : index + (event.shiftKey ? -1 : 1);
-    if (stops[next]) { stops[next].focus({ preventScroll: true }); return; }
+    if (glassTab(c, activeElement, event.shiftKey)) return;
+    if (activeElement === document.body) { c.screen.focus({ preventScroll: true }); return; }
     if (activeElement instanceof HTMLElement) activeElement.blur();
     focusPart = undefined;
     focus = { kind: 'focusExit', partId: LCD, direction: event.shiftKey ? 'prev' : 'next' };
@@ -301,6 +314,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       current = { context, viewRevision };
       drag = undefined;
       sent = '';
+      if (setLaunchDisplay(c, 'normal')) c.refresh();
       if (unconfirmed) requestFocus(unconfirmed);
       emit();
     },
@@ -310,7 +324,7 @@ export function mountHardware(c: TE, port: HardwarePort): TEHardware {
       let applied = false;
       try { applied = apply(input.event); } finally { applying = false; }
       if (applied) {
-        if (input.event.kind !== 'focusChanged') keepTape(c);
+        if (input.event.kind !== 'focusChanged' && input.event.kind !== 'launchDisplay') keepTape(c);
         emit(input);
       }
       return applied;

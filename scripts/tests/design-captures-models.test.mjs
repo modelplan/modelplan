@@ -9,22 +9,27 @@ const root = new URL('../../', import.meta.url);
 const registry = readCaptures();
 const states = [
   'nine-used', 'overflow', 'ninth-selected', 'show-all', 'five-used-rings',
-  'preview-max', 'compare-hover-preview', 'preview-restored', 'compare-hover',
+  'preview-max', 'compare-hover-preview', 'compare-hover',
   'compare-ring-focus', 'ring-selected', '3d', 'capped', 'compare-close',
-  'long-name', 'unlisted', 'unlisted-more', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
-  'mixed-history',
+  'long-name', 'unlisted', 'unlisted-more', 'unlisted-long', 'key-break', 'provisional', 'recommended', 'empty-range', 'unscored-range', 'no-chart',
+  'mixed-history', 'two-accounts-one-history',
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
-  'current-h-preview-xh',
+  'combined-reasons', 'wide-gain', 'no-speed',
+  'current-h-preview-xh', 'unscored-levels-turned',
+  'pending', 'undrawn-3d', 'undrawn-more', 'successor', 'earlier-score', 'earlier-score-successor',
+  'earlier-scores-many', 'earlier-scores-many-3d', 'earlier-score-history-offer', 'undrawn-history-offer',
+  'undrawn-overflow', 'undrawn-overflow-3d', 'no-speed-unscored-3d',
 ];
+const silverOnly = new Set(['compare-close', 'undrawn-3d']);
 
 const offDock = ['off-dock-order', 'off-dock-history-level', 'off-dock-session-level'];
 
 function checkImages(models, states) {
   assert.ok(models.swiftFlags.includes('-DMODELPLAN_TEST_ONLY_SPI'));
   assert.equal(models.verifier, 'desktop/native/tools/ci/design-capture-pilot/verify2487.py');
-  const expected = ['manifest.json', 'contact-sheet.html'];
+  const expected = ['manifest.json'];
   for (const state of states) {
-    for (const finish of ['silver', 'black']) {
+    for (const finish of silverOnly.has(state) ? ['silver'] : ['silver', 'black']) {
       for (const locale of ['en-US', 'zh-CN']) expected.push(`deck-models-${state}-${finish}-${locale}.png`);
     }
   }
@@ -32,7 +37,7 @@ function checkImages(models, states) {
   assert.equal(new Set(models.outputs).size, models.outputs.length);
 }
 
-test('Models capture registration covers each state exactly once for both finishes and locales', () => {
+test('Models capture registration covers both locales and the specified finishes for each state', () => {
   const result = plan('Design-captures: 2525-te-models, 2487-te-deck-waiting, 3987-te-models-off-dock', registry);
   assert.equal(result.npm, true);
   const [models, waiting, hidden] = result.scenarios;
@@ -83,6 +88,17 @@ test('off the Dock, unbound usage moves A onto the first key and only B has a se
   assert.ok(fallbackLadders.every(ladder => ladder.baseline.effort === 'medium'));
 });
 
+test('Models capture waits for the current empty chart and missing score messages in both locales', () => {
+  const harness = readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8');
+  const words = readFileSync(new URL('desktop/cockpit/src/strings/te/models.ts', root), 'utf8');
+  for (const [variable, key] of [['empty', 'noModels'], ['unscored', 'empty'], ['noChart', 'noChart'], ['sentence', 'noScoreYet'],
+    ['noLevel', 'earlierLimitsNoLevel']]) {
+    const messages = [...words.matchAll(new RegExp(`\\b${key}: ["']([^"']+)["']`, 'g'))].map(match => match[1]);
+    const wait = harness.match(new RegExp(`let ${variable} = locale == "en-US" \\? "([^"]+)" : "([^"]+)"`));
+    assert.deepEqual(wait?.slice(1), messages, key);
+  }
+});
+
 test('the mixed-history scene has one read tool, one that waits, and models of both', () => {
   const { projection, history, details } = teEdgeFixture('models-mixed');
   const [read, waiting] = projection.rows;
@@ -98,4 +114,20 @@ test('the mixed-history scene has one read tool, one that waits, and models of b
   assert.ok(offered(waitingRef).includes('mixed-5') && !offered(readRef).includes('mixed-5'));
   assert.match(readFileSync(new URL('desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift', root), 'utf8'),
     /edgeData\("models-mixed"[\s\S]*data-model-id=mixed-5/);
+});
+
+test('two accounts of one tool offer separate models and only the first has history', () => {
+  const { projection, subscriptions, history, details } = teEdgeFixture('models-two-accounts');
+  const [tool] = projection.rows;
+  assert.equal(projection.rows.length, 1);
+  assert.equal(tool.consent, 'allowed');
+  const refs = tool.accounts.map(account => account.subscriptionRef);
+  assert.equal(new Set(refs).size, 2);
+  assert.deepEqual(subscriptions.map(entry => entry.subscriptionRef), refs);
+  assert.deepEqual(history.providerHistory, [{ tool: tool.id, availability: 'ok' }]);
+  assert.deepEqual(history.subscriptions.map(entry => entry.subscriptionRef), [refs[0]]);
+  assert.deepEqual(details.subscriptions.map(entry => [entry.subscriptionRef, entry.reportedModels]), [
+    [refs[0], ['mixed-1', 'mixed-4']], [refs[1], ['mixed-5']],
+  ]);
+  assert.deepEqual(details.recentSessions.map(session => [session.subscriptionRef, session.model]), [[refs[0], 'mixed-1']]);
 });

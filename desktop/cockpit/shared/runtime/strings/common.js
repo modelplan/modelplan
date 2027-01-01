@@ -1,16 +1,7 @@
-// Shared strings: times, ages, alerts and project names built in core.js. [class, zh-CN, en]
+// Shared alert strings. [class, zh-CN, en]
 import {register} from '../i18n.js';
 import {RUN_OUT} from './run-out-words.js';
 
-register('time', {
-  inHm: ['line', '{h} 时 {m} 分后', 'in {h} h {m} min'],
-  unknown: ['lcd', '—', '—'],
-});
-register('age', {
-  hours: ['lcd', '{h} 小时前', '{h} h ago'],
-  hoursShort: ['lcd', '{h}h 前', '{h}h ago'],
-  minutesShort: ['lcd', '{m}m 前', '{m}m ago'],
-});
 // One line each in the public-screen alert list (ellipsised on one LCD line).
 register('alert', {
   runOut: ['alert', '{s} {w} {r}% · 预计 {out} 后用完 · {reset} 后重置', '{s} {w} {r}% · est. out in {out} · resets in {reset}'],
@@ -28,7 +19,8 @@ register('alert', {
   unreadMany: ['alert', '{n} 个订阅读不到', {one: '{n} subscription has no reading', other: '{n} subscriptions have no reading'}],
   causeSignIn: ['alert', '未登录', 'not signed in'],
   causeKey: ['alert', '缺少密钥', 'key missing'],
-  causeKeyRefused: ['alert', '保存的密钥已失效', 'the saved key no longer works'],
+  causeKeyRefused: ['alert', '密钥已失效', 'Key no longer works'],
+  causeKeyUnconfirmed: ['alert', '密钥保存未确认', 'Key save not confirmed'],
   causeKeychain: ['alert', '需要钥匙串权限', 'Keychain access needed'],
   causePermission: ['alert', '需要授权', 'needs permission'],
   causeInstall: ['alert', '未安装', 'not installed'],
@@ -48,8 +40,4 @@ register('alert', {
   advice: ['alert', '{m} {e}→★{rec} 成本×{cost} 能力{abl}', '{m} {e}→★{rec} ×{cost} cost, {abl}'],
   official: ['alert', '{s} 官方：{text}', '{s} official: {text}'],
   peak: ['alert', '{s} {in} 后进入高峰 · 持续 {dur}', '{s} peak in {in} for {dur}'],
-});
-register('proj', {
-  none: ['lcd', '未归属', 'No project'],
-  letter: ['lcd', '项目 {x}', 'Project {x}'],
 });

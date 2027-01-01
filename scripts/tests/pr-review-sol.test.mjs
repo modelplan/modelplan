@@ -11,7 +11,8 @@ import * as S from "../pr-review/sol.mjs";
 import * as P from "../pr-review/providers.mjs";
 import * as C from "../merge-gates/codex.mjs";
 import * as RW from "../merge-gates/review-watch.mjs";
-import { PR_REVIEW_SOL_PATH, prReviewSolProblems, requiresMainGate, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import { PR_REVIEW_SOL_PATH, parseWorkflowYaml, prReviewSolProblems, requiresMainGate, reviewerCredentialProblems, workflowProblems } from "../workflow-policy.mjs";
+import { notesMarker } from "../pr-review/brief.mjs";
 import * as A from "../pr-review/app.mjs";
 
 const root = new URL("../..", import.meta.url).pathname;
@@ -430,7 +431,7 @@ test("workflow: trusted triggers, off until the mode variable, PR concurrency, s
     ["PR checkout", text.replace("          ref: main\n          fetch-depth: 0", "          ref: ${{ steps.prep.outputs.head }}\n          fetch-depth: 0")],
     ["self-hosted", text.replace("runs-on: ubuntu-24.04\n    environment", "runs-on: [self-hosted, Linux]\n    environment")],
     ["write permission", text.replace("      statuses: read", "      statuses: write")],
-    ["key in prepare", text.replace("          GITHUB_TOKEN: ${{ github.token }}\n        run: node scripts/pr-review/sol-prepare.mjs", "          GITHUB_TOKEN: ${{ github.token }}\n          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
+    ["key in prepare", text.replace("        run: node scripts/pr-review/sol-prepare.mjs", "          K: ${{ secrets.OPENAI_API_KEY }}\n        run: node scripts/pr-review/sol-prepare.mjs")],
     ["key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.OPENAI_API_KEY }}")],
     ["other script with the key", text.replace("run: node scripts/pr-review/sol-call.mjs", "run: node scripts/pr-review/sol-prepare.mjs")],
     ["GLM key in post", text.replace("          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}", "          GH_TOKEN: ${{ secrets.PR_REVIEW_COMMENT_TOKEN }}\n          G: ${{ secrets.GLM_API_KEY }}")],
@@ -1154,24 +1155,24 @@ test("review:gpt: the fallback comment is an advisory (ghglm) verdict naming the
   assert.equal(S.postProblem({ pr: pr(labelled), items: R.feed([]), head: H, lane: S.SOL_LANE, posted: S.GLM_LANE, tier: 1, files: t1 }), null);
 });
 
-test("generated bundle diff is replaced by a one-line note; every other file is kept", () => {
-  const other = "diff --git a/codex/server.mjs b/codex/server.mjs\nindex 1..2 100644\n--- a/codex/server.mjs\n+++ b/codex/server.mjs\n@@ -1 +1 @@\n-a\n+b\n";
-  const bundle = "diff --git a/codex/server.bundle.mjs b/codex/server.bundle.mjs\nindex 1..2 100644\n--- a/codex/server.bundle.mjs\n+++ b/codex/server.bundle.mjs\n@@ -1,2 +1,2 @@\n-x\n-y\n+z\n+w\n";
+test("a large generated diff is replaced by a one-line note; every other file is kept", () => {
+  const other = "diff --git a/codex/hooks/setup-core.sh b/codex/hooks/setup-core.sh\n--- a/codex/hooks/setup-core.sh\n+++ b/codex/hooks/setup-core.sh\n@@ -1 +1 @@\n-a\n+b\n";
+  const bundle = jsonSection("schema/app-cli/surfaces/scenes.json");
   const tail = "diff --git a/cli/main.go b/cli/main.go\n--- a/cli/main.go\n+++ b/cli/main.go\n@@ -1 +1 @@\n-1\n+2\n";
   const out = S.omitGeneratedDiffs(other + bundle + tail);
-  assert.equal(out, other + "codex/server.bundle.mjs: generated file, 4 lines changed, omitted from review; reproducible with `npm run build` in codex/ and checked by the ci.yml `codex` job (committed-as-built steps)\n" + tail);
+  assert.equal(out, other + "schema/app-cli/surfaces/scenes.json: generated file, 2 lines changed, omitted from review; reproducible with `go test ./internal/surfaces -args -update-surfaces` in cli/ and checked by the ci.yml `cli` job (TestScenesMatchTheGoldenFile)\n" + tail);
   const big = bundle + "-line\n".repeat(5000);
   assert.ok(S.omitGeneratedDiffs(other + big + tail).length < big.length, "a large bundle diff shrinks to the note");
 });
 
 test("a file that is not listed is never omitted, including look-alikes and renames", () => {
-  const d = ["codex/server.bundle.mjs.map", "codex/other.bundle.mjs", "x/codex/server.bundle.mjs", "codex/server.mjs"]
+  const d = ["codex/server.bundle.mjs", "codex/other.bundle.mjs", "x/schema/app-cli/surfaces/scenes.json", "codex/hooks/setup-core.sh"]
     .map((p) => `diff --git a/${p} b/${p}\n--- a/${p}\n+++ b/${p}\n@@ -1 +1 @@\n-a\n+b\n`).join("");
   assert.equal(S.omitGeneratedDiffs(d), d);
-  const renamed = "diff --git a/old.mjs b/codex/server.bundle.mjs\nsimilarity index 90%\nrename from old.mjs\nrename to codex/server.bundle.mjs\n";
+  const renamed = "diff --git a/old.json b/schema/app-cli/surfaces/scenes.json\nsimilarity index 90%\nrename from old.json\nrename to schema/app-cli/surfaces/scenes.json\n";
   assert.equal(S.omitGeneratedDiffs(renamed), renamed);
   assert.equal(S.omitGeneratedDiffs(""), "");
-  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["codex/server.bundle.mjs", "schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
+  assert.deepEqual(Object.keys(S.GENERATED_DIFF_OMITTED), ["schema/app-cli/surfaces/scenes.json", "desktop/tests/shared/provider-surfaces.json"]);
 });
 
 // #3190: two files the `cli` job compares with the program's output. Only these exact paths are left out.
@@ -1740,6 +1741,11 @@ test("app-review.mjs: re-reads the head, submits once as the App, checks the aut
     assert.notEqual((await run(appJob({ head: OLD }))).code, 0, "the job's head must be the step's reviewed head");
     assert.notEqual((await run(null)).code, 0, "no job file");
     assert.notEqual((await run(appJob(), { GH_TOKEN: "" })).code, 0, "no token");
+    const claude = appJob({ lane: "ghclaude", notesKey: "1".repeat(64) });
+    assert.equal((await run(claude)).code, 0);
+    assert.equal((await run({ ...claude, notesKey: "2".repeat(64) })).code, 0);
+    assert.equal((await run({ ...claude, notesKey: "2".repeat(64) })).code, 0);
+    assert.deepEqual(state.reviews.slice(1).map(r => R.appReviewVerdict(r).notesKey), ["1".repeat(64), "2".repeat(64)]);
     state.user = { login: "guanbear", id: 11829005, type: "User" };
     const wrong = await run(appJob({ verdict: "block" }));
     assert.notEqual(wrong.code, 0, "a review that did not come from the App bot user fails the step");
@@ -2228,9 +2234,210 @@ test("macrevb-1478-1: a status function in any letter case cannot let a pr-revie
   assert.deepEqual(workflowProblems(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8"), PR_REVIEW_SOL_PATH), []);
 });
 
+test("#4497: every review route requiring notes has a reachable producer", t => {
+  const jobs = parseWorkflowYaml(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8")).doc.jobs;
+  const gateJobs = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/merge-gates.yml"), "utf8")).doc.jobs;
+  const step = (job, script) => job.steps.find(s => s.run === `node scripts/${script}.mjs`).env;
+  const gate = step(Object.values(gateJobs).find(j => j.steps.some(s => s.run === "node scripts/merge-gates/evaluate.mjs")), "merge-gates/evaluate");
+  const prep = step(jobs.review, "pr-review/sol-prepare");
+  const post = step(jobs.review, "pr-review/sol-post");
+  const claude = step(jobs["claude-prepare"], "pr-review/sol-prepare");
+  const native = step(jobs["claude-post"], "pr-review/claude-post");
+  const sweep = parseWorkflowYaml(readFileSync(join(root, ".github/workflows/codex-review.yml"), "utf8")).doc.jobs;
+  const sweepJob = Object.values(sweep).find(j => j.steps.some(s => s.run === "node scripts/pr-review/codex-request.mjs"));
+  assert.equal(step(sweepJob, "pr-review/codex-request").RELEASE_NOTES_MODE, "${{ vars.RELEASE_NOTES_MODE }}");
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const p = pr({ body: "Release notes: no visible change" });
+  const github = { event_name: "workflow_run", repository: p.base.repo.full_name, ref: "refs/heads/main",
+    event: { workflow_run: { name: "ci", event: "pull_request", conclusion: "success", head_repository: p.head.repo,
+      pull_requests: [{ number: p.number }] } } };
+  const evaluate = (expression, vars) => new Function("vars", "github", "inputs", `return (${expression});`)(vars, github, {});
+  const bind = (env, vars) => Object.fromEntries(Object.entries(env).map(([name, value]) =>
+    [name, vars[/^\$\{\{ vars\.(\w+) \}\}$/.exec(value)?.[1]] ?? value]));
+  const ci = { path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H,
+    repository: p.base.repo, head_repository: p.head.repo, head_branch: p.head.ref, event: "pull_request", pull_requests: [{ number: p.number }] };
+  for (const provider of ["codex", "claude"]) for (const scope of ["off", "minimal", "sensitive", "product", ""]) {
+    for (const mode of ["", "shadow", "count"]) for (const files of [t1n, t1, [{ filename: "scripts/tool.mjs" }]]) {
+      const label = [provider, scope || "default", mode || "off", files[0].filename].join("/");
+      const vars = { AUTO_REVIEW_PROVIDER: provider, LOCAL_REVIEW_SCOPE: scope, PR_REVIEW_SOL_MODE: mode,
+        CODEX_REVIEW_MODE: "on", RELEASE_NOTES_MODE: "on" };
+      const env = bind(gate, vars);
+      const localScope = R.parseLocalScope(env.LOCAL_REVIEW_SCOPE);
+      const input = { pr: p, files, items: [], head: H, checks: green, localScope };
+      const route = S.prRoute(p, files, [], true, localScope);
+      const lane = evaluate(jobs.review.env.LANE.slice(3, -2), vars);
+      process.env.RELEASE_NOTES_MODE = bind(prep, vars).RELEASE_NOTES_MODE;
+      const options = S.workflowSolOptions({ ...bind(jobs.review.env, vars), ...bind(prep, vars), LANE: lane }, p);
+      const check = items => R.evaluatePr({ ...input, items, notesMode: env.RELEASE_NOTES_MODE, codexDecides: true,
+        codex: { state: "pass" }, runs: [ci], statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+      assert.match(check([]).why, /review of release notes/, label);
+      const key = R.releaseNotesKey(p, "on");
+      let items;
+      if (route.localOnly) {
+        assert.equal(S.decideSol({ ...input, ...options }).review, false, label);
+        items = R.feed([comment(`REVIEWED-NOTES: ${key}\n${v("merge", H, "macrevb")}`)]);
+      } else if (provider === "claude" && R.claudeReviews(input)) {
+        assert.equal(S.decideSol({ ...input, ...options }).review, false, label);
+        assert.ok(evaluate(jobs["claude-prepare"].if, vars), label);
+        assert.equal(bind(claude, vars).RELEASE_NOTES_MODE, "on", label);
+        assert.equal(bind(native, vars).RELEASE_NOTES_MODE, "on", label);
+        assert.equal(native.NOTES_KEY, "${{ needs.claude-prepare.outputs.notes_key }}");
+        assert.equal(jobs["claude-prepare"].outputs.notes_key, "${{ steps.prep.outputs.notes_key }}");
+        const request = A.appReviewRequest({ pr: p.number, head: H, verdict: "merge", lane: "ghclaude", notesKey: key, comment: "https://github.com/x" });
+        items = R.feed([], [{ user: R.REVIEWER_APP, commit_id: H, submitted_at: at(), state: "APPROVED", body: request.body }]);
+      } else {
+        assert.ok(evaluate(jobs.resolve.if, vars), label);
+        const d = S.decideSol({ ...input, ...options });
+        assert.ok(d.review, `${label}: ${d.why}`);
+        const marker = notesMarker(p, d.connectorNotes);
+        process.env.RELEASE_NOTES_MODE = bind(post, vars).RELEASE_NOTES_MODE;
+        assert.equal(S.postProblem({ ...input, ...options, notesMarker: marker, tier: d.tier, cls: d.cls }), null, label);
+        const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+          head: H, lane: options.lane, tier: d.tier, mode: "full", base: BASE, meta: { notesMarker: marker } });
+        items = R.feed([comment(body)]);
+        if (mode !== "count" || route.connectorOnly) {
+          assert.equal(R.verdicts(items, H, []).size, 0, label);
+          assert.equal(S.decideSol({ ...input, ...options, items }).review, false, label);
+        }
+      }
+      assert.equal(check(items).state, R.SUCCESS, `${label}: ${check(items).why}`);
+    }
+  }
+  assert.equal(evaluate(jobs.resolve.if, { PR_REVIEW_SOL_MODE: "", RELEASE_NOTES_MODE: "off" }), false);
+});
+
+test("#4497: sensitive scope schedules a routine notes review after Codex completes", t => {
+  const vars = { CODEX_REVIEW_MODE: "on", LOCAL_REVIEW_SCOPE: "sensitive", RELEASE_NOTES_MODE: "on" };
+  const stepEnv = (path, script) => {
+    const jobs = parseWorkflowYaml(readFileSync(join(root, path), "utf8")).doc.jobs;
+    const step = Object.values(jobs).flatMap(job => job.steps).find(s => s.run === `node scripts/${script}.mjs`);
+    const env = {};
+    for (const [name, value] of Object.entries(vars)) {
+      assert.equal(step.env[name], `\${{ vars.${name} }}`, `${script} must receive ${name}`);
+      env[name] = value;
+    }
+    return { codex: env.CODEX_REVIEW_MODE === "on", localScope: R.parseLocalScope(env.LOCAL_REVIEW_SCOPE),
+      notesMode: env.RELEASE_NOTES_MODE, event: step.env.EVENT === "${{ github.event_name }}" ? "workflow_run" : undefined };
+  };
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const p = pr({ body: "Release notes: no visible change" });
+  const comments = [cxDone(H)];
+  const codex = C.codexReview({ head: H, comments, reviewComments: [], threads: [] });
+  assert.equal(codex.state, "pass");
+  assert.equal(C.codexNext({ pr: p, comments, routine: true, ciGreen: true, codex }).action, "none");
+  const input = { pr: p, files: t1n, items: R.feed(comments), head: H, lane: S.SOL_LANE, checks: green };
+  const gateEnv = stepEnv(".github/workflows/merge-gates.yml", "merge-gates/evaluate");
+  const gate = items => R.evaluatePr({ ...input, ...gateEnv, items, codex, codexDecides: gateEnv.codex,
+    runs: [{ path: ".github/workflows/ci.yml", status: "completed", conclusion: "success", head_sha: H,
+      head_repository: p.head.repo, head_branch: p.head.ref, event: "pull_request", pull_requests: [{ number: p.number }] }],
+    statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+  const pending = gate(input.items);
+  assert.equal(pending.state, R.PENDING);
+  assert.match(pending.why, /review of release notes/);
+  const prep = stepEnv(PR_REVIEW_SOL_PATH, "pr-review/sol-prepare");
+  process.env.RELEASE_NOTES_MODE = prep.notesMode;
+  assert.equal(prep.event, "workflow_run");
+  const d = S.decideSol({ ...input, ...prep, dispatched: prep.event === "workflow_dispatch", comments });
+  assert.equal(d.review, true, d.why);
+  assert.equal(d.cls, R.NORMAL);
+  assert.equal(d.tier, 1);
+  assert.ok(!d.connectorNotes);
+  const marker = notesMarker(p, d.connectorNotes);
+  const post = stepEnv(PR_REVIEW_SOL_PATH, "pr-review/sol-post");
+  process.env.RELEASE_NOTES_MODE = post.notesMode;
+  const posting = { ...input, ...post, notesMarker: marker, tier: d.tier, cls: d.cls };
+  assert.equal(S.postProblem(posting), null);
+  const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+    head: H, lane: S.SOL_LANE, mode: "full", base: BASE, tier: d.tier, meta: { notesMarker: marker } });
+  const items = R.feed([...comments, comment(body)]);
+  assert.equal(gate(items).state, R.SUCCESS);
+  assert.equal(S.decideSol({ ...input, ...prep, items }).review, false);
+  assert.match(S.postProblem({ ...posting, items }), /already has a verdict/);
+  assert.equal(S.decideSol({ ...input, ...prep, lane: S.SOL_SHADOW_LANE }).review, false);
+  assert.equal(S.decideSol({ ...input, ...prep, files: t1 }).review, false);
+  const tier2 = S.decideSol({ ...input, ...prep, files: [{ filename: "cli/internal/quota/x.go" }] });
+  assert.equal(tier2.review, true);
+  assert.equal(tier2.tier, 2);
+  assert.equal(tier2.cls, R.NORMAL);
+  assert.equal(S.decideSol({ ...input, ...prep, pr: pr({ body: "" }) }).review, false);
+  assert.equal(S.decideSol({ ...input, ...prep, checks: { ci: false } }).review, false);
+  process.env.RELEASE_NOTES_MODE = "off";
+  assert.equal(S.decideSol({ ...input, ...prep }).review, false);
+});
+
+test("#4497: the workflow prepares and posts a replacement for a changed declaration", t => {
+  const workflow = parseWorkflowYaml(readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8")).doc.jobs.review;
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const step = name => {
+    const env = workflow.steps.find(s => s.run === `node scripts/pr-review/sol-${name}.mjs`).env;
+    process.env.RELEASE_NOTES_MODE = env.RELEASE_NOTES_MODE === "${{ vars.RELEASE_NOTES_MODE }}" ? "on" : "";
+  };
+  const before = pr({ body: "Release notes: no visible change" });
+  const edited = pr({ body: "Release notes (en): Shows dates.\nRelease notes (zh): 显示日期。" });
+  step("prepare");
+  const items = R.feed([comment(`${notesMarker(before)}\n${v("merge", H, "ghsol")}`)]);
+  const input = { pr: edited, items, files: t1, lane: S.SOL_LANE, head: H, checks: green };
+  assert.equal(S.decideSol(input).review, true);
+  const marker = notesMarker(edited);
+  step("post");
+  assert.equal(S.postProblem({ ...input, notesMarker: marker }), null);
+  assert.match(S.postProblem({ ...input, pr: before }), /already has a verdict/);
+});
+
+test("#4497: connector-only heads can obtain a notes review while the connector still decides", t => {
+  const original = process.env.RELEASE_NOTES_MODE;
+  t.after(() => {
+    if (original === undefined) delete process.env.RELEASE_NOTES_MODE;
+    else process.env.RELEASE_NOTES_MODE = original;
+  });
+  const input = { pr: pr({ body: "Release notes: no visible change" }), files: t1n, items: [],
+    lane: S.SOL_LANE, head: H, checks: green, codex: true, localScope: "off" };
+  process.env.RELEASE_NOTES_MODE = "off";
+  assert.equal(S.decideSol(input).review, false);
+  assert.match(S.postProblem(input), /connector decides/);
+  process.env.RELEASE_NOTES_MODE = "on";
+  const d = S.decideSol(input);
+  assert.equal(d.review, true);
+  assert.deepEqual(d.providers, ["openai"]);
+  assert.equal(d.since, null);
+  const prompt = S.buildSolPrompt({ ...input, d: { ...d, mode: "full", base: BASE }, diff: "", stat: "" });
+  assert.match(prompt, /review only the release notes/i);
+  const marker = notesMarker(input.pr, d.connectorNotes);
+  assert.equal(S.postProblem({ ...input, notesMarker: marker }), null);
+  assert.match(S.postProblem(input), /connector decides/);
+  assert.equal(S.decideSol({ ...input, localScope: "product" }).review, false);
+  const body = S.renderSolComment({ answer: { ok: true, verdict: "merge", body: `Record: ${H}\nok` },
+    head: H, lane: S.SOL_LANE, mode: "full", base: BASE, tier: d.tier, meta: { notesMarker: marker } });
+  const items = R.feed([comment(body)]);
+  const gate = (codex, reviews = items) => R.evaluatePr({ ...input, items: reviews, codex, notesMode: "on",
+    runs: [], statuses: [], verifiedEdge: () => false, conf: { include: [], exclude: [], pinonly: [] } });
+  assert.equal(gate({ state: "pass" }, []).state, R.PENDING);
+  assert.equal(gate({ state: "pass" }).state, R.SUCCESS);
+  assert.equal(gate({ state: "pending" }).state, R.PENDING);
+  assert.equal(gate({ state: "block" }).state, R.FAILURE);
+  assert.equal(R.verdicts(items, H, []).size, 0);
+  assert.equal(S.decideSol({ ...input, localScope: null, codex: false, items }).review, true);
+  assert.match(S.postProblem({ ...input, localScope: null, notesMarker: marker }), /scope changed/);
+  assert.equal(S.decideSol({ ...input, items }).review, false);
+  assert.match(S.postProblem({ ...input, items, notesMarker: marker }), /already has a verdict/);
+});
+
 test("WP4b pr-review-sol.yml passes the Codex mode and the event to the prepare step only", () => {
   const text = readFileSync(join(root, PR_REVIEW_SOL_PATH), "utf8");
-  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
+  assert.equal(text.match(/^          RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n        run: node scripts\/pr-review\/sol-prepare\.mjs$/gm)?.length, 2);
+  assert.match(text, /id: prep\n +env:\n(?: +#.*\n)? +CODEX_REVIEW_MODE: \$\{\{ vars\.CODEX_REVIEW_MODE \}\}\n +LOCAL_REVIEW_SCOPE: \$\{\{ vars\.LOCAL_REVIEW_SCOPE \}\}\n +EVENT: \$\{\{ github\.event_name \}\}\n +GITHUB_TOKEN: \$\{\{ github\.token \}\}\n +RELEASE_NOTES_MODE: \$\{\{ vars\.RELEASE_NOTES_MODE \}\}\n +run: node scripts\/pr-review\/sol-prepare\.mjs/);
   assert.deepEqual(workflowProblems(text, PR_REVIEW_SOL_PATH), []);
   assert.match(readFileSync(join(root, "scripts/pr-review/sol-prepare.mjs"), "utf8"), /codex, localScope, dispatched, comments, fallbackHead, admittedDataSync/);
 });

@@ -10,7 +10,7 @@
 // All times are local. The page has no timers: the host's minute tick moves the now line and rolls the day over.
 import {PLUGIN_ICON_FRAME,type CockpitPlugin,type PluginCell,type PluginColumn,type PluginContext,type PluginDrawContext,type PluginLocale} from './plugin-registry.js';
 import {UI_TOKEN} from './ui-tokens.js';
-import {CALENDAR_MAX_BYTES,calendarFromCockpit,emptyCalendar,parseCalendarData,shortName,type CalendarData,type CalendarSpan} from './calendar-data.js';
+import {CALENDAR_MAX_BYTES,emptyCalendar,parseCalendarData,shortName,type CalendarData,type CalendarSpan} from './calendar-data.js';
 import {HOUR,WEEK_DAYS,addDays,dayOffset,dayPieces,dayWindow,hhmm,hourMarks,isWeekend,midnights,monthDay,nextMinute,packLanes,startOfDay,stripWindow,wallHours} from './calendar-time.js';
 
 // Every word the calendar draws comes from the plugin string table (strings/plugins.js, `plugin.cal*`), in the locale
@@ -330,6 +330,7 @@ function fallbackLines(data:CalendarData|null,context:PluginContext):{label:stri
 // --- the plugin ------------------------------------------------------------------------------------------------------
 export const calendarPlugin:CockpitPlugin=Object.freeze({
  id:'calendar',
+ inputKind:'calendar',
  title:'plugin.calendarTitle',
  screenShort:'plugin.calendarTitleShort',
  summary:'plugin.calendarSummary',
@@ -337,7 +338,7 @@ export const calendarPlugin:CockpitPlugin=Object.freeze({
  icon:`<svg viewBox="0 0 16 16" aria-hidden="true">${PLUGIN_ICON_FRAME}<path d="M1 6h14M5 0.5v3M11 0.5v3" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" fill="none"/></svg>`,
  underline:'#87939e',
  defaultEnabled:true,
- // D466: the calendar is the big screen's fixed 日历 page (calendar-page.ts); it no longer takes a column or a key.
+ // D466: calendar data does not take a plugin column or a key.
  pageOnly:true,
  settings:Object.freeze([]),
  /** A host push or the page's own shaping (`derive`): bounded as JSON, then the strict parser. */
@@ -346,7 +347,7 @@ export const calendarPlugin:CockpitPlugin=Object.freeze({
   if(bytes>CALENDAR_MAX_BYTES)return undefined;
   return parseCalendarData(data)??undefined;
  },
- derive:calendarFromCockpit,
+ derive:(input:CalendarData)=>input,
  nextDeadline:(_state:unknown,now:number)=>now?nextMinute(now):null,
  column(state:unknown,context:PluginContext){
   const data=readingOf(state);

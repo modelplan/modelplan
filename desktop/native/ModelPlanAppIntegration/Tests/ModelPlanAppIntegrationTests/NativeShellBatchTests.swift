@@ -33,7 +33,7 @@ import ModelPlanShell
     let page = CockpitWindowController(bundle: try bundle(), context: context,
       appearance: .init(theme: .night, locale: .en, profile: .full, reduceMotion: true),
       shellSession: CockpitShellSession(), anchor: { icon }, systemSignals: signals)
-    addTeardownBlock { @MainActor in page.discard() }
+    tearDownOnMain { page.discard() }
     beforeOpen?(page)
     page.open()
     (page.window?.contentView?.subviews.first as? WKWebView)?.navigationDelegate = nil

@@ -15,6 +15,12 @@ import QuartzCore
   private var timer: Timer?
   var isMoving: Bool { motion != nil }
 
+  #if MODELPLAN_TEST_ONLY_SPI
+  var verificationMotionTiming: (start: TimeInterval, duration: TimeInterval)? {
+    motion.map { ($0.start, $0.duration) }
+  }
+  #endif
+
   func beginMotion(at now: TimeInterval, duration: TimeInterval,
                    step: @escaping @MainActor (CGFloat) -> Void, done: @escaping @MainActor () -> Void) {
     motion = Motion(start: now, duration: max(0.001, duration), step: step, done: done)
@@ -22,6 +28,14 @@ import QuartzCore
   }
 
   func cancelMotion() { motion = nil }
+
+  func completeMotion() {
+    guard let current = motion else { return }
+    motion = nil
+    stopTimer()
+    current.step(1)
+    current.done()
+  }
 
   func ensureTimer(tick: @escaping @MainActor @Sendable () -> Void) {
     guard timer == nil else { return }
@@ -64,6 +78,10 @@ import QuartzCore
   /// stands where it stopped, so no later layout takes it on to the landing.
   func finishMotion() {
     guard animation.isMoving else { return }
+    if arriving {
+      animation.completeMotion()
+      return
+    }
     let wasReturningHome = returningHome
     stopMotion()
     if wasReturningHome { latch() }
@@ -72,6 +90,11 @@ import QuartzCore
   }
 
   func stopMotion() {
+    if activeArrival?.closing == true {
+      activeArrival = nil
+    } else if arriving {
+      animation.completeMotion()
+    }
     animation.cancelMotion()
     animation.stopTimer()
     returningHome = false

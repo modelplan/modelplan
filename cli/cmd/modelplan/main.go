@@ -262,6 +262,9 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		detect.RemoveStaleOpenCodeDBCopies(time.Now())
 		return resetCmd(rest, stdin, stdout, stderr)
 	}
+	if cmd == "app-reset-files" && resetKeychain {
+		return appResetFiles(rest, stdout, stderr)
+	}
 	var c common
 	fs := flags(cmd, &c)
 	fs.SetOutput(io.Discard)
@@ -598,7 +601,7 @@ func run(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}, func(view advice) {
 			if c.json {
 				// A withdrawal during contention must discard this output too.
-				_ = view.state.WaitForSave(st.Dir)
+				_ = waitForAdviceSave(view.state, st.Dir)
 			}
 		})
 		if c.json {

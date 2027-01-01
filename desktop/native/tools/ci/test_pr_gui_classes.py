@@ -104,6 +104,13 @@ class TypesTests(Repo):
         self.assertEqual(done.returncode, 0, done.stderr)
         return done.stdout.strip()
 
+    def test_each_surface_figures_fixture_alone_selects_its_reader(self):
+        self.write(f"{TESTS}/SurfaceFiguresTests.swift", "final class SurfaceFiguresTests: XCTestCase {}\n")
+        for suffix in ("", ".generated"):
+            with self.subTest(suffix=suffix):
+                self.write(f"desktop/tests/shared/surface-figures{suffix}.json", "{}\n")
+                self.assertEqual(self.pick(self.git("rev-parse", "HEAD")), "SurfaceFiguresTests")
+
     def test_only_the_type_whose_lines_changed_counts(self):
         self.edit(f"{LIB}/Two.swift", "let b = 1", "let b = 2")
         self.assertEqual(self.pick(), "BetaTests")
@@ -401,7 +408,7 @@ class JobStepTests(Repo):
         self.assertEqual(self.git("diff", "--name-only", merged), "")
         self.assertEqual(selection.select_types(self.base, unrelated, self.root), ("none", []))
         values = {
-            "${{ steps.live.outputs.base }}": self.base,
+            "${{ steps.base.outputs.base }}": self.base,
             "${{ steps.merge.outputs.merged }}": merged,
             "${{ steps.merge.outputs.main }}": self.base,
         }

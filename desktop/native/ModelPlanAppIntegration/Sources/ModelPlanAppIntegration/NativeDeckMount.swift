@@ -31,6 +31,7 @@ import WebKit
     var onInput: ((HardwareInput) -> Void)?
     var nextPointer: () -> Int = { 0 }
     lazy var input = DeckInput(deck: self)
+    lazy var launch = DeckLaunch(deck: self)
     var ownsDeckInput: Bool { input.ownsDeckInput }
     func routeKey(_ event: NSEvent) -> Bool {
         if event.type == .keyDown { dismissKnobHint() }
@@ -40,6 +41,7 @@ import WebKit
         if suspended { dismissKnobHint() }
         tourOverlay.isHidden = suspended
         input.setSuspended(suspended)
+        launch.setSuspended(suspended)
     }
     func routeScroll(_ event: NSEvent) { input.routeScroll(event) }
     func pointerPressed() { input.pointerPressed() }
@@ -68,7 +70,7 @@ import WebKit
         knobTracking = area
     }
 
-    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled }
+    var allowsKnobHint: Bool { lastFrame?.tour == nil && input.knob.enabled && !launch.showsButton }
 
     override func mouseEntered(with event: NSEvent) { mouseMoved(with: event) }
     override func mouseExited(with event: NSEvent) {
@@ -172,7 +174,7 @@ import WebKit
 
     /// Throws when this Mac or this package cannot draw the deck; the window then keeps the web shell.
     init(appearance: CockpitAppearance, bundle: VerifiedCockpitBundle? = nil, resources main: Bundle = .main,
-         device: MTLDevice? = MTLCreateSystemDefaultDevice()) throws {
+         device: MTLDevice? = MTLCreateSystemDefaultDevice(), clock: TEControlClock = TESystemClock()) throws {
         let resources = try NativeDeckResources(main: main)
         self.resources = resources
         let deck = resources.surface
@@ -180,7 +182,7 @@ import WebKit
         presentation = appearance
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
-                                           layout: deck, brandMarks: resources.marks)
+                                           layout: deck, clock: clock, brandMarks: resources.marks)
         else { throw NativeDeckResources.Failure.shader }
         metal = shell
         lcd = LCDHostView(surface: deck)
@@ -201,6 +203,7 @@ import WebKit
         controls.bundle = bundle
         controls.surface = deck
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         controls.tierAtPoint = { [weak self] point in
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.tier(at: point)
@@ -209,6 +212,7 @@ import WebKit
             guard let self, self.input.parts["knob"]?.enabled == true else { return nil }
             return self.input.missingTier(at: point)
         }
+        paintWithoutFrame()
     }
 
     @available(*, unavailable) required init?(coder: NSCoder) { nil }
@@ -241,6 +245,7 @@ import WebKit
         if appearance.theme != presentation.theme { metal.show(resources.scene(appearance.theme)) }
         presentation = appearance
         controls.presentation = appearance
+        metal.increaseContrast = appearance.teContrast
         input.setKeySounds(appearance.teKeySounds)
         input.knob.reduceMotion = appearance.reduceMotion
         input.lever.reduceMotion = input.knob.reduceMotion
@@ -250,24 +255,35 @@ import WebKit
     func moveLight(to lamp: TEDeckLight.Lamp, _ motion: TEDeckLight.Motion) { metal.moveLight(to: lamp, motion) }
 
     func clear() {
+        // Cancelling input repaints the old frame. Drop its queued press before that can sample the clock.
+        launch.clear()
         input.clear()
         lastFrame = nil
         tourOverlay.tour = nil
-        controls.legends = []
+        controls.printed = nil
         controls.range = nil
         controls.paintRangePreview(nil, lever: 0, reduceMotion: true)
         controls.clearAlertPulse()
         controls.currentTier = nil
         controls.recommendedTier = nil
-        controls.disabled = []
-        metal.apply(pressed: [:], lamps: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
+        controls.disabled = TEControlLayer.disabledWithoutFrame
+        paintWithoutFrame()
+    }
+
+    /// The plate without a frame: every lamp is off, and the lens of Next is dimmed as in the page's own frame.
+    private func paintWithoutFrame() {
+        let lamps = surface.parts.filter { $0.kind == .lamp }.map { HardwareLamp(partId: $0.id, state: .off) }
+        let hardware = HardwareFrame(context: "", viewRevision: 0, lamps: lamps,
+                                     disabled: controls.disabled.map { .init(partId: $0, reason: "") }, a11ySummary: "")
+        metal.apply(hardware: hardware, pressed: [:], knobAngle: nil, leverPosition: nil, focus: nil, reduceMotion: true)
     }
 
     func apply(_ frame: HardwareFrame) {
         let previous = lastFrame
         if let previous, previous.context != frame.context || previous.viewRevision != frame.viewRevision {
+            launch.clear()
             input.clear()
-            controls.legends = []
+            controls.printed = nil
         }
         if frame.tour != previous?.tour || frame.currentLevel != previous?.currentLevel || frame.previewLevel != previous?.previewLevel ||
             frame.recommendedTier != previous?.recommendedTier || frame.fallbackTier != previous?.fallbackTier ||
@@ -275,10 +291,11 @@ import WebKit
         knobLearned = knobLearned || frame.previewLevel != nil
         lastFrame = frame
         tourOverlay.tour = frame.tour
-        if let legends = frame.legends { controls.legends = legends }
+        if let legends = frame.legends { controls.printed = legends }
         controls.currentTier = frame.currentTier
         controls.disabled = Set(frame.disabled.map(\.partId))
         controls.recommendedTier = controls.disabled.contains("knob") ? nil : frame.recommendedTier
+        launch.frameApplied(previous: previous)
         input.update(frame, previous: previous)
         if let previous, previous.context == frame.context, previous.viewRevision == frame.viewRevision,
            previous.lamps.first(where: { $0.partId == "key-alert-lamp" })?.state == .off,
@@ -291,17 +308,20 @@ import WebKit
 
     func paint(_ frame: HardwareFrame) {
         var lamps = frame.lamps.filter { !$0.partId.hasPrefix("tier-lamp-") }
+        // The scale fades with the knob; its lamps and pointer do not change on the way.
+        let hasScale = input.knob.enabled || launch.showsButton
+        let showsPreview = hasScale || input.knob.previewActive
         for level in TEEffortLevel.allCases {
             let code = level.code
             let current = frame.currentTier?.rawValue == code
-            let preview = input.knob.enabled && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
+            let preview = showsPreview && frame.previewTier?.rawValue == code && input.knob.offered.contains(level)
             lamps.append(.init(partId: "tier-lamp-" + code.lowercased(),
                                state: current ? .orange : (preview ? .white : .off)))
         }
         // Main tracks the presented knob angle. With no known current effort the needle follows the preview
         // or the published resting detent.
         let known = frame.currentLevel != nil
-        let fallback = input.knob.enabled && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
+        let fallback = hasScale && frame.fallbackTier?.rawValue == input.knob.real.code ? input.knob.real : nil
         let displayed = frame.previewLevel ?? frame.recommendedTier.flatMap { TEEffortLevel(code: $0.rawValue) } ?? fallback
         let level = known ? input.knob.shown : displayed
         let local = input.knob.enabled && (input.knob.dragMode != nil || input.knob.nextDeadlineMs != nil)
@@ -332,9 +352,19 @@ private final class RangePreviewMark: NSView {
 @MainActor final class TEControlLayer: NSView {
     var surface: ShellLayout.Surface?
     var bundle: VerifiedCockpitBundle?
-    var legends: [HardwareLegend] = [] { didSet { if legends != oldValue { needsDisplay = true } } }
+    /// The print of the page's frames. Nil before the first one and after a clear.
+    var printed: [HardwareLegend]? { didSet { if printed != oldValue { needsDisplay = true } } }
+    /// Without a print from the page, only the keys whose word depends on no account and no reading carry one.
+    var legends: [HardwareLegend] {
+        get { printed ?? (presentation?.locale == .zhCN ? HardwareFixedLegends.zhCN : HardwareFixedLegends.en) }
+        set { printed = newValue }
+    }
     var recommendedTier: HardwareTier? { didSet { if recommendedTier != oldValue { needsDisplay = true } } }
-    var disabled = Set<String>() { didSet { if disabled != oldValue { needsDisplay = true } } }
+    /// Until a frame reports a second page of subscriptions, the word of Next stands in the ink of an unavailable key.
+    static let disabledWithoutFrame: Set<String> = ["key-next"]
+    var disabled = TEControlLayer.disabledWithoutFrame { didSet { if disabled != oldValue { needsDisplay = true } } }
+    /// The stop where the thumb of the drawn plate rests until a frame moves it.
+    static let restingRange = 1
     var range: Int? { didSet { if range != oldValue { needsDisplay = true } } }
     var presentation: CockpitAppearance? { didSet { if presentation != oldValue { needsDisplay = true } } }
     private lazy var rangePreview: NSView = {
@@ -345,6 +375,20 @@ private final class RangePreviewMark: NSView {
         return mark
     }()
     private var previewVisible = false
+    /// Opacity of the printed tiers and their star: they leave with the knob and come back with it.
+    var scalePrint = 1.0 {
+        didSet {
+            guard scalePrint != oldValue, let knob = surface?.parts.first(where: { $0.kind == .knob })?.rect else { return }
+            setNeedsDisplay(CGRect(x: knob.x, y: knob.y, width: knob.w, height: knob.h).insetBy(dx: -48, dy: -28))
+        }
+    }
+
+    private func rangeInk(selected: Bool) -> [Double] {
+        let dark = presentation?.theme == .night
+        if selected { return dark ? B.rangeSelected : S.rangeSelected }
+        if presentation?.teContrast == true { return dark ? B.rangeContrast : S.rangeContrast }
+        return dark ? B.range : S.range
+    }
 
     func paintRangePreview(_ preview: Int?, lever: Double, reduceMotion: Bool) {
         let visible = preview != nil
@@ -357,7 +401,7 @@ private final class RangePreviewMark: NSView {
             let x = min(end - 1, max(start + 1, start + position * P.rangePitch - 0.5))
             mark.frame = CGRect(x: x, y: slider.rect.y + slider.rect.h - 6, width: 1, height: 4)
             let onThumb = position >= lever && position <= lever + 1
-            mark.layer?.backgroundColor = deckColor(onThumb ? P.white : (presentation?.theme == .night ? B.range : S.range))
+            mark.layer?.backgroundColor = deckColor(rangeInk(selected: onThumb))
         }
         if reduceMotion {
             mark.layer?.removeAllAnimations()
@@ -486,13 +530,18 @@ private final class RangePreviewMark: NSView {
                 DeckLine("ModelPlan", P.brandSize, P.medium, dark ? B.brand : S.brand, P.brandTracking)
                     .draw(ctx, box.minX, P.brandBaseline)
             } else if part.kind == .slider {
+                // Without a frame no range is selected, but the word on the thumb still needs the ink made for it.
+                let range = self.range ?? (printed == nil ? Self.restingRange : nil)
                 for (i, id) in ["key-range-today", "key-range-7d", "key-range-30d"].enumerated() {
                     guard let word = legends.first(where: { $0.partId == id })?.text else { continue }
-                    let color = i == range ? P.white : (dark ? B.range : S.range)
+                    let color = rangeInk(selected: i == range)
                     DeckLine(word, P.rangeSize, i == range ? P.semibold : P.medium, color)
                         .draw(ctx, P.rangeFirst + Double(i) * P.rangePitch, P.rangeBaseline, align: 0.5)
                 }
             } else if part.lampStyle == .tier {
+                ctx.saveGState()
+                defer { ctx.restoreGState() }
+                ctx.setAlpha(scalePrint)
                 let code = part.id.dropFirst("tier-lamp-".count).uppercased()
                 guard let i = TEEffortLevel(code: code)?.rawValue else { continue }
                 let current = currentTier?.rawValue == code
@@ -578,6 +627,8 @@ private final class RangePreviewMark: NSView {
         if legend.icon == "next", disabled.contains(legend.partId) { ink = dark ? B.nextDisabled : S.nextDisabled }
         let line = DeckLine(legend.text ?? "", P.keySize, P.medium, ink, page && english ? P.pageTrackingEN : P.keyTracking)
         var x = box.midX - line.width / 2
+        // Keep all four English groups on the same centre, clear of the wider black lens.
+        if page && english { x -= 5 }
         if let icon = legend.icon {
             let gap = page ? (english ? I.pageGapEN : I.pageGap) : (icon == "close" ? I.closeGap : I.smallGap)
             let size = icon == "next" ? I.nextSize : (icon == "alert" ? I.alertSize : I.pageSize)

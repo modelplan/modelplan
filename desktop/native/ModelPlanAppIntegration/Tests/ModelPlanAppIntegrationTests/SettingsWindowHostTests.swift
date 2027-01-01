@@ -30,10 +30,11 @@ import ModelPlanWire
         let host = SettingsWindowHost(application: app, canPresent: { true }, environment: { .init() },
                                       activate: {}, makeSurface: { _ in surface })
         var webBuilds = 0
-        host.makeTEWindow = { webBuilds += 1; return nil }
+        host.makeFirstRunWindow = { webBuilds += 1; return nil }
         await host.present(origin: .userInitiated)
+        await host.present(paneID: "subscriptions", origin: .userInitiated, subscriptionFocus: "codex")
         XCTAssertEqual(webBuilds, 0)
-        XCTAssertEqual(surface.shown, [nil])
+        XCTAssertEqual(surface.shown, [nil, "subscriptions"])
     }
 
     func testD771NativeCatalogueIncludesSettingsAndTEControls() throws {
@@ -87,7 +88,7 @@ import ModelPlanWire
             .init(id: "0000000000000012", name: .init("Codex", "Codex"), plan: "Team", source: .fresh, tool: "codex"),
             .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .stale, tool: "claude"),
             .init(id: "cursor", name: .init("Cursor", "Cursor"), source: .unavailable, isUnstable: true,
-                  causeCode: "file_unreadable", tool: "cursor"),
+                  cause: .words("file_unreadable", tool: "cursor"), tool: "cursor"),
         ]
         app.update(context: context)
         let fixture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
@@ -176,6 +177,27 @@ import ModelPlanWire
         let saved = try XCTUnwrap(app.editor.snapshot?.preferences)
         XCTAssertEqual(try saved.presentedSubscriptionIDs(["0000000000000011", "claude"], includingHidden: true),
                        ["claude", "0000000000000011"])
+    }
+
+    func testD943ARetiredToolOrOneThatIsNotOpenIsOfferedNoRetry() async throws {
+        let (manager, entry, _) = try await TEManagedSubscriptionsTests.manager(.allowed)
+        entry.controller.onRetryTool = { _ in }
+        func row(_ tool: String, code: String) throws -> [String: Any] {
+            var context = manager.editor.context
+            context.subscriptions = [.init(id: "0000000000000011", name: .init("Codex", "Codex"), source: .unavailable,
+                                           cause: .words(code, tool: tool), tool: tool, readRoute: .runtimeRpc)]
+            manager.editor.update(context: context)
+            let rows = try XCTUnwrap(manager.snapshot()["subscriptionTools"] as? [[String: Any]])
+            return try XCTUnwrap(rows.first { ($0["id"] as? String) == "0000000000000011" })
+        }
+        let lost = try row("codex", code: "network")
+        XCTAssertEqual(lost["status"] as? String, "failed")
+        XCTAssertTrue(try XCTUnwrap(lost["actions"] as? [String]).contains("retry"))
+        for (tool, code, status) in [("codex", "unsupported_client", "failed"), ("antigravity", "runtime_missing", "not-open")] {
+            let offered = try row(tool, code: code)
+            XCTAssertEqual(offered["status"] as? String, status, code)
+            XCTAssertFalse(try XCTUnwrap(offered["actions"] as? [String]).contains("retry"), code)
+        }
     }
 
     func testManagementExportsDeclaredPlansAsReadOnlyRowsBesideTools() async throws {
@@ -405,12 +427,12 @@ import ModelPlanWire
         let app = EngineRowsEntry.make(configuration: .init(executableURL: root.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, makeSettingsSurface: { _ in surface }, activateSettings: {})
-        addTeardownBlock { @MainActor in await app.stopLifecycle(); await app.composition.stop() }
+        tearDownOnMain { await app.stopLifecycle(); await app.composition.stop() }
         await app.prepare()
         let key = try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: .command,
             timestamp: 0, windowNumber: 0, context: nil, characters: ",", charactersIgnoringModifiers: ",",
             isARepeat: false, keyCode: 43))
-        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first)
+        let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.keyEquivalent == "," })
         XCTAssertEqual(command.title, "Settings…")
         XCTAssertTrue(command.target === app.settingsHost)
         let shown = expectation(description: "Command-comma opened the shared Settings host")

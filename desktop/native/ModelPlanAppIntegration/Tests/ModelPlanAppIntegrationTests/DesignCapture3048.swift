@@ -55,14 +55,16 @@ private actor CardSlideEngine: EngineClient {
     func show(paneID: String?) {}
     func hide() {}
 }
-@MainActor private final class CardSlideClock { var elapsed = 10.0, wall = Date(), move = 100.0 }
-@MainActor private final class CardSlidePointer { var at = CGPoint(x: 600, y: 450) }
-private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
+@MainActor final class CardSlideClock { var elapsed = 10.0, wall = Date(), move = 100.0 }
+@MainActor final class CardSlidePointer { var at = CGPoint(x: 600, y: 450) }
+enum CardSlidePlace: String, CaseIterable { case right, left, floating }
 
 @MainActor final class DesignCapture3048: XCTestCase {
-    private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
+    static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
     private static let locales: [(name: String, language: SettingsLanguage)] = [("en-US", .english), ("zh-CN", .chinese)]
     private static let states = ["1-open", "2-just-changed", "3-halfway", "4-moved"]
+    private static let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
+                                                visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
 
     private static func file(_ place: CardSlidePlace, _ finish: String, _ locale: String, _ state: String) -> String {
         "card-slide-\(place.rawValue)-\(finish)-\(locale)-\(state).png"
@@ -141,12 +143,12 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
     // MARK: - The app
 
     /// Hosted Macs run with Reduce Motion on, so the card would not slide: NSWorkspace answers `false` until the test ends.
-    private func setSystemReduceMotionOff() throws {
+    func setSystemReduceMotionOff() throws {
         let method = try XCTUnwrap(class_getInstanceMethod(type(of: NSWorkspace.shared),
             #selector(getter: NSWorkspace.accessibilityDisplayShouldReduceMotion)))
         let off: @convention(block) (AnyObject) -> Bool = { _ in false }
         let original = method_setImplementation(method, imp_implementationWithBlock(off))
-        addTeardownBlock { @MainActor in _ = method_setImplementation(method, original) }
+        tearDownOnMain { _ = method_setImplementation(method, original) }
     }
 
     /// Three subscriptions; the second one has a five-hour quota beside the weekly one, so its card is taller.
@@ -193,21 +195,21 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
         return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: json))
     }
 
-    /// Starts the app on its normal entry, lets the pointer open the first cell's card and go on to the second cell,
-    /// takes the four states and stops the app again.
-    private func take(_ place: CardSlidePlace, _ appearance: SettingsTheme, _ language: SettingsLanguage) async throws -> [Taken] {
+    /// Start the normal entry, open the first cell's card and keep the app alive for the capture.
+    func withOpenCard<Result>(_ place: CardSlidePlace, _ appearance: SettingsTheme, _ language: SettingsLanguage,
+                              reduced: Bool, capture: @MainActor (StaticDockPreviewHost, DockInstrumentView, [String],
+                                  CardSlidePointer, CardSlideClock) async throws -> Result) async throws -> Result {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3048-app-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let store = try EngineRowsEntry.makeSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await store.update { p in
             p.showDock = true; p.autoHide = false; p.dockEdge = place == .left ? .left : .right; p.size = .medium; p.magnification = .none
             if place == .floating { p.dockFloating = true; p.dockFloatingSpot = SettingsDockFloating(x: 700, ratio: 0.5) }
-            p.motion = .off; p.language = language; p.te.appearance = appearance; for _ in 0..<16 { p.onboarding.next() }
+            p.motion = reduced ? .on : .off; p.language = language; p.te.appearance = appearance; for _ in 0..<16 { p.onboarding.next() }
         }
         let snapshot = try rows()
         let clock = CardSlideClock(), pointer = CardSlidePointer()
-        let screen = DockDisplayArea(id: "primary", frame: CGRect(x: 0, y: 0, width: 1440, height: 900),
-                                     visibleFrame: CGRect(x: 0, y: 80, width: 1440, height: 795), backingScale: 2)
+        let screen = Self.screen
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: store, createsNativePanels: true, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             dockEnvironment: { .init(displays: [screen], layouts: [], primaryDisplayID: "primary", pointer: pointer.at) },
             deadlineNow: { [clock] in clock.wall }, deadlineElapsed: { [clock] in clock.elapsed },
@@ -219,8 +221,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView
-        var taken: [Taken] = []
-        var failure: Error?
+        let result: Result
         do {
             for _ in 0..<1000 {
                 if !app.lifecyclePaused, view.interactionTargets(edge: .right).count == 3, view.window != nil { break }
@@ -231,6 +232,20 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             guard ids.count == 3 else { throw CancellationError() }
             dock.cardMoveNow = { [clock] in clock.move }
             try await point(at: ids[0], dock, view, pointer, clock)
+            result = try await capture(dock, view, ids, pointer, clock)
+        } catch {
+            await app.stopLifecycle()
+            dock.close()
+            throw error
+        }
+        await app.stopLifecycle()
+        dock.close()
+        return result
+    }
+
+    private func take(_ place: CardSlidePlace, _ appearance: SettingsTheme, _ language: SettingsLanguage) async throws -> [Taken] {
+        try await withOpenCard(place, appearance, language, reduced: false) { dock, view, ids, pointer, clock in
+            var taken: [Taken] = []
             taken.append(try picture(Self.states[0], dock, view))
             try await point(at: ids[1], dock, view, pointer, clock)
             let move = try XCTUnwrap(dock.cardMoveForChecks, "the card is on its way")
@@ -246,17 +261,27 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             dock.stepCardMove()
             XCTAssertNil(dock.cardMoveForChecks, "the card has arrived")
             taken.append(try picture(Self.states[3], dock, view))
+            // This capture stages its own harness. At 2x the pixel centred at
+            // (2.25, 2.25) in each corner must be glass even during the slide.
+            let blue: CGFloat = appearance == .night ? 7 : 11
+            for shot in taken {
+                let pixels = NSBitmapImageRep(cgImage: shot.cardImage)
+                for x in [4, pixels.pixelsWide - 5] {
+                    for y in [4, pixels.pixelsHigh - 5] {
+                        let glass = try XCTUnwrap(pixels.colorAt(x: x, y: y)?.usingColorSpace(.sRGB))
+                        XCTAssertEqual(glass.blueComponent * 255, blue, accuracy: 1, shot.state)
+                        XCTAssertEqual(glass.alphaComponent, 1, accuracy: 1 / 255, shot.state)
+                    }
+                }
+            }
             let widget = taken[0].widget
             XCTAssertEqual(taken[0].card.midX > widget.midX, place == .left, "the card is on the widget's open side")
             if place == .floating {
                 XCTAssertGreaterThan(widget.minX, 100, "the widget floats, away from the left edge")
-                XCTAssertLessThan(widget.maxX, screen.frame.maxX - 100, "and from the right one")
+                XCTAssertLessThan(widget.maxX, Self.screen.frame.maxX - 100, "and from the right one")
             }
-        } catch { failure = error }
-        await app.stopLifecycle()
-        dock.close()
-        if let failure { throw failure }
-        return taken
+            return taken
+        }
     }
 
     /// Moves the pointer onto a cell and waits until that cell's card is shown.
@@ -312,13 +337,13 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
     }
 
     /// A bitmap of `size` points at 2x.
-    private func bitmap(_ size: CGSize) throws -> CGContext {
+    func bitmap(_ size: CGSize) throws -> CGContext {
         try XCTUnwrap(CGContext(data: nil, width: Int(size.width * 2), height: Int(size.height * 2), bitsPerComponent: 8,
             bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
     }
 
     /// The widget's view as it draws itself.
-    private func draw(_ view: NSView) throws -> CGImage {
+    func draw(_ view: NSView) throws -> CGImage {
         let context = try bitmap(view.bounds.size)
         context.translateBy(x: 0, y: view.bounds.height * 2)
         context.scaleBy(x: 2, y: -2)
@@ -331,7 +356,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
 
     /// The card with its subviews. Its rules and time-left markers are plain views whose colour sits on a layer, which
     /// caching a view leaves out, so those are filled in on top (as DesignCapture3051 does).
-    private func draw(card: NSView) throws -> CGImage {
+    func draw(card: DockCardView) throws -> CGImage {
         card.layoutSubtreeIfNeeded()
         let size = card.bounds.size
         XCTAssertGreaterThan(size.height, 1, "The card was not laid out")
@@ -340,6 +365,7 @@ private enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
         card.cacheDisplay(in: card.bounds, to: pixels)
+        XCTAssertNil(card.cardCornersForChecks, "The moving content card has no inset metal frame")
         let context = try bitmap(size)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)

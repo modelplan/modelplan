@@ -13,7 +13,12 @@ struct TEShellDynamicUniforms {
     let tierGeometry = I.tierLitGeometry + I.tierShadeRadii + I.tierShadeCoverage
     let pointer = TEDesignParams.DeckPrint.white + [0.0]
     let tierFinish = I.tierSilverOff + I.tierBlackOff + I.tierEdges + pointer
-    return (glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish).map(Float.init)
+    let lenses = I.barEdges + I.keyLens + I.silverSeat + I.seatFalloff + I.orangeCore + I.orangeRamp
+    let grooves = I.barGroove + I.barShade + I.dotGroove + I.dotShade + I.dotSlope
+    let silverGlow = I.silverWarm + I.silverOrange + I.silverGlow
+    let silverLens = I.silverLens + I.silverEdge + I.silverMiddle + I.silverStrength + I.silverLength
+    let existing = glow + silver + black + I.tierOrange + I.tierWhite + raster + tierGeometry + tierFinish
+    return (existing + lenses + grooves + silverGlow + silverLens).map(Float.init)
   }()
 
 
@@ -23,6 +28,10 @@ struct TEShellDynamicUniforms {
   init(scene: TEShellScene, frame: TEShellAnimator.Frame, layout: TELayout.Surface?, dpr: Double,
        lamp: TEDeckLight.Lamp = .rest) {
     if let moved = lamp.uniform(over: scene.uniforms["uRecLamp"]) { overrides["uRecLamp"] = moved }
+    if let launch = frame.launch {
+      overrides["uTurn"] = [launch.turn, launch.print, launch.button ? 1 : 0, 1 - (launch.fade ?? 1)]
+      overrides["uArcs"] = [launch.arcs, launch.arcs, launch.arcs]
+    }
     // The white line belongs to the physical knob, even before the page has a model.
     let angle = frame.knobAngle ?? 0
     if (frame.knobAngle != nil || layout?.parts.contains(where: { $0.kind == .knob }) == true),
@@ -102,21 +111,30 @@ struct TEShellDynamicUniforms {
       } else if parent.hasPrefix("key-sub-") {
         style = 1
       } else if parent.hasPrefix("key-page-") {
-        style = 2
+        style = parent == "key-page-models" ? 5 : 2
       } else {
         style = parent.hasPrefix("key-model-") ? 3 : 0
       }
       let opacity = frame.disabledLampParents.contains(parent) || frame.disabledLampParents.contains(part.id)
         ? TEDesignParams.LampInk.disabledOpacity : 1
+      // The tier lamps go and come with the print of the scale.
+      let print = style == 4 ? frame.launch?.print ?? 1 : 1
       let start = 8 + index * 8
+      // Page lamps use the key top as their origin. The split bar carries its lower level in place of a radius.
+      var x = rect.x + rect.w / 2, y = rect.y + rect.h / 2, radius = min(rect.w, rect.h) / 2
+      if let key = byID[parent]?.rect, style != 4 {
+        x = key.x + TEDesignParams.LampInk.keyAxis
+        y = key.y + (style == 2 || style == 5 ? 0 : TEDesignParams.LampInk.dotY)
+        if style == 5 { radius = frame.modelsLower }
+      }
       overlay.replaceSubrange(start..<start+8, with: [
-        Float(rect.x + rect.w / 2), Float(rect.y + rect.h / 2), Float(min(rect.w, rect.h) / 2), style,
-        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * (lamp?.opacity ?? 1)),
+        Float(x), Float(y), Float(radius), style,
+        Self.color(lamp?.core), Self.color(lamp?.glowColor), Float(lamp?.glowOpacity ?? 0), Float(opacity * print * (lamp?.opacity ?? 1)),
       ])
     }
   }
 
-  private static func color(_ color: TEShellAnimator.LampColor?) -> Float {
+  static func color(_ color: TEShellAnimator.LampColor?) -> Float {
     switch color {
     case .orange: return 1
     case .white: return 2

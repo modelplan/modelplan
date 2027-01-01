@@ -4,16 +4,6 @@ import CryptoKit
 import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
-import ModelPlanOfficialDock
-
-/// The palette the production Dock builds (T2DockSkin), so synthetic skins draw with every colour key the renderer requires.
-enum ProductionDockPalette {
-    static func make() throws -> [String: DockInk] {
-        let geometry = try T2Geometry.make(subscriptions: [.init(id: "member-a")],
-            input: .init(coordinates: .init(edge: .right, width: 1470, height: 956, menuBarExclusion: 26), diameter: 44))
-        return try T2DockSkin.make(geometry: geometry, rows: [], showsPercentages: true).palette
-    }
-}
 
 /// G3-98: during a ring-click refresh the number never counts; it fades out, stays hidden until the
 /// result lands (or fails, or 3 s pass), then fades in with the value then admitted.
@@ -56,7 +46,10 @@ enum ProductionDockPalette {
             "palette": [:], "text": ["size": 10, "weight": 400], "aliasText": ["size": 10, "weight": 400],
             "stations": ids.enumerated().map { station($0.element, 64 * $0.offset) }]
         var skin = try JSONDecoder().decode(DockInstrumentSkin.self, from: JSONSerialization.data(withJSONObject: json))
-        skin.palette = try ProductionDockPalette.make()
+        let keys = ["body", "case", "track", "notch", "normal", "warning", "critical", "unknown",
+                    "clock", "clockBack", "text", "lcdWhite", "alias", "noticeBlue", "noticeAmber",
+                    "noticeGreen", "noticeWhite", "eventBackdrop", "eventOutline", "emptyFill", "emptyStroke", "emptyText"]
+        skin.palette = Dictionary(uniqueKeysWithValues: keys.map { ($0, DockInk(1, 1, 1)) })
         let renderer = DockInstrumentRenderer(resources: store)
         folderOut = folder
         let view = DockInstrumentView(frame: .zero)
@@ -77,6 +70,8 @@ enum ProductionDockPalette {
         // Result lands: hidden past the 0.6 s sweep, then the NEW value fades in.
         XCTAssertTrue(view.playRefreshSweep("synthetic", reduceMotion: false))
         try await Task.sleep(for: .milliseconds(900))
+        // The frame loop can still be mid fade-out on a busy Mac (#4477).
+        try await waitFrames(view, until: { view.refreshSweepReadoutFramesForChecks.last?.alpha == 0 }, seconds: 10)
         var frames = view.refreshSweepReadoutFramesForChecks
         // The first frame is drawn on a later main-actor turn, so its alpha is only known to be in range.
         XCTAssertTrue((0...1).contains(try XCTUnwrap(frames.first?.alpha)))
@@ -152,6 +147,7 @@ enum ProductionDockPalette {
         // Repeated click on A while its refresh still runs: A stays hidden (no fade back in, no restart).
         XCTAssertTrue(view.playRefreshSweep("a", reduceMotion: false))
         try await Task.sleep(for: .milliseconds(400))
+        try await waitFrames(view, until: { !frames("a").isEmpty }, seconds: 10) // late on a busy Mac (#4477)
         XCTAssertFalse(frames("a").isEmpty)
         XCTAssertTrue(frames("a").allSatisfy { $0.alpha == 0 }, "a repeated click keeps the waiting number hidden")
 

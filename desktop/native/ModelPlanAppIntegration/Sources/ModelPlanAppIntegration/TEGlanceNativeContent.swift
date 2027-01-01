@@ -8,11 +8,11 @@ import ModelPlanWire
 @MainActor final class TEGlanceNativeContent: TEGlanceContent {
     struct Environment {
         /// The rows as they may be shown now (`TEEngineSurfaces.display`).
-        var surface: @MainActor () -> WireSurface
+        var display: @MainActor () -> (surface: WireSurface, countsUsed: Bool)
         /// The usable area of the display the Glance stands on; nil once it is closed.
         var want: @MainActor (CGRect?) -> Void
         /// The unread alerts. The names are those of the rows, by subscription.
-        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool) -> TEGlanceAlerts
+        var alerts: @MainActor (_ names: [String: String], _ now: Date, _ chinese: Bool, _ countsUsed: Bool) -> TEGlanceAlerts
         /// Marks as read: the ids of unread records, and an app update.
         var acknowledge: @MainActor ([String], UUID?) -> Void
         var chinese: @MainActor () -> Bool
@@ -20,6 +20,7 @@ import ModelPlanWire
         var zaiMarkEnabled: Bool
         var now: @MainActor () -> Date
         var addSubscription: @MainActor () -> Void
+        var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
@@ -29,6 +30,8 @@ import ModelPlanWire
 
     let environment: Environment
     var route: ((TEEntry) -> Void)?
+    var panelPress: ((Bool) -> Void)?
+    private var holdingPanel = false
     var onViewChanged: (() -> Void)?
     var enabled = false {
         didSet { if !enabled { didHide() } }
@@ -62,6 +65,7 @@ import ModelPlanWire
     }
 
     func didHide() {
+        endPanelPress()
         shown = false
         ready = nil
         opened = nil
@@ -92,25 +96,27 @@ import ModelPlanWire
     }
 
     @discardableResult private func redraw() -> WireSurface {
-        let surface = environment.surface()
+        let display = environment.display()
+        let surface = display.surface
         guard shown else { return surface }
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        var alerts = environment.alerts(names, now, chinese)
+        var alerts = environment.alerts(names, now, chinese, display.countsUsed)
         if let opened {
             alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
                 || (alerts.update != nil && alerts.update != opened.update)
         }
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
-                                unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
+                                countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
         interaction.show(next.elements.compactMap { element in
             element.action.map { TEGlanceInteraction.Control(target: element.target, action: $0) }
         })
         next.deckPlace = environment.deckPlace()
         next.hovered = interaction.hovered
         next.pressed = interaction.pressed
+        if holdingPanel, next.pressed != .panelKey { endPanelPress() }
         next.focused = interaction.focused
         face.show(next)
         return surface
@@ -130,7 +136,17 @@ import ModelPlanWire
 
     func down(at point: CGPoint, primary: Bool) {
         interaction.down(target(at: point), at: point, primary: primary)
+        if interaction.pressed == .panelKey, !holdingPanel {
+            holdingPanel = true
+            panelPress?(true)
+        }
         redraw()
+    }
+
+    private func endPanelPress() {
+        guard holdingPanel else { return }
+        holdingPanel = false
+        panelPress?(false)
     }
 
     func drag(to point: CGPoint) {
@@ -141,6 +157,7 @@ import ModelPlanWire
 
     func up(at point: CGPoint) {
         let action = interaction.up(target(at: point), at: point)
+        if action == .route(.glanceToDeck) { holdingPanel = false }
         redraw()
         if let action { perform(action) }
     }
@@ -164,14 +181,15 @@ import ModelPlanWire
                 opened = nil
                 environment.acknowledge(read.ids, read.update)
             } else {
-                let unread = environment.alerts([:], environment.now(), environment.chinese())
+                let unread = environment.alerts([:], environment.now(), environment.chinese(), environment.display().countsUsed)
                 opened = (unread.ids, unread.update)
             }
             redraw()
-        case .addSubscription:
+        case .addSubscription, .manageSubscriptions:
             // Settings takes the keyboard: the Glance leaves first, so that it hands it to nobody else.
             route?(.glanceDismiss)
-            environment.addSubscription()
+            if action == .manageSubscriptions { environment.manageSubscriptions() }
+            else { environment.addSubscription() }
         case .reviewConsent(let tool):
             environment.reviewConsent(tool)
             route?(.menuOpenDeck)

@@ -62,7 +62,7 @@ func firstReadPauseEnded(p Paths, tool string) bool {
 		return codexSignedInAgain(p.Cache, CodexHome())
 	}
 	grant, ok := p.ReaderAccessGrant(tool)
-	if !ok || !grant.SavedLogin || nativeReaders[tool] == nil || nativeReaders[tool].Managed == nil {
+	if !ok || !grant.SavedLogin || nativeFor(tool) == nil || nativeFor(tool).Managed == nil {
 		return false
 	}
 	state, err := loadReaderState(p.Cache, tool)
@@ -135,14 +135,14 @@ func planScopeRefresh(p Paths, scope string, now time.Time) (ScopeRefreshPlan, e
 	if nativeOff() {
 		return plan, nil
 	}
-	reader := nativeReaders[definition.Tool]
+	reader := nativeFor(definition.Tool)
 	if reader == nil {
 		return plan, nil
 	}
 	if definition.Class == consent.Credential && reader.Managed != nil {
 		_, plan.Admitted = readerAllowed(p, definition.Tool)
 	} else {
-		selections, err := SelectionsWithAdmission(p, admission)
+		selections, err := selectionsForProvider(p, admission, definition.Tool)
 		if err != nil {
 			return plan, err
 		}
@@ -429,7 +429,7 @@ func localReaderFailure(code string) bool {
 // still waits for its five-minute floor and any Retry-After, and reads under its own consent.
 func RefreshSavedLogins(ctx context.Context, p Paths, now time.Time) error {
 	var ids []string
-	for id, n := range nativeReaders {
+	for id, n := range sharedReaders {
 		if n.Managed != nil {
 			ids = append(ids, id)
 		}
@@ -501,7 +501,7 @@ func lastReadingChange(cache string) time.Time {
 			}
 		}
 	}
-	for provider, n := range nativeReaders {
+	for provider, n := range sharedReaders {
 		if n.Managed == nil {
 			continue
 		}

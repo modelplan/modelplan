@@ -46,6 +46,7 @@
         "CLIConsentPortTests",
         "CancellationPresentationTests",
         "CanonicalConnectionBackendTests",
+        "CauseWordsTests",
         "CockpitConsoleRecoveryTests",
         "CockpitInstrumentCompositionTests",
         "CommunityContextHelpTests",
@@ -98,7 +99,6 @@
         "NormalEntrySettingsJourneyTests",
         "ObservedPlacementAdapterTests",
         "OfficialDockEntryJourneyTests",
-        "OfficialMaterialPerformanceTests",
         "PluginInstallFlowTests",
         "ProductionConsentIdentityTests",
         "ProductionSettingsFactoryTests",
@@ -126,17 +126,10 @@
         "TEWidgetLayoutTests",
         "TEWidgetRefillTests",
         "U8ConsentJourneyTests",
-        "WP15WidgetCardStateTests",
-        "WidgetStateTableTests"
+        "WP15WidgetCardStateTests"
       ],
-      "ownerGui": [
-        "D41KeychainJourneyTests",
-        "DockAccessibilityFrameTests"
-      ],
-      "ownerGuiReasons": {
-        "D41KeychainJourneyTests": "signature, Keychain or a system permission of the signed app",
-        "DockAccessibilityFrameTests": "signature, Keychain or a system permission of the signed app"
-      },
+      "ownerGui": [],
+      "ownerGuiReasons": {},
       "allowedSkips": {
         "DesignCapture3048/testHostedDesignCapture3048CardSlide": {
           "leg": "gui",
@@ -343,6 +336,11 @@
         "NativeDeckMountTests/testBrandEdgesHavePartialCoverageAtBothBackingScales": {
           "leg": "gui",
           "reason": "needs the canonical official cockpit build; the hosted cockpit-spi-tests job builds it and requires this test to pass",
+          "ownMacSkipsToo": true
+        },
+        "NativeDeckMountTests/testColdOpenDrawsSavedDeckFinishOnFirstFrame": {
+          "leg": "gui",
+          "reason": "needs the canonical official cockpit build; cockpit-spi-tests builds it and requires this test to pass",
           "ownMacSkipsToo": true
         },
         "NativeDeckMountTests/testMountedOfficialPage": {

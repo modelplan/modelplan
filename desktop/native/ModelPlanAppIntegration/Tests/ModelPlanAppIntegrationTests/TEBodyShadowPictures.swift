@@ -150,7 +150,7 @@ private struct ShadowPixels {
             panel.contentView = layerView(try face(1), size: size)
             try centre(panel)
             panel.orderFrontRegardless()
-            shadow.place(under: panel, radius: 9, cast: .floatingWidget)
+            shadow.place(under: panel, radius: 9, cast: .window(dark: finish == "black"))
             try await shadowPictures("widget", finish, body: panel, shadow: shadow, bodyImage: face, to: out, notes: &notes)
         } catch { failure = error }
         shadow.detach()
@@ -167,7 +167,9 @@ private struct ShadowPixels {
         let region = shadow.frame, frame = body.frame
         let screen = try XCTUnwrap(NSScreen.screens.first)
         XCTAssertTrue(screen.frame.contains(region), "\(surface): the shadow \(region) is not on the display \(screen.frame)")
-        XCTAssertEqual(region.width, frame.width + 2 * (surface == "widget" ? 16 : 36), accuracy: 0.5, surface)
+        // Ambient offset 16 px plus three 26 px sigmas in the 2x drawing.
+        let margin: CGFloat = (16 + 3 * 26) / 2
+        XCTAssertEqual(region.width, frame.width + 2 * margin, accuracy: 0.5, surface)
         let inside = frame.offsetBy(dx: -region.minX, dy: -region.minY)
         let width = Int(region.width), height = Int(region.height)
         let ground = NSWindow(contentRect: region, styleMask: [.borderless], backing: .buffered, defer: false)
@@ -235,8 +237,8 @@ private struct ShadowPixels {
         return try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: configuration)
     }
 
-    /// The panel's two casts and its outside mask, every length times `scale`, drawn by Core Animation on clear pixels.
-    private static func shadowLayers(_ shadow: TEOuterShadowPanel, scale: CGFloat) throws -> CGImage {
+    /// The panel's two casts, rim and outside mask, every length times `scale`, drawn by Core Animation on clear pixels.
+    static func shadowLayers(_ shadow: TEOuterShadowPanel, scale: CGFloat) throws -> CGImage {
         let width = Int(shadow.frame.width * scale), height = Int(shadow.frame.height * scale)
         var stretch = CGAffineTransform(scaleX: scale, y: scale)
         let root = CALayer(), composite = CALayer(), mask = CAShapeLayer()
@@ -258,6 +260,16 @@ private struct ShadowPixels {
             layer.shadowRadius = cast.shadowRadius * scale
             layer.shadowOpacity = cast.shadowOpacity
             composite.addSublayer(layer)
+        }
+        for edge in shadow.rim {
+            let line = CAShapeLayer()
+            line.frame = root.bounds
+            line.path = edge.path?.copy(using: &stretch)
+            line.fillColor = nil
+            line.strokeColor = edge.strokeColor
+            line.lineWidth = edge.lineWidth * scale
+            line.opacity = edge.opacity
+            composite.addSublayer(line)
         }
         root.addSublayer(composite)
         // Which end of the texture the renderer puts the layer's origin at: a mark at the origin says.

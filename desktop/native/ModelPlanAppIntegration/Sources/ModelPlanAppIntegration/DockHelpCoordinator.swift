@@ -47,6 +47,7 @@ struct DockStatusHelpDismissal {
     private var dismissingMap = false
     private var explanationTask: Task<Void, Never>?
     private var explanationInteraction: DockHelpInteraction?
+    var helpPanelForChecks: HelpOverlayPanel? { presenter?.panelForChecks }
     var shownExplanationForChecks: HelpExplanation? { presenter?.shownExplanationForChecks }
     var shownExplanationFrameForChecks: CGRect? { presenter?.shownExplanationFrameForChecks }
     /// G3-62: the pointer stays on the ignition key after the click that opens the cockpit, and its tip drew over the
@@ -160,16 +161,13 @@ struct DockStatusHelpDismissal {
         dock.dockHelpInteractionDidChange = { [weak self] interaction in self?.interactionDidChange(interaction) }
     }
 
-    /// G3-10: hover (after the 500 ms dwell) or keyboard focus (at once) shows the element's
-    /// explanation; VoiceOver reads the same text on the focused control. Leaving clears it.
+    /// AppKit owns pointer tips. Only keyboard focus presents the G3-10 explanation.
     private func interactionDidChange(_ interaction: DockHelpInteraction?) {
         explanationTask?.cancel(); explanationTask = nil
         presenter?.hideExplanation()
         explanationInteraction = interaction
-        guard let interaction, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
-        let dwell: Duration = interaction.source == .keyboard ? .zero : .milliseconds(500)
+        guard let interaction, interaction.source == .keyboard, !retired, !suspended, !cockpitShowing, mapSurface == nil else { return }
         explanationTask = Task { @MainActor [weak self] in
-            if dwell > .zero { try? await Task.sleep(for: dwell) }
             guard let self, !Task.isCancelled else { return }
             self.explanationTask = nil
             self.presentExplanation(interaction)
@@ -183,11 +181,8 @@ struct DockStatusHelpDismissal {
         let language: InstrumentLanguage = application.latest?.effective.language == .chinese ? .chinese : .english
         guard let explanation = DockHoverExplanation.explanation(anchorID: interaction.anchor.id, language: language,
                                                                  refreshAvailable: dock.ringRefreshAvailable) else { return }
-        if interaction.source == .keyboard {
-            dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
-        }
-        // A pointer explanation never covers the open quota card or a first-use hint.
-        guard presenter?.showsHint != true, interaction.source == .keyboard || dock.card.isHidden else { return }
+        dock.setDockHelpAccessibilityExplanation(explanation.accessibleDescription, for: interaction, on: surface)
+        guard presenter?.showsHint != true else { return }
         _ = presenter?.showExplanation(explanation, id: interaction.receipt.uuidString,
                                         anchor: interaction.anchor.rect, surface: surface)
     }
@@ -258,7 +253,7 @@ struct DockStatusHelpDismissal {
         var anchors = surface.mapAnchors.map { DockRequestedHelpAnchor(id: $0.id, region: $0.region, rect: local($0.rect), visible: $0.visible, caption: $0.caption) }
         if let status = statusAnchor(), viewport.contains(status.frame) {
             mapStatusFrame = status.frame
-            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，选「找到额度条」。" : "Right-click the menu bar icon and choose Find Quota Bar."
+            let caption = application.latest?.effective.language == .chinese ? "右键点菜单栏图标，可显示或隐藏额度条。" : "Right-click the menu bar icon to show or hide the Quota Bar."
             anchors.append(.init(id: "status.menu", region: .sliver, rect: local(status.frame), visible: true, caption: caption))
         } else { mapStatusFrame = nil }
         let blockers = (dock?.dockHelpMapBlockingRects(surface) ?? []).map(local)

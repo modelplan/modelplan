@@ -3,6 +3,7 @@
 // load, visibility, the seen list, the detected tools, then the display. The words the page is checked for live in
 // tests/shared/states/quota.json, never here.
 import { acceptanceFixture } from './acceptance-fixture.mjs';
+import { causeWords } from './quota-display-fixture.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from './fixture.mjs';
 
 /** A Wednesday, so that "Thu 12:42" and "Fri 15:30" are days ahead. The specs run the page in UTC. */
@@ -25,14 +26,20 @@ const REF = { codex: '0000000000000030', claude: '0000000000000031', cursor: '00
 const NAMES = { codex: 'Codex', claude: 'Claude Code', cursor: 'Cursor', gemini: 'Gemini CLI', kimi: 'Synthetic Five',
   antigravity: 'Synthetic Six', zai: 'ZCode' };
 
+// The recovery actions for the quota cases (cli/internal/rows/mapping.go).
+const RECOVERY = {
+  login_expired: 'open_tool', http_401: 'open_settings_consent', network: 'refresh',
+  file_unreadable: 'refresh', keychain_denied: 'open_settings_keychain',
+};
+
 const KINDS = {
   five: { role: 'session', seconds: 18_000, label: { en: '5 hours', zh: '5 小时' }, reset: after(120) },
   week: { role: 'weekly', seconds: 604_800, label: { en: 'Week', zh: '周' }, reset: after(4 * 1440) },
   month: { role: 'monthly', seconds: 2_592_000, label: { en: 'Month', zh: '月' }, reset: IN_12_DAYS },
 };
 
-/** One window. `left` is the remaining percent; `reset: null` is an unknown reset. */
-export const win = (kind, { left = 75, reset = KINDS[kind].reset, full } = {}) => ({ kind, left, reset, full });
+/** One window. `left` is the remaining percent; `reset: null` is an unknown reset; `model` scopes it to one model. */
+export const win = (kind, { left = 75, reset = KINDS[kind].reset, full, model } = {}) => ({ kind, left, reset, full, model });
 const usualWindows = () => [win('five'), win('week')];
 
 /**
@@ -52,7 +59,8 @@ export function sub(id, { name = NAMES[id], ref = REF[id], windows = usualWindow
 /**
  * @param subs the subscriptions the engine sends
  * @param options hidden: ids of the hidden ones; seen: ids in the host's seen list (default: every one with a reference);
- *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}};
+ *  detected: detected tool ids; scope: the selected id; busy; readersOff; forecasts: {id: {window: runsOutAt}}, where
+ *  null is a window that lasts to its reset;
  *  resetEvents; peaks; history: whether the shared synthetic local history rides along; resetCards: {id: count};
  *  showUsed: the host's "show used" preference.
  */
@@ -69,6 +77,8 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
       remainingPercent: w.left, resetsAt: w.reset, observedAt: s.observed, current: !s.failure,
       validUntil: freshUntil, displayUntil: s.expired ? after(-1, now) : w.reset ?? after(1440, now),
       ...(w.full === undefined ? {} : { full: w.full }),
+      ...(w.model ? { id: w.kind + ':' + w.model, limitKey: w.model, poolKey: w.model, modelScope: { models: [w.model] },
+        label: { en: 'Opus', zh: 'Opus' } } : {}),
     }));
     const account = s.consent ? null : {
       kind: s.api ? 'api' : 'subscription', subscriptionRef: s.ref, accountLocator: null,
@@ -83,9 +93,13 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
         recordAt: after(-0.1, now), expiresAt: after(5, now), phase: 'model' }] : [],
     };
     const code = s.reason ?? s.failure ?? (s.never ? 'not_read_yet' : 'ok');
+    const cause = causeWords(s.id, code);
+    const action = RECOVERY[code];
     return { ...template, id: s.id, vendorKey: s.id, name: { en: s.name, zh: s.name }, order: index + 1, expiresAt: null,
       refreshNotBefore: undefined, state: s.state, consent: s.consent ? 'unset' : 'allowed',
-      reason: { code, text: { en: 'Synthetic reason', zh: '模拟原因' } },
+      // The row says its cause in the engine's words, like its account's failure.
+      reason: { code, text: cause.text ?? { en: 'Synthetic reason', zh: '模拟原因' } },
+      nextStep: action ? { action, text: cause.nextStep } : null,
       // The engine (cli/internal/rows/build.go) keeps a tool with no reading off the Dock surface, which this page lists.
       surfaces: s.never || s.consent ? ['menu', 'settings'] : ['dock', 'menu', 'settings'],
       accounts: account ? [account] : [] };
@@ -96,8 +110,9 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
   else delete data.history;
   const refOf = id => subs.find(s => s.id === id)?.ref;
   data.details.forecasts = Object.entries(forecasts).flatMap(([id, windows]) => Object.entries(windows)
-    .map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt, pace: 'tight',
-      basis: 'recent-rate', observedAt: subs.find(s => s.id === id).observed })));
+.map(([windowId, runsOutAt]) => ({ source: id, subscriptionRef: refOf(id), windowId, runsOutAt,
+      pace: runsOutAt ? 'tight' : 'on_track', basis: runsOutAt ? 'recent-rate' : 'none',
+      observedAt: subs.find(s => s.id === id).observed })));
   data.details.resetEvents = resetEvents;
   data.details.peaks = peaks;
   if (resetCards) data.details.subscriptions = Object.entries(resetCards).map(([id, count]) => {
@@ -131,14 +146,14 @@ export const resetEvent = (status, at, { rowId = 'codex' } = {}) => ({ version: 
 export const weekdayPeaks = (rowId, status = 'published') => ['23', '24', '25', '28', '29', '30'].map(day =>
   ({ rowId, status, startsAt: `2026-12-${day}T10:00:00Z`, endsAt: `2026-12-${day}T18:00:00Z` }));
 
-/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. */
-export async function openDeck(page, what, locale, { expect }) {
+/** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. `query` adds to the page's address. */
+export async function openDeck(page, what, locale, { expect, query = '' }) {
   await page.clock.setFixedTime(new Date(what.now));
   await page.addInitScript(() => {
     window.sent = [];
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
-  await page.goto('/?skin=te&form=deck&pageId=' + pageId);
+  await page.goto('/?skin=te&form=deck&pageId=' + pageId + query);
   const send = commands();
   const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
     ? null : window.modelPlanCockpit.reject(), send(type, payload)), type + ' rejected').toBeNull();
@@ -165,23 +180,4 @@ export async function screenText(page) {
           (getComputedStyle(node).display === 'inline' ? '' : '\n');
     return walk(screen);
   })).replace(/[ \t ]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim();
-}
-
-/** One row of the host's snapshot for the Subscriptions window. */
-export const panelTool = (id, extra = {}) => ({ id, name: NAMES[id], plan: '', status: 'reading', attached: true,
-  routes: ['local'], location: 'Local runtime interface', last: '', actions: ['dismiss'], ...extra });
-
-/** Opens the Subscriptions window, where a subscription is hidden and restored. */
-export async function openSubscriptions(page, tools, locale, { expect }) {
-  await page.setViewportSize({ width: 536, height: 448 });
-  await page.addInitScript(() => {
-    window.sent = [];
-    window.webkit = { messageHandlers: { tePanel: { postMessage: raw => window.sent.push(JSON.parse(raw)) },
-      tePanelReady: { postMessage() {} } } };
-  });
-  await page.goto('/?skin=te&panel=subscriptions&pageId=' + pageId);
-  const snapshot = { version: 1, locale, theme: 'day', reduceMotion: true, appearance: 'system', motion: 'system',
-    contrast: false, channel: 'stable', canUpdate: false, keySounds: false, haptics: true, selfTest: true,
-    appVersion: '1.0.0', subscriptionTools: tools };
-  expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), snapshot)).toBe(true);
 }

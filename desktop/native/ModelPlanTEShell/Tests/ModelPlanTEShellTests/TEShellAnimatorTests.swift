@@ -1,9 +1,115 @@
 // SPDX-License-Identifier: MIT
+import Foundation
 import ModelPlanShellInterface
 import ModelPlanTEShell
 import XCTest
 
 final class TEShellAnimatorTests: XCTestCase {
+  func testModelsPresentationSurvivesHardwareFrameRoundTrip() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    func apply(_ lamp: String) throws -> TEShellAnimator.Frame {
+      let json = """
+        {"context":"deck-1","viewRevision":3,"lamps":[\(lamp),
+          {"partId":"key-sub-1-lamp","state":"white","breathing":false}],
+          "disabled":[],"a11ySummary":""}
+        """
+      let frame = try JSONDecoder().decode(HardwareFrame.self, from: Data(json.utf8))
+      let encoded = try JSONSerialization.jsonObject(with: JSONEncoder().encode(frame)) as? NSDictionary
+      XCTAssertEqual(encoded, try JSONSerialization.jsonObject(with: Data(json.utf8)) as? NSDictionary)
+      animator.setHardwareLamps(frame.lamps, disabled: [])
+      return try XCTUnwrap(animator.nextFrame())
+    }
+    let flat = #"{"partId":"key-page-models-lamp","state":"orange"}"#
+    let steady = #"{"partId":"key-page-models-lamp","state":"orange","breathing":false}"#
+    let off = #"{"partId":"key-page-models-lamp","state":"off"}"#
+    XCTAssertEqual(try apply(flat).modelsLower, 0)
+    XCTAssertTrue(animator.isBreathing)
+    clock.advance(600)
+    XCTAssertEqual(try apply(steady).modelsLower, 1)
+    XCTAssertFalse(animator.isBreathing)
+    XCTAssertEqual(try apply(flat).modelsLower, 0)
+    XCTAssertFalse(animator.isBreathing)
+    XCTAssertEqual(try apply(steady).modelsLower, 1)
+    XCTAssertEqual(try apply(off).modelsLower, 1)
+    clock.advance(160)
+    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+  }
+
+  func testModelsBreathIsContinuousAtDisplayCadenceForThreeCycles() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    let id = "key-page-models-lamp"
+    let lamps = [HardwareLamp(partId: id, state: .orange)]
+    var previous = 0.0
+    for tick in 0...432 {
+      // Repeated snapshots must leave the phase alone.
+      animator.setHardwareLamps(lamps, disabled: [])
+      let frame = try XCTUnwrap(animator.nextFrame())
+      let expected = 0.55 * (1 - cos(2 * .pi * Double(tick) / 144)) / 2
+      XCTAssertEqual(frame.lamps[id]?.core, .orange)
+      XCTAssertEqual(frame.modelsLower, expected, accuracy: 1e-9)
+      XCTAssertLessThanOrEqual(abs(frame.modelsLower - previous), 0.55 * sin(.pi / 144) + 1e-9)
+      XCTAssertEqual(animator.isBreathing, tick < 432)
+      previous = frame.modelsLower
+      clock.set(Double(tick + 1) * 1000 / 60)
+    }
+    XCTAssertNil(animator.nextFrame())
+    XCTAssertFalse(animator.isAnimating)
+  }
+
+  func testModelsExitStartsAtCurrentLevelAndReentryStartsAtZero() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    let id = "key-page-models-lamp"
+    animator.setLamps([id: .orange])
+    clock.advance(600)
+    let before = try XCTUnwrap(animator.nextFrame())
+    XCTAssertEqual(before.modelsLower, 0.275, accuracy: 1e-9)
+    animator.setLamps(["key-page-usage-lamp": .orange])
+    let exit = try XCTUnwrap(animator.nextFrame())
+    XCTAssertEqual(exit.modelsLower, before.modelsLower)
+    XCTAssertFalse(animator.isBreathing)
+    XCTAssertTrue(animator.isAnimating)
+    clock.advance(80)
+    let fading = try XCTUnwrap(animator.nextFrame()).modelsLower
+    XCTAssertGreaterThan(fading, 0)
+    XCTAssertLessThan(fading, before.modelsLower)
+    clock.advance(80)
+    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+    XCTAssertFalse(animator.isAnimating)
+    animator.setLamps([id: .orange])
+    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+    XCTAssertTrue(animator.isBreathing)
+  }
+
+  func testModelsReduceMotionAndOpening3DStopBreathing() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    let lamps = ["key-page-models-lamp": TEShellAnimator.LampColor.orange]
+    animator.setLamps(lamps)
+    clock.advance(1200)
+    XCTAssertEqual(try XCTUnwrap(animator.nextFrame()).modelsLower, 0.55, accuracy: 1e-9)
+    animator.reduceMotion = true
+    XCTAssertEqual(animator.nextFrame()?.modelsLower, 0)
+    XCTAssertFalse(animator.isBreathing)
+    animator.setLamps([:])
+    animator.setLamps(lamps)
+    XCTAssertFalse(animator.isBreathing)
+    animator.reduceMotion = false
+    animator.setLamps(lamps, models3D: true)
+    XCTAssertEqual(animator.nextFrame()?.modelsLower, 1)
+    XCTAssertFalse(animator.isBreathing)
+    animator.setLamps(lamps)
+    let lastDrawn = try XCTUnwrap(animator.nextFrame())
+    animator.setLamps([:])
+    animator.setLamps(lamps)
+    clock.advance(1200)
+    XCTAssertNil(animator.nextFrame(), "Reentry leaves the last drawn frame intact")
+    XCTAssertEqual(lastDrawn.modelsLower, 0)
+    XCTAssertFalse(animator.isBreathing)
+  }
+
   func testOrangeCoreSwitchesImmediatelyWhileThePreviousGlowFades() throws {
     let clock = TEManualClock()
     let animator = TEShellAnimator(clock: clock)

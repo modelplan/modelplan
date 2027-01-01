@@ -45,6 +45,8 @@ type placeInput struct {
 	consent    rows.Consent
 	before     bool
 	kept       time.Duration // the last reading still runs this long; zero: there is none
+	paused     bool          // no read of this tool ever succeeded, and automatic reading has stopped (#3001)
+	apiKey     bool          // the read went out with a key, for a tool that also has a sign-in (#4290)
 	want       string
 }
 
@@ -81,7 +83,7 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 	ref := placeRef
 	profile := rows.ProfileState{ToolID: tool, ProfileKey: "p", LatestAttempt: rows.AttemptResultFailed, AttemptedAt: in(0), LastFailure: &rows.FailureInput{Code: c.code, At: in(0)}}
 	input := rows.Input{Now: now,
-		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true}},
+		Catalogue: []rows.CatalogueEntry{{ToolID: tool, Detected: true, ReaderExists: true, NeverRead: c.paused}},
 		Consents:  []rows.ConsentRecord{{ToolID: tool, State: c.consent}}}
 	if c.kept > 0 {
 		profile.ObservedAt = in(-2 * hour)
@@ -94,6 +96,9 @@ func placeProjection(tool string, c placeInput) rows.Projection {
 		input.Accounts = []rows.AccountInput{account}
 	}
 	input.Profiles = []rows.ProfileState{profile}
+	if c.apiKey {
+		input.Sources = []rows.SourceState{{ToolID: tool, Source: tool, APIKey: true}}
+	}
 	if c.before {
 		input.Established = map[string]rows.Established{tool: {SubscriptionRefs: []string{ref}, ReadAt: map[string]time.Time{ref: *in(-6 * 24 * hour)}}}
 	}
@@ -120,7 +125,7 @@ func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool stri
 		switch {
 		case row.Mark == wire.SurfaceMarkQuestion && strings.HasSuffix(row.Value.EN, "40") && row.Emphasis == wire.SurfaceEmphasisNone:
 			found = placeAsking
-			if cause, ok := causeWords(rows.Code(c.code)); form == "Glance" && (!ok || row.Plan != cause) {
+			if cause := askingCause(tool, rows.Code(c.code)); form == "Glance" && row.Plan != cause {
 				t.Errorf("%s: plan %+v, want the cause %+v", where, row.Plan, cause)
 			}
 		case row.Mark == wire.SurfaceMarkQuestion:
@@ -132,6 +137,20 @@ func placeOf(t *testing.T, where, form string, list []wire.SurfaceRow, tool stri
 		}
 	}
 	return cmp.Or(found, placeNone)
+}
+
+// askingCause is the cause that a kept reading behind "?" names: the engine's words for the tool (#3313).
+func askingCause(tool string, code rows.Code) rows.Text {
+	// A tool that is only read with a key says that the key was rejected (#4290).
+	if code == rows.CodeHTTP401 {
+		switch tool {
+		case "zai":
+			return text("GLM 密钥被拒绝", "GLM key rejected")
+		case "minimax", "opencodego", "deepseek":
+			return text("密钥被拒绝", "Key rejected")
+		}
+	}
+	return rows.Describe(code).Text
 }
 
 // D943 (#2990): every tool of the catalogue against every class of cause, on the Glance and the widget. The engine's rows of
@@ -172,6 +191,11 @@ func TestD943EveryToolFollowsTheClassOfItsCause(t *testing.T) {
 			row := placeProjection(tool, c).Rows[0]
 			for i := range row.Accounts {
 				row.Accounts[i].Plan, row.Accounts[i].Kind = rows.Plan{ID: "unknown"}, ""
+				if last := row.Accounts[i].LastFailure; last != nil {
+					// Compare placement across tools. Their words and recovery actions can differ.
+					said := rows.Describe(last.Code).Text
+					last.Text, last.NextStep, last.Action = &said, nil, ""
+				}
 			}
 			accounts, err := json.Marshal(row.Accounts)
 			if err != nil {

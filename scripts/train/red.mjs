@@ -13,7 +13,8 @@
 //      candidates, a direct push, an unreadable diff, infrastructure, a mix, only inert changes, a train revert) is
 //      ambiguous and goes to the qualified fixer, never to a revert.
 //   4. One incident issue (label train-red) per red range, keyed green..first-red; later reds of the same streak update
-//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not. The
+//      it. It closes once green reaches its first red, or is superseded when green moved but the red did not; never
+//      while an open pull request names it as its issue (#4281): the queue would refuse that repair. The
 //      attribution is recomputed from GitHub on every pass. With TRAIN_REVERT=on a proved culprit without a recorded
 //      revert PR is emitted as a revert plan on every pass (macrevb-1544-5); scripts/train/revert.mjs re-verifies it and is
 //      idempotent: it finds and records an existing revert PR (by its branch) instead of opening another.
@@ -27,11 +28,12 @@
 import { appendFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { failedTestIds, readJobAnnotations, testIds } from "./test-evidence.mjs";
-import { client } from "../merge-gates/github.mjs";
+import { ownIssues } from "../approved-target.mjs";
+import { askAgain, client } from "../merge-gates/github.mjs";
 import { capacityNotes, isCapacityMiss, trainUnstarted } from "../merge-gates/hosted-retry.mjs";
 import { SHARED_MAC_GROUP_NAMES } from "./shared-mac.mjs";
 import { replacementFor } from "./fallback.mjs";
-import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs } from "./train.mjs";
+import { POLICY, allLegs, evaluateSha, latestPerSha, readGreen, gitTools, judgeTrain, earlierAttemptJobs, interruptedHeadless, headlessLoss, headlessReleased } from "./train.mjs";
 
 export const LABEL = "train-red";
 export const INERT = Object.freeze([/^docs\//, /^[^/]+\.md$/]);
@@ -213,7 +215,10 @@ export function renderIncident(input, repo) {
 // -> {rerun: run id | null, incident: {fingerprint, green, red, latest, run, attempt, failed} | null,
 //     close: [{number, why}]}
 // Reduced historical coverage withholds full proof but is not a red-train incident.
-const isRed = ({ train }) => train.state === "fail";
+// A lost headless Mac can need the ordinary retry when requeue did not run.
+// Only the first attempt qualifies, so a loss alone never opens an incident.
+const isRed = ({ train }) => train.state === "fail" ||
+  (train.state === "unverified" && train.attempt === 1 && train.failed.length === 1 && train.failed[0].notRun);
 export function plan({ green, records, open, isAncestor }) {
   const reds = records.filter(isRed);
   const first = reds.at(-1) ?? null; // the oldest red after green
@@ -291,9 +296,13 @@ async function ordinaryRetryAfterAcquisition(gh, run, cache, train) {
     if (n > 1) {
       const rerun = current.map((j) => previous.get(j.name)).filter(Boolean);
       if (rerun.some((j) => j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)
-          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))))) return false;
-      const notes = await capacityNotes(gh, rerun, trainUnstarted);
-      if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+          && (sharedJobs.has(j.name) || trainLegs.some((leg) => leg.match(j))) && !headlessLoss(j))) return false;
+      if (rerun.some((j) => headlessLoss(j) || headlessReleased(j))) {
+        if ([...previous.values()].some((j) => j.steps?.some((step) => step.conclusion === "failure"))) return false;
+      } else {
+        const notes = await capacityNotes(gh, rerun, trainUnstarted);
+        if (!rerun.some((j) => isCapacityMiss(j, notes, trainUnstarted))) return false;
+      }
     }
     for (const j of current) {
       seen.add(j.id);
@@ -313,15 +322,18 @@ async function jobTests(job, step, repo, subtests) {
   const headers = { "user-agent": "modelplan-train-red" };
   if (token) headers.authorization = "Bearer " + token;
   try {
-    const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
-      headers, signal: AbortSignal.timeout(15000),
+    const log = await askAgain(async () => {
+      const response = await fetch(`https://api.github.com/repos/${repo}/actions/jobs/${job.id}/logs`, {
+        headers, signal: AbortSignal.timeout(15000),
+      });
+      return response.ok ? response.text() : null;
     });
-    if (!response.ok) return [];
+    if (log === null) return [];
     const failed = job.steps.find((s) => s.name === step && s.conclusion === "failure");
     const start = Date.parse(failed.started_at);
     const end = Date.parse(failed.completed_at);
     if (!Number.isFinite(start) || !Number.isFinite(end) || end < start) return [];
-    const lines = (await response.text()).split("\n").map((line) => {
+    const lines = log.split("\n").map((line) => {
       const stamp = /^\d{4}-\d\d-\d\dT[\d:.]+Z /.exec(line);
       if (!stamp) return "";
       const time = Date.parse(stamp[0].trim());
@@ -407,6 +419,19 @@ export async function latestRunAt(gh, sha) {
   return latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main&head_sha=" + sha, "workflow_runs", 100)).get(sha) ?? null;
 }
 
+// #4281: the open pull requests that name one of the issues as their own ("Closes" or "Part of"), by the rule of the gate
+// that refuses a queued pull request whose issue is closed (approved-target.mjs). Returns issue number -> pull requests.
+// An incomplete list closes nothing: the pass fails and the next one reads again.
+async function openRepairs(gh, repo, numbers) {
+  const { items, complete } = await gh.pages("/pulls?state=open", null, 3000);
+  if (!complete) throw new Error("the open pull requests were not read completely: no incident is closed");
+  const repairs = new Map();
+  for (const pr of items) {
+    for (const n of ownIssues(pr.body, repo)) if (numbers.includes(n)) repairs.set(n, [...(repairs.get(n) ?? []), pr.number]);
+  }
+  return repairs;
+}
+
 // A later red train must not block an already proven release candidate.
 async function createIncident(gh, issue, say) {
   let milestone;
@@ -444,7 +469,11 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
       : { sha, train: { state: "pending", run: run.id, status: run.status } };
     // A cancelled run alone is not a product incident, but cancellation must
     // not hide a product failure that already ran on this exact commit.
-    if (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product")) continue;
+    const lost = record.train.state === "unverified" && record.train.failed?.some((failure) => failure.notRun);
+    if (lost || (run.conclusion === "cancelled" && !record.train.failed?.some((failure) => failure.cls === "product"))) {
+      if ([...runs.values()].some((r) => r.id > run.id) ||
+          !await interruptedHeadless(gh, run, cache.get(run.id + "#" + run.run_attempt))) continue;
+    }
     records.push(record);
   }
   const firstRed = records.findLast(isRed);
@@ -461,13 +490,14 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
     const fresh = await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 100);
     const newest = latestPerSha(fresh).get(p.rerunSha) ?? exact;
     const sameAttempt = (r) => r?.id === p.rerun && r.status === "completed" && r.run_attempt === p.rerunAttempt;
-    if (!sameAttempt(exact) || !sameAttempt(newest)) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
+    const train = records.find((e) => e.sha === p.rerunSha).train;
+    const superseded = train.state === "unverified" && [...latestPerSha(fresh).values()].some((r) => r.id > p.rerun);
+    if (!sameAttempt(exact) || !sameAttempt(newest) || superseded) say({ deferred: p.rerun, why: "run " + p.rerun + " is no longer the newest completed run at " + p.rerunSha.slice(0, 12) });
     else {
       // Rerunning every failed job would also start hosted misses that a replacement already covered. Then rerun one failed leg
       // only; the others are not reproduced, so the attribution goes to the fixer. Not with MAC_POOL_INVENTORY off.
       const all = Array.from({ length: p.rerunAttempt }, (_, i) => cache.get(p.rerun + "#" + (i + 1)) ?? []).flat();
       const covered = switchOn && all.some((j) => replacementFor(all, j));
-      const train = records.find((e) => e.sha === p.rerunSha).train;
       // A failure outside every named check has the physical job's name as its key, not a leg's (#2555).
       const physical = (key) => all.filter((j) => j.name === key && j.runner_name && ["failure", "cancelled", "timed_out"].includes(j.conclusion)).at(-1)?.id;
       const target = covered ? train.failed.map((f) => train.legs.find((l) => l.key === f.key && l.id != null)?.id ?? physical(f.key)).find(Boolean) : null;
@@ -509,7 +539,10 @@ export async function runRed({ gh, tools, incidentOn = false, revertOn, dryRun =
       say({ incident: number, attribution: state.attribution.kind, revert });
     }
   }
+  // Read last, so that a repair opened during this pass counts.
+  const repairs = p.close.length ? await openRepairs(gh, repo, p.close.map((c) => c.number)) : new Map();
   for (const c of p.close) {
+    if (repairs.has(c.number)) { say({ kept: c.number, repairs: repairs.get(c.number) }); continue; }
     if (dryRun) continue; // The initial plan already reports the closures.
     await gh.post("/issues/" + c.number + "/comments", { body: c.why + ". Closing." });
     await gh.patch("/issues/" + c.number, { state: "closed", state_reason: "completed" });

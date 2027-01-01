@@ -389,19 +389,14 @@ func (u agUsage) sharesIdentity(o agUsage) bool {
 }
 
 type agAttempt struct {
-	u    agUsage
-	used bool
+	u     agUsage
+	model string // the match key's model: empty where models are not compared
+	used  bool
 }
 
 // agRecorded holds the attempts that the generations of one step count, to match the step's
 // copies one to one.
 type agRecorded []agAttempt
-
-func (r *agRecorded) add(usages []agUsage) {
-	for _, u := range usages {
-		*r = append(*r, agAttempt{u: u})
-	}
-}
 
 // reserve keeps an attempt matched by identity from also covering another by its counters.
 func (r agRecorded) reserve(u agUsage) {
@@ -412,13 +407,20 @@ func (r agRecorded) reserve(u agUsage) {
 	}
 }
 
-// take matches by counters. At least one side has no identity: two different IDs are two calls.
-func (r agRecorded) take(u agUsage) bool {
+// take matches by counters, and by model when every attempt with these counters has one. At least
+// one side has no identity: two different IDs are two calls.
+func (r agRecorded) take(u agUsage, model string) bool {
+	byModel := model != "" && !slices.ContainsFunc(r, func(a agAttempt) bool {
+		return a.model == "" && a.u.counters() == u.counters()
+	})
 	for _, unkeyed := range []bool{true, false} {
 		if !unkeyed && len(u.identityKeys()) > 0 {
 			break
 		}
 		for i := range r {
+			if byModel && r[i].model != model {
+				continue
+			}
 			if !r[i].used && (len(r[i].u.identityKeys()) == 0) == unkeyed && r[i].u.counters() == u.counters() {
 				r[i].used = true
 				return true
@@ -428,8 +430,7 @@ func (r agRecorded) take(u agUsage) bool {
 	return false
 }
 
-// An unlinked mirror may carry an enum on only one side. Match the raw
-// counters before resolving models or applying any timestamp fallback.
+// An unlinked mirror may carry an enum on only one side, so the counters leave the model out.
 func (u agUsage) counters() agUsage {
 	return agUsage{
 		input: u.input, totalOut: u.totalOut, cacheCreate: u.cacheCreate,
@@ -437,9 +438,40 @@ func (u agUsage) counters() agUsage {
 	}
 }
 
+// agMirrorKey groups unlinked attempts by time and counters. model is set only when every attempt
+// of the group has a known one.
 type agMirrorKey struct {
 	ts     int64
 	counts agUsage
+	model  string
+}
+
+// agKnownModel is the model reporting gives an attempt by its own enum or its row's name. It is
+// empty when neither names a reviewed model: a borrowed name or a placeholder proves no difference.
+func agKnownModel(u agUsage, row string, rowID uint64, labels map[string]string) string {
+	model, _ := agEventModel(u, agContext{labels: labels, model: row, modelID: rowID})
+	if agResolution(model) != 2 {
+		return ""
+	}
+	return model
+}
+
+// attemptModel is the known model of one of the generation's attempts.
+func (g *agGeneration) attemptModel(u agUsage, labels map[string]string) string {
+	return agKnownModel(u, g.rowModel(labels), g.modelID, labels)
+}
+
+// rowModel is the generation's own name, else the one its answer's enum gives.
+func (g *agGeneration) rowModel(labels map[string]string) string {
+	model := agRowModel(g.model, g.modelID, labels)
+	if model == "" && g.usage != nil {
+		model = agModelFromID(g.usage.modelID, labels)
+	}
+	return model
+}
+
+func (s agStep) attemptModel(u agUsage, labels map[string]string) string {
+	return agKnownModel(u, agRowModel(s.model, s.modelID, labels), s.modelID, labels)
 }
 
 type agMirror struct {
@@ -450,32 +482,59 @@ type agMirror struct {
 type agMirrors struct {
 	byID           map[string]*agMirror
 	keyed, unkeyed map[agMirrorKey][]*agMirror
-	counts         map[agUsage]bool // true when a generation without an ID has these counters
+	listed         map[agMirrorKey][]*agMirror
+	counts         map[agMirrorKey]bool // true when a generation without an ID has these counters
+	nameless       map[agMirrorKey]bool // the groups with an attempt of no known model
 }
 
 func newAgMirrors() agMirrors {
 	return agMirrors{
-		byID:    make(map[string]*agMirror),
-		keyed:   make(map[agMirrorKey][]*agMirror),
-		unkeyed: make(map[agMirrorKey][]*agMirror),
-		counts:  make(map[agUsage]bool),
+		byID:     make(map[string]*agMirror),
+		keyed:    make(map[agMirrorKey][]*agMirror),
+		unkeyed:  make(map[agMirrorKey][]*agMirror),
+		listed:   make(map[agMirrorKey][]*agMirror),
+		counts:   make(map[agMirrorKey]bool),
+		nameless: make(map[agMirrorKey]bool),
 	}
 }
 
-func (m agMirrors) add(g *agGeneration, u agUsage) {
-	if !u.tokenBearing() {
-		return
+// note records an attempt's group before any key is made. An undated attempt can stand for one of
+// any time, so the undated group also holds every dated attempt with the same counters.
+func (m agMirrors) note(ts int64, u agUsage, model string) {
+	if model == "" {
+		m.nameless[agMirrorKey{ts: ts, counts: u.counters()}] = true
+		m.nameless[agMirrorKey{counts: u.counters()}] = true
 	}
-	key := agMirrorKey{g.ts, u.counters()}
+}
+
+// key names the model only in a group where every attempt has one. Any other group matches by time
+// and counters alone.
+func (m agMirrors) key(ts int64, u agUsage, model string) agMirrorKey {
+	key := agMirrorKey{ts: ts, counts: u.counters()}
+	if !m.nameless[key] {
+		key.model = model
+	}
+	return key
+}
+
+func (m agMirrors) add(g *agGeneration, u agUsage, model string) {
+	key := m.key(g.ts, u, model)
 	entry := &agMirror{gen: g}
 	ids := u.identityKeys()
-	m.counts[key.counts] = m.counts[key.counts] || len(ids) == 0
+	for _, id := range ids {
+		m.byID[id] = entry
+	}
+	if len(g.stepIdx) > 0 {
+		// A listed answer can also appear under another index. Only a dated
+		// primary without IDs may claim this fallback.
+		m.listed[key] = append(m.listed[key], entry)
+		return
+	}
+	undated := m.key(0, u, model)
+	m.counts[undated] = m.counts[undated] || len(ids) == 0
 	if len(ids) == 0 {
 		m.unkeyed[key] = append(m.unkeyed[key], entry)
 		return
-	}
-	for _, id := range ids {
-		m.byID[id] = entry
 	}
 	m.keyed[key] = append(m.keyed[key], entry)
 }
@@ -503,17 +562,16 @@ func agTakeMirror(queue map[agMirrorKey][]*agMirror, key agMirrorKey) *agGenerat
 
 // Two calls with different IDs stay distinct. A trajectory timestamp
 // dates a conversation, so it cannot establish a match between calls.
-func (m agMirrors) take(ts int64, u agUsage) (gen *agGeneration, ambiguous bool) {
-	key := agMirrorKey{ts, u.counters()}
-	if ts == 0 {
-		unkeyed, found := m.counts[key.counts]
+func (m agMirrors) take(key agMirrorKey, u agUsage) (gen *agGeneration, ambiguous bool) {
+	if key.ts == 0 {
+		unkeyed, found := m.counts[key]
 		return nil, unkeyed || (found && len(u.identityKeys()) == 0)
 	}
 	gen = m.takeCounts(key, u)
 	if gen != nil {
 		return gen, false
 	}
-	key.ts = 0
+	key = m.key(0, u, key.model)
 	return nil, len(m.unkeyed[key]) > 0 || (len(u.identityKeys()) == 0 && len(m.keyed[key]) > 0)
 }
 
@@ -540,6 +598,7 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 	answered := slices.ContainsFunc(linked, (*agGeneration).answered)
 	covering := map[*agGeneration]bool{}
 	var recorded agRecorded
+	key := func(u agUsage) agMirrorKey { return mirrors.key(s.ts, u, s.attemptModel(u, labels)) }
 	cover := func(g *agGeneration, stands bool) {
 		if covering[g] {
 			return
@@ -550,7 +609,14 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 		if stands { // the step's own primary stands for the generation's
 			usage = nil
 		}
-		recorded.add(agAttempts(usage, g.retries))
+		for _, u := range agAttempts(usage, g.retries) {
+			a := agAttempt{u: u}
+			// A link settles the step whatever the models.
+			if !answered && !slices.Contains(linked, g) {
+				a.model = mirrors.key(g.ts, u, g.attemptModel(u, labels)).model
+			}
+			recorded = append(recorded, a)
+		}
 		for _, u := range attempts {
 			recorded[n:].reserve(u)
 		}
@@ -567,11 +633,14 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 		case merged:
 		case answered:
 			primary = true
-		case recorded.take(*s.usage):
+		case recorded.take(*s.usage, key(*s.usage).model):
 			// The step's usage is the attempt that a listed generation kept as a retry.
 			primary = true
 		default:
-			g, unsure := mirrors.take(s.ts, *s.usage)
+			g, unsure := mirrors.take(key(*s.usage), *s.usage)
+			if g == nil && s.ts != 0 && len(s.usage.identityKeys()) == 0 {
+				g = agTakeMirror(mirrors.listed, key(*s.usage))
+			}
 			if unsure {
 				// Only the primary is left out. Each retry is still judged on its own.
 				primary = true
@@ -588,7 +657,7 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 				}
 				// It may have matched a retry: record every attempt and use up the match.
 				cover(g, false)
-				recorded.take(*s.usage)
+				recorded.take(*s.usage, key(*s.usage).model)
 			}
 		}
 	}
@@ -602,14 +671,14 @@ func agStepCopies(s agStep, linked []*agGeneration, named map[string]*agGenerati
 	for n, r := range s.retries {
 		switch {
 		case !r.tokenBearing() || shared(r):
-		case primary && r.sharesIdentity(*s.usage), recorded.take(r):
+		case primary && r.sharesIdentity(*s.usage), recorded.take(r, key(r).model):
 			retries[n] = true
 		case answered && typed:
 			// Only typed steps treat a link as coverage for every unkeyed retry.
 			retries[n] = len(r.identityKeys()) == 0
 		case len(covering) == 0 || ambiguous > 0:
 			// A left-out primary names no generation, so an unlinked one may count this retry.
-			g, unsure := mirrors.take(s.ts, r)
+			g, unsure := mirrors.take(key(r), r)
 			if unsure {
 				ambiguous++
 			}
@@ -850,7 +919,19 @@ func agModelFromID(id uint64, labels map[string]string) string {
 	return agNormalizePublishedModel(agModelNameFromID(id), labels)
 }
 
-var agFlashFamilies = map[string]bool{"gemini-3.8-flash": true, "gemini-3.7-flash": true, "gemini-3.6-flash": true}
+var agFlashFamilies = map[string]bool{"gemini-3.8-flash": true, "gemini-3.7-flash": true, "gemini-3.6-flash": true, "gemini-3.5-flash": true}
+
+// agNeonPlaceholder is an enum estimated as Gemini 4 Neon that keeps a placeholder's rank until
+// the rows are built (ccusage 32166bac), so a name on a duplicate of the call wins over it.
+const agNeonPlaceholder = agPlaceholderPrefix + "533"
+
+// agReportedModel is the model a counted call is reported under.
+func agReportedModel(m string) string {
+	if m == agNeonPlaceholder {
+		return "gemini-4-neon"
+	}
+	return m
+}
 
 func agFlashEffortVariant(display string) string {
 	base, rest, ok := strings.Cut(display, " (")
@@ -858,7 +939,11 @@ func agFlashEffortVariant(display string) string {
 		return ""
 	}
 	effort := strings.TrimSuffix(rest, ")")
-	variant := strings.ReplaceAll(base, " ", "-") + "-" + effort
+	variant := strings.ReplaceAll(base+"-"+effort, " ", "-")
+	// Only 3.5 Flash has this effort (ccusage 85c78b89).
+	if variant == "gemini-3.5-flash-extra-low" {
+		return variant
+	}
 	i := strings.LastIndex(variant, "-")
 	if i < 0 {
 		return ""
@@ -877,7 +962,11 @@ var agModelTable = map[string]string{
 	"gemini-4-hydrogen-tiered-xhigh": "gemini-4-hydrogen-tiered-xhigh",
 	"gemini 4 hydrogen (high)":       "gemini-4-hydrogen-tiered-high",
 	"model_placeholder_m501":         "gemini-4-hydrogen",
-	"claude-sonnet-5-5":              "claude-sonnet-5-5",
+	// ccusage 32166bac prices these logged ids at a Gemini base, as an estimate.
+	"gemini-4-hydrogen-r": "gemini-4-hydrogen", "gemini-flash-worker-agy": "gemini-4-hydrogen",
+	"gemini-4-neon-c": "gemini-4-neon", "gemini-neon": "gemini-4-neon", "gemini-pro-orchestrator-neon": "gemini-4-neon",
+	agNeonPlaceholder:   agNeonPlaceholder,
+	"claude-sonnet-5-5": "claude-sonnet-5-5",
 	// CodexBar c7affe2af: the recorded Helium id is the model Google lists as gemini-helium. Only this
 	// exact name maps.
 	"gemini-4-helium":  "gemini-helium",
@@ -885,7 +974,8 @@ var agModelTable = map[string]string{
 	"gemini 3.7 flash": "gemini-3.7-flash", "gemini 3.7 flash thinking": "gemini-3.7-flash",
 	"gemini 3.7 pro": "gemini-3.7-pro", "gemini 3.7 pro thinking": "gemini-3.7-pro",
 	"gemini 3.6 flash": "gemini-3.6-flash", "gemini 3 flash": "gemini-3.6-flash",
-	"gemini 3.6 pro": "gemini-3.6-pro", "gemini 3 pro": "gemini-3-pro", "gemini 3 pro thinking": "gemini-3-pro",
+	"gemini 3.5 flash": "gemini-3.5-flash",
+	"gemini 3.6 pro":   "gemini-3.6-pro", "gemini 3 pro": "gemini-3-pro", "gemini 3 pro thinking": "gemini-3-pro",
 	"gemini 2.5 flash": "gemini-2.5-flash", "gemini 2.5 pro": "gemini-2.5-pro",
 	"gemini 2.0 flash": "gemini-2.0-flash", "gemini 2 flash": "gemini-2.0-flash", "gemini 2.0 pro": "gemini-2.0-pro",
 	"gemini 1.5 flash": "gemini-1.5-flash", "gemini 1.5 pro": "gemini-1.5-pro",
@@ -1001,6 +1091,10 @@ func agNormalizePublishedModel(raw string, labels map[string]string) string {
 		return v
 	}
 	if v := agFlashEffortVariant(lower); v != "" {
+		// A variant can be a logged route of its own: 3.5 Flash "low" is the medium effort.
+		if m, ok := agModelTable[v]; ok {
+			return m
+		}
 		return v
 	}
 	base := lower
@@ -1456,6 +1550,25 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	links := make(map[int64][]*agGeneration)
 	named := make(map[string]*agGeneration)
 	mirrors := newAgMirrors()
+	// Reserve listed answers before scanning steps, even if the listed step
+	// comes after an unlinked step with the same counters. A listed retry that
+	// copies the generation's answer takes its one match, too.
+	listedSteps := make(map[int64][]agStep)
+	for i, s := range steps {
+		if !stepRows[i].compaction {
+			listedSteps[stepRows[i].idx] = append(listedSteps[stepRows[i].idx], s)
+		}
+	}
+	matched := func(g *agGeneration) bool {
+		return slices.ContainsFunc(g.stepIdx, func(idx int64) bool {
+			return slices.ContainsFunc(listedSteps[idx], func(s agStep) bool {
+				return s.usage != nil && s.usage.tokenBearing() || slices.ContainsFunc(s.retries, func(u agUsage) bool {
+					return u.sharesIdentity(*g.usage) || u.counters() == g.usage.counters()
+				})
+			})
+		})
+	}
+	mirrored := make([][]agUsage, len(gens))
 	for i := range gens {
 		g := &gens[i]
 		attempts := agAttempts(g.usage, g.retries)
@@ -1469,22 +1582,39 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 		}
 		// Unlinked, a step can mirror any attempt, matched by time and counters.
 		if len(g.stepIdx) == 0 {
-			for _, u := range attempts {
-				mirrors.add(g, u)
-			}
+			mirrored[i] = attempts
+		} else if g.answered() && g.ts != 0 && !matched(g) {
+			mirrored[i] = attempts[:1]
+		}
+		for _, u := range mirrored[i] {
+			mirrors.note(g.ts, u, g.attemptModel(u, labels))
 		}
 		id := g.modelID
 		if id == 0 && g.usage != nil {
 			id = g.usage.modelID
 		}
 		model := agNormalizePublishedModel(g.model, labels)
-		if id == 0 || model == "" {
+		// A placeholder is not a name to compare.
+		if id == 0 || model == "" || agResolution(model) == 1 {
 			continue
 		}
 		if previous, ok := compactionModels[id]; ok && previous != model {
 			model = agDefaultModel
 		}
 		compactionModels[id] = model
+	}
+	// A step whose generation answers for it is linked: it matches no other generation.
+	for i, s := range steps {
+		if !stepRows[i].compaction && !slices.ContainsFunc(links[stepRows[i].idx], (*agGeneration).answered) {
+			for _, u := range agAttempts(s.usage, s.retries) {
+				mirrors.note(s.ts, u, s.attemptModel(u, labels))
+			}
+		}
+	}
+	for i := range gens {
+		for _, u := range mirrored[i] {
+			mirrors.add(&gens[i], u, gens[i].attemptModel(u, labels))
+		}
 	}
 	idTS := map[string]agStamp{}
 	seed := func(ts int64, ids []string, usages []agUsage) {
@@ -1550,11 +1680,7 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 	var current, last string
 	for i := range gens {
 		g := &gens[i]
-		resolved := agRowModel(g.model, g.modelID, labels)
-		if resolved == "" && g.usage != nil {
-			resolved = agModelFromID(g.usage.modelID, labels)
-		}
-		if resolved != "" {
+		if resolved := g.rowModel(labels); resolved != "" {
 			current = resolved
 		}
 		c := agContext{labels: labels, model: current, modelID: g.modelID, trajectoryTS: trajectoryTS, session: session}
@@ -1588,9 +1714,10 @@ func agReadDatabase(ctx context.Context, path string, labels map[string]string) 
 			shared := slices.ContainsFunc(u.identityKeys(), func(id string) bool { return named[id] != nil })
 			// An ambiguous primary leaves each retry to its own match above.
 			if unlinked && u.tokenBearing() && (!hasUsage || (s.ts == 0 && !copied[i])) {
-				// A response mirror must reach agDedupe to merge counter maxima and
+				// A response or message mirror must reach agDedupe to merge counter maxima and
 				// aliases. Otherwise only a distinct response proves another call.
-				mirror := u.responseID != "" && named["response:"+u.responseID] != nil
+				mirror := (u.responseID != "" && named["response:"+u.responseID] != nil) ||
+					(u.messageID != "" && named["message:"+u.messageID] != nil)
 				if !mirror && (!allResponsesKnown || u.responseID == "" || shared) {
 					dropped++
 					return
@@ -1743,6 +1870,7 @@ func readAntigravityUsage(ctx context.Context, paths []string, a HistoryAccess, 
 			continue
 		}
 		counts := agCounts(e)
+		e.model = agReportedModel(e.model)
 		if at.After(r.ObservedAt) {
 			r.ObservedAt = at
 		}
@@ -1929,18 +2057,11 @@ func refreshAntigravity(ctx context.Context, home, cache string, a HistoryAccess
 		return ReadAntigravityCache(cache, a, now)
 	}
 	gatePath, lockPath := historyGatePaths(cache, antigravityTool)
-	if os.MkdirAll(filepath.Dir(lockPath), 0700) != nil {
+	unlock, ok := consent.TryCacheLock(lockPath)
+	if !ok {
 		return ReadAntigravityCache(cache, a, now)
 	}
-	if fi, err := os.Stat(lockPath); err == nil && time.Since(fi.ModTime()) > time.Minute {
-		_ = os.Remove(lockPath)
-	}
-	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return ReadAntigravityCache(cache, a, now)
-	}
-	lock.Close()
-	defer os.Remove(lockPath)
+	defer unlock()
 	g := historyGate{SchemaVersion: 1}
 	if _, err := os.Lstat(gatePath); err == nil {
 		if !historyLoad(gatePath, &g, 4096) || g.SchemaVersion != 1 {

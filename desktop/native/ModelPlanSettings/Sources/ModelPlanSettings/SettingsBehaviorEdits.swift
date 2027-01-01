@@ -101,6 +101,7 @@ public enum SettingsB21Edit: Sendable {
         case .resetHints:
             p.helpHints = .init()
             p.te.tourSeen = false
+            p.te.models3DSeen = false
         }
         try p.validate()
     }
@@ -110,6 +111,7 @@ public enum SettingsHostIntent: Equatable, Sendable {
     case action(SettingsActionRequest)
     case shortcutPreferencesChanged(openCockpit: ShortcutChord, toggleDock: ShortcutChord)
     case notificationConsentChanged(previous: Bool, enabled: Bool)
+    case requestNotificationPermission
     case openPublicLink(SettingsPublicLink), openSystemSettings(SettingsSystemPane), checkForUpdates, previewFirstRun, exportDiagnostics, showExportedDiagnostics
     case firstRunShown
 }

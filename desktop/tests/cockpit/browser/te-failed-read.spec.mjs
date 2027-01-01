@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { expect, test } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixture.mjs';
-import { openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { after, openDeck, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
+import { causeWords } from '../quota-display-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
+import { readFileSync } from 'node:fs';
 
 async function expectGrey(readings) {
   for (const reading of await readings.all()) {
@@ -38,6 +40,7 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
     const cause = deck.locator('.te-lower h2');
     await expect(cause).toContainText(locale === 'en' ? 'Sign-in expired' : '登录过期');
     await expect(cause).toContainText(locale === 'en' ? 'last ok 09:20' : '上次成功 09:20');
+    await expect(deck.locator('.te-lower p').last()).toHaveText(locale === 'en' ? 'Sign in to Codex again' : '重新登录 Codex 后再读');
     const readings = top.locator(numbers);
     await expect(readings).toHaveText(['67%', '42%']);
     await expectGrey(readings);
@@ -260,6 +263,142 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) for 
       await expect(page.locator('[data-role=te-screen]')).toContainText((locale === 'en' ? 'last ok ' : '上次成功 ') + when);
     } finally {
       await page.close();
+    }
+  });
+}
+
+const { causes } = JSON.parse(readFileSync(new URL('../../shared/cause-words.json', import.meta.url)));
+const longest = causes.reduce((a, b) => a.text.en.length > b.text.en.length ? a : b);
+const retired = causes.find(cause => cause.code === 'unsupported_client' && cause.tools.includes('gemini'));
+for (const [cause, kept] of [[retired, false], [longest, false], [retired, true]]) {
+  test('the whole English cause wraps inside the glass for ' + cause.code + (kept ? ' with a kept reading' : ''), async ({ page }) => {
+    const failed = sub('gemini', { failure: cause.code, state: kept ? 'stale' : 'needs_action',
+      reason: kept ? 'stale_reading' : cause.code, placeholder: !kept });
+    const what = scene([failed, sub('claude')]);
+    const row = what.data.projection.rows[0];
+    const reason = { code: cause.code, class: cause.class, text: cause.text };
+    if (kept) row.reason.class = 'reading';
+    else row.reason = reason;
+    row.nextStep = { action: kept ? 'refresh' : 'none', text: cause.nextStep };
+    Object.assign(row.accounts[0].lastFailure, { ...reason, action: 'none', nextStep: cause.nextStep });
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, 'en', { expect });
+    await page.locator('.te-quota-home-row').filter({ hasText: 'Gemini' }).click();
+    const lower = page.locator('.te-lower');
+    const heading = lower.locator('h2');
+    await expect(heading).toContainText(cause.text.en);
+    if (kept) {
+      await expect(heading.locator('.te-badge')).toHaveCount(0);
+      await expect(heading.locator('small')).toHaveText(/^last ok .+/);
+    } else {
+      await expect(heading.locator('.te-badge')).toHaveText('?');
+    }
+    await expect(lower.locator('p')).toHaveText(cause.nextStep.en);
+    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready);
+    expect(await heading.evaluate(node => {
+      const glass = node.parentElement.getBoundingClientRect();
+      const text = document.createRange();
+      text.selectNodeContents(node);
+      const lines = [...text.getClientRects()].filter(rect => rect.width > 0);
+      const lineHeight = parseFloat(getComputedStyle(node).lineHeight);
+      return node.parentElement.scrollWidth <= node.parentElement.clientWidth &&
+        node.offsetHeight > lineHeight && node.offsetHeight <= 2 * lineHeight + 1 &&
+        lines.every(rect => rect.right <= glass.right && rect.bottom <= glass.bottom);
+    })).toBe(true);
+  });
+}
+
+// #4292: GLM was read with the earlier key, so its last figures stay beside the reason, the step and the button.
+for (const [locale, language] of [['en', 'en'], ['zh-CN', 'zh']]) {
+  test('#4292 an unconfirmed key save names itself and its step on the Deck, uncut, ' + locale, async ({ page }) => {
+    const cause = causeWords('zai', 'key_save_unconfirmed');
+    const what = scene([sub('zai', { name: 'GLM', ref: '0000000000000036', failure: 'key_save_unconfirmed', observed: after(-80) }), sub('claude')]);
+    const row = what.data.projection.rows[0];
+    row.reason = { code: 'key_save_unconfirmed', class: 'user_must_act', text: cause.text };
+    row.nextStep = { action: 'open_settings_consent', text: cause.nextStep };
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.locator('.te-quota-home-row').filter({ hasText: 'GLM' }).click();
+    const lower = deck.locator('.te-lower');
+    await expect(lower.locator('h2')).toContainText(cause.text[language]);
+    await expect(lower.locator('p').last()).toHaveText(cause.nextStep[language]);
+    await expect(lower.locator('.te-badge')).toHaveText('?');
+    await expect(lower).not.toContainText(/Keychain|钥匙串/);
+    await expect(lower.locator('[data-act=retry]')).toHaveCount(0);
+    await expect(lower.locator('[data-primary][data-act=subscriptions]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await lower.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+        const own = part.getBoundingClientRect();
+        return own.right <= box.right && own.bottom <= box.bottom;
+      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+    })).toBe(true);
+  });
+}
+
+// #2883: the update cause and its step must fit alongside the date and button.
+for (const locale of ['en', 'zh-CN']) {
+  const language = locale === 'en' ? 'en' : 'zh';
+  const cause = causeWords('kiro', 'schema_changed');
+  const reason = cause.text[language];
+  const step = cause.nextStep[language];
+  test('#2883 Kiro kept reading from yesterday shows the whole cause, step, time and button, ' + locale, async ({ page }) => {
+    const failed = sub('kiro', { name: 'Kiro', ref: '0000000000000036', failure: 'schema_changed', observed: after(-1440) });
+    const what = scene([failed, sub('claude')]);
+    const row = what.data.projection.rows[0];
+    row.reason.class = 'nothing_to_do';
+    row.accounts[0].lastFailure.action = 'update_cli';
+    row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
+    await page.setViewportSize({ width: 580, height: 528 });
+    await openDeck(page, what, locale, { expect });
+    const deck = page.locator('[data-role=te-deck]');
+    await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
+    const lower = deck.locator('.te-lower');
+    await expect(lower.locator('h2')).toContainText(reason);
+    await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
+    await expect(lower.locator('p').last()).toHaveText(step);
+    await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
+    await expect(lower.locator('button')).toHaveCount(1);
+    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await lower.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+        const own = part.getBoundingClientRect();
+        return own.right <= box.right && own.bottom <= box.bottom;
+      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+    })).toBe(true);
+  });
+}
+
+for (const [id, failure, action] of [
+  ['kiro', 'schema_changed', 'update_cli'], ['codex', 'parse_error', 'update_cli'],
+  ['gemini', 'unsupported_client', 'none'], ['codex', 'network', 'refresh'],
+]) {
+  test('#4196 kept ' + failure + ' uses the account recovery with and without an updater', async ({ page }) => {
+    const kept = sub(id, { name: id, ref: '0000000000000036', failure, state: 'stale', reason: 'stale_reading' });
+    const what = scene([kept], { scope: id });
+    const row = what.data.projection.rows[0];
+    row.nextStep = { action: 'refresh', text: { en: 'Refresh', zh: '刷新' } };
+    const cause = causeWords(id, failure);
+    expect(cause.action).toBe(action);
+    Object.assign(row.accounts[0].lastFailure, cause);
+    const { receive, settings } = await openDeck(page, what, 'en', { expect });
+    const lower = page.locator('.te-lower');
+    for (const teCanUpdate of [false, true]) {
+      await receive('appearance', { ...settings, teCanUpdate });
+      await expect(lower.locator('h2')).toContainText(cause.text.en);
+      await expect(lower.locator('.te-badge, .te-muted, .te-warning')).toHaveCount(0);
+      await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
+        action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
+      ]);
+    }
+    if (action === 'update_cli') {
+      await lower.locator('[data-act=update]').click();
+      expect(await page.evaluate(() => window.sent.at(-1).action)).toBe('teCheckUpdates');
     }
   });
 }

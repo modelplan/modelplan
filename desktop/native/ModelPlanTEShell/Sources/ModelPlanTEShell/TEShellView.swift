@@ -9,9 +9,22 @@ import ModelPlanTEShellVisuals
 public final class TEShellView: MTKView, MTKViewDelegate {
   public private(set) var scene: TEShellScene
   private let renderer: TEShellRenderer
+  public var increaseContrast: Bool {
+    get { renderer.increaseContrast }
+    set {
+      guard newValue != renderer.increaseContrast else { return }
+      renderer.increaseContrast = newValue
+      requestDraw()
+    }
+  }
   private let surface: TELayout.Surface?
   private let animator: TEShellAnimator
-  private var frameState = TEShellAnimator.Frame.rest
+  public var models3DSeen: Bool {
+    get { animator.models3DSeen }
+    set { animator.models3DSeen = newValue }
+  }
+  public var onFirstModels3D: (() -> Void)?
+  private(set) var frameState = TEShellAnimator.Frame.rest
   private var ticker: Timer?
   private var tickerInterval = 0.0
   private(set) var redraw = TEShellRedraw()
@@ -35,6 +48,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     self.brandMarks = brandMarks
     surface = layout
     animator = TEShellAnimator(clock: clock)
+    animator.finish = scene.theme == "black" ? .black : .silver
     // On screen the drawable is BGRA; still a non-sRGB format, so the shader's sRGB-encoded values pass through as is.
     renderer = try TEShellRenderer(device: device, pixelFormat: .bgra8Unorm)
     let c = scene.canvasPoints
@@ -61,6 +75,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   public func show(_ scene: TEShellScene) {
     let finishChanged = self.scene.theme != scene.theme
     self.scene = scene
+    animator.finish = scene.theme == "black" ? .black : .silver
     if finishChanged { loadBrandMark() }
     needsLayout = true
     requestDraw()
@@ -109,7 +124,32 @@ public final class TEShellView: MTKView, MTKViewDelegate {
                     leverPosition: Double?, focus: String?, reduceMotion: Bool, blankKeys: Set<String> = []) {
     animator.reduceMotion = reduceMotion
     animator.setControls(pressed: pressed, knobAngle: knobAngle, leverPosition: leverPosition, focus: focus)
+    let seen = animator.models3DSeen
     animator.setHardwareLamps(hardware.lamps, disabled: Set(hardware.disabled.map(\.partId)), blank: blankKeys)
+    if !seen && animator.models3DSeen { onFirstModels3D?() }
+    sampleFrame()
+  }
+
+  /// The small display's value changed: on the frame that exchanges the faces, or when the picture gets ready.
+  public var onLaunchDisplay: ((HardwareLaunchDisplayState) -> Void)?
+  /// A press of the standing launch button counted.
+  public var onLaunch: (() -> Void)?
+  /// Opacity of what is printed around the knob: pointer, ticks, tier letters and star.
+  public var onLaunchPrint: ((Double) -> Void)?
+  public var launchDisplay: HardwareLaunchDisplayState { frameState.launch?.display ?? .normal }
+  public var launchPrint: Double { frameState.launch?.print ?? 1 }
+
+  /// The face the knob has or is moving to.
+  public var showsLaunchButton: Bool { animator.showsLaunchButton }
+  /// See `TEShellAnimator.setLaunchButton`.
+  public func setLaunchButton(_ button: Bool, ready: Bool, animated: Bool = true) {
+    animator.setLaunchReady(ready)
+    animator.setLaunchButton(button, animated: animated)
+    sampleFrame()
+  }
+
+  public func pressLaunch() {
+    animator.pressLaunch()
     sampleFrame()
   }
 
@@ -146,9 +186,13 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func sampleFrame() {
     if let next = animator.nextFrame() {
+      let display = launchDisplay, print = launchPrint
       frameState = next
       requestDraw()
+      if print != launchPrint { onLaunchPrint?(launchPrint) }
+      if display != launchDisplay { onLaunchDisplay?(launchDisplay) }
     }
+    if animator.takeLaunch() { onLaunch?() }
     let transitioning = animator.isAnimating
     let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
     guard transitioning || breathing, window != nil else {
@@ -156,8 +200,13 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       ticker = nil
       return
     }
-    // Breathing alone redraws at the widget lamp's 30 fps.
-    let interval = transitioning ? 1.0 / 60 : 1.0 / 30
+    // The Models bar and the knob's change follow the display cadence, the travel by elapsed time. Running status lamps
+    // and the launch button's arcs alone use the widget's 30 fps.
+    let interval = animator.isLaunchMoving
+      ? 1.0 / Double(max(60, window?.screen?.maximumFramesPerSecond ?? 60))
+      : breathing && animator.isModelsBreathing
+      ? 1.0 / Double(max(1, preferredFramesPerSecond))
+      : (transitioning ? 1.0 / 60 : 1.0 / 30)
     guard ticker == nil || tickerInterval != interval else { return }
     ticker?.invalidate()
     tickerInterval = interval
@@ -199,7 +248,13 @@ public final class TEShellView: MTKView, MTKViewDelegate {
 
   private func requestDraw() {
     redraw.stateChanged()
+    askForPass()
+  }
+
+  /// `draw` ends the retry when the pass comes; the retry itself asks without a further one.
+  private func askForPass() {
     needsDisplay = true
+    scheduleRetry(after: redraw.passAsked(visibility))
   }
 
   private var visibility: TEShellRedraw.Visibility {
@@ -213,7 +268,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   func drawIfOwed() {
     guard visibility == .visible else { redraw.wentOutOfSight(); return }
     guard redraw.cameOnScreen() else { return }
-    needsDisplay = true
+    askForPass()
   }
 
   /// One pending retry at most; nil leaves none. A window that went away meanwhile keeps the debt for `drawIfOwed`.

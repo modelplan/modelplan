@@ -8,10 +8,7 @@ import ModelPlanSettings
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
-/// MENU-50 / MENU-52 / CKP-SHELL-50 (WP-09), GUI leg: on the real status item, the right-click menu starts with the
-/// range selector and the range's grey total line; choosing a segment changes the app's one range (the state the
-/// cockpit reads), the total follows it, and a relaunch on the same profile restores it before the first menu.
-/// Reference: CodexBar `StatusItemController` (custom-view rows at the top of the status menu).
+/// The Deck's range survives a relaunch and stays out of the status menu.
 @MainActor final class MenuBarRangeSelectorTests: XCTestCase {
     private func launch(_ root: URL) throws -> EngineDockMenuApplication {
         let rows = try HostPairedProjectionTests.rows(weekly: 40, sequence: 1)
@@ -54,13 +51,6 @@ import ModelPlanWire
             consentGeneration: 1, data: data), delivery: context)
         await app.composition.store.consume(.response(requestID: .string("wp-09-range"), .cockpit(reply)))
     }
-    private func selector(_ menu: NSMenu) throws -> NSSegmentedControl {
-        let row = try XCTUnwrap(menu.items.first, "the selector is the first row")
-        return try XCTUnwrap(row.view?.subviews.compactMap { $0 as? NSSegmentedControl }.first)
-    }
-    private func total(_ menu: NSMenu) -> String? {
-        menu.items.first { $0.accessibilityIdentifier() == "status.rangeTotal" }?.title
-    }
 
     func testRightClickMenuSwitchesTheAppRangeAndARelaunchRestoresIt() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("wp-09-range-" + UUID().uuidString)
@@ -73,26 +63,16 @@ import ModelPlanWire
         let menu = try XCTUnwrap(app.statusMenuForTesting)
         XCTAssertTrue(menu === app.liveStatusMenu, "the status item carries the live menu")
 
-        // MENU-50: selector · grey total · (no problem line in this healthy fixture) · the fixed items.
-        let control = try selector(menu)
-        XCTAssertEqual((0..<control.segmentCount).map { control.label(forSegment: $0) }, ["今天", "7天", "30天"])
-        XCTAssertEqual(control.selectedSegment, 1, "a fresh profile starts at 7d")
-        XCTAssertEqual(control.accessibilityIdentifier(), "status.range")
-        XCTAssertEqual(total(menu), "全部订阅 · 212M")
-        XCTAssertFalse(try XCTUnwrap(menu.items.first { $0.accessibilityIdentifier() == "status.rangeTotal" }).isEnabled, "a grey, read-only line")
-
-        // Choose 30天 in the menu: the app's range changes; the menu follows.
-        control.selectedSegment = 2
-        XCTAssertTrue(control.sendAction(control.action, to: control.target))
+        XCTAssertEqual(app.cockpitRange.value, .sevenDays)
+        XCTAssertTrue(menu.items.allSatisfy { $0.view == nil })
+        let titles = menu.items.map(\.title)
+        app.cockpitRange.select(.thirtyDays)
         XCTAssertEqual(app.cockpitRange.value, .thirtyDays, "MENU-52: the same state as the title bar and big-screen keys")
         let after = try XCTUnwrap(app.liveStatusMenu)
-        XCTAssertEqual(try selector(after).selectedSegment, 2)
-        XCTAssertEqual(total(after), "全部订阅 · 788M")
+        XCTAssertEqual(after.items.map(\.title), titles)
 
-        // A change from the cockpit (big-screen key or T) shows in the next menu too.
         app.cockpitRange.select(.today)
-        XCTAssertEqual(try selector(XCTUnwrap(app.liveStatusMenu)).selectedSegment, 0)
-        XCTAssertEqual(total(try XCTUnwrap(app.liveStatusMenu)), "全部订阅 · 33.9M")
+        XCTAssertEqual(try XCTUnwrap(app.liveStatusMenu).items.map(\.title), titles)
 
         // The menu-bar title stays the tightest quota, whatever the range (MENU-51).
         let title = try XCTUnwrap(app.statusButtonForTesting).title
@@ -103,9 +83,9 @@ import ModelPlanWire
         // Quit and relaunch on the same profile: restored before the first menu.
         app.removeStatusItem(); await app.composition.stop(); app.composition.dock.close()
         let again = try launch(root)
-        addTeardownBlock { @MainActor in again.removeStatusItem(); await again.composition.stop(); again.composition.dock.close() }
+        tearDownOnMain { again.removeStatusItem(); await again.composition.stop(); again.composition.dock.close() }
         XCTAssertEqual(again.cockpitRange.value, .thirtyDays, "CKP-SHELL-50: the range outlives a restart")
         await again.prepare(); again.installStatusItem(); again.renderMenu()
-        XCTAssertEqual(try selector(XCTUnwrap(again.statusMenuForTesting)).selectedSegment, 2)
+        XCTAssertEqual(try XCTUnwrap(again.statusMenuForTesting).items.map(\.title), titles)
     }
 }

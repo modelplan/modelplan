@@ -3,7 +3,7 @@ import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
 
-/// P2-40 Appearance: the body finish, contrast, reduced motion, the run lamp, haptics and the start-up self test
+/// P2-40 Appearance: the body finish, contrast, reduced motion, Deck lighting, the run lamp, haptics and the start-up self test
 /// (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored values
 /// stay on disk (the old theme is carried into the finish once, see SettingsPreferences). The key sound switch is
 /// hidden until a sample ships (#2608); its stored choice stays too.
@@ -12,18 +12,24 @@ import ModelPlanTEShell
     var status = TESettingsStatus()
     private let editor: SettingsEditor
     private let finish: TEWindowFrame.Finish
+    private let defaults: UserDefaults
+    private let onDeckLightChange: () -> Void
     private var observer: UUID?
     private var language = ""
     private var appearance: TEWindowRocker?
     private var contrast: TEWindowRocker?
     private var motion: TEWindowRocker?
+    private var deckLight: TEWindowRocker?
     private var lamp: TEWindowRocker?
     private var haptics: TEWindowRocker?
     private var selfTest: TEWindowRocker?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish) {
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, defaults: UserDefaults = .standard,
+         onDeckLightChange: @escaping () -> Void = {}) {
         self.editor = editor
         self.finish = finish
+        self.defaults = defaults
+        self.onDeckLightChange = onDeckLightChange
         page = TESettingsPage(finish: finish)
         super.init()
         observer = editor.observeChanges { [weak self] in self?.refresh() }
@@ -66,6 +72,14 @@ import ModelPlanTEShell
                             name: t("减弱动态效果", "Reduce motion")) { [weak self] index in
             self?.commit { try await $0.commit(SettingsB20Edit.motion([.system, .on, .off][index])) }
         }
+        let deckLightName = t("完整面板光照（实验性）", "Deck lighting (experimental)")
+        let deckLight = rocker(offOn, selected: defaults.bool(forKey: CockpitConsoleOwner.deckLightFollowsKey) ? 1 : 0,
+                               name: deckLightName) { [weak self] index in
+            guard let self else { return }
+            self.defaults.set(index == 1, forKey: CockpitConsoleOwner.deckLightFollowsKey)
+            self.onDeckLightChange()
+        }
+        self.deckLight = deckLight
         let lamp = rocker([t("呼吸", "Breathing"), t("常亮", "Steady")], selected: (p.te.runLamp ?? .breathing) == .steady ? 1 : 0,
                           name: t("运行灯", "Run lamp")) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.runLamp(index == 1 ? .steady : .breathing)) }
@@ -86,17 +100,21 @@ import ModelPlanTEShell
                       note: t("增强：屏内灰字更亮，机身刻字更清楚", "Increased: brighter grey text on the screen, clearer engraving"), controls: [contrast]),
                 .init(id: "motion", title: t("减弱动态效果", "Reduce motion"),
                       note: t("开：窗口淡入淡出，按键直接到位，不播自检", "On: windows fade, keys jump into place, no self test"), controls: [motion]),
+                .init(id: "teDeckLight", title: deckLightName,
+                      note: t("拖动完整面板时，光照随位置变化。减弱动态效果开启时，光照固定。",
+                              "Lighting shifts as you drag the Deck. Reduce motion keeps it fixed."), controls: [deckLight]),
             ]),
             .init(id: "lamp", title: t("运行灯", "RUN LAMP"), rows: [
                 .init(id: "teRunLamp", title: t("运行灯", "Run lamp"),
                       note: t("白灯表示这个工具在最近 10 分钟内运行过；选“常亮”只是不再呼吸，其他动效不变",
-                              "White lamp = a run signal in the last 10 minutes; Steady only stops the breathing"), controls: [lamp]),
+                              "White means the tool ran in the last 10 minutes. Steady stops the breathing. Other motion continues."), controls: [lamp]),
             ]),
             .init(id: "sound", title: t("触感与自检", "HAPTICS AND SELF TEST"), rows: [
                 .init(id: "teHaptics", title: t("触感反馈", "Haptics"),
                       note: t("转旋钮过一档时轻震一下（触控板）", "A light tap on each knob detent (trackpad)"), controls: [haptics]),
                 .init(id: "teSelfTest", title: t("启动自检", "Start-up self test"),
-                      note: t("打开完整面板时，指示灯先全亮 0.3 秒，再显示读数", "All lamps for 0.3 s when you open the Deck, then the readings"), controls: [selfTest]),
+                      note: t("打开完整面板时，指示灯先全亮 0.3 秒，再显示读数。减弱动态效果开启时跳过自检。",
+                              "All lamps light for 0.3 s when you open the Deck, then the readings appear. Reduce motion skips the test."), controls: [selfTest]),
             ]),
         ])
     }
@@ -105,6 +123,7 @@ import ModelPlanTEShell
         appearance?.selectDetent(Self.index(p.te.appearance))
         contrast?.selectDetent(p.te.contrast ? 1 : 0)
         motion?.selectDetent(Self.index(p.motion))
+        deckLight?.selectDetent(defaults.bool(forKey: CockpitConsoleOwner.deckLightFollowsKey) ? 1 : 0)
         lamp?.selectDetent((p.te.runLamp ?? .breathing) == .steady ? 1 : 0)
         haptics?.selectDetent(p.te.haptics ? 1 : 0)
         selfTest?.selectDetent(p.te.selfTest ? 1 : 0)

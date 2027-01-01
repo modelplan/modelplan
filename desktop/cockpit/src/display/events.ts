@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
-import { effectiveAt } from '../calendar-data.js';
+import { effectiveAt, resetDate } from '../calendar-data.js';
 import { withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
-import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from '../skins/te/quota.js';
+import { headlineOf, lastReadFailed, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -34,10 +34,12 @@ export function projectedRemaining(window: QuotaWindow, at: number, now: number)
   return window.remaining;
 }
 
-export type EventKind = 'restore' | 'overage' | 'forecast' | 'reset' | 'announced' | 'confirmed';
-export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean };
+type Candidate = NonNullable<QuotaRow['eventCandidates']>[number];
+export type EventKind = Candidate['kind'];
+export type QuotaEvent = { row: QuotaRow; at: number; kind: EventKind; window?: QuotaWindow; dateOnly?: boolean;
+  priority?: number; status?: Candidate['status'] };
 
-const eventPriority = ({ kind }: QuotaEvent) => kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0;
+const eventPriority = ({ kind, priority }: QuotaEvent) => priority ?? (kind === 'announced' ? 2 : kind === 'forecast' ? 1 : 0);
 
 export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
   const first = ordered[0];
@@ -46,22 +48,25 @@ export function firstQuotaEvent(ordered: readonly QuotaEvent[]) {
     ordered.find(event => event.at - first.at <= HOUR / 4 && eventPriority(event) === 1) ?? first;
 }
 
-export const isTapeEstimate = (event: QuotaEvent) => eventPriority(event) !== 0;
+export const isTapeEstimate = (event: QuotaEvent) => event.status ? event.status !== 'confirmed' : eventPriority(event) !== 0;
 
 type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' | 'peaks'> | null };
 
 /** Resolve the publication once. The strip and its navigation must use the same instant and plan scope. */
 export function tapeInputs(data: EventSource) {
   const notices = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []).flatMap(event => {
-    const at = effectiveAt(event.schedule);
+    const date = resetDate(event);
+    const at = date?.at ?? effectiveAt(event.schedule);
     if (at === null) return [];
     const official = event.source.links?.find(link => link.type === 'official')?.url;
     return [{ at, rowId: event.rowId, plans: event.planIds, expires: Date.parse(event.expiresAt),
       confirmed: event.status === 'confirmed', credit: event.kind === 'reset_credit',
-      dateOnly: event.schedule?.precision === 'date', official, observed: event.confirmedAtBasis === 'observed',
+      dateOnly: event.schedule?.precision === 'date', dateEnd: date?.end,
+      official, observed: event.confirmedAtBasis === 'observed',
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
-  return { notices, peaks: data.details?.peaks ?? [] } as const;
+  const peaks = (data.details?.peaks ?? []).map(({ rowId, startsAt, endsAt, status }) => ({ rowId, startsAt, endsAt, status }));
+  return { notices, peaks } as const;
 }
 
 export type TapeInputs = ReturnType<typeof tapeInputs>;
@@ -71,15 +76,21 @@ type EventView = { readonly model: { readonly data?: EventSource; readonly tape?
 export function noticesFor(inputs: TapeInputs, row: QuotaRow, now: number, end: number) {
   const account = row.account;
   if (!account || row.consent || account.kind === 'api') return [];
-  return inputs.notices.filter(event => event.rowId === row.row.id && event.expires > now && event.at >= now &&
-    event.at <= end && (!event.plans?.length || event.plans.includes(account.plan.id)));
+  return inputs.notices.flatMap(event => {
+    if (event.rowId !== row.row.id || event.expires <= now || event.at > end ||
+        (event.plans?.length && !event.plans.includes(account.plan.id))) return [];
+    if (event.dateEnd === undefined) return event.at >= now ? [event] : [];
+    // The strip starts at now. Keep today's day-only mark at its left edge until the window closes.
+    if (event.dateEnd <= now) return [];
+    return [event.at < now ? { ...event, at: now } : event];
+  });
 }
 
 export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: number) {
   const end = now + tapeSpan('30d');
   const events: QuotaEvent[] = [];
   const add = (row: QuotaRow, at: number, kind: EventKind, window?: QuotaWindow, dateOnly?: boolean) => {
-    if (at > now && at <= end) events.push({ row, at, kind, window, dateOnly });
+    if ((at > now || at === now && dateOnly && kind === 'announced') && at <= end) events.push({ row, at, kind, window, dateOnly });
   };
   const inputs = c.model?.tape ?? tapeInputs(c.model?.data ?? {});
   // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
@@ -94,6 +105,21 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
     }
     const blocked = windows.filter(window => !window.full && window.remaining === 0);
     allBlocked &&= blocked.length > 0;
+    if (row.eventCandidates) {
+      for (const candidate of row.eventCandidates) {
+        const { expiresAt, kind, priority, status, dateOnly, windowId } = candidate;
+        const today = dateOnly && kind === 'announced';
+        if (expiresAt <= now || (!today && candidate.at <= now)) continue;
+        const at = today ? Math.max(now, candidate.at) : candidate.at;
+        const window = windowId ? windows.find(item => item.wire.id === windowId) : undefined;
+        if (windowId && !window) continue;
+        const event = { row, window, at, kind, priority, status, dateOnly };
+        if (kind === 'forecast') runOuts.push(event);
+        if (at <= end) events.push(event);
+      }
+      continue;
+    }
+    // Compatibility for engines without displayEventsV1 or an omitted, over-budget entry.
     if (blocked.length && blocked.every(window => window.reset > now)) {
       const restoreAt = nextUnblockedReset(windows, now);
       if (restoreAt !== undefined) add(row, restoreAt, 'restore');
@@ -135,7 +161,8 @@ export const nothingReadable = (rows: readonly QuotaRow[]) =>
 export function tapeNeighbours(events: readonly QuotaEvent[], now: number, offset: number) {
   const at = now + offset;
   const first = firstQuotaEvent(events);
-  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next: offset ? events.find(event => event.at > at) : first,
+  const next = offset || events[0]?.at === now ? events.find(event => event.at > at) : first;
+  return { current: firstQuotaEvent(events.filter(event => event.at === at)), next,
     previous: at === first?.at ? undefined : events.filter(event => event.at < at).at(-1) };
 }
 
@@ -156,8 +183,12 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
   // #3206: beside the headline only the expiry notice still counts.
   const notice = headline && !found?.showWithAvailable ? undefined : found;
   const named = notice?.showWithAvailable && (!!selected || rows.some(row => row.display.readingUsable && !old.includes(row)));
-  const event = offset ? current : unreadable ? undefined : !notice ? next : notice.showWithAvailable ? expiryLead(events, now) :
-    next?.kind === 'forecast' || next?.kind === 'overage' ? next : undefined;
+  // A day at the left edge is a marker for today. Only a quota change can displace it at rest.
+  const lead = !offset && current?.dateOnly && current.kind === 'announced'
+    ? firstQuotaEvent(events.filter(event => event.kind === 'forecast' || event.kind === 'restore' || event.kind === 'overage')) ?? current
+    : next;
+  const event = offset ? current : unreadable ? undefined : !notice ? lead : notice.showWithAvailable ? expiryLead(events, now) :
+    lead?.kind === 'forecast' || lead?.kind === 'overage' ? lead : undefined;
   const unavailable = rows.every(row => row.display.readingUsable && !row.display.available);
   return { current, next, unreadable, old, headline, notice, named, event, unavailable };
 }
