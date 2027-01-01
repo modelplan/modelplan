@@ -13,11 +13,11 @@ import (
 func TestMP09ThirdNativeReadKeepsOtherProviders(t *testing.T) {
 	h := newB121(t)
 	previous := h.t0.Add(-time.Hour)
-	want := codexbarEntry{
+	want := nativeCacheEntry{
 		Provider: "minimax", Status: "ok", ObservedAt: previous,
 		Windows: []Window{{Kind: "weekly", UsedPercent: ptr(float64(41)), ObservedAt: previous}},
 	}
-	b, err := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: previous, Providers: []codexbarEntry{want}})
+	b, err := json.Marshal(nativeSnap{SchemaVersion: 1, ObservedAt: previous, Providers: []nativeCacheEntry{want}})
 	if err != nil {
 		t.Fatal(err)
 	}

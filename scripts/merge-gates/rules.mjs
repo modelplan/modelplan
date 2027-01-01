@@ -507,7 +507,7 @@ const REQUIRED_CHECK_PATHS = new Set([
   "desktop/native/tools/distribution/test_cli_pin_consistency.py",
   // Other required workflows: scripts whose result can leave a wrong change green or ship a wrong artifact.
   "scripts/catalogue/generate.mjs", // validates the native resources and builds the cockpit catalogue
-  "scripts/pin-cli.mjs", "scripts/pin-codexbar.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
+  "scripts/pin-cli.mjs", "scripts/data-sync.mjs", "scripts/package-skill.mjs", "scripts/visual-pack-format.mjs",
   "scripts/test-transport-fuzz.sh", "scripts/test-consent-engine.py", "desktop/native/tools/package-neutral.sh",
   "desktop/native/tools/app-smoke/check-app-smoke.py", "desktop/native/tools/app-smoke/test_bundle_identity.py", "desktop/native/tools/distribution/fetch_credential_artifact.py",
   "desktop/native/tools/distribution/release.py", "desktop/native/tools/distribution/check_release_names.py",

@@ -82,7 +82,7 @@ class Home:
             'HOME': str(root), 'PATH': str(root / 'bin') + ':/usr/bin:/bin',
             'MODELPLAN_CACHE': str(root / 'cache'), 'MODELPLAN_COPILOT': str(fake),
             'MODELPLAN_BASE': 'http://127.0.0.1:1', 'MODELPLAN_HISTORY': 'off',
-            'MODELPLAN_CODEX_ACCOUNT': 'off', 'MODELPLAN_CODEXBAR': 'off',
+            'MODELPLAN_CODEX_ACCOUNT': 'off',
             'MODELPLAN_TASK_BRIEF': 'off', 'NO_COLOR': '1', 'LANG': 'C',
             'HTTP_PROXY': proxy, 'HTTPS_PROXY': proxy, 'NO_PROXY': '127.0.0.1,localhost',
         }

@@ -49,7 +49,6 @@ func writeChildEnvironmentSwift(out *bytes.Buffer) {
 	}
 	fmt.Fprintln(out, "    ]")
 	fmt.Fprintln(out, "    public static func allows(key: String, value: String) -> Bool {")
-	fmt.Fprintln(out, "        let checkedValue = key == \"MODELPLAN_CODEXBAR\" ? value.lowercased() : value")
-	fmt.Fprintln(out, "        return allowedKeys.contains(key) && (restrictedValues[key]?.contains(checkedValue) ?? true)")
+	fmt.Fprintln(out, "        return allowedKeys.contains(key) && (restrictedValues[key]?.contains(value) ?? true)")
 	fmt.Fprint(out, "    }\n}\n\n")
 }

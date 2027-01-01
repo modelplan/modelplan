@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -67,7 +66,7 @@ func (r zaiRefusedKeys) pasted() bool {
 }
 
 // A saved key can pass its test without changing generation or the quota cache.
-func (r zaiRefusedKeys) matchesPastedRefusal(e codexbarEntry) bool {
+func (r zaiRefusedKeys) matchesPastedRefusal(e nativeCacheEntry) bool {
 	k := r.Routes[routeZaiManualKey]
 	return k.Revision == manualKeyRevision(e.ManualKeyGeneration) && k.Code == e.ErrorCode
 }
@@ -122,7 +121,7 @@ func zaiKeyAttemptFor(p Paths, keyEnv string, generation uint64) zaiKeyAttempt {
 
 // zaiKeyAnswer says whether the provider answered this very read and with which failure code ("" when it accepted
 // the key). A configured route keeps that fact in its own state; a cached or deferred result is no answer.
-func zaiKeyAnswer(cache, route string, o *zaiReadObservation, e codexbarEntry, now time.Time) (bool, string) {
+func zaiKeyAnswer(cache, route string, o *zaiReadObservation, e nativeCacheEntry, now time.Time) (bool, string) {
 	if route == routeZCodeProviderFile || route == routeZaiClaudeSettings {
 		s := loadZaiConfigState(cache)
 		if s.Refresh == nil || s.Refresh.Dispatched == nil || !*s.Refresh.Dispatched || s.Refresh.At == nil || !s.Refresh.At.Equal(now) {
@@ -264,7 +263,7 @@ func zaiClaudeKeyGivesWay(p Paths, state consent.State, refused zaiRefusedKeys) 
 			return e.Enabled && e.Backend == BackendNative && e.KeyEnv == ""
 		}
 	}
-	return !slices.Contains(legacyCodexBar(p.CodexBarFile), zaiVendor)
+	return true
 }
 
 // zaiRefusedPastedBesideDefault: the only GLM choice on record is the pasted key's own (the app records the default

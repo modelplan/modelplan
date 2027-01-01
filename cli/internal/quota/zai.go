@@ -31,7 +31,7 @@ var zaiHosts = map[string]string{
 	"bigmodel-cn": "https://open.bigmodel.cn",
 }
 
-var zaiReader = &nativeReader{Regions: []string{"global", "bigmodel-cn"}, KeyEnv: "Z_AI_API_KEY", Fetch: fetchZai}
+var zaiReader = &nativeReader{Name: "Z.ai / GLM Coding Plan", Regions: []string{"global", "bigmodel-cn"}, KeyEnv: "Z_AI_API_KEY", Fetch: fetchZai}
 
 // The five Z.ai / GLM routes (D825): one vendor, one row, one request budget. Ids and config sources are
 // those of routes.registry.json; the order is its selection order.
@@ -86,10 +86,10 @@ func (zaiAdapter) Detect(context.Context) adapterTarget { return adapterTarget{}
 func (zaiAdapter) DiagnosticRoute() string              { return zaiDetectedKey }
 func (zaiAdapter) Read() *nativeReader                  { return zaiReader }
 
-func (zaiAdapter) ParseWindows(raw json.RawMessage, now time.Time) codexbarEntry {
+func (zaiAdapter) ParseWindows(raw json.RawMessage, now time.Time) nativeCacheEntry {
 	var r zaiResponse
 	if json.Unmarshal(raw, &r) != nil {
-		return codexbarEntry{Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
+		return nativeCacheEntry{Status: "error", ErrorCode: "schema_changed", Error: "schema_changed", ObservedAt: now.UTC()}
 	}
 	return parseZai(r, now)
 }
@@ -139,17 +139,17 @@ type zaiResponse struct {
 	} `json:"data"`
 }
 
-func fetchZai(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+func fetchZai(ctx context.Context, c *http.Client, region, key string, now time.Time) nativeCacheEntry {
 	return fetchZaiAuthorization(ctx, c, region, key, "Bearer "+key, now)
 }
 
 // fetchZaiAuthorization: ZCode's own quota call sends the selected key as the complete
 // Authorization value, without "Bearer" (zai-org/ZCode docs/coding-plan-quota-remaining-api.md
 // and its bigmodelUsageQuotaProvider); the ZCode source follows that contract exactly.
-func fetchZaiAuthorization(ctx context.Context, c *http.Client, region, key, authorization string, now time.Time) (e codexbarEntry) {
+func fetchZaiAuthorization(ctx context.Context, c *http.Client, region, key, authorization string, now time.Time) (e nativeCacheEntry) {
 	c = accountReadClient(consent.ScopeZaiAccountUsageAPIKey, c)
 	defer func() { noteZaiRead(ctx, c, e.ErrorCode) }()
-	e = codexbarEntry{Status: "error", ObservedAt: now.UTC()}
+	e = nativeCacheEntry{Status: "error", ObservedAt: now.UTC()}
 	host := zaiHosts[region]
 	if host == "" {
 		e.Error = "unknown region"
@@ -190,8 +190,8 @@ func zaiBodyErrorCode(code int64) string {
 // zaiUnit: minutes per unit (1 day, 3 hour, 5 minute, 6 week).
 var zaiUnit = map[int]int{1: 1440, 3: 60, 5: 1, 6: 10080}
 
-func parseZai(r zaiResponse, now time.Time) codexbarEntry {
-	e := codexbarEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
+func parseZai(r zaiResponse, now time.Time) nativeCacheEntry {
+	e := nativeCacheEntry{ErrorCode: "schema_changed", Status: "error", ObservedAt: now.UTC()}
 	if r.Error != nil || !r.Success || r.Code != 200 {
 		code := int64(r.Code)
 		if r.Error != nil {

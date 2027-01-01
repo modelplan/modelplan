@@ -135,7 +135,7 @@ func TestDiscardedReadReleasesSharedBudgets(t *testing.T) {
 				t.Cleanup(func() { nativeClient = client })
 				if !sent {
 					fetch := kimiReader.Fetch
-					kimiReader.Fetch = func(ctx context.Context, c *http.Client, region, key string, now time.Time) codexbarEntry {
+					kimiReader.Fetch = func(ctx context.Context, c *http.Client, region, key string, now time.Time) nativeCacheEntry {
 						changed()
 						return fetch(ctx, c, region, key, now)
 					}

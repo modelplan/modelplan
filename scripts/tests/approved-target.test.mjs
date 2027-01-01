@@ -642,7 +642,6 @@ test("#3052: ISSUE_CHECK=off also covers a rule that does not load", (t) => {
 // ---- pull requests of this repository's own workflows ----
 
 // The bodies as their generators write them.
-const PIN = /gh pr create --head "\$b" .* --body "([^"]+)"/.exec(read(".github/workflows/codexbar-pin.yml"))?.[1].replaceAll("$V", "0.40.0");
 const SHA = "a".repeat(40);
 
 test("#3981: every automated issue passes the PR gate's Done when check", async (t) => {
@@ -683,11 +682,10 @@ test("#3981: every automated issue passes the PR gate's Done when check", async 
 
 const GENERATED = [
   { ref: "data/sync-0.27.24-51789194923", bot: true, body: summary({ version: "0.27.24", previous: "0.27.10", changes: [{ name: "a.json", what: "2 values changed" }] }) },
-  { ref: "deps/codexbar-v0.40.0", bot: true, body: PIN },
   { ref: REVERT_BRANCH(12, SHA), bot: true, body: revertBody({ plan: { pr: 12, sha: SHA, red: SHA, green: SHA, run: 1, attempt: 2, legs: [] }, pull: { body: "Closes #5" }, incidentUrl: `https://github.com/${REPO}/issues/9`, why: "only merge", repo: REPO }) },
 ];
 
-test("#3052: the three generated pull requests pass without an issue; the same body on another branch is red", (t) => {
+test("#3052: generated pull requests pass without an issue; the same body on another branch is red", (t) => {
   const f = fixture(t);
   const mixed = { [ADR]: "new\n", ...code() };
   for (const { body, ...head } of GENERATED) {
@@ -712,11 +710,12 @@ test("#3052: the three generated pull requests pass without an issue; the same b
     }
   }
   assert.equal(isExempt({ ref: "claude/work", own: true, bot: true }), false);
+  assert.equal(isExempt({ ref: "deps/unused-v0.40.0", own: true, bot: true }), false);
 });
 
 test("#3781: the author token's recorded train revert passes at its exact head only", (t) => {
   const f = fixture(t);
-  const { ref, body } = GENERATED[2];
+  const { ref, body } = GENERATED[1];
   f.merge({ [ADR]: "new\n", ...code() }, {}, { from: `modelplan/${ref}` });
   const head = f.git("rev-parse", "HEAD^2");
   const base = f.git("rev-parse", "HEAD^1");
@@ -768,7 +767,6 @@ test("#3645: a person on a train revert branch still needs both checks", (t) => 
 
 test("#3052: the workflows still open their pull requests from the exempt branches", () => {
   assert.match(read(".github/workflows/data-sync.yml"), /branch="data\/sync-\$version-\$GITHUB_RUN_ID"/);
-  assert.match(read(".github/workflows/codexbar-pin.yml"), /b="deps\/codexbar-v\$V"/);
   assert.equal(isExempt({ ref: REVERT_BRANCH(12, SHA), own: true, bot: true }), true);
 });
 
