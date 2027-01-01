@@ -8,7 +8,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test, { after, before } from "node:test";
-import { blob, designSource, orderedIssue, issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
+import { blob, designSource, designVerdict, orderedIssue, issueProblems, TRUSTED, hasDoneWhen, isExempt, isProduct, isTarget, onlyMarksRemoved, ownIssues } from "../approved-target.mjs";
 import { designTouch, needsCompile, parseDesignConf } from "../merge-gates/rules.mjs";
 import { decide } from "../mac-compile/pr.mjs";
 import { readCaptures } from "../design-captures-plan.mjs";
@@ -1314,6 +1314,28 @@ test("#4554: #4126 flight replay uses the registered still, and a new still void
   assert.match(ambiguous.problems[0], /ambiguous reference/);
   assert.equal(source("ignition").digest, digest);
   assert.equal(source("widget#tile-prepaid").digest, source(`${widget}#tile-prepaid`).digest);
+});
+
+test("#4554 B2: every declared surface needs a source and either selected row can void the pass", () => {
+  const quota = { number: 5, body: "Design: quota#current-all" };
+  const models = { number: 6, body: "Design: models#models-teaching" };
+  const invisible = { number: 7, body: "Design: none, internal tests" };
+  const resolve = (issues, reader = (_, path) => read(path)) =>
+    designSource(issues, "main", REPO, "Visual-change: Models, Quota", reader);
+  assert.match(resolve([quota]).problems[0], /missing.*models/i);
+  const { problems, digest } = resolve([quota, models]);
+  assert.deepEqual(problems, []);
+  assert.deepEqual(resolve([quota, models, invisible]), { problems, digest });
+
+  const head = "a".repeat(40);
+  const pass = { kind: "comment", user: TRUSTED, body:
+    `Design-conformance review\nDESIGN: pass @ ${head}\nEVIDENCE: both pages\n${digest}` };
+  assert.equal(designVerdict([pass], head, digest), "pass");
+  for (const id of ["current-all", "models-teaching"]) {
+    const changed = resolve([quota, models], (_, path) => read(path).replace(`"id":"${id}"`, `"id":"${id}","revision":2`));
+    assert.deepEqual(changed.problems, []);
+    assert.equal(designVerdict([pass], head, changed.digest), "stale", id);
+  }
 });
 
 test("#4554 B1: only a selected picture replacement in the first entry holds the second", t => {

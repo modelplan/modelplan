@@ -460,8 +460,9 @@ export function designSource(issues, main, repo, prBody, read = blob, parent) {
   }
   const visual = parseVisualChange(visible(prBody)).areas;
   const covered = new Set(material.flatMap(([surface]) => areas.get(surface) ?? [surface]));
-  if (visual.length && !visual.some(area => covered.has(area))) {
-    problems.push(`Visual-change names ${visual.join(", ")}. The sources cover ${[...covered].join(", ") || "no visible surface"}. Replace Design: none or the unrelated reference with a registered source for this change.`);
+  const missing = visual.filter(area => !covered.has(area));
+  if (missing.length) {
+    problems.push(`Missing registered sources for ${missing.join(", ")} in Visual-change. The sources cover ${[...covered].join(", ") || "no visible surface"}. Replace Design: none or the unrelated reference with a registered source for this change.`);
   }
   const digest = designDigest(material);
   if (digest && parent && parent !== main && designSource(issues, parent, repo, prBody, read).digest !== digest) {
