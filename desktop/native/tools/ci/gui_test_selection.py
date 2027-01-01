@@ -469,6 +469,9 @@ def select_types(base: str, head: str, root: Path = ROOT, manifest: dict | None 
         names |= touched
         own |= touched & tests
         print(f"gui-selection: {path}: {', '.join(sorted(touched)) or 'no named type'}", file=sys.stderr)
+    # SurfaceScenes loads the whole directory. Its callers can iterate over scenes without naming any row.
+    if any(path == SCENES or path.startswith(SCENE_DIRECTORY + "/") for path in changed):
+        names.add("SurfaceScenes")
     # The closest first, because the step has a time cap: the changed test classes, then a class that names a type few others name.
     if SURFACE_FIGURES.intersection(changed):
         own.add("SurfaceFiguresTests")
