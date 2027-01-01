@@ -149,10 +149,7 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 		case s.Held == nil:
 		case at.Before(l.subscriptionSince):
 			s.Held = nil
-		case l.codexHold == nil:
-			// Publication may have succeeded while the ledger was unreadable.
-			l.settleCodexHold(s, l.codexVerification)
-		case *s.Held != *l.codexHold:
+		case l.codexHold != nil && *s.Held != *l.codexHold:
 			s.Held = nil
 		}
 		return
@@ -233,6 +230,13 @@ func (l *PerfLedger) settleCodexHold(s *PerfSession, verified CodexVerification)
 }
 
 func (l *PerfLedger) settleCodexHolds(cache string, verified CodexVerification) error {
+	if !l.settleCodexSessions(verified) {
+		return nil
+	}
+	return writeLedger(PerfPath(cache), l, recoverMax)
+}
+
+func (l *PerfLedger) settleCodexSessions(verified CodexVerification) bool {
 	changed := false
 	for i := range l.Sessions {
 		s := &l.Sessions[i]
@@ -242,10 +246,7 @@ func (l *PerfLedger) settleCodexHolds(cache string, verified CodexVerification) 
 		changed = true
 		l.settleCodexHold(s, verified)
 	}
-	if !changed {
-		return nil
-	}
-	return writeLedger(PerfPath(cache), l, recoverMax)
+	return changed
 }
 
 func EraseCodexHolds(cache string, invalidate func() error) error {

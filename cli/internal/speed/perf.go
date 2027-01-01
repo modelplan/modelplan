@@ -62,7 +62,6 @@ type PerfLedger struct {
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
 	codexHold         *CodexHold
-	codexVerification CodexVerification
 	endpoint          ClaudeEndpoint               // while observing: where the caller sees Claude Code run
 	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
 	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
@@ -327,7 +326,6 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
 	l.codexHold = in.CodexHold
-	l.codexVerification = in.CodexVerification
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	if l.cleared.Newer {
@@ -340,7 +338,9 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	if len(l.Shed) > 0 {
 		previous = rollup(l.Rows, "")
 	}
-	changed := false
+	// A verification can be published while this ledger is unreadable. Settle every hold it
+	// covers, also of idle sessions. Without a verification the holds wait for the next one.
+	changed := in.CodexHold == nil && in.CodexVerification.Ref != "" && l.settleCodexSessions(in.CodexVerification)
 	for i := range l.Sessions {
 		if s := &l.Sessions[i]; !labels {
 			changed = s.clearTitle() || s.ProjectLabel != "" || changed

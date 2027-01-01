@@ -963,7 +963,7 @@ func TestCodexHeldSessionsUnreadableIdentityOff(t *testing.T) {
 }
 
 func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
-	for _, scenario := range []string{"renewal", "other account", "changed period", "disconnect"} {
+	for _, scenario := range []string{"renewal", "failed refresh", "other account", "changed period", "disconnect"} {
 		t.Run(scenario, func(t *testing.T) {
 			j := newBindingJourney(t)
 			ref := j.holdTwo()
@@ -979,15 +979,20 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 					t.Fatalf("expected pending cleanup: %v", err)
 				}
 			}
+			next := 6
+			if scenario == "failed refresh" {
+				// Late enough that the app reads the account again.
+				j.failedReading(15)
+				next = 16
+			}
 			restore()
-			j.turn("first", 6)
-			j.observe(7)
-			// Only the active session has another turn. The idle one must
-			// still be available to the next account reading.
+			j.turn("first", next)
+			j.observe(next + 1)
+			// Only one session has another turn. The idle one settles with it.
 			observed := j.usage(ref, verified)
-			if scenario == "renewal" || scenario == "disconnect" {
-				if observed.accounts[ref] != 2*turnTokens {
-					t.Fatalf("the active session did not settle: %+v", observed)
+			if scenario == "renewal" || scenario == "failed refresh" || scenario == "disconnect" {
+				if observed.accounts[ref] != 3*turnTokens {
+					t.Fatalf("the held sessions did not settle: %+v", observed)
 				}
 			} else if len(observed.accounts) != 0 {
 				t.Fatalf("an ended hold reached an account during observation: %+v", observed)
@@ -1005,12 +1010,12 @@ func TestCodexDeferredHoldOnNextTurn(t *testing.T) {
 				}
 				return
 			}
-			if j.verify(10, login) != verified {
+			if j.verify(next+20, login) != verified {
 				t.Fatal("the next verification changed accounts")
 			}
 			got := j.usage(ref, verified)
 			want := ""
-			if scenario == "renewal" {
+			if scenario == "renewal" || scenario == "failed refresh" {
 				want = ref
 				if got.accounts[ref] != 3*turnTokens || got.total != 3*turnTokens {
 					t.Fatalf("want all three turns once under A, got %+v", got)

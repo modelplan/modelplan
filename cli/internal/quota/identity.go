@@ -415,11 +415,8 @@ func CodexSessionIngest(cache string, now time.Time) speed.Ingest {
 			return speed.Ingest{SubscriptionSince: prior.Since, CodexHold: &speed.CodexHold{Ref: prior.Ref, Period: prior.HoldPeriod, VerifiedAt: prior.Observed}}
 		}
 	}
-	in := speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since}
-	if s.status == "ok" && e.Ref != "" {
-		in.CodexVerification = e.verification()
-	}
-	return in
+	// A failed refresh keeps the last verification, with its own time and period.
+	return speed.Ingest{Subscription: e.Ref, SubscriptionSince: e.Since, CodexVerification: e.verification()}
 }
 
 func (e codexSessionEvidence) verification() speed.CodexVerification {
