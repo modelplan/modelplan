@@ -50244,13 +50244,13 @@
               "emphasis": "none",
               "tile": "kept",
               "spokenPlain": {
-                "en": "DeepSeek API, pay as you go. can't read, last read 09:10",
-                "zh": "DeepSeek API，按量付费。读不到，上次成功 09:10"
+                "en": "DeepSeek API, pay as you go. can't read · last ok 09:10",
+                "zh": "DeepSeek API，按量付费。读不到 · 上次成功 09:10"
               },
               "peak": false,
               "spoken": {
-                "en": "DeepSeek API, pay as you go, balance $18.46. can't read, last read 09:10",
-                "zh": "DeepSeek API，按量付费，余额 $18.46。读不到，上次成功 09:10"
+                "en": "DeepSeek API, pay as you go, balance $18.46. can't read · last ok 09:10",
+                "zh": "DeepSeek API，按量付费，余额 $18.46。读不到 · 上次成功 09:10"
               }
             }
           ],
