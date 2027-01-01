@@ -29,6 +29,8 @@ var observerQuotaCalls = map[string]bool{
 	// The same memoized Codex snapshot, including the start of its subscription
 	// and any hold. The identity switch reads only the process environment.
 	"CodexSessionIngest": true, "IdentityOff": true,
+	// Identity-off cleanup touches only the local performance ledger and account snapshot.
+	"EraseCodexHolds": true,
 	"RecentRollouts": true, "RecentRolloutsIn": true, "ThreadOrigin": true, "ZCodeSubscription": true,
 	// The status-line snapshot ClaudeSubscription reads: the endpoint it saw a session on.
 	"ClaudeSessionEndpoint": true,
