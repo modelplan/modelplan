@@ -267,6 +267,26 @@ const STATES = {
       await expectNote(d, 'where-unknown-account-note-chosen', '[data-role=te-where-sessions]', 1, absent(d.locale));
     }),
   ],
+  'where-unknown-account-note-cut': [
+    check('the headline counts the listed sessions', async d => {
+      await open(d, cutOff(5));
+      await d.says(d.locale === 'en' ? '200 sessions listed' : '已列出 200 个会话');
+    }),
+    // The whole line: "其中 12 …" would hold the row's words too.
+    check('the note', async d => {
+      await open(d, cutOff(5));
+      await expect(d.page.locator('[data-role=te-where-account]')).toHaveText(words('where-unknown-account-note-cut', d.locale)[0]);
+    }, { 'zh-CN': '#4726' }),
+    check('the note with none of the sessions listed', async d => {
+      await open(d, cutOff(0));
+      await expect(d.page.locator('[data-role=te-where-account]')).toHaveText(words('where-unknown-account-note-cut', d.locale)[0]);
+    }, both('#4726')),
+    check('the whole sentence on hover', async d => {
+      await open(d, cutOff(5));
+      const row = ROW.get('where-unknown-account-note-cut');
+      await d.count(`[data-role=te-screen] [title="${hover(row, d.locale, 12, signedOut(d.locale))}"]`, 1);
+    }),
+  ],
   'where-account-unknown': [
     check('tokens, no share and no way to a subscription', async d => {
       await open(d, unknownAccount());
@@ -320,6 +340,16 @@ const busy = (own, unknown) => {
     ({ ...session((n + 1).toString(16), 1_000_000, { ref: n < own ? ref : null, project: 'Project ' + n % 16 }),
       projectRef: 'p' + n % 16 })), { unbound: true });
   data.history.usage.today.bindings.at(-1).sessions += own + unknown - listed;
+  return data;
+};
+
+/** All with a cut-off list of 200 sessions, and twelve with an unknown account, `listed` of them among its rows. */
+const cutOff = listed => {
+  const data = busy(200 - listed, listed);
+  const usage = data.history.usage.today;
+  usage.otherSessions = { ...usage.otherSessions, count: 12 - listed };
+  usage.bindings.push({ ...usage.bindings.at(-1), subscriptionRef: null, state: 'unbound', reason: 'signed_out_at_read',
+    sessions: 12 - listed });
   return data;
 };
 

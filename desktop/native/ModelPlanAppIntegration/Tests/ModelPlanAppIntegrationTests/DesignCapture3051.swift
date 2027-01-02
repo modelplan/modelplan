@@ -528,6 +528,8 @@ struct WidgetTableRow: Decodable {
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
             // A line of the menu bar icon's menu is not a picture of a tile or a card.
             "menu-find-quota-bar",
+            // No scene yet: a paused bar that Find brings back (#4724), and an old month's amount as the headline (#4728).
+            "widget-paused-found", "card-monthly-amount-old-no-window", "card-monthly-amount-old-card",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
