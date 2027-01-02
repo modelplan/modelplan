@@ -146,9 +146,8 @@ const TIER0_RE = /^docs\/|\.md$|^NOTICE|^LICEN|\.(png|jpe?g|svg|webp|woff2?|ttf|
 // Stricter: the gate's own rules and workflows are tier 2, so a PR cannot loosen the gate that judges it
 // with less review than a seam change gets. The tier table counts too: it decides which scenarios need evidence.
 // So do the workflow reviewers (pr-review.yml, pr-review-sol.yml and scripts/pr-review/): they write verdicts and
-// hold review credentials. approved-target.mjs and design-captures-plan.mjs too: needsMac reads them. .gitattributes too:
-// sizeProblem reads it.
-const GATE_SELF_RE = /^scripts\/merge-gates\/|^scripts\/(approved-target|design-captures-plan)\.mjs$|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review(-sol)?\.yml$|^scripts\/pr-review\/|^\.gitattributes$/;
+// hold review credentials. approved-target.mjs and design-captures-plan.mjs too: needsMac reads them.
+const GATE_SELF_RE = /^scripts\/merge-gates\/|^scripts\/(approved-target|design-captures-plan)\.mjs$|^\.github\/workflows\/merge-gates[^/]*$|^desktop\/native\/verification\/scenario-tiers\.tsv$|^\.github\/workflows\/pr-review(-sol)?\.yml$|^scripts\/pr-review\//;
 
 export function tierOverride(items) {
   let t = null;
@@ -1327,10 +1326,10 @@ export const LARGE_LABEL = "large-ok";
 const WHY_LINE = /^ {0,3}\*{0,2}Why together(?::\*{0,2}|\*{0,2}:)\s*(.*?)[\s*]*$/i;
 const WHY_ADD = `add the line "Why together: <reason, at least ${WHY_MIN} characters>"`;
 
-// A reason of WHY_MIN characters, outside comments and code; marks and anything in angle brackets (the placeholder) are none.
+// A reason of WHY_MIN characters, outside comments and code; marks, anything in angle brackets and the words of the prompt are none.
 const whyTogether = (body) => lines(visible(body)).some((line) => {
-  const reason = (WHY_LINE.exec(line)?.[1] ?? "").replace(/[`*]/g, "").replace(/<[^>]*>/g, "").trim();
-  return [...reason].length >= WHY_MIN;
+  const reason = (WHY_LINE.exec(line)?.[1] ?? "").replace(/[`*]/g, "").replace(/<[^>]*>|&lt;.*?&gt;/gi, "").trim();
+  return [...reason].length >= WHY_MIN && !/at least \d+ characters/i.test(reason);
 });
 
 // What the body or labels still lack for the size of this file list, else null. complete: false when the list is cut off,

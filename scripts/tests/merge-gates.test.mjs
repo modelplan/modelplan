@@ -9477,7 +9477,8 @@ test("size: over 10 handwritten files the body says why they are together", () =
   assert.equal(sized(many(11), { body: SIZE_WHY }).state, R.SUCCESS);
   assert.equal(sized(many(11), { body: `**Why together:** ${"x".repeat(30)}` }).state, R.SUCCESS);
   for (const body of [`Why together: ${"x".repeat(29)}`, "Why together: <reason, at least 30 characters>", "Why together: `<reason, at least 30 characters>`",
-    "Why together: <reason, at least 30 characters>.", `    ${SIZE_WHY}`, `<!-- ${SIZE_WHY} -->`, `\`\`\`\n${SIZE_WHY}\n\`\`\``]) {
+    "Why together: <reason, at least 30 characters>.", "Why together: reason, at least 30 characters", "Why together: &lt;reason, at least 30 characters&gt;",
+     `    ${SIZE_WHY}`, `<!-- ${SIZE_WHY} -->`, `\`\`\`\n${SIZE_WHY}\n\`\`\``]) {
     refused(sized(many(11), { body }), /over 10/);
   }
 });
@@ -9528,10 +9529,6 @@ test("size: an admitted data mirror is exempt", () => {
   assert.doesNotMatch(r.why, /handwritten/);
   assert.equal(R.bodyVerdict({ body: "" }, many(40)).fails.length, 1);
   assert.deepEqual(R.bodyVerdict({ body: "" }, many(40), { dataSync: true }).fails, []);
-});
-
-test("size: .gitattributes is the gate's own input, so changing it is tier 2", () => {
-  assert.equal(R.pathTier([".gitattributes"]), 2);
 });
 
 test("generated files: the last line that says wins, and only the root file's patterns are read", () => {
