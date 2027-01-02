@@ -59,10 +59,8 @@ func Boundaries(in Input) []time.Time {
 			if p, err := time.Parse(time.RFC3339, r.PublishedAt); err == nil {
 				add(p.Add(-5*time.Minute), p.Add(publicFresh))
 			}
-			if r.Schedule != nil {
-				if t, err := time.Parse(time.RFC3339, r.Schedule.Through); err == nil {
-					add(t.Add(-deadline.Lead), t)
-				}
+			if t, ok := r.latest(); ok {
+				add(t.Add(-deadline.Lead), t)
 			}
 		}
 		if h := d.MultiplierHorizon; h != nil {

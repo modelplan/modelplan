@@ -138,6 +138,8 @@ type Event struct {
 	RecentPace  bool                `json:"-"` // weekly warning uses the published recent forecast
 	// DerivedAt: with AnnouncedAt, when the hint was derived; its days are named from this time.
 	DerivedAt time.Time `json:"-"`
+	// AnnouncedDate: the announcement names a day and no clock time; the time beside it is the end of that day.
+	AnnouncedDate bool `json:"-"`
 	// UsedPercent, DaysBegun, DaysTotal: the weekly pace warnings state the share used and the days
 	// begun of the window's days (the even share follows from them).
 	UsedPercent *float64 `json:"usedPercent,omitempty"`
@@ -737,9 +739,22 @@ type resetSummary struct {
 	PublishedAt string `json:"publishedAt"`
 	URL         string `json:"url"`
 	Schedule    *struct {
-		Through string `json:"through"`
-		Label   string `json:"label"`
+		Precision string `json:"precision"`
+		From      string `json:"from"`
+		Through   string `json:"through"`
+		Label     string `json:"label"`
 	} `json:"schedule"`
+}
+
+// latest is the latest moment the schedule names (#4668); false without a usable time.
+func (r resetSummary) latest() (time.Time, bool) {
+	if r.Schedule == nil {
+		return time.Time{}, false
+	}
+	from, _ := time.Parse(time.RFC3339, r.Schedule.From)
+	through, _ := time.Parse(time.RFC3339, r.Schedule.Through)
+	t := deadline.Latest(r.Schedule.Precision, from, through)
+	return t, !t.IsZero()
 }
 
 // announcedEvents uses the deciding window for tight and exhausted accounts.
@@ -769,8 +784,8 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 			providerSource[r.Provider] != a.Source || r.Status == "withdrawn" || r.Status == "cancelled" {
 			continue
 		}
-		t, err := time.Parse(time.RFC3339, r.Schedule.Through)
-		if err != nil || !deadline.Upcoming(now, t, w.ResetsAt, local[r.ID].State) {
+		t, ok := r.latest()
+		if !ok || !deadline.Upcoming(now, t, w.ResetsAt, local[r.ID].State) {
 			continue
 		}
 		if best == nil || t.Before(bestAt) {
@@ -781,10 +796,11 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 		return events
 	}
 	t := bestAt.UTC()
+	dated := best.Schedule.Precision == "date"
 	public := &Public{ID: best.ID, Provider: best.Provider, EventType: best.EventType, Status: best.Status, URL: best.URL, When: best.Schedule.Label}
 	if tight {
 		hint := &events[0]
-		hint.AnnouncedAt, hint.Public, hint.DerivedAt = &t, public, now
+		hint.AnnouncedAt, hint.Public, hint.DerivedAt, hint.AnnouncedDate = &t, public, now, dated
 		if hint.Type == WindowExhausted {
 			return events
 		}
@@ -807,7 +823,7 @@ func announcedEvents(a *quota.Account, d *digest.Digest, local map[string]rows.R
 	}
 	e := Event{Type: AnnouncedSurplus, Key: announcedKey(a, w, best.ID), Severity: "info",
 		Source: a.Source, Plan: a.Plan, Window: w.Kind, At: &t, InMinutes: minutesUntil(t, now), RemainingPercent: w.RemainingPercent, Stale: a.Stale,
-		Public:          public,
+		Public: public, AnnouncedDate: dated,
 		subscriptionRef: verifiedSubscriptionRef(a), windowReset: w.ResetsAt}
 	if h := a.Harness; h != nil {
 		e.Model, e.Effort = h.Model, h.Effort
@@ -864,10 +880,8 @@ func publicEvents(d *digest.Digest, sources map[string]bool, answers arrivals, n
 			continue
 		}
 		// An announcement whose own time has passed is no longer news; its completion is.
-		if r.Schedule != nil {
-			if t, err := time.Parse(time.RFC3339, r.Schedule.Through); err == nil && r.EventType == "direct_reset_announced" && t.Before(now) {
-				continue
-			}
+		if t, ok := r.latest(); ok && r.EventType == "direct_reset_announced" && t.Before(now) {
+			continue
 		}
 		// Nor once the local reading shows it already reached the account: "will reset" would mislead.
 		if r.EventType == "direct_reset_announced" && allArrived(answers, src, r.ID) {

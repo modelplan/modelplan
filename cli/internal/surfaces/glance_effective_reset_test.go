@@ -163,3 +163,32 @@ func TestStripEndsAtTheEffectiveReset(t *testing.T) {
 		}
 	}
 }
+
+// tight-announced-reset is said of every provider with an announcement, at the latest moment it names.
+func TestGlanceTightAnnouncedResetOfEveryProvider(t *testing.T) {
+	const soon = 20 * time.Hour
+	tomorrow := time.Date(2026, 12, 15, 0, 0, 0, 0, time.FixedZone("local", 8*3600)).UTC()
+	for _, tool := range []string{"claude", "grok", "antigravity"} {
+		p := project(sub{tool: tool, windows: []rows.WindowInput{tightNoRunOut(week(47, 6*day))}})
+		name := at(p, now, told(toldOf(tool, soon))).Glance.Subject.Name.EN
+		for _, c := range []struct {
+			kind     string
+			event    rows.ResetEvent
+			by, byZH string
+		}{
+			{"exact time", toldOf(tool, soon), "Wed 06:30", "周三 06:30"},
+			{"window", announcedRange(tool, soon-6*hour, soon), "Wed 06:30", "周三 06:30"},
+			{"date only, today", announcedDate(tool, tomorrow), "today", "今天"},
+		} {
+			want := tableFacts(t, "tight-announced-reset", "", "{名称}", name, "{name}", name, "周三 06:30", c.byZH, "Wed 06:30", c.by)[0]
+			if got := line(at(p, now, told(c.event)).Glance); got != want {
+				t.Errorf("%s, %s: got %+v, want %+v", tool, c.kind, got, want)
+			}
+		}
+	}
+	// A used-up subscription says both its return and the announced time.
+	spent := project(sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}})
+	if got := line(at(spent, now, told(toldOf("claude", soon))).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {
+		t.Errorf("used up: %+v", got)
+	}
+}
