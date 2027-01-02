@@ -36,7 +36,7 @@ func claims(a Account, shown []QuotaWindowDisplay) []claim {
 	var out []claim
 	for _, w := range a.Windows {
 		i := slices.IndexFunc(shown, func(s QuotaWindowDisplay) bool { return s.ID == w.ID })
-		if i < 0 || w.OneTime || w.Role == RoleMonthly && w.LimitKey == "mcp" {
+		if i < 0 || w.RemainingPercent == nil || w.OneTime || w.Role == RoleMonthly && w.LimitKey == "mcp" {
 			continue
 		}
 		out = append(out, claim{Window: w, state: shown[i].State, runsOutAt: shown[i].RunsOutAt,

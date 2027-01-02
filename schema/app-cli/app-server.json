@@ -9708,6 +9708,17 @@
           ],
           "type": "string"
         },
+        "usedCredits": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
+        },
         "validUntil": {
           "anyOf": [
             {

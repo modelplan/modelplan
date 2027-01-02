@@ -182,6 +182,7 @@ func AppendReportRows(in *rows.Input, report Report, declaredOnly bool) {
 				}
 			}
 			raw := rows.WindowInput{Source: source, ReadScope: account.windowScope(window), Kind: window.Kind, Limit: window.Limit, ModelIDs: window.ModelIDs, ScopeName: window.ScopeName, OtherModel: window.OtherModel, Pool: windowPool(account.Pool, window), ResetMode: window.ResetMode, OneTime: window.OneTime(), ExpiresAt: window.ExpiresAt, RemainingPercent: window.RemainingForDisplay(), MCPRemaining: window.MCPRemaining, ResetsAt: window.ResetsAt, ObservedAt: reportTime(window.ObservedAt), Forecast: window.RunOutForecast()}
+			raw.UsedCredits = window.UsedCredits
 			if window.WindowMinutes > 0 && !window.DurationUnreported {
 				duration := int64(window.WindowMinutes) * 60
 				raw.DurationSeconds = &duration

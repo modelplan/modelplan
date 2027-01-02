@@ -546,12 +546,12 @@ import XCTest
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }
 
-    static func capturePNG(_ scene: String, chinese: Bool, dark: Bool) throws -> Data {
+    static func capturePNG(_ scene: String, chinese: Bool, dark: Bool, countsUsed: Bool = true) throws -> Data {
         let (surface, now) = try glance(scene)
         let place = try deckPlace()
         let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene) {
             $0.deckPlace = place
-            $0.countsUsed = true
+            $0.countsUsed = countsUsed
         }
         return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
     }

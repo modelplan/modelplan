@@ -39,6 +39,7 @@ public struct DockContentRow: Sendable {
     public let windowDescriptions:[String:String]
     public let additionalRows:[DockCardRow]
     let resetCountExpiry: Date?
+    var monthlyCreditsUntil: Date?
     public let links: [DockCardLink]
     /// The matching public event and its sources outlive the news dot.
     var resetNoticeUntil: Date?

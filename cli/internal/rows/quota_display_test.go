@@ -27,6 +27,45 @@ func q2Base() (Row, Account) {
 			q2Window("s", RoleSession, 18_000, 60, 2*time.Hour), q2Window("w", RoleWeekly, 604_800, 70, 72*time.Hour)}}
 }
 
+func TestMonthlyUsageHasNoAvailabilityVerdict(t *testing.T) {
+	row, account := q2Base()
+	window := q2Window("credits", RoleMonthly, 0, 0, time.Hour)
+	window.LimitKey, window.RemainingPercent, window.UsedCredits = "credits", nil, ptr(0.0)
+	account.Windows = []Window{window}
+	got := decideQuota(row, account, q2Now)
+	if got.Available || got.ReadingUsable || got.AvailabilityNotice != nil || got.Conclusion != nil ||
+		got.Headline != nil || len(got.Windows) != 1 || got.Windows[0].State != QuotaStateNormal {
+		t.Fatalf("unexpected allowance for usage alone: %+v", got)
+	}
+	if next := decideQuota(row, account, *window.DisplayUntil); len(next.Windows) != 0 {
+		t.Fatalf("usage survived reset: %+v", next)
+	}
+}
+
+func TestMonthlyUsageSurvivesExpiredAllowances(t *testing.T) {
+	row, account := q2Base()
+	monthly := q2Window("credits", RoleMonthly, 0, 0, 30*24*time.Hour)
+	monthly.LimitKey, monthly.RemainingPercent, monthly.UsedCredits = "credits", nil, ptr(12.5)
+	account.Windows[0] = q2Window("s", RoleSession, 18_000, 60, 10*time.Minute)
+	account.Windows = append(account.Windows, monthly)
+	if partial := decideQuota(row, account, *account.Windows[0].DisplayUntil); len(partial.Windows) != 2 ||
+		!partial.Available || partial.AvailabilityNotice != nil {
+		t.Fatalf("weekly allowance still visible: %+v", partial)
+	}
+	at := *account.Windows[1].DisplayUntil
+	for _, rebuilt := range []bool{false, true} {
+		if rebuilt {
+			account.Windows = []Window{monthly}
+			account.expiredQuotaReading = true
+		}
+		got := decideQuota(row, account, at)
+		if got.Available || got.ReadingUsable || got.Conclusion != nil || len(got.Windows) != 1 ||
+			got.Windows[0].ID != monthly.ID || got.AvailabilityNotice == nil || !got.AvailabilityNotice.ShowWithAvailable {
+			t.Fatalf("rebuilt=%t: expected expired allowances and monthly usage: %+v", rebuilt, got)
+		}
+	}
+}
+
 func q2Forecast(at time.Duration) *WindowForecast {
 	return &WindowForecast{Pace: "over", Basis: "recent-rate", RunsOutAt: q2In(at)}
 }

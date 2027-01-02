@@ -241,8 +241,9 @@ func (b *builder) hover(m member, c *wire.SurfaceCard) {
 			if last.Class != rows.ClassUserMustAct && last.Class != rows.ClassNotApplicable {
 				c.ActionLabel = message(catalogue.Message{Key: "hover.readAgain"})
 			}
-		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) {
-			// A call count alone is dated: "Reading available" would deny the line above it (#3278).
+		} else if slices.ContainsFunc(m.counts(), func(w *rows.Window) bool { return w.MCPRemaining != nil }) ||
+			slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return w.UsedCredits != nil }) {
+			// A call count or an uncapped amount alone is dated: "Reading available" would deny the line above it (#3278).
 			c.Basis = live.hoverHeaderAge(nil)
 			if live.hoverReadAt(m, w) != nil {
 				c.Basis = live.hoverAge(m, w)

@@ -56,6 +56,119 @@ enum WP15Rows {
     }
     static let session = "session:18000:main:main", weekly = "weekly:604800:main:main"
 
+    static func monthly(_ amount: Double, at now: Date, mixed: Bool = false, old: Bool = false,
+                        failure: String? = nil, reset: Bool = false, expired: Bool = false) throws -> WireRowsSnapshot {
+        let base = try snapshot([.tight], base: now, sessionForecastKnown: false)
+        let data = try JSONEncoder().encode(base)
+        var root = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        var projection = try XCTUnwrap(root["projection"] as? [String: Any])
+        var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        var windows = try XCTUnwrap(account["windows"] as? [[String: Any]])
+        // The shared wire sample carries every optional field, including a different credit amount.
+        for index in windows.indices {
+            for key in ["usedCredits", "mcpRemaining", "expiresAt"] {
+                windows[index].removeValue(forKey: key)
+            }
+        }
+        let kept = old || failure != nil || expired
+        let formatter = ISO8601DateFormatter()
+        let observed = formatter.string(from: now.addingTimeInterval(kept ? -3600 : -60))
+        let until = formatter.string(from: now.addingTimeInterval(reset ? -1 : 3600))
+        let cause = try failure.map { code in try XCTUnwrap(CauseWords.of("codex").first { $0.code == code }) }
+        let state = cause?.class == "user_must_act" ? "failed" : kept ? "stale" : "normal"
+        let monthly: [String: Any] = [
+            "id": "monthly", "role": "monthly", "limitKey": "credits", "poolKey": "main",
+            "label": ["en": "Monthly", "zh": "每月"], "resetMode": "fixed", "observedAt": observed,
+            "current": !kept && !reset, "validUntil": until, "displayUntil": until, "displayEnds": "reset",
+            "resetsAt": until, "durationSeconds": NSNull(), "remainingPercent": NSNull(), "usedCredits": amount
+        ]
+        account["windows"] = (mixed ? windows : []) + (reset ? [] : [monthly])
+        account["valueState"] = kept ? "retained" : "current"
+        account["observedAt"] = observed
+        account["plan"] = ["id": "pro", "name": ["en": "Pro 200", "zh": "Pro 200"]]
+        account.removeValue(forKey: "today")
+        if !mixed { account.removeValue(forKey: "resetCards") }
+        let cells: [[String: String]] = mixed ? [["windowId": session], ["windowId": weekly]] : [[:], [:]]
+        let shown = (mixed ? [session, weekly] : []) + (reset ? [] : ["monthly"])
+        var verdict: [String: Any] = [
+            "state": state, "available": mixed, "payAsYouGo": false, "readingUsable": mixed,
+            "order": "000000000000000000.00", "cells": cells, "windows": shown.map { ["id": $0, "state": state] }
+        ]
+        if expired {
+            verdict["availabilityNotice"] = [
+                "priority": 3, "showWithAvailable": true,
+                "heading": ["en": "Readings are out of date", "zh": "读数已过期"],
+                "detail": ["en": "Updates after the next successful read.", "zh": "下次成功读取后更新"]
+            ] as [String: Any]
+        }
+        account["quotaDisplay"] = [verdict]
+        if let cause {
+            account["lastFailure"] = [
+                "code": cause.code, "at": formatter.string(from: now), "class": cause.class,
+                "text": ["en": cause.text.en, "zh": cause.text.zh],
+                "nextStep": ["en": cause.nextStep.en, "zh": cause.nextStep.zh]
+            ] as [String: Any]
+        }
+        row["id"] = "codex"
+        row["name"] = ["en": "Codex", "zh": "Codex"]
+        row["state"] = kept ? "stale" : "fresh"
+        row["accounts"] = [account]
+        projection["rows"] = [row]
+        if mixed && !reset {
+            // A second subscription starts at the very next rule on Quota All.
+            var neighbor = row
+            neighbor["id"] = "claude"
+            neighbor["vendorKey"] = "anthropic"
+            neighbor["name"] = ["en": "Claude Code", "zh": "Claude Code"]
+            neighbor["order"] = 2
+            var other = account
+            other["subscriptionRef"] = Member.keptRecent.ref
+            other["accountLocator"] = Member.keptRecent.ref
+            other["windows"] = windows
+            other.removeValue(forKey: "resetCards")
+            verdict["windows"] = [session, weekly].map { ["id": $0, "state": state] }
+            other["quotaDisplay"] = [verdict]
+            neighbor["accounts"] = [other]
+            projection["rows"] = [row, neighbor]
+        }
+        root["projection"] = projection
+        return try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
+    }
+
+    /// The engine's card beside `monthly`: usage without a cap has no figure and no quota line of its own.
+    static func monthlyCard(old: Bool = false, failure: String? = nil) throws -> WireSurfaceCard {
+        let cause = try failure.map { code in try XCTUnwrap(CauseWords.of("codex").first { $0.code == code }) }
+        let lastOK = (en: "last ok 09:30", zh: "上次成功 09:30")
+        return try teEdited(teHoverCard("spent_today")) { card in
+            func words(_ en: String, _ zh: String) -> [String: String] { ["en": en, "zh": zh] }
+            for key in ["headerAge", "heldNote", "guidance", "actionLabel", "today", "sevenDays", "cause", "lastOk", "basis"] {
+                card[key] = words("", "")
+            }
+            card["name"] = words("Codex", "Codex")
+            card["plan"] = words("Pro 200", "Pro 200")
+            card["readingState"] = "ok"
+            card["conclusion"] = words("No quota reading", "还没有额度读数")
+            card["basis"] = words("read 1 min ago", "1 分钟前读到")
+            if old {
+                card["readingState"] = "stale"
+                card["dimmed"] = true
+                card["conclusion"] = words("Last reading", "上次读数")
+                card["basis"] = words("last 09:30", "上次 09:30")
+            }
+            if let cause {
+                let mark = cause.class == "user_must_act" ? "? " : ""
+                card["readingState"] = "errorLastGood"
+                card["dimmed"] = true
+                card["wrapBasis"] = true
+                card["cause"] = words(cause.text.en, cause.text.zh)
+                card["lastOk"] = words(lastOK.en, lastOK.zh)
+                card["conclusion"] = words(mark + cause.text.en + " · " + lastOK.en, mark + cause.text.zh + " · " + lastOK.zh)
+                card["basis"] = words("", "")
+            }
+        }
+    }
+
     static func snapshot(_ members: [Member], base: Date, overage: Bool = false, sessionResetKnown: Bool = true,
                          sessionForecastKnown: Bool = true, weeklyRemaining: Double = 42,
                          weeklyResetKnown: Bool = true, weeklyForecastMinutes: Double? = nil,
@@ -306,6 +419,7 @@ actor WP15Engine: EngineClient {
                         scenario: String? = nil, tape: String? = nil,
                         finished: WireSurfaces? = nil,
                         previewed: (@Sendable (WireTimestamp) throws -> WireSurfaces)? = nil,
+                        given: [WireSurfaceRow]? = nil,
                         order: [String] = [],
                         console: IgnitionConsole? = nil,
                         answer: (@Sendable (WireSurfacesQueryParams) throws -> WireSurfaces)? = nil) async throws
@@ -328,7 +442,7 @@ actor WP15Engine: EngineClient {
             },
             makeConsole: console.map { deck in { _ in deck } }, activateSettings: {})
         if finished == nil, answer == nil {
-            let cards = try zip(members, rows.projection.rows).compactMap { member, row -> WireSurfaceRow? in
+            let cards = try given ?? zip(members, rows.projection.rows).compactMap { member, row -> WireSurfaceRow? in
                 let key: String
                 switch member {
                 case .tight: key = scenario ?? (sessionResetKnown ? (sessionForecastKnown ? "tight" : "current") : "unknown")
@@ -407,6 +521,42 @@ actor WP15Engine: EngineClient {
         let previewed = await engine?.previewedAt.count ?? 0
         XCTAssertGreaterThan(previewed, asked)
         try await expect(visible, "previewed")
+    }
+
+    func testMonthlyUsageHeadlineAndKeptReadings() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            let english = language == .english
+            for (value, formatted) in [(0.0, "0"), (1, "1"), (12.5, "12.5"), (19614.375, "19,614")] {
+                let rows = try WP15Rows.monthly(value, at: base)
+                let (app, _) = try await launch([], language: language, snapshot: rows,
+                    given: [teCardRow(WP15Rows.monthlyCard(), id: WP15Rows.Member.tight.ref, tool: "codex")])
+                let content = try card(app, .tight)
+                let unit = value == 1 ? "credit" : "credits"
+                let expected = english ? "\(formatted) \(unit) used this month" : "本月已用 \(formatted) 点数"
+                XCTAssertEqual(content.rows.first { $0.id == "te.conclusion" }?.value, expected)
+                XCTAssertEqual(content.rows.filter { $0.value == expected }.count, 1)
+                XCTAssertFalse(content.rows.contains { $0.kind == .quota || $0.kind == .extraQuota || $0.id == "monthly-credits" })
+                XCTAssertNil(content.teLegend)
+            }
+            for failure in ["network", "not_signed_in", "login_expired"] {
+                let rows = try WP15Rows.monthly(12.5, at: base, failure: failure)
+                let (app, _) = try await launch([], language: language, snapshot: rows,
+                    given: [teCardRow(WP15Rows.monthlyCard(failure: failure), id: WP15Rows.Member.tight.ref, tool: "codex")])
+                let kept = try card(app, .tight)
+                XCTAssertNotNil(kept.teLastOK)
+                XCTAssertTrue(kept.rows.contains { $0.value.contains("12.5") })
+                XCTAssertTrue(kept.teDimmed)
+                let title = try XCTUnwrap(kept.rows.first { $0.id == "te.conclusion" }?.value)
+                if failure == "login_expired" {
+                    XCTAssertTrue(title.hasPrefix("? "))
+                    XCTAssertTrue(kept.rows.contains { $0.id == "monthly-credits" && $0.value.contains("12.5") })
+                } else {
+                    XCTAssertFalse(title.hasPrefix("? "))
+                }
+                let reset = try XCTUnwrap(app.composition.dock.cardContent(for: WP15Rows.Member.tight.ref, at: base.addingTimeInterval(3600)))
+                XCTAssertFalse(reset.rows.contains { $0.value.contains("12.5") })
+            }
+        }
     }
 
     func testEveryProviderWithAReadingReachesTheWidgetCard() async throws {
@@ -691,6 +841,7 @@ actor WP15Engine: EngineClient {
             XCTAssertEqual(week.label, en ? "Week" : "周额")
             XCTAssertEqual(week.secondLine, "")
             XCTAssertNil(content.rows.first { $0.id == "today" })
+            XCTAssertNil(content.rows.first { $0.id == "monthly-credits" }, "a percentage window cannot supply a monthly amount")
             XCTAssertFalse(content.rows.contains { $0.id == "te.availability" }, "no seven-day strip")
             let reserve = try XCTUnwrap(content.rows.first { $0.id == "reserve" })
             XCTAssertEqual(reserve.label, en ? "Reserve" : "储备")
@@ -982,6 +1133,7 @@ actor WP15Engine: EngineClient {
         var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [weekly])
         input.dataState = .unavailable
         var row = DockContentRow(input: input, reason: "", nextStep: "")
+        row.monthlyCreditsUntil = base.addingTimeInterval(300)
         row.mayRunOverWindowIDs = ["weekly"]
         row.lastingWindowIDs = ["weekly", "unproven"]
         row.widgetRefill = TEWidgetRefillFact(windowID: "weekly", at: base)
@@ -1001,6 +1153,7 @@ actor WP15Engine: EngineClient {
         }
         let proved = try rebuilt([proof])
         let kept = try XCTUnwrap(proved.snapshot.presentationRows["member"])
+        XCTAssertEqual(kept.monthlyCreditsUntil, row.monthlyCreditsUntil)
         XCTAssertEqual(kept.mayRunOverWindowIDs, ["weekly"])
         XCTAssertEqual(kept.lastingWindowIDs, ["weekly"], "a forecast holds for a proven window only")
         XCTAssertEqual(kept.widgetRefill?.windowID, "weekly")

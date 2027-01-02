@@ -12,6 +12,58 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestMonthlyCreditsTile(t *testing.T) {
+	now := time.Date(2026, 11, 4, 12, 0, 0, 0, time.UTC)
+	reset := now.Add(time.Hour)
+	for _, tc := range []struct {
+		used float64
+		want string
+	}{{0, "0"}, {1, "1"}, {12.5, "12.5"}, {19614.375, "19,614"}, {0.2, "<1"}} {
+		account := rows.Account{ValueState: rows.ValueStateCurrent, Windows: []rows.Window{
+			{ID: "monthly", Role: rows.RoleMonthly, LimitKey: "credits", UsedCredits: &tc.used, DisplayUntil: &reset},
+		}, QuotaDisplay: []rows.QuotaDisplay{{State: rows.QuotaStateNormal, Windows: []rows.QuotaWindowDisplay{
+			{ID: "monthly", State: rows.QuotaStateNormal},
+		}}}}
+		projection := rows.Projection{Rows: []rows.Row{{ID: "codex", State: rows.StateFresh,
+			Surfaces: []rows.Surface{rows.SurfaceDock}, Accounts: []rows.Account{account}}}}
+		in := Input{Now: now, Zone: time.UTC, Projection: projection}
+		tile := Build(in).Widget.Rows[0]
+		if tile.Tile != wire.SurfaceTileAmount || tile.Value != same(tc.want) || tile.Label != text("本月已用", "mo used") ||
+			tile.Detail != tile.Label || tile.Unit != (rows.Text{}) || tile.Bar != nil || tile.Reset != nil {
+			t.Fatalf("monthly credits %v: %+v", tc.used, tile)
+		}
+		in.Now = reset
+		if tile := Build(in).Widget.Rows[0]; tile.Tile == wire.SurfaceTileAmount {
+			t.Fatalf("amount survived reset: %+v", tile)
+		}
+	}
+}
+
+func TestMonthlyCreditsSpeechKeepsAgeAndFailure(t *testing.T) {
+	for _, code := range []rows.Code{"", rows.CodeNetwork, rows.CodeLoginExpired} {
+		reading := sub{tool: "codex", plan: "pro", age: 45 * time.Minute, failed: string(code),
+			windows: []rows.WindowInput{{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(hour)}}}
+		tile := at(project(reading), now).Widget.Rows[0]
+		if tile.Tile != wire.SurfaceTileKept || tile.SpokenPlain == nil || tile.Speech == nil {
+			t.Fatalf("%q: missing kept tile or speech: %+v", code, tile)
+		}
+		for _, get := range []func(rows.Text) string{func(t rows.Text) string { return t.EN }, func(t rows.Text) string { return t.ZH }} {
+			said, plain := get(tile.Spoken), get(*tile.SpokenPlain)
+			age := get(tile.Speech.LastRead)
+			if age == "" || !strings.Contains(said, age) || !strings.Contains(plain, age) ||
+				!strings.Contains(said, "12.5") || strings.Contains(plain, "12.5") {
+				t.Errorf("%q: age %q, spoken %q, hidden figures %q", code, age, said, plain)
+			}
+			if code != "" && (!strings.Contains(said, get(tile.Card.Cause)) || !strings.Contains(plain, get(tile.Card.Cause))) {
+				t.Errorf("%q: missing failure in %q", code, said)
+			}
+			if step := strings.TrimRight(get(tile.Card.NextStep), ".。"); step != "" && (!strings.Contains(said, step) || !strings.Contains(plain, step)) {
+				t.Errorf("%q: missing remedy in %q or %q", code, said, plain)
+			}
+		}
+	}
+}
+
 func TestCountedUsedUpCardShowsBothReturns(t *testing.T) {
 	scene := sceneNamed(t, "card_counted_used_up")
 	tiles := scene.Surfaces.Widget.Rows

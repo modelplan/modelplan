@@ -181,6 +181,7 @@ type WindowInput struct {
 	Pool             string
 	ResetMode        string
 	MCPRemaining     *int64
+	UsedCredits      *float64
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	// OneTime: a grant that never refills (Kiro bonus credits). ExpiresAt is when it lapses, when known.
