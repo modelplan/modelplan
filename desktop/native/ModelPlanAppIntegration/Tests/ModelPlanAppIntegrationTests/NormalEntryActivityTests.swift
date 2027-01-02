@@ -7,6 +7,7 @@ import ModelPlanOfficialDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanTEShell
 import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
@@ -607,6 +608,11 @@ private actor ActivityJourneyEngine: EngineClient {
             try await engine.publish(fixture(phase:"tool",sequence:2,tool:tool))
             try await wait("teLampLit-\(tool)") { self.activeTiles(host) == [self.first] }
             let view = host.dockView
+            // The bar does not wait for Metal: a draw asks for the lamp's picture, and a later draw shows it.
+            try await wait("lampPicture-\(tool)") {
+                _ = try? self.teLampBrightness(view, id: self.first, time: 0)
+                return !TECompactPlate.hasPendingLamps
+            }
             let peak = try teLampBrightness(view, id: first, time: 0)
             let floor = try teLampBrightness(view, id: first, time: 1.4)
             XCTAssertGreaterThan(peak, floor + 0.3, tool)

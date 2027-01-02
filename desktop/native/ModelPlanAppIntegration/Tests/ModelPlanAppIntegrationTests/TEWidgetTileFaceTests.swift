@@ -668,6 +668,12 @@ import XCTest
         defer { view.dispose() }
         var completions: [@MainActor (NSImage?) -> Void] = []
         view.tePlate = TECompactPlate { _, completed in completions.append(completed) }
+        // AppKit can consume the layer-backed view's dirty flag before the test reads it.
+        var redraws = 0
+        view.tePlate.onRedrawRequested = { [weak view] owner in
+            XCTAssertTrue(owner === view)
+            redraws += 1
+        }
         func draw(_ side: CGFloat, dark: Bool = false, edge: DockEdge? = nil) throws -> NSImage? {
             try apply(surface, to: view, now: now, side: side, dark: dark)
             view.setTEWidgetDockedEdge(edge)
@@ -685,17 +691,54 @@ import XCTest
         XCTAssertTrue(try draw(64, dark: true) === original)
         XCTAssertTrue(try draw(64, dark: true, edge: .right) === original)
         XCTAssertEqual(completions.count, 5)
-        view.needsDisplay = false
+        XCTAssertEqual(redraws, 1)
         completions[1](obsolete)
         completions[2](nil)
-        XCTAssertFalse(view.needsDisplay)
+        XCTAssertEqual(redraws, 1)
         XCTAssertTrue(view.isWaitingForTEPlate)
         let current = NSImage(size: view.bounds.size)
         completions[4](current)
-        XCTAssertTrue(view.needsDisplay)
+        XCTAssertEqual(redraws, 2)
         completions[3](original)
+        XCTAssertEqual(redraws, 2)
         XCTAssertTrue(try draw(64, dark: true, edge: .right) === current)
         XCTAssertFalse(view.isWaitingForTEPlate)
+    }
+
+    /// Counts what asks it to redraw. AppKit can clear the stored flag before a test reads it, so the setter is counted.
+    private final class RedrawSpy: NSView {
+        var requests = 0
+        override var needsDisplay: Bool {
+            get { super.needsDisplay }
+            set {
+                if newValue { requests += 1 }
+                super.needsDisplay = newValue
+            }
+        }
+    }
+
+    func testOnlyTheCurrentPictureAsksItsViewToRedraw() {
+        var completions: [@MainActor (NSImage?) -> Void] = []
+        let plate = TECompactPlate { _, completed in completions.append(completed) }
+        let view = RedrawSpy(frame: .zero)
+        func ask(_ side: CGFloat) {
+            _ = plate.image(.card, size: CGSize(width: side, height: side), radius: 9, dark: false, scale: 1, keys: [],
+                            redraw: view)
+        }
+        ask(48); ask(56); ask(64)
+        XCTAssertEqual(completions.count, 3)
+        view.requests = 0
+        let picture = NSImage(size: CGSize(width: 64, height: 64))
+        completions[0](picture)
+        completions[1](nil)
+        XCTAssertEqual(view.requests, 0, "a stale picture and a stale failure")
+        completions[2](picture)
+        XCTAssertEqual(view.requests, 1, "the current picture")
+        ask(72)
+        completions[3](nil)
+        completions[1](picture)
+        XCTAssertEqual(view.requests, 1, "the current failure and a late stale picture")
+        XCTAssertFalse(plate.hasPendingPicture)
     }
 
     func testRowsAndInputWorkWhileTheFirstPlateNeverFinishes() throws {
@@ -714,10 +757,13 @@ import XCTest
                 bitmap = try? Self.rendered(view, waitForPlate: false)
             }
             let picture = try XCTUnwrap(bitmap)
-            let body = try XCTUnwrap(picture.colorAt(x: 1, y: Int(view.bounds.height) - 14)?.usingColorSpace(.sRGB))
-            XCTAssertEqual(body.alphaComponent, 1)
+            // Bare body is the footer below the last screen. Read the bytes as drawn: on hosted macOS `colorAt`
+            // takes them for gamma 1.8 RGB.
+            var body = [Int](repeating: 0, count: 4)
+            picture.getPixel(&body, atX: 1, y: Int(view.bounds.height) - 7)
+            XCTAssertEqual(body[3], 255)
             let flat = try XCTUnwrap(TEAluminium.finish(dark: dark).middle.usingColorSpace(.sRGB))
-            XCTAssertEqual(body.redComponent, flat.redComponent, accuracy: 1 / 255)
+            XCTAssertLessThanOrEqual(abs(body[0] - Int((flat.redComponent * 255).rounded())), 1, "flat body, dark=\(dark): \(body)")
             XCTAssertEqual(try XCTUnwrap(picture.colorAt(x: 0, y: 0)).alphaComponent, 0)
             XCTAssertTrue(words.contains(row.value.en + row.unit.en))
             XCTAssertNil(view.tePlateForChecks)
