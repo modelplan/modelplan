@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（79 个状态）
+# 额度页状态表（82 个状态）
 
 ## 1. current-all
 
@@ -609,7 +609,6 @@
 - 操作：Subscription › P10
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
 ## 61. monthly-only
 
@@ -727,7 +726,6 @@
 - 操作：Previous / next event
 - 不能出现：Weekday for today
 - 出处：#4288; #4374 #issuecomment-8248578470
-- 代码与设计不同处：The line names the weekday.
 
 ## 72. format-step-no-updater
 
@@ -813,3 +811,36 @@
 - 操作：Subscription › P10
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5
+
+## 80. all-monthly-amount-no-limit
+
+- 中文字样：本月 {amount} 点数；未报告上限
+- 英文字样：{amount} credits this month; No limit reported
+- 情形：Quota · All, the only figure is the month's credit use without a reported limit
+- 要看到：Keep the name and plan as in current-all. The long column gives the monthly amount. Column 4 and the line over the time strip both say No limit reported. Exclude this subscription from both available and used-up counts. It does not make the availability heading unknown.
+- 操作：Subscription › P10
+- 不能出现：Percentage, forecast
+- 出处：#4637; #4642; #4645
+- 代码与设计不同处：The long column and the two status lines lack the monthly amount and no-limit wording.
+
+## 81. key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：A saved reader key is withheld after unfinished removal
+- 要看到：The user must act. Kept numbers are grey with a question mark. Show the cause and next step.
+- 操作：订阅管理 / Subscriptions
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+- 代码与设计不同处：The Deck omits the question mark on the kept reading.
+
+## 82. quota-model-key-comparison
+
+- 中文字样：（这个状态不显示字）
+- 英文字样：（这个状态不显示字）
+- 情形：A model key is pressed on Quota
+- 要看到：Quota stays open. The lower half shows the model comparison. Only for a model with a Models entry does the name in the comparison title carry › and open Models at that model. Without an entry the title shows the plain name, with no › and no button. If the entry has no figures, the comparison shows the words the Models page already uses for that. Press the same key or Esc to return.
+- 操作：P20, P21
+- 不能出现：Any other lower view during comparison
+- 出处：#4218; #4646; presses.json P20, P21; docs/design/4241-beta8-pages.md
+- 代码与设计不同处：The key lights the model without opening the comparison. The title lacks the link to Models.

@@ -4168,6 +4168,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "unusable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "savedGeneration",
           "omission": true,
           "null": false,
@@ -4552,6 +4560,38 @@
       "type": "WireSurfaceCard",
       "optional": [
         {
+          "field": "hoverReserve",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "cooldownGuidance",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "walletMenu",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "mainWindowId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "reserve",
           "omission": true,
           "null": false,
@@ -4569,6 +4609,25 @@
         }
       ],
       "required": [
+        "headerAge",
+        "heldNote",
+        "readingState",
+        "reason",
+        "guidance",
+        "actionLabel",
+        "keptReason",
+        "legendQuota",
+        "legendTime",
+        "stateLabel",
+        "dimmed",
+        "dimmedHeadline",
+        "wrapBasis",
+        "heldMenuLine",
+        "usedMenuLine",
+        "heldUsedMenuLine",
+        "conclusion",
+        "basis",
+        "menuLine",
         "name",
         "plan",
         "windows",
@@ -4639,6 +4698,25 @@
       ]
     },
     {
+      "file": "WireSurfaceHoverLine.json",
+      "type": "WireSurfaceHoverLine",
+      "optional": [
+        {
+          "field": "age",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        }
+      ],
+      "required": [
+        "name",
+        "value",
+        "detail"
+      ]
+    },
+    {
       "file": "WireSurfaceLane.json",
       "type": "WireSurfaceLane",
       "optional": [
@@ -4662,6 +4740,15 @@
       "required": [
         "bands",
         "resets"
+      ]
+    },
+    {
+      "file": "WireSurfaceLastRead.json",
+      "type": "WireSurfaceLastRead",
+      "optional": [],
+      "required": [
+        "memberId",
+        "at"
       ]
     },
     {
@@ -4696,6 +4783,14 @@
       "file": "WireSurfaceRow.json",
       "type": "WireSurfaceRow",
       "optional": [
+        {
+          "field": "reason",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "card",
           "omission": true,
@@ -4738,6 +4833,14 @@
         },
         {
           "field": "counted",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "recovery",
           "omission": true,
           "null": false,
           "wrongType": false,
@@ -4844,6 +4947,15 @@
       ]
     },
     {
+      "file": "WireSurfaceSecondLine.json",
+      "type": "WireSurfaceSecondLine",
+      "optional": [],
+      "required": [
+        "kind",
+        "text"
+      ]
+    },
+    {
       "file": "WireSurfaceSingle.json",
       "type": "WireSurfaceSingle",
       "optional": [
@@ -4928,9 +5040,60 @@
       ]
     },
     {
+      "file": "WireSurfaceWalletMenu.json",
+      "type": "WireSurfaceWalletMenu",
+      "optional": [],
+      "required": [
+        "startingBalance",
+        "percent",
+        "remaining",
+        "used"
+      ]
+    },
+    {
       "file": "WireSurfaceWindow.json",
       "type": "WireSurfaceWindow",
       "optional": [
+        {
+          "field": "hover",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "second",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "remainingFraction",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "detailOnly",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "windowId",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
         {
           "field": "bar",
           "omission": true,
@@ -5000,6 +5163,14 @@
       "optional": [
         {
           "field": "seen",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
+          "field": "lastReads",
           "omission": true,
           "null": false,
           "wrongType": false,

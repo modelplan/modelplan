@@ -513,6 +513,10 @@
    "en": "Key no longer works",
    "zh": "密钥已失效"
   },
+  "saved_key_waits": {
+   "en": "needs permission",
+   "zh": "需要授权"
+  },
   "key_save_unconfirmed": {
    "en": "Key save not confirmed",
    "zh": "密钥保存未确认"

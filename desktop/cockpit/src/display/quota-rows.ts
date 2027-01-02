@@ -2,6 +2,9 @@
 import { providerMarkFile } from '../provider-marks.js';
 import { dayOffset } from '../calendar-time.js';
 import { moneyText } from '../prototype-data-adapter.js';
+import { teRangeNames } from '../strings/te/common.js';
+import { teUsageWords } from '../strings/te/usage.js';
+import { sameLocalDay } from './usage.js';
 
 import { teEdgeWords, teExpiryText, teHomeQuotaWords, teLongColumn, teMCPRemaining, teMomentWords, teOverageReset, teQuotaWords, teReserveText, teResetText, teRunsOutAt, teShortReserveText, teTapeWords, teWindowPeriod, teSpelledDuration, teGlanceWords } from '../strings/te/quota.js';
 import { keptAfterFailure, projectedRemaining } from './events.js';
@@ -179,6 +182,23 @@ export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: 
     reading: projectValue(c, window, row, now, false, emphasized) };
 }
 
+function apiSpend(c: QuotaDisplayContext, row: QuotaRow, now: number) {
+  if (row.account?.kind !== 'api' || row.account.credits || row.display.balance || row.windows.length) return [];
+  const locale = c.appearance.locale;
+  const countedAt = c.pages.deliveredAt;
+  const currentDay = sameLocalDay(new Date(now), new Date(countedAt));
+  const money = new Intl.NumberFormat(locale, { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return (['today', '7d'] as const).map(range => {
+    const { values } = c.pages.homeUsage(c.rows, range, now, locale, currentDay, countedAt);
+    const usd = values.get(row.id)?.usd;
+    const date = !currentDay && range === '7d' && usd != null
+      ? teUsageWords[locale].asOf.replace('{date}', new Date(countedAt).toLocaleDateString(locale, { month: 'short', day: 'numeric' }))
+      : '';
+    return { range, label: teRangeNames[locale][range], amount: usd == null ? teUsageWords[locale].noRecord : '$' + money.format(usd),
+      note: date || c.text('noReset'), title: c.text('payAsYouGo') + ' · ' + c.text('noReset') };
+  });
+}
+
 function singleWindows(c: QuotaDisplayContext, row: QuotaRow, now: number, reserve: Reserve) {
   const words = teHomeQuotaWords[c.appearance.locale];
   const expiry = reserve?.expiries[0];
@@ -190,7 +210,9 @@ function singleWindows(c: QuotaDisplayContext, row: QuotaRow, now: number, reser
     weeks: history.weeks?.windowId === window.wire.id ? history.weeks : undefined,
   }));
   const wallet = row.display.balance;
-  return { windows, history, label: words.windows, scrolls: windows.length + Number(!!reserve) + Number(!!wallet) + Number(!!history.today) + Number(!!history.days) > 4,
+  const spend = apiSpend(c, row, now);
+  return { windows, history, spend, label: words.windows,
+    scrolls: windows.length + spend.length + Number(!!reserve) + Number(!!wallet) + Number(!!history.today) + Number(!!history.days) > 4,
     reserve: reserve && { label: words.reserve, count: reserve.count, unit: words.reserveUnit, deadline },
     balance: wallet && { label: c.local(wallet.label), amount: c.local(wallet.amount), read: c.local(wallet.read),
       billing: c.readingIndicator || !quotaPlan(c, row, now).includes(c.text('payAsYouGo')) ? c.text('payAsYouGo') : '' } };
@@ -221,9 +243,15 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
     if (row.consent) return { ...summary, kind: 'consent', hint: c.text('consentHint'), locations: consentLocations(c, row.row.id) } as const;
     if (selected) return { ...summary, kind: 'single', detail: singleWindows(c, row, now, reserve) } as const;
     // F05: a PAYG row shows its verified wallet and never spend it cannot attribute.
-    if (row.account?.kind === 'api' && row.account.credits) return { ...summary, kind: 'wallet',
-      amount: moneyText(row.account.credits, c.appearance.locale), label: c.text('walletBalance'),
-      billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
+    if (row.account?.kind === 'api' && row.account.credits) {
+      // #4370: only engines without a timeline need the raw credits. A verdict without a balance has expired it.
+      const wallet = row.display.balance;
+      const lost = lostReading(row);
+      const amount = wallet ? c.local(wallet.amount) : lost || row.account.quotaDisplay?.length ? null :
+        moneyText(row.account.credits, c.appearance.locale);
+      return { ...summary, kind: 'wallet', lost, amount, label: c.text('walletBalance'),
+        billing: c.text('payAsYouGo'), reset: c.text('noReset') } as const;
+    }
     const verdict = quotaVerdict(c, row, now);
     const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, !row.display.conclusion && !row.stale && !row.failed);
     return { ...summary, kind: 'overview', lost: lostReading(row),

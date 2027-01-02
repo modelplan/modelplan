@@ -1,0 +1,1374 @@
+{
+ "comment": "#4291: the engine's rows, permissions and key state for an older key file. Written by: go test ./internal/appserver -run TestSavedKeyScenes -args -update-saved-key-scenes",
+ "scenes": {
+  "read-before": {
+   "rows": [
+    {
+     "refreshNotBefore": null,
+     "id": "zai",
+     "kind": "tool",
+     "order": 7,
+     "name": {
+      "en": "ZCode / GLM",
+      "zh": "ZCode / GLM"
+     },
+     "vendorKey": "glm",
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "implicit",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "refreshNotBefore": null,
+     "id": "opencodego",
+     "kind": "tool",
+     "order": 9,
+     "name": {
+      "en": "OpenCode Go",
+      "zh": "OpenCode Go"
+     },
+     "vendorKey": "opencode",
+     "surfaces": [
+      "dock",
+      "menu",
+      "settings"
+     ],
+     "consent": "allowed",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [
+      {
+       "route": "unknown",
+       "subscriptionRef": "0123456789abcdef",
+       "accountLocator": null,
+       "plan": {
+        "id": "unknown"
+       },
+       "beta": false,
+       "credits": null,
+       "valueState": "none",
+       "observedAt": "2026-12-30T09:00:00Z",
+       "freshUntil": null,
+       "lastFailure": {
+        "code": "saved_key_waits",
+        "at": "2026-12-30T09:00:00Z",
+        "class": "user_must_act",
+        "text": {
+         "en": "Saved key needs permission",
+         "zh": "保存的密钥需要授权"
+        },
+        "action": "open_settings_consent",
+        "nextStep": {
+         "en": "An older saved key may be here. Allow API key reading to show the quota.",
+         "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+        }
+       },
+       "windows": [],
+       "quotaDisplay": [
+        {
+         "state": "failed",
+         "available": false,
+         "payAsYouGo": false,
+         "readingUsable": false,
+         "order": "000000000000000000.00",
+         "cells": [
+          {},
+          {}
+         ],
+         "windows": [],
+         "availabilityNotice": {
+          "priority": 2,
+          "heading": {
+           "en": "Quota availability is unknown",
+           "zh": "暂不清楚哪些订阅可用"
+          }
+         }
+        }
+       ]
+      }
+     ],
+     "expiresAt": null,
+     "stateAfterExpiry": null
+    },
+    {
+     "id": "deepseek",
+     "kind": "tool",
+     "order": 15,
+     "name": {
+      "en": "DeepSeek API",
+      "zh": "DeepSeek API"
+     },
+     "vendorKey": null,
+     "surfaces": [
+      "settings"
+     ],
+     "consent": "unset",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "consent",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": []
+      }
+     ],
+     "localUsage": "not_offered"
+    }
+   ],
+   "consent": {
+    "readerRoutes": [
+     {
+      "route": "api-key",
+      "scope": "opencodego.account_usage.api_key",
+      "consent": "unset",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "stored-key",
+      "scope": "opencodego.account_usage.opencode_store",
+      "consent": "granted",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     },
+     {
+      "route": "history",
+      "scope": "opencodego.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     },
+     {
+      "route": "pasted-key",
+      "scope": "zai.account_usage.api_key",
+      "consent": "unset",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "saved-login",
+      "scope": "zai.account_usage.saved_login",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "zai.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     }
+    ],
+    "consentTextVersion": 2,
+    "scopes": [
+     {
+      "scope": "deepseek.account_usage.api_key",
+      "tool": "deepseek",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.api_key",
+      "tool": "opencodego",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.opencode_store",
+      "tool": "opencodego",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "allowed",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.local_history",
+      "tool": "opencodego",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.api_key",
+      "tool": "zai",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.saved_login",
+      "tool": "zai",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": "unset",
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.local_history",
+      "tool": "zai",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     }
+    ],
+    "firstRunUsage": {
+     "title": {
+      "en": "ModelPlan reads quota and usage only",
+      "zh": "ModelPlan 只读额度和用量"
+     },
+     "quota": {
+      "en": "Quota: windows, what is left, reset times.",
+      "zh": "各家的额度：窗口、余量、重置时间"
+     },
+     "usage": {
+      "en": "Past usage: request and token counts, models, times, effort and speed.",
+      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"
+     },
+     "toolHistory": {
+      "zai": {
+       "en": "If you allow history for this tool, its past usage stays on this Mac.",
+       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"
+      }
+     },
+     "afterDone": {
+      "en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+      "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"
+     }
+    }
+   },
+   "keys": {
+    "deepseek": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "opencodego": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "zai": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    }
+   }
+  },
+  "unusable-entry": {
+   "rows": [
+    {
+     "refreshNotBefore": "2026-12-30T09:00:00Z",
+     "id": "zai",
+     "kind": "tool",
+     "order": 7,
+     "name": {
+      "en": "ZCode / GLM",
+      "zh": "ZCode / GLM"
+     },
+     "vendorKey": "glm",
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "allowed",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_refused",
+      "class": "user_must_act",
+      "text": {
+       "en": "Key no longer works",
+       "zh": "密钥已失效"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "Replace the key or region in Settings",
+       "zh": "在设置中更换密钥或区域"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "refreshNotBefore": "2026-12-30T09:00:00Z",
+     "id": "opencodego",
+     "kind": "tool",
+     "order": 9,
+     "name": {
+      "en": "OpenCode Go",
+      "zh": "OpenCode Go"
+     },
+     "vendorKey": "opencode",
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "allowed",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_refused",
+      "class": "user_must_act",
+      "text": {
+       "en": "Key no longer works",
+       "zh": "密钥已失效"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "Replace or remove the key in Settings",
+       "zh": "在设置中更换或移除密钥"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "refreshNotBefore": "2026-12-30T09:00:00Z",
+     "id": "deepseek",
+     "kind": "tool",
+     "order": 15,
+     "name": {
+      "en": "DeepSeek API",
+      "zh": "DeepSeek API"
+     },
+     "vendorKey": null,
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "allowed",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_refused",
+      "class": "user_must_act",
+      "text": {
+       "en": "Key no longer works",
+       "zh": "密钥已失效"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "Replace or remove the key in Settings",
+       "zh": "在设置中更换或移除密钥"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ],
+     "localUsage": "not_offered"
+    }
+   ],
+   "consent": {
+    "readerRoutes": [
+     {
+      "route": "api-key",
+      "scope": "opencodego.account_usage.api_key",
+      "consent": "granted",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "not_verified"
+     },
+     {
+      "route": "stored-key",
+      "scope": "opencodego.account_usage.opencode_store",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "opencodego.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     },
+     {
+      "route": "pasted-key",
+      "scope": "zai.account_usage.api_key",
+      "consent": "granted",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "not_verified"
+     },
+     {
+      "route": "saved-login",
+      "scope": "zai.account_usage.saved_login",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "zai.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     }
+    ],
+    "consentTextVersion": 2,
+    "scopes": [
+     {
+      "scope": "deepseek.account_usage.api_key",
+      "tool": "deepseek",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "allowed",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.api_key",
+      "tool": "opencodego",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "allowed",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.opencode_store",
+      "tool": "opencodego",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.local_history",
+      "tool": "opencodego",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.api_key",
+      "tool": "zai",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "allowed",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.saved_login",
+      "tool": "zai",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": "unset",
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.local_history",
+      "tool": "zai",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     }
+    ],
+    "firstRunUsage": {
+     "title": {
+      "en": "ModelPlan reads quota and usage only",
+      "zh": "ModelPlan 只读额度和用量"
+     },
+     "quota": {
+      "en": "Quota: windows, what is left, reset times.",
+      "zh": "各家的额度：窗口、余量、重置时间"
+     },
+     "usage": {
+      "en": "Past usage: request and token counts, models, times, effort and speed.",
+      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"
+     },
+     "toolHistory": {
+      "zai": {
+       "en": "If you allow history for this tool, its past usage stays on this Mac.",
+       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"
+      }
+     },
+     "afterDone": {
+      "en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+      "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"
+     }
+    }
+   },
+   "keys": {
+    "deepseek": {
+     "present": true,
+     "refused": true,
+     "unusable": true
+    },
+    "opencodego": {
+     "present": true,
+     "refused": true,
+     "unusable": true
+    },
+    "zai": {
+     "present": true,
+     "refused": true,
+     "unusable": true
+    }
+   }
+  },
+  "waits-no-variable": {
+   "rows": [
+    {
+     "refreshNotBefore": null,
+     "id": "zai",
+     "kind": "tool",
+     "order": 7,
+     "name": {
+      "en": "ZCode / GLM",
+      "zh": "ZCode / GLM"
+     },
+     "vendorKey": "glm",
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "implicit",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "opencodego",
+     "kind": "tool",
+     "order": 9,
+     "name": {
+      "en": "OpenCode Go",
+      "zh": "OpenCode Go"
+     },
+     "vendorKey": "opencode",
+     "surfaces": [
+      "settings"
+     ],
+     "consent": "unset",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "consent",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": []
+      }
+     ]
+    },
+    {
+     "id": "deepseek",
+     "kind": "tool",
+     "order": 15,
+     "name": {
+      "en": "DeepSeek API",
+      "zh": "DeepSeek API"
+     },
+     "vendorKey": null,
+     "surfaces": [
+      "settings"
+     ],
+     "consent": "unset",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "consent",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": []
+      }
+     ],
+     "localUsage": "not_offered"
+    }
+   ],
+   "consent": {
+    "readerRoutes": [
+     {
+      "route": "api-key",
+      "scope": "opencodego.account_usage.api_key",
+      "consent": "unset",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "stored-key",
+      "scope": "opencodego.account_usage.opencode_store",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "opencodego.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     },
+     {
+      "route": "pasted-key",
+      "scope": "zai.account_usage.api_key",
+      "consent": "unset",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "saved-login",
+      "scope": "zai.account_usage.saved_login",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "zai.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     }
+    ],
+    "consentTextVersion": 2,
+    "scopes": [
+     {
+      "scope": "deepseek.account_usage.api_key",
+      "tool": "deepseek",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.api_key",
+      "tool": "opencodego",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.opencode_store",
+      "tool": "opencodego",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.local_history",
+      "tool": "opencodego",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.api_key",
+      "tool": "zai",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.saved_login",
+      "tool": "zai",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": "unset",
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.local_history",
+      "tool": "zai",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     }
+    ],
+    "firstRunUsage": {
+     "title": {
+      "en": "ModelPlan reads quota and usage only",
+      "zh": "ModelPlan 只读额度和用量"
+     },
+     "quota": {
+      "en": "Quota: windows, what is left, reset times.",
+      "zh": "各家的额度：窗口、余量、重置时间"
+     },
+     "usage": {
+      "en": "Past usage: request and token counts, models, times, effort and speed.",
+      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"
+     },
+     "toolHistory": {
+      "zai": {
+       "en": "If you allow history for this tool, its past usage stays on this Mac.",
+       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"
+      }
+     },
+     "afterDone": {
+      "en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+      "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"
+     }
+    }
+   },
+   "keys": {
+    "deepseek": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "opencodego": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "zai": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    }
+   }
+  },
+  "waits-variable-set": {
+   "rows": [
+    {
+     "refreshNotBefore": null,
+     "id": "zai",
+     "kind": "tool",
+     "order": 7,
+     "name": {
+      "en": "ZCode / GLM",
+      "zh": "ZCode / GLM"
+     },
+     "vendorKey": "glm",
+     "surfaces": [
+      "menu",
+      "settings"
+     ],
+     "consent": "implicit",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "none",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": [],
+       "availabilityNotice": {
+        "priority": 2,
+        "heading": {
+         "en": "Quota availability is unknown",
+         "zh": "暂不清楚哪些订阅可用"
+        }
+       }
+      }
+     ]
+    },
+    {
+     "id": "opencodego",
+     "kind": "tool",
+     "order": 9,
+     "name": {
+      "en": "OpenCode Go",
+      "zh": "OpenCode Go"
+     },
+     "vendorKey": "opencode",
+     "surfaces": [
+      "settings"
+     ],
+     "consent": "unset",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "consent",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": []
+      }
+     ]
+    },
+    {
+     "id": "deepseek",
+     "kind": "tool",
+     "order": 15,
+     "name": {
+      "en": "DeepSeek API",
+      "zh": "DeepSeek API"
+     },
+     "vendorKey": null,
+     "surfaces": [
+      "settings"
+     ],
+     "consent": "unset",
+     "state": "needs_action",
+     "reason": {
+      "code": "saved_key_waits",
+      "class": "user_must_act",
+      "text": {
+       "en": "Saved key needs permission",
+       "zh": "保存的密钥需要授权"
+      }
+     },
+     "nextStep": {
+      "action": "open_settings_consent",
+      "text": {
+       "en": "An older saved key may be here. Allow API key reading to show the quota.",
+       "zh": "可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。"
+      }
+     },
+     "accounts": [],
+     "expiresAt": null,
+     "stateAfterExpiry": null,
+     "quotaDisplay": [
+      {
+       "state": "consent",
+       "available": false,
+       "payAsYouGo": false,
+       "readingUsable": false,
+       "order": "000000000000000000.00",
+       "cells": [
+        {},
+        {}
+       ],
+       "windows": []
+      }
+     ],
+     "localUsage": "not_offered"
+    }
+   ],
+   "consent": {
+    "readerRoutes": [
+     {
+      "route": "api-key",
+      "scope": "opencodego.account_usage.api_key",
+      "consent": "unset",
+      "presence": "present",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "stored-key",
+      "scope": "opencodego.account_usage.opencode_store",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "opencodego.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     },
+     {
+      "route": "pasted-key",
+      "scope": "zai.account_usage.api_key",
+      "consent": "unset",
+      "presence": "unknown",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "saved-login",
+      "scope": "zai.account_usage.saved_login",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "consent_required"
+     },
+     {
+      "route": "history",
+      "scope": "zai.local_history",
+      "consent": "unset",
+      "presence": "absent",
+      "admitted": false,
+      "reason": "not_detected"
+     }
+    ],
+    "consentTextVersion": 2,
+    "scopes": [
+     {
+      "scope": "deepseek.account_usage.api_key",
+      "tool": "deepseek",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.api_key",
+      "tool": "opencodego",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.account_usage.opencode_store",
+      "tool": "opencodego",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "opencodego.local_history",
+      "tool": "opencodego",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.api_key",
+      "tool": "zai",
+      "route": "api_key_api",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.account_usage.saved_login",
+      "tool": "zai",
+      "route": "saved_login_api",
+      "detected": false,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": false,
+      "keychain": "unset",
+      "cleanupPending": false
+     },
+     {
+      "scope": "zai.local_history",
+      "tool": "zai",
+      "route": "local_log",
+      "detected": true,
+      "retired": false,
+      "state": "unset",
+      "defaultCheck": true,
+      "keychain": null,
+      "cleanupPending": false
+     }
+    ],
+    "firstRunUsage": {
+     "title": {
+      "en": "ModelPlan reads quota and usage only",
+      "zh": "ModelPlan 只读额度和用量"
+     },
+     "quota": {
+      "en": "Quota: windows, what is left, reset times.",
+      "zh": "各家的额度：窗口、余量、重置时间"
+     },
+     "usage": {
+      "en": "Past usage: request and token counts, models, times, effort and speed.",
+      "zh": "过往用量：请求数、令牌数、模型、时间、档位和速度"
+     },
+     "toolHistory": {
+      "zai": {
+       "en": "If you allow history for this tool, its past usage stays on this Mac.",
+       "zh": "如果允许读取这家的用量历史，过往用量只留在这台 Mac"
+      }
+     },
+     "afterDone": {
+      "en": "After Done, ModelPlan can import up to 30 days of allowed past usage in the background. While project names are shown, it also keeps each project's folder name per day on this Mac (the name only, never the full path).",
+      "zh": "点完成后，可在后台导入最多 30 天获准读取的过往用量；显示项目名称时，也按天记下各项目的文件夹名（不含完整路径），只留在本机"
+     }
+    }
+   },
+   "keys": {
+    "deepseek": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "opencodego": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    },
+    "zai": {
+     "present": false,
+     "refused": false,
+     "unusable": false
+    }
+   }
+  }
+ }
+}

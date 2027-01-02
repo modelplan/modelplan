@@ -82,7 +82,7 @@ func noteFirstRead(cache, tool, code string) {
 		return
 	default:
 		switch code {
-		case "consent_required", "denied", "off", "privacy_blocked", "policy_pending", "busy", "reader_busy",
+		case "consent_required", savedKeyWaitsCode, "denied", "off", "privacy_blocked", "policy_pending", "busy", "reader_busy",
 			"runtime_missing", "not_found", "no_key", "file_missing":
 			return
 		}

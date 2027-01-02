@@ -35,7 +35,8 @@ private actor G1BEngine: EngineClient {
 }
 
 @MainActor final class G1PresentationHelpJourneysB: XCTestCase {
-    private func entry(profile: URL, preferredLanguages: [String], fixture: WireRowsSnapshot? = nil) async throws -> EngineDockMenuApplication {
+    private func entry(profile: URL, preferredLanguages: [String], fixture: WireRowsSnapshot? = nil,
+                       card: String? = nil) async throws -> EngineDockMenuApplication {
         let capture = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures/WireRowsSnapshot.json").standardizedFileURL
         let rows = try fixture ?? WireDecoder.decode(WireRowsSnapshot.self, from: Data(contentsOf: capture))
@@ -44,6 +45,7 @@ private actor G1BEngine: EngineClient {
             settingsStore: store, createsNativePanels: false, bundleURL: profile.appendingPathComponent("Synthetic.app"),
             makeClient: { _, store in G1BEngine(store: store, rows: rows) }, activateSettings: {})
         tearDownOnMain { await app.composition.stop() }
+        if let card { try teAnswerCards(app.composition, [card]) }
         await app.prepare()
         await app.composition.start()
         return app
@@ -85,7 +87,7 @@ private actor G1BEngine: EngineClient {
     }
 
     func testG1_LBL_2_2_09_CardResetTimesAreRelative() async throws {
-        let app = try await entry(profile: profile(), preferredLanguages: ["en"], fixture: quotaFixture())
+        let app = try await entry(profile: profile(), preferredLanguages: ["en"], fixture: quotaFixture(), card: "native-in-45m")
         let id = try XCTUnwrap(app.composition.presentedContent.snapshot.inputs.first?.id)
         let deadline = try XCTUnwrap(ISO8601DateFormatter().date(from: "2099-01-01T00:00:00Z"))
         for (language, expectations) in [
@@ -94,7 +96,8 @@ private actor G1BEngine: EngineClient {
             (.chinese, ["45 分钟后", "3时18分后", "3天5时后"])
         ] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))
-            for (seconds, expected) in zip([2700.0, 11880.0, 277200.0], expectations) {
+            for ((seconds, expected), name) in zip(zip([2700.0, 11880.0, 277200.0], expectations), ["native-in-45m", "native-in-3h", "native-in-3d"]) {
+                try teAnswerAgain(app.composition, [name])
                 let card = try XCTUnwrap(app.composition.dock.cardContent(for: id, at: deadline.addingTimeInterval(-seconds)))
                 let detail = try XCTUnwrap(card.rows.first { $0.id == "quota:five" }?.detail)
                 XCTAssertTrue(detail.contains(expected), "Expected relative reset time: \(detail)")
@@ -106,7 +109,7 @@ private actor G1BEngine: EngineClient {
     }
 
     func testG1_LBL_2_2_12_CardQuotaValuesAndBarsMeanRemaining() async throws {
-        let app = try await entry(profile: profile(), preferredLanguages: ["en"], fixture: quotaFixture())
+        let app = try await entry(profile: profile(), preferredLanguages: ["en"], fixture: quotaFixture(), card: "native-remaining")
         let id = try XCTUnwrap(app.composition.presentedContent.snapshot.inputs.first?.id)
         for language in [SettingsLanguage.english, .chinese] {
             _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(language))

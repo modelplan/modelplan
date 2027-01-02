@@ -2,6 +2,7 @@
 import Foundation
 import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanWire
 
 /// MENU-03 / MENU-04: the text beside the menu-bar icon. It reads the tightest visible
 /// subscription through the same evaluator as the Dock, and is empty without a reading.
@@ -13,18 +14,6 @@ enum EngineMenuBarTitle {
 
     static func menuBasis(used: Bool, english: Bool) -> String {
         used ? (english ? "Used" : "已用") : (english ? "Remaining" : "剩余")
-    }
-
-    static func menuPercentage(remaining: Double, input: DockInstrumentInput) -> String {
-        let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
-        let shown = percentage(remaining: remaining, used: input.showUsedPercent)
-        return "\(basis) \(shown)"
-    }
-
-    static func menuReadout(_ reading: DockInstrumentReading?, input: DockInstrumentInput) -> String {
-        guard let reading else { return "--" }
-        guard let remaining = reading.remainingPercent else { return reading.readout }
-        return menuPercentage(remaining: remaining, input: input)
     }
 
     static func make(inputs: [DockInstrumentInput], preferences: SettingsPreferences, now: Date) -> String {

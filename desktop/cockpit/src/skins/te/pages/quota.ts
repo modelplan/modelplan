@@ -64,7 +64,7 @@ export function windowRow(line: ReturnType<typeof projectWindow>) {
 }
 
 function singleHTML(line: Extract<QuotaLine, { kind: 'single' }>) {
-  const { windows, reserve, balance, scrolls, label, history } = line.detail;
+  const { windows, reserve, balance, scrolls, label, history, spend } = line.detail;
   const rows = windows.map(window => {
     const { weeks } = window;
     return `<div class="te-home-window-row te-window-row" role="row"><span class="te-home-window-label" role="rowheader">
@@ -83,6 +83,10 @@ function singleHTML(line: Extract<QuotaLine, { kind: 'single' }>) {
     <span class="te-value te-payg-value" role="cell"><span class="te-reading-clip"><b>${html(balance.amount)}</b></span>${balance.billing ? `<small>${html(balance.billing)}</small>` : ''}</span>
     <span class="te-home-window-note" role="cell"><small class="te-home-line-one">${html(balance.read)}</small></span></div>`);
   rows.push(...historyRows(history));
+  for (const item of spend) rows.push(`<div class="te-home-window-row" role="row" data-role="quota-spend" data-range="${item.range}">
+    <span class="te-home-window-label" role="rowheader"><b class="te-home-line-one">${html(item.label)}</b></span>
+    <span class="te-quota-history" role="cell"><b class="te-home-line-one">${html(item.amount)}</b>
+    <small class="te-home-line-two" title="${html(item.title)}">${html(item.note)}</small></span></div>`);
   const readings = scrolls ? rows.map((row, index) => row.replace('role="row"', `role="row" data-reading-row="window:${index}" tabindex="-1"`)) : rows;
   return `<div class="te-home-single te-home-window-scroll${line.stale ? ' stale' : ''}" role="rowgroup"
         data-role="quota-home-window-scroll" data-scope="${html(line.id)}" aria-label="${html(label)}"
@@ -96,7 +100,7 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
           data-act="consent-review:${html(line.tool)}">${line.hint}
           ${locationsHTML(line.locations)}</button>`;
   if (line.kind === 'wallet') {
-    const balance = line.amount === null ? '<span class="te-missing"></span>' :
+    const balance = line.lost ? neverReadMark : line.amount === null ? '<span class="te-missing"></span>' :
       `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(line.amount)}</b></span><small>${html(line.label)}</small></span>`;
     return `<div class="te-home-quota-cell" role="cell">${balance}</div><div class="te-home-quota-cell" role="cell"><span class="te-missing"></span></div><div class="te-home-usage-value" role="cell" data-role="quota-home-usage"><span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${line.billing}</b></span><small>${line.reset}</small></span></div>`;
   }

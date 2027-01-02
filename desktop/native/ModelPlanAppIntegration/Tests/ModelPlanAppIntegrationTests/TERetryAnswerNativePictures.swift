@@ -103,7 +103,7 @@ import ModelPlanWire
     private static func withFailedKiro(_ theme: SettingsTheme, _ language: SettingsLanguage,
                                        _ body: @MainActor (EngineDockMenuApplication, RetryNotice) async throws -> Void) async throws {
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
-        try await withApp(failedKiro(), now: now, theme, language) { app in
+        try await withApp(failedKiro(), now: now, theme, language, card: "cause:timeout:Can't reach the service") { app in
             for _ in 0..<500 where app.composition.dock.dockView.presentedReadingsForChecks.isEmpty {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -116,7 +116,7 @@ import ModelPlanWire
 
     /// The app through its normal entry with these rows; `te` gives it the TE menu.
     private static func withApp(_ rows: WireRowsSnapshot, now: Date, _ theme: SettingsTheme, _ language: SettingsLanguage,
-                                te: Bool = false, _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
+                                te: Bool = false, card: String? = nil, _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-pictures-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -130,6 +130,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, edition: te ? .official : .current, deadlineNow: { now },
             makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
         app.usesPackagedTEDeck = te
+        if let card { try teAnswerCards(app.composition, [card]) }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {

@@ -353,24 +353,31 @@ for (const locale of ['en', 'zh-CN']) {
     row.accounts[0].lastFailure.action = 'update_cli';
     row.nextStep = { action: 'update_cli', text: { en: 'Update ModelPlan', zh: '更新 ModelPlan' } };
     await page.setViewportSize({ width: 580, height: 528 });
-    await openDeck(page, what, locale, { expect });
+    const { receive, settings } = await openDeck(page, what, locale, { expect });
     const deck = page.locator('[data-role=te-deck]');
     await deck.locator('.te-quota-home-row').filter({ hasText: 'Kiro' }).click();
     const lower = deck.locator('.te-lower');
     await expect(lower.locator('h2')).toContainText(reason);
     await expect(lower.locator('h2 small')).toContainText(locale === 'en' ? 'last ok yesterday' : '上次成功 昨天');
-    await expect(lower.locator('p').last()).toHaveText(step);
     await expect(lower.locator('.te-badge, .te-muted')).toHaveCount(0);
-    await expect(lower.locator('button')).toHaveCount(1);
-    await expect(lower.locator('[data-act=subscriptions]')).toBeVisible();
-    await page.evaluate(() => document.fonts.ready);
-    expect(await lower.evaluate(node => {
-      const box = node.getBoundingClientRect();
-      return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
-        const own = part.getBoundingClientRect();
-        return own.right <= box.right && own.bottom <= box.bottom;
-      }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
-    })).toBe(true);
+    // #4288: the instruction stays above the only available button.
+    for (const theme of ['day', 'night']) for (const teCanUpdate of [true, false]) {
+      await receive('appearance', { ...settings, theme, teCanUpdate });
+      await expect(deck).toHaveAttribute('data-finish', theme === 'day' ? 'silver' : 'black');
+      await expect(lower.locator('p')).toHaveText([step]);
+      await expect(lower.locator('button')).toHaveCount(1);
+      await expect(lower.locator(`[data-act=${teCanUpdate ? 'update' : 'subscriptions'}]`)).toBeVisible();
+      await page.evaluate(() => document.fonts.ready);
+      expect(await lower.evaluate(node => {
+        const box = node.getBoundingClientRect();
+        return [...node.querySelectorAll('h2, h2 small, p, button')].every(part => {
+          const own = part.getBoundingClientRect();
+          return own.right <= box.right && own.bottom <= box.bottom;
+        }) && node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight;
+      })).toBe(true);
+      await deck.screenshot({ path: test.info().outputPath(
+        `kept-step-${teCanUpdate ? 'updater' : 'no-updater'}-${theme === 'day' ? 'silver' : 'black'}-${locale}.png`) });
+    }
   });
 }
 
@@ -395,6 +402,7 @@ for (const [id, failure, action] of [
       await expect(lower.locator('button')).toHaveText(action === 'none' ? [] : [
         action === 'refresh' ? 'Retry now' : teCanUpdate ? 'Check for updates' : 'Subscriptions',
       ]);
+      await expect(lower.locator('p')).toHaveText([action === 'update_cli' && !teCanUpdate ? 'Update ModelPlan' : cause.nextStep.en]);
     }
     if (action === 'update_cli') {
       await lower.locator('[data-act=update]').click();

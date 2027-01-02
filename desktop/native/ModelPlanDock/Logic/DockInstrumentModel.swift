@@ -76,6 +76,8 @@ public struct DockInstrumentInput: Sendable {
     /// D544: an API account's money ("¥36.00"), shown as the readout when no window gives a percentage (the
     /// "balance only" basis, or no denominator yet). Nil for every subscription, whose readout stays "--".
     public var balanceReadout: String?
+    /// The amount behind the current API balance ring when it measures an observed starting balance.
+    public var startingBalanceText: String?
     /// D507 / Pulse b22fcc3: windows at 0 % that may run over are full, not used up (ring at 100 % in the normal ink, never red).
     public var fullWindowIDs: Set<String> = []
     /// D661: the Go display verdict for the widget dial.

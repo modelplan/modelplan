@@ -551,8 +551,9 @@ func TestDateResetSurfaces(t *testing.T) {
 	}{
 		{"before the window", morning, []rows.ResetEvent{prior, event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
 		{"announcement alone", morning, []rows.ResetEvent{event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
-		{"after midnight", local(30, 0, 1), []rows.ResetEvent{prior, event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
-		{"last minute", local(30, 15, 59), []rows.ResetEvent{event}, local(30, 0, 0), "announced reset Wed (unconfirmed)"},
+		// #4288: on the day itself its weekday would read as next week, so it is named today.
+		{"after midnight", local(30, 0, 1), []rows.ResetEvent{prior, event}, local(30, 0, 0), "announced reset today (unconfirmed)"},
+		{"last minute", local(30, 15, 59), []rows.ResetEvent{event}, local(30, 0, 0), "announced reset today (unconfirmed)"},
 		{"window ended", through, []rows.ResetEvent{event}, time.Time{}, ""},
 		{"confirmed", local(30, 2, 0), []rows.ResetEvent{event, confirmed}, time.Time{}, "extra reset 01:00 (confirmed)"},
 		{"confirmation alone", morning, []rows.ResetEvent{prior}, time.Time{}, "extra reset 08:00 (confirmed)"},
@@ -562,17 +563,22 @@ func TestDateResetSurfaces(t *testing.T) {
 			if tc.when.Equal(through.Add(-time.Minute)) && (got.NextChangeAt == nil || !got.NextChangeAt.Equal(through)) {
 				t.Errorf("next change: %v, want window end %v", got.NextChangeAt, through)
 			}
-			if card := got.Widget.Rows[0].Card.ResetEvent.EN; card != tc.card {
-				t.Errorf("hover card: %q, want %q", card, tc.card)
+			card := got.Widget.Rows[0].Card.ResetEvent
+			if card.EN != tc.card {
+				t.Errorf("hover card: %q, want %q", card.EN, tc.card)
 			}
-			sentence := got.Glance.Sentence.EN
+			today, sentence := strings.Contains(tc.card, " today "), got.Glance.Sentence.EN
+			if today && (card.ZH != "官宣 今天 重置（待确认）" || got.Glance.Sentence.ZH != "Codex 官方公告 今天 重置") {
+				t.Errorf("Chinese: %q and %q", card.ZH, got.Glance.Sentence.ZH)
+			}
 			marks := (*got.Glance.Lanes)[0].Lane.Announced
 			if tc.mark.IsZero() {
 				if strings.Contains(sentence, "announced") || len(marks) != 0 {
 					t.Errorf("unexpected announcement: %q, strip %v", sentence, marks)
 				}
-			} else if sentence != "Codex announced reset Wed" || len(marks) != 1 || !marks[0].Equal(tc.mark) {
-				t.Errorf("Glance: %q, strip: %v, want Wed and %v", sentence, marks, tc.mark)
+			} else if want := "Codex announced reset " + map[bool]string{true: "today", false: "Wed"}[today]; sentence != want ||
+				len(marks) != 1 || !marks[0].Equal(tc.mark) {
+				t.Errorf("Glance: %q, strip: %v, want %q and %v", sentence, marks, want, tc.mark)
 			}
 		})
 	}
@@ -594,13 +600,13 @@ func TestLocalDateResetSurfaces(t *testing.T) {
 	for _, tc := range []struct {
 		name                      string
 		from, through, when, mark time.Time
-		weekday                   string
+		day                       string
 	}{
-		{"one local day", midnight, midnight.Add(day), now, midnight, "Tue"},
+		{"one local day", midnight, midnight.Add(day), now, midnight, "today"},
 		{"local day ended", midnight, midnight.Add(day), midnight.Add(day), time.Time{}, ""},
-		{"legacy marker", midnight, midnight, now, midnight, "Tue"},
+		{"legacy marker", midnight, midnight, now, midnight, "today"},
 		{"legacy day ended", midnight, midnight, midnight.Add(day), time.Time{}, ""},
-		{"midpoint yesterday", midnight, midnight.Add(30 * hour), midnight.Add(25 * hour), midnight.Add(day), "Wed"},
+		{"midpoint yesterday", midnight, midnight.Add(30 * hour), midnight.Add(25 * hour), midnight.Add(day), "today"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			event := announcedReset("codex", 2*day)
@@ -609,15 +615,15 @@ func TestLocalDateResetSurfaces(t *testing.T) {
 			card := got.Widget.Rows[0].Card.ResetEvent.EN
 			sentence := got.Glance.Sentence.EN
 			marks := (*got.Glance.Lanes)[0].Lane.Announced
-			if tc.weekday == "" {
+			if tc.day == "" {
 				if card != "" || strings.Contains(sentence, "announced") || len(marks) != 0 {
 					t.Errorf("expired: %q, %q, %v", card, sentence, marks)
 				}
 				return
 			}
-			if card != "announced reset "+tc.weekday+" (unconfirmed)" || sentence != "Codex announced reset "+tc.weekday ||
+			if card != "announced reset "+tc.day+" (unconfirmed)" || sentence != "Codex announced reset "+tc.day ||
 				len(marks) != 1 || !marks[0].Equal(tc.mark) {
-				t.Errorf("want %s: %q, %q, %v", tc.weekday, card, sentence, marks)
+				t.Errorf("want %s: %q, %q, %v", tc.day, card, sentence, marks)
 			}
 		})
 	}

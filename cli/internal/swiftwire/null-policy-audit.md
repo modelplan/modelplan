@@ -28,6 +28,7 @@ key or authorization rejection.
 | DisplayMessageArgs.Action | forbidden | `SummaryMessage` supplies the engine's localized next step only for action messages. |
 | CockpitQueryParams.HiddenSubscriptions | forbidden | `cockpitParams` accepts at most 128 distinct references from a client that negotiated `cockpitVisibleScopeV1`; explicit null, malformed or repeated references and an unnegotiated parameter are rejected before admission. |
 | CockpitEffortComparisons.HiddenSubscriptions | forbidden | The verified references the `all` scope leaves out. Omission means none was applied, so `all` holds every verified subscription. |
+| SurfacesQueryParams.LastReads | forbidden | `surfacesParams` ([surfaces.go](../appserver/queries/surfaces.go)): omit when no successful dates are saved. Null is refused. |
 | SurfacesQueryParams.Seen | forbidden | `surfacesParams` ([surfaces.go](../appserver/queries/surfaces.go)): absence means the host keeps no memory of good readings; an empty list is a memory that knows none. Null is refused. |
 | Request.ID | forbidden | [frame.go:108](../appserver/frame.go#L108), `decodeRequest`/`validID`: absent notification ID is legal; explicit null is rejected. | `TestRequestNullPoliciesAtProductionDecoderAndDispatch`; compiled Swift catalog forbidden-null case. |
 | Request.Params | distinct | [frame.go:98](../appserver/frame.go#L98) preserves raw absence/null. [frame.go:133](../appserver/frame.go#L133), `params[T]`, treats absent as `{}` but rejects null; a raw value must survive until method validation. | Same Go test dispatches both forms to `diagnostics/get`; `testOptionalRawRequestParamsRetainExplicitNull`. |
@@ -229,6 +230,7 @@ containers and failure ID retain their required-key checks.
 | Surfaces.NextChangeAt | forbidden | [surfaces.go](../surfaces/surfaces.go), `Build` (P2-31): the first instant at which any drawn text, mark or lamp changes by the clock; absent when nothing is scheduled. |
 | SurfaceSubject.ResetEventID | forbidden | Same producer, `conclusion` (#4487): present for the chosen announcement or conditional deadline. Absent for other conclusions and older engines. |
 | SurfaceRow.VendorKey | forbidden | Same producer, `base`: absent for a tool without a vendor mark and on "+N" and "add". |
+| SurfaceRow.Reason | forbidden | [surfaces.go](../surfaces/surfaces.go), `base`: only a subscription has a reading reason. |
 | SurfaceRow.PlanIsAge | forbidden | Same producer, `glanceRow` (#3639): present when the dense Glance puts a kept reading's age in Plan. Absent on other rows and from older engines. |
 | Surface.RangeDays | forbidden | Same producer, `Build` (#2967): 7 or 30, always present on the Glance; absent on the widget, on the offline rows and from an engine before it, which means seven. |
 | Surface.Columns | forbidden | Same producer, `columns` (#2967): the two column titles of the Glance; absent on the widget, on the offline rows and from an engine before it. |
@@ -241,6 +243,14 @@ containers and failure ID retain their required-key checks.
 | SurfaceRow.NeedsUser | forbidden | Same producer, `mustAct`: omission means the user has nothing to do. |
 | SurfaceRow.SpokenPlain | forbidden | Same producer, `widgetRow`: absent on the Glance and on a tile without a number. |
 | SurfaceRow.RunningUntil | forbidden | Same producer, `running`: present only for verified activity of a fresh account. |
+| SurfaceCard.MainWindowID | forbidden | [hover.go](../surfaces/hover.go), `hover` (#3278) omits the large bar's window when there is no quota to draw. |
+| SurfaceCard.HoverReserve | forbidden | Same producer, `hoverReserve`: absent without an admitted banked reset or credit balance. |
+| SurfaceWindow.WindowID | forbidden | [widget.go](../surfaces/widget.go), `card` (#3278) identifies the window in a card. The Glance's single view omits it. |
+| SurfaceWindow.RemainingFraction | forbidden | Same producer, `card` (#3278) sends the continuous fill on the card, absent from the Glance's segmented bars. |
+| SurfaceWindow.DetailOnly | forbidden | Same producer, `card`: true only for the MCP count of a hover card; omission means a quota. |
+| SurfaceWindow.Second | forbidden | [hover.go](../surfaces/hover.go), `secondLine`: absent without a second line and on the Glance. |
+| SurfaceWindow.Hover | forbidden | Same producer, `hoverWindow`: only a hover card uses the narrow headings. |
+| SurfaceHoverLine.Age | forbidden | [hover.go](../surfaces/hover.go), `hoverWindow`: a retained window carries its own read age for a pinned card. |
 | SurfaceRow.Lane | forbidden | [strip.go](../surfaces/strip.go), `lane`: present on every Glance row with a member; absent on the widget, "+N", "add" and a tool without a member. |
 | SurfaceBand.Until | forbidden | Same producer: absent on the last band, which runs to the right edge. |
 | SurfaceDay.At | forbidden | Same producer, `days`: absent on the first label, which stands at the moment now. |
@@ -250,6 +260,7 @@ containers and failure ID retain their required-key checks.
 | InitializeParams.DoNotRead | forbidden | [types.go](../appserver/wire/types.go), client to engine only: omission means nothing is hidden in the app, so everything is read. The engine refuses an invalid list with `invalid_params`. |
 | RowsProjection.ResetEvents | forbidden | Omission means the source is unavailable; an empty array is known empty. Explicit null or a malformed array is rejected. |
 | ReaderKeyResult.Refused | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the saved key is not known to be refused (or an engine that does not say), so the app shows no refusal. |
+| ReaderKeyResult.Unusable | forbidden | [readerkey.go](../appserver/readerkey.go), engine to client only: omission means the saved entry is not known to hold no usable key (or an engine that does not say), so the app keeps the wording of a refused key. |
 | CockpitUsageSession.TitleOrigin / TokenShares / LastModel / SameMinuteNumber | forbidden | [cockpit_usage.go](../../cmd/modelplan/cockpit_usage.go), engine to client only: omission means an older engine, or nothing to say (labels off, no known model, a session alone in its minute). The row is shown without them. |
 | CockpitTokenShare.Percent | forbidden | Omission means the share is not a stated percent; State says why. |
 | CockpitLastModel.Model / ModelDisplay / Approx / Effort / Fast | forbidden | Omission means not known, not a fallback, not reported and not in fast mode; at least one of Model and ModelDisplay is present. |

@@ -53,11 +53,11 @@ final class PressTableTests: XCTestCase {
         }
     }
 
-    // P38 differs from the destination in the table. The native face draws the update
-    // but a press on it leaves the alerts open and the update unread.
+    // P38 uses the update action directly, outside the surface router.
     @MainActor private func checkGlanceUpdate(_ row: Row) throws {
-        let offer = TEUpdateAlert(id: UUID(), read: false)
+        let offer = TEUpdateAlert(id: UUID(), read: false, version: "1.2.0")
         for chinese in [false, true] {
+            var updates: [UUID] = []
             let content = TEGlanceNativeContent(environment: .init(
                 display: { (WireOfflineSurfaces.loading.glance, false) },
                 want: { _ in },
@@ -68,7 +68,7 @@ final class PressTableTests: XCTestCase {
                 acknowledge: { _, _ in XCTFail(row.id) },
                 chinese: { chinese }, dark: { false }, zaiMarkEnabled: true, now: { Date() },
                 addSubscription: { XCTFail(row.id) }, manageSubscriptions: { XCTFail(row.id) },
-                reviewConsent: { _ in XCTFail(row.id) }))
+                reviewConsent: { _ in XCTFail(row.id) }, viewUpdate: { updates.append($0) }))
             content.route = { _ in XCTFail(row.id) }
             content.willShow(offersDeck: false) {}
             defer { content.didHide() }
@@ -79,6 +79,7 @@ final class PressTableTests: XCTestCase {
             let point = CGPoint(x: line.frame.midX, y: line.frame.midY)
             content.down(at: point, primary: true)
             content.up(at: point)
+            XCTAssertEqual(updates, [offer.id], row.id)
             XCTAssertEqual(view.face?.alerts?.update, offer.id, row.id)
             XCTAssertEqual(view.face?.elements.first { $0.target == line.target }, line, row.id)
         }

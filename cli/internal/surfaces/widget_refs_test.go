@@ -63,7 +63,7 @@ func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
 			t.Errorf("%s promises spend without a ledger", row.ID)
 		}
 	}
-	// The shared scene supplies spend for Glance. Even then the widget needs a balance.
+	// The shared scene supplies spend for Glance. Even then the tile needs a balance.
 	for _, scene := range scenes() {
 		if scene.Name != "spent_today" {
 			continue
@@ -77,7 +77,8 @@ func TestNoWidgetRowPromisesAnAmountWithoutASource(t *testing.T) {
 		if row.Tile != wire.SurfaceTileNothing || row.Value != same("—") || row.Detail != (rows.Text{}) {
 			t.Errorf("widget without a balance: %+v", row)
 		}
-		if row.Card == nil || row.Card.Today != (rows.Text{}) || row.Card.SevenDays != (rows.Text{}) {
+		// The card names the spend of this account's own history (#4313), never a balance.
+		if row.Card == nil || row.Card.Today == (rows.Text{}) || row.Card.Balance != (rows.Text{}) || len(row.Card.Windows) != 0 {
 			t.Errorf("card without a balance: %+v", row.Card)
 		}
 		if row.Speech == nil || row.Speech.Value != (rows.Text{}) {

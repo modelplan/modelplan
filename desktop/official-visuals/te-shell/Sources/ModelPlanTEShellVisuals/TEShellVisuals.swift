@@ -247,7 +247,7 @@ struct TEUniforms {
   float4 arcs;     // lamp levels: top, right, left
 };
 
-struct Ctx { constant TEUniforms* u; constant float* k; float2 glFrag; };
+struct Ctx { constant TEUniforms* u; constant float* k; float2 glFrag; int omitted; bool restCast; };
 #define P (C.k)
 
 #define MAXB 24
@@ -423,6 +423,7 @@ static float capUp(thread Ctx& C) {
 static float partShade(thread Ctx& C, float2 p) {
   float transmission = 1.;
   for (int j = 0; j < uNB; j++) {
+    if (j == C.omitted && !C.restCast) continue;
     float4 b = uB[j], v = uBP[j];
     if (v.x < 0. || v.z == 5.) continue;
     float2 h = b.zw * .5, q = p - b.xy - h;
@@ -433,7 +434,7 @@ static float partShade(thread Ctx& C, float2 p) {
     if (ring) {
       float2 offset = float2(P[81], P[82]);
       transmission *= 1. - ringUp(C) * (1. - uVeil) * P[13] * castShade(C, q, h + lip, r, offset, P[83], ringUp(C) * (1. - P[84] * uKnob.w));
-    } else transmission *= 1. - keyShade(C, q, h + lip, r, recTravel(C, v));
+    } else transmission *= 1. - keyShade(C, q, h + lip, r, j == C.omitted ? 0. : recTravel(C, v));
   }
   return transmission;
 }
@@ -767,6 +768,7 @@ static float4 recorderScene(thread Ctx& C, float2 p) {
     if (flush || gi >= 3.5) glass = -wellSd / uRecK > (flush ? P[45] : WALL89 + SEAL89 + PRINT89) + aa;
   }
   for (int i = 0; i < MAXB && !glass; i++) { if (i >= uNB) break;
+    if (i == C.omitted) continue;
     float4 pr = uBP[i]; if (pr.z < 0.) continue;
     float4 b = uB[i]; float2 h = b.zw * .5 * uRecK;
     float sd = rbox(world - rW(C, b.xy + b.zw * .5), h, min(abs(pr.x) * uRecK, min(h.x, h.y)));
@@ -1176,15 +1178,66 @@ static float4 controlInk(thread Ctx& C, float2 p, float4 base, constant TEOverla
   return float4(rgb, O.flags.x < 0. ? coverage : base.a);
 }
 
+// Three adjacent images in plate coordinates. Render the uncovered well with
+// and without the resting cast so that its lip and seam keep their own ink.
+// The third image stores the cap and print with the stop's wall shadow in alpha.
+fragment float4 teKeyTile(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]],
+                          constant float* K [[buffer(1)]], constant float4& tile [[buffer(4)]],
+                          constant float4& travel [[buffer(5)]], texture2d<float> ink [[texture(0)]]) {
+  Ctx C; C.u = &U; C.k = K; C.omitted = int(travel.x);
+  float2 local = in.position.xy / uDpr;
+  int panel = int(local.x / tile.z);
+  local.x -= float(panel) * tile.z;
+  C.restCast = panel == 0;
+  float2 p = tile.xy + local;
+  float2 fc = (p + uOrigin) * uDpr;
+  C.glFrag = float2(fc.x, U.canvas.y * uDpr - fc.y);
+  float4 b = uB[C.omitted], pr = uBP[C.omitted];
+  float2 h = b.zw * .5, q = p - b.xy - h;
+  float r = min(pr.x, min(h.x, h.y));
+  if (panel < 2) return recorderScene(C, p);
+  float sd = rbox(q, h, r);
+  float grain = blast(C, p) * (uDpr == 1. ? P[21] : 1.);
+  float3 cap = shoulder(C, int(pr.z), edgeDir(q, h, r), -sd, saturate(.5 + .5 * q.y / h.y), grain * P[117], 0.);
+  constexpr sampler linearInk(coord::normalized, address::clamp_to_edge, filter::linear);
+  float4 print = ink.sample(linearInk, local / tile.zw);
+  cap = print.rgb + cap * (1. - print.a);
+  // Project the fixed mouth down to the stop. The lamp is the same one
+  // used for the resting cast. The well's floor is below the stop.
+  // The outer mouth includes the fixed lip. The inner wall starts at the
+  // edge of the resting cap, inside that lip.
+  float2 projection = -sun89(C) * length(RC - uRecLamp.xy) / uRecLamp.z;
+  float wall = cover89(C, rbox(q - projection * travel.z, h, r));
+  return float4(cap, wall * P[131]);
+}
+
 fragment float4 teShellFragment(TEVertexOut in [[stage_in]], constant TEUniforms& U [[buffer(0)]],
                                 constant float* K [[buffer(1)]], constant TEOverlay& O [[buffer(2)]],
-                                constant TELampInk& lamps [[buffer(3)]]) {
-  Ctx C; C.u = &U; C.k = K;
+                                constant TELampInk& lamps [[buffer(3)]], constant float4& tile [[buffer(4)]],
+                                constant float4& travel [[buffer(5)]], texture2d<float> key [[texture(0)]]) {
+  Ctx C; C.u = &U; C.k = K; C.omitted = -1; C.restCast = false;
   float heightPx = U.canvas.y * U.canvas.z;
   C.glFrag = float2(in.position.x, heightPx - in.position.y);
   float2 fc = float2(C.glFrag.x, heightPx - C.glFrag.y) / uDpr;
   float2 p = fc - uOrigin;
   if (O.flags.x < 0.) return controlInk(C, p, float4(0., 0., 0., 1.), O, lamps);
+  float2 local = p - tile.xy;
+  if (travel.x >= 0. && all(local >= 0.) && all(local < tile.zw)) {
+    constexpr sampler cached(coord::normalized, address::clamp_to_edge, filter::linear);
+    float2 floorUV = local / tile.zw * float2(1. / 3., 1.);
+    float3 shaded = key.sample(cached, floorUV).rgb;
+    float3 clearPlate = key.sample(cached, floorUV + float2(1. / 3., 0.)).rgb;
+    float3 plate = mix3(clearPlate, shaded, travel.z);
+    float4 b = uB[int(travel.x)];
+    float2 center = b.xy + b.zw * .5;
+    float2 body = center + (p - center) / travel.y;
+    float2 uv = (body - tile.xy) / tile.zw;
+    float4 cap = key.sample(cached, uv * float2(1. / 3., 1.) + float2(2. / 3., 0.));
+    float sd = rbox(body - center, b.zw * .5, uBP[int(travel.x)].x);
+    float3 color = mix3(plate, cap.rgb * (1. - cap.a * travel.w), cover89(C, -sd * travel.y));
+    return controlInk(C, body, float4(color, 1.), O, lamps);
+  }
+  C.omitted = int(travel.x);
   float4 base = recorderScene(C, p);
   if (base.a == 0. || all(O.flags.xyz == 0.)) return base;
   return controlInk(C, p, base, O, lamps);

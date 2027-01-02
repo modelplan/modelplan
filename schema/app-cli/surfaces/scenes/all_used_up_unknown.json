@@ -1,0 +1,1241 @@
+{
+  "name": "all_used_up_unknown",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "claude",
+        "kind": "tool",
+        "order": 0,
+        "name": {
+          "en": "Claude Code",
+          "zh": "Claude Code"
+        },
+        "vendorKey": "claude",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000002",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 0,
+                "resetsAt": null,
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "used_up",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "used_up",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 1,
+                  "heading": {
+                    "en": "Nothing available right now",
+                    "zh": "现在没有能用的订阅"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      },
+      {
+        "id": "codex",
+        "kind": "tool",
+        "order": 1,
+        "name": {
+          "en": "Codex",
+          "zh": "Codex"
+        },
+        "vendorKey": "openai",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "fresh",
+        "reason": {
+          "code": "ok",
+          "class": "reading",
+          "text": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          }
+        },
+        "nextStep": null,
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "current",
+            "observedAt": "2026-12-15T02:29:00Z",
+            "freshUntil": "2026-12-15T02:59:00Z",
+            "lastFailure": null,
+            "windows": [
+              {
+                "id": "weekly:604800:main:main",
+                "role": "weekly",
+                "durationSeconds": 604800,
+                "label": {
+                  "en": "Weekly",
+                  "zh": "每周"
+                },
+                "limitKey": "main",
+                "poolKey": "main",
+                "resetMode": "fixed",
+                "remainingPercent": 0,
+                "resetsAt": null,
+                "observedAt": "2026-12-15T02:29:00Z",
+                "current": true,
+                "validUntil": "2026-12-15T02:59:00Z",
+                "nextChangeAt": "2026-12-15T02:39:00Z"
+              }
+            ],
+            "nextChangeAt": "2026-12-15T02:39:00Z",
+            "quotaDisplay": [
+              {
+                "state": "used_up",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "used_up",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 1,
+                  "heading": {
+                    "en": "Nothing available right now",
+                    "zh": "现在没有能用的订阅"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T02:39:00Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": true,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              },
+              {
+                "from": "2026-12-15T03:29:00.001Z",
+                "state": "stale",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000100.00",
+                "limitingWindowId": "weekly:604800:main:main",
+                "tightestWindowId": "weekly:604800:main:main",
+                "cells": [
+                  {},
+                  {
+                    "windowId": "weekly:604800:main:main"
+                  }
+                ],
+                "windows": [
+                  {
+                    "id": "weekly:604800:main:main",
+                    "state": "stale",
+                    "conclusion": {
+                      "state": "used_up",
+                      "windowId": "weekly:604800:main:main"
+                    }
+                  }
+                ],
+                "availabilityNotice": {
+                  "priority": 3,
+                  "showWithAvailable": true,
+                  "heading": {
+                    "en": "Readings are out of date",
+                    "zh": "读数已过期"
+                  },
+                  "detail": {
+                    "en": "Updates after the next successful read.",
+                    "zh": "下次成功读取后更新"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": "2026-12-15T02:59:00Z",
+        "stateAfterExpiry": {
+          "state": "stale",
+          "reason": {
+            "code": "stale_reading",
+            "class": "reading",
+            "text": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            }
+          },
+          "nextStep": {
+            "action": "refresh",
+            "text": {
+              "en": "Refresh later",
+              "zh": "稍后再刷新"
+            }
+          }
+        }
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "ready",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "Week",
+          "zh": "周"
+        }
+      },
+      "sentence": {
+        "en": "Nothing available · return unknown",
+        "zh": "现在都用不了 · 恢复时间未知"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": false,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "7d",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Used",
+            "zh": "用完"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "unknown",
+            "zh": "恢复时间未知"
+          },
+          "mark": "none",
+          "emphasis": "detail",
+          "bar": {
+            "lit": 0
+          },
+          "long": {
+            "value": {
+              "en": "Used",
+              "zh": "用完"
+            },
+            "unit": {
+              "en": "",
+              "zh": ""
+            },
+            "detail": {
+              "en": "unknown",
+              "zh": "恢复时间未知"
+            },
+            "detailShort": {
+              "en": "—",
+              "zh": "—"
+            },
+            "mark": "none",
+            "emphasis": "detail",
+            "bar": {
+              "lit": 0
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, weekly quota used up, time unknown, Return opens the Deck on it",
+            "zh": "Claude Code，周额度用完，时间未知，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": []
+          },
+          "tooltip": {
+            "en": "Claude Code, weekly quota used up, time unknown · last ok 10:29",
+            "zh": "Claude Code，周额度用完，时间未知 · 上次成功 10:29"
+          }
+        },
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": false,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "7d",
+            "zh": "周"
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Used",
+            "zh": "用完"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "unknown",
+            "zh": "恢复时间未知"
+          },
+          "mark": "none",
+          "emphasis": "detail",
+          "bar": {
+            "lit": 0
+          },
+          "long": {
+            "value": {
+              "en": "Used",
+              "zh": "用完"
+            },
+            "unit": {
+              "en": "",
+              "zh": ""
+            },
+            "detail": {
+              "en": "unknown",
+              "zh": "恢复时间未知"
+            },
+            "detailShort": {
+              "en": "—",
+              "zh": "—"
+            },
+            "mark": "none",
+            "emphasis": "detail",
+            "bar": {
+              "lit": 0
+            }
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Codex, weekly quota used up, time unknown, Return opens the Deck on it",
+            "zh": "Codex，周额度用完，时间未知，按回车打开完整面板并选中"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": []
+          },
+          "tooltip": {
+            "en": "Codex, weekly quota used up, time unknown · last ok 10:29",
+            "zh": "Codex，周额度用完，时间未知 · 上次成功 10:29"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": [
+        {
+          "memberId": "0000000000000002",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": []
+          }
+        },
+        {
+          "memberId": "0000000000000001",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "lane": {
+            "bands": [
+              {
+                "usable": false
+              }
+            ],
+            "resets": []
+          }
+        }
+      ]
+    },
+    "widget": {
+      "state": "ready",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Claude used up; Codex used up",
+        "zh": "Claude 已用完；Codex 已用完"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 0%",
+              "zh": "额度剩 0%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Claude Code · Last reading · Remaining 0%",
+              "zh": "Claude Code · 上次读数 · 剩余 0%"
+            },
+            "usedMenuLine": {
+              "en": "Claude Code · Used 100% · Reading available",
+              "zh": "Claude Code · 已用 100% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Claude Code · Last reading · Used 100%",
+              "zh": "Claude Code · 上次读数 · 已用 100%"
+            },
+            "conclusion": {
+              "en": "Weekly used up",
+              "zh": "周额度已用完"
+            },
+            "basis": {
+              "en": "Reset time unknown",
+              "zh": "恢复时间未知"
+            },
+            "menuLine": {
+              "en": "Claude Code · Remaining 0% · Reading available",
+              "zh": "Claude Code · 剩余 0% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "used",
+                    "zh": "用完"
+                  },
+                  "detail": {
+                    "en": "",
+                    "zh": ""
+                  }
+                },
+                "second": {
+                  "kind": "usedUp",
+                  "text": {
+                    "en": "used up",
+                    "zh": "已用完"
+                  }
+                },
+                "remainingFraction": 0,
+                "windowId": "weekly:604800:main:main",
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "Used",
+                  "zh": "用完"
+                },
+                "unit": {
+                  "en": "",
+                  "zh": ""
+                },
+                "detail": {
+                  "en": "unknown",
+                  "zh": "恢复时间未知"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "detail",
+                "bar": {
+                  "lit": 0
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "used up",
+              "zh": "用完"
+            },
+            "timing": {
+              "en": "time unknown",
+              "zh": "时间未知"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": false,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "back",
+            "zh": "恢复"
+          },
+          "labelLong": {
+            "en": "wk back",
+            "zh": "周 恢复"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 0
+          },
+          "tile": "used_up",
+          "spokenPlain": {
+            "en": "Claude Code, weekly quota used up",
+            "zh": "Claude Code，周额度用完"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, weekly quota used up, time unknown",
+            "zh": "Claude Code，周额度用完，时间未知"
+          }
+        },
+        {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
+          "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 0%",
+              "zh": "额度剩 0%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 0%",
+              "zh": "Codex · 上次读数 · 剩余 0%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 100% · Reading available",
+              "zh": "Codex · 已用 100% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 100%",
+              "zh": "Codex · 上次读数 · 已用 100%"
+            },
+            "conclusion": {
+              "en": "Weekly used up",
+              "zh": "周额度已用完"
+            },
+            "basis": {
+              "en": "Reset time unknown",
+              "zh": "恢复时间未知"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 0% · Reading available",
+              "zh": "Codex · 剩余 0% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [
+              {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "used",
+                    "zh": "用完"
+                  },
+                  "detail": {
+                    "en": "",
+                    "zh": ""
+                  }
+                },
+                "second": {
+                  "kind": "usedUp",
+                  "text": {
+                    "en": "used up",
+                    "zh": "已用完"
+                  }
+                },
+                "remainingFraction": 0,
+                "windowId": "weekly:604800:main:main",
+                "name": {
+                  "en": "Week",
+                  "zh": "周"
+                },
+                "value": {
+                  "en": "Used",
+                  "zh": "用完"
+                },
+                "unit": {
+                  "en": "",
+                  "zh": ""
+                },
+                "detail": {
+                  "en": "unknown",
+                  "zh": "恢复时间未知"
+                },
+                "period": {
+                  "en": "every 7d",
+                  "zh": "每 7 天"
+                },
+                "pace": {
+                  "en": "",
+                  "zh": ""
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "detail",
+                "bar": {
+                  "lit": 0
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
+            "lastOk": {
+              "en": "last ok 10:29",
+              "zh": "上次成功 10:29"
+            },
+            "cause": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "weekly",
+              "zh": "周"
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "used up",
+              "zh": "用完"
+            },
+            "timing": {
+              "en": "time unknown",
+              "zh": "时间未知"
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "",
+              "zh": ""
+            },
+            "nextStep": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": false,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "back",
+            "zh": "恢复"
+          },
+          "labelLong": {
+            "en": "wk back",
+            "zh": "周 恢复"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "value",
+          "bar": {
+            "lit": 0
+          },
+          "tile": "used_up",
+          "spokenPlain": {
+            "en": "Codex, weekly quota used up",
+            "zh": "Codex，周额度用完"
+          },
+          "peak": false,
+          "spoken": {
+            "en": "Codex, weekly quota used up, time unknown",
+            "zh": "Codex，周额度用完，时间未知"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T02:31:00Z"
+  }
+}

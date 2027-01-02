@@ -6,6 +6,8 @@
 
 <!-- What changes, and which decision it helps (model, effort, plan). -->
 
+<!-- More than 10 handwritten files (generated ones: .gitattributes) need the line "Why together: <reason, at least 30 characters>"; more than 30 also the coordinator's large-ok label. -->
+
 <!-- Reader, detection, metric, widget/Dock, menu-bar or native-shell changes (areas: scripts/merge-gates/reference-map.json):
      name the reference you followed; reviewers check the change matches it
      (docs/readers/integration-standard.md section 3). A deviation needs a reason here.

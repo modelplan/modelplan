@@ -11,6 +11,7 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/readers"
 	"github.com/modelplan/modelplan/cli/internal/readers/contract"
 	"github.com/modelplan/modelplan/cli/internal/rows"
+	"github.com/modelplan/modelplan/cli/internal/speed"
 	"github.com/modelplan/modelplan/cli/internal/toolcli"
 	"github.com/modelplan/modelplan/cli/internal/toolid"
 	"io"
@@ -119,7 +120,10 @@ type accountSnap struct {
 	// SubscriptionRef: the account's reference (identity.go); the identity itself is not kept.
 	SubscriptionRef string `json:"subscriptionRef,omitempty"`
 	// SessionBindingSince is the first observation of this uninterrupted subscription.
+	// An explicit zero ends the evidence. An absent field is a legacy snapshot.
 	SessionBindingSince *time.Time `json:"sessionBindingSince,omitempty"`
+	// HoldPeriod distinguishes verifications even when their timestamps coincide.
+	HoldPeriod string `json:"holdPeriod,omitempty"`
 	// A failed attempt can outlive the windows in Good. Keep only the original
 	// verification and its grant, separately from the quota display.
 	FailedReadBinding *codexSessionEvidence `json:"failedReadBinding,omitempty"`
@@ -164,10 +168,11 @@ type codexSessionEvidence struct {
 	Ref        string `json:"subscriptionRef"`
 	Generation string `json:"loginGeneration"`
 	// FileSeen is accountSnap.LoginFileSeen of that read.
-	FileSeen  bool                  `json:"loginFileSeen,omitempty"`
-	Observed  time.Time             `json:"observedAt"`
-	Since     time.Time             `json:"since"`
-	Admission *consent.CaptureStamp `json:"admission,omitempty"`
+	FileSeen   bool                  `json:"loginFileSeen,omitempty"`
+	Observed   time.Time             `json:"observedAt"`
+	Since      time.Time             `json:"since"`
+	HoldPeriod string                `json:"holdPeriod,omitempty"`
+	Admission  *consent.CaptureStamp `json:"admission,omitempty"`
 }
 
 // codexCaptureAllowed (macrev2-1493-6): a Codex account capture is shown only while the grant
@@ -933,6 +938,12 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return err
 	}
 	defer admission()
+	if IdentityOff() {
+		// The old period is already invalid. Quota can refresh while erasure awaits a retry.
+		if err := EraseCodexHolds(cache); err != nil && !errors.Is(err, speed.ErrCodexHoldsUnreadable) {
+			return err
+		}
+	}
 	state, mode := consent.Current()
 	first := codexFirstRoute(state, mode)
 	if first == "" {
@@ -956,6 +967,30 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	var loginFileSeen bool
 	var lease *readingLease
 	published := false
+	// Keep the last accepted quota, but make its session evidence unusable even
+	// across a sign-in rewrite. A zero start also blocks legacy renewal.
+	clearBinding := func() error {
+		previous.SessionBindingSince = &time.Time{}
+		previous.FailedReadBinding = nil
+		return save(cache, previous)
+	}
+	// Called under the account lock and consent fence. A busy ledger must not
+	// let a later verification settle holds from the interrupted period.
+	accountChanged := func() error {
+		bb.Discard("route_moved")
+		if previous.binding().evidence.Ref == "" {
+			return errCodexAccountChanged
+		}
+		attempted := false
+		err := speed.PublishCodexBinding(cache, speed.CodexVerification{}, func() error {
+			attempted = true
+			return clearBinding()
+		})
+		if !attempted {
+			err = errors.Join(err, clearBinding())
+		}
+		return errors.Join(errCodexAccountChanged, err)
+	}
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration, s.LoginFileSeen = loginGeneration, loginFileSeen
@@ -985,7 +1020,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			lease.hold()
 			return consent.PublishContext(context.Background(), state.Fence(), func() error {
 				if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
-					return errCodexAccountChanged
+					return accountChanged()
 				}
 				if err := save(cache, s); err != nil {
 					return err
@@ -1080,13 +1115,32 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 
 		return consent.PublishContext(context.Background(), state.Fence(), func() error {
 			if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
-				bb.Discard("route_moved")
-				return errCodexAccountChanged
+				return accountChanged()
 			}
-			if err := save(cache, s); err != nil {
+			publish := func() error {
+				if err := save(cache, s); err != nil {
+					return err
+				}
+				published = true
+				return nil
+			}
+			// A transient failure keeps its original evidence. A definitive break
+			// ends every hold, even for sessions outside the observer's recent logs.
+			if s.Status == "ok" || s.FailedReadBinding == nil {
+				e := s.binding().current(current, loginGeneration, now)
+				if err := speed.PublishCodexBinding(cache, e.verification(), publish); err != nil {
+					// The account lock and consent fence still protect the old snapshot.
+					// A busy ledger can delay settlement, but a later return to the old
+					// account must never bridge a break we already observed.
+					prior := previous.binding().evidence
+					if !published && prior.Ref != "" && (e.Ref != prior.Ref || e.Since.After(prior.Observed)) {
+						return errors.Join(err, clearBinding())
+					}
+					return err
+				}
+			} else if err := publish(); err != nil {
 				return err
 			}
-			published = true
 			noteFirstRead(cache, toolid.Codex, firstReadCode(s.Status, s.ErrorCode)) // #3001: under the fence
 			if bb != nil {
 				if s.Route != "" {
@@ -1206,7 +1260,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		ctx = actx
 		resp, err = askCodex(ctx, codex)
 		if err != nil && errors.As(err, new(codexProtocolError)) {
-			if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
+			if alt, altResp, altErr := codexFallbackRead(ctx, cache, codex); errors.Is(altErr, errCodexAccountChanged) {
+				err = altErr
+			} else if altResp != nil {
 				codex, resp, err = alt, altResp, nil
 			}
 		}
@@ -1225,8 +1281,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return errCodexLaunchRevoked
 	}
 	if errors.Is(err, errCodexAccountChanged) {
-		bb.Discard("route_moved")
-		return err
+		return consent.PublishContext(context.Background(), state.Fence(), accountChanged)
 	}
 	if err != nil {
 		// Runtime and process errors may contain credentials, paths or identities.
