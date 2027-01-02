@@ -1316,7 +1316,8 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
 for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
-  const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') ? ['day', 'night'] : ['night'];
+  const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') || scene.endsWith('-app-not-running') ?
+    ['day', 'night'] : ['night'];
   for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
     expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
@@ -1358,6 +1359,9 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
       expect(size[0]).toBeLessThanOrEqual(size[1]);
       expect(size[2]).toBeLessThanOrEqual(size[3]);
     }
+    // The same wait the native capture makes before it takes the picture.
+    if (scene === 'usage-unconfirmed-app-not-running' || scene === 'usage-unconfirmed-two-reasons')
+      await expect.poll(() => page.evaluate(ready)).toBe(true);
     if (scene === 'usage-unconfirmed-mixed') {
       const amounts = page.locator('.te-usage-amount');
       await expect(amounts).toHaveCount(6);
@@ -1391,5 +1395,54 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
     const language = locale === 'en' ? 'en-US' : locale;
     const name = scene.startsWith('usage-') ? `${scene}-${finish}-${language}` : scene;
     await page.screenshot({ path: info.outputPath(name + '.png'), animations: 'disabled' });
+  });
+}
+
+// #4574: the notice is 48 px while its sentence fits, and 51 px when it needs two lines under its amount.
+const noticeSize = notice => notice.evaluate(node => {
+  const box = node.getBoundingClientRect(), text = document.createRange();
+  text.selectNodeContents(node);
+  const below = [];
+  for (let next = node.nextElementSibling; next; next = next.nextElementSibling) below.push(next.getBoundingClientRect().top);
+  return { height: node.offsetHeight,
+    cut: node.scrollHeight > node.clientHeight || node.scrollWidth > node.clientWidth ||
+      text.getBoundingClientRect().bottom > box.bottom + 0.5,
+    covered: below.filter(top => top < box.bottom - 0.5).length, rows: below.length };
+});
+for (const locale of ['en', 'zh-CN']) for (const scene of ['usage-unconfirmed-app-not-running', 'usage-unconfirmed-two-reasons', 'usage-unconfirmed-all']) {
+  test(`#4574: the notice height follows its sentence, ${scene}, ${locale}`, async ({ page }) => {
+    const height = scene === 'usage-unconfirmed-two-reasons' && locale === 'en' ? 51 : 48;
+    const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
+    expect(await receive('appearance', { ...appearance, locale })).toBe(true);
+    await page.locator('[data-role=te-range-key]').nth(1).click();
+    if (scene !== 'usage-unconfirmed-all') await page.locator('[data-role=te-subscription]').first().click();
+    await page.locator('[data-role=te-page-key]').nth(1).click();
+    await expect(page.locator('.te-ghost')).toHaveCount(0);
+    await page.evaluate(() => document.fonts.ready.then(() => 0));
+    const notice = page.locator('[data-role=te-usage-unbound]');
+    await notice.scrollIntoViewIfNeeded();
+    await expect(notice).toBeInViewport({ ratio: 1 });
+    const size = await noticeSize(notice);
+    expect(size).toMatchObject({ height, cut: false, covered: 0 });
+    // The All scope lists the records' tools under the sentence; an account's scope ends with it.
+    expect(size.rows > 0).toBe(scene === 'usage-unconfirmed-all');
+    const [glass, lower] = await Promise.all([page.locator('.te-screen > .te-top').boundingBox(), page.locator('.te-screen > .te-lower').boundingBox()]);
+    const line = await notice.boundingBox();
+    expect(line.y).toBeGreaterThanOrEqual(glass.y);
+    expect(line.y + line.height).toBeLessThanOrEqual(glass.y + glass.height + 0.5);
+    expect(glass.y + glass.height).toBeLessThanOrEqual(lower.y + 0.5);
+    // The copy that a page turn draws over has the same row.
+    await page.evaluate(() => {
+      const animate = Element.prototype.animate;
+      Element.prototype.animate = function (frames, options) {
+        const animation = animate.call(this, frames, options);
+        if (frames.some?.(frame => 'clipPath' in frame)) animation.pause();
+        return animation;
+      };
+    });
+    await page.locator('[data-role=te-page-key]').nth(2).click();
+    const copy = page.locator('.te-ghost [data-snapshot-role=te-usage-unbound]');
+    await expect(copy).toHaveCount(1);
+    expect(await noticeSize(copy)).toMatchObject({ height, cut: false, covered: 0, rows: size.rows });
   });
 }

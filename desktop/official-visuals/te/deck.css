@@ -1274,8 +1274,9 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-usage-grey-key::before { content:''; display:inline-block; width:9px; height:9px; box-sizing:border-box; border:1px solid var(--te-muted); margin-right:5px }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { content:''; flex:none; width:9px; height:9px; background:var(--te-past) }
 .te-deck[data-contrast=true] :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { background:var(--te-muted) }
-/* The unassigned-history sentence takes a whole row, so the rows under it stay on the grid. */
-.te-deck [data-role=te-usage-unbound], .te-deck [data-snapshot-role=te-usage-unbound] { height:48px; margin:0; padding-top:9px; line-height:14px }
+/* The unassigned-history sentence takes a whole row, so the rows under it stay on the grid. Where the sentence under an
+   amount needs two lines, the row is 51 px and nothing of it is cut. */
+.te-deck [data-role=te-usage-unbound], .te-deck [data-snapshot-role=te-usage-unbound] { min-height:48px; margin:0; padding-top:9px; line-height:14px }
 .te-deck .te-usage-price b { display:block; margin-top:5px; color:var(--te-muted); font:700 14px/20px var(--te-font) }
 /* One white 19/600 reading leads a row; the others are 14/700 grey. */
 .te-deck[data-form=deck] .te-value b { font-weight:600 }
