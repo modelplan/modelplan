@@ -2,6 +2,7 @@
 import { comparableAcrossModels, displayEffort } from '../../../../shared/runtime/model-display.js';
 import { chartNames, comparisonReference, comparisonCaptions } from '../../../display/model-text.js';
 import { comparisonDestination } from '../../../display/models-comparison.js';
+import { earlierScoreOf, hasScore, type DisplayModel } from '../../../display/model-facts.js';
 import { leadName, leadRow, modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
@@ -39,6 +40,15 @@ export function abilityChange(change: number | null | undefined) {
   return `${sign}${Math.abs(change)}%`;
 }
 
+/** What Models says in place of figures it does not have: that there is no score yet, or what an earlier one was. */
+export function missingScoreWords(earlier: DisplayModel['earlier'], locale: keyof typeof teModelWords) {
+  const words = teModelWords[locale];
+  if (!earlier) return `<p data-role="te-no-score">${html(words.noScoreYet)}</p>`;
+  return `<p>${html(words.earlierBenchmark(earlier.asOf))}</p>
+    <p>${earlier.effort ? html(effortMark(earlier.effort)) + ' · ' : ''}${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
+    <p class="te-muted">${html(earlier.effort ? words.earlierLimits : words.earlierLimitsNoLevel)}</p>`;
+}
+
 export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', chartHint = '') {
   const showing = c.preview && !c.holdingDial;
   const unused = unusedEffort(key);
@@ -68,9 +78,13 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', ch
   const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const captions = comparisonCaptions(c.appearance.locale, baseEffort, recommended, provisional);
   const name = modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name');
-  const destination = c.screenPage === 3 ? undefined : comparisonDestination(key.model.id, c.chartModels ?? []);
+  const entry = comparisonDestination(key.model.id, c.chartModels ?? []);
+  const destination = c.screenPage === 3 ? undefined : entry;
   const title = leadName(name, !!destination, leadRow('model-comparison', undefined, destination));
-  return `<h2 class="te-compare-head">${badge}${title}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
+  const head = `<h2 class="te-compare-head">${badge}${title}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>`;
+  // A model with a Models entry and no figures says what Models says; its dashes would read as a failed reading.
+  if (entry && !hasScore(key.model)) return head + '\n      ' + missingScoreWords(earlierScoreOf(key), c.appearance.locale);
+  return `${head}
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>

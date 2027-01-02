@@ -7,7 +7,7 @@ import { teModelWords } from '../../strings/te/models.js';
 import { effortMark } from './dot.js';
 import { fitName, nameHTML, unlistedNameHTML, escapeHTML as html } from './label.js';
 import { teWhereWords } from '../../strings/te/where.js';
-import { abilityChange, multiplier } from './overlays/comparison.js';
+import { abilityChange, missingScoreWords, multiplier } from './overlays/comparison.js';
 import type { ModelKey } from './quota.js';
 
 type Locale = keyof typeof teModelWords;
@@ -55,11 +55,8 @@ export function missingScore(key: DisplayModel, keys: readonly DisplayModel[], l
   const name = key.unlisted ? unlistedNameHTML(key.fullName, teWhereWords[locale].unlistedModel) :
     nameHTML(key.fullName, 'span', 'te-compare-name');
   const marker = key.unlisted ? `<p><small class="te-unlisted">${html(words.unlisted)}</small></p>` : '';
-  if (!earlier) return `<h2>${name}</h2>${marker}<p data-role="te-no-score">${html(words.noScoreYet)}</p>${link}`;
-  return `<h2>${name} · ${html(words.earlierScore)}</h2>
-    <p>${html(words.earlierBenchmark(earlier.asOf))}</p>
-    <p>${earlier.effort ? html(effortMark(earlier.effort)) + ' · ' : ''}${html(words.columns.ability)} ${earlier.ability} · ${html(words.columns.cost)} — · ${html(words.columns.speed)} —</p>
-    <p class="te-muted">${html(earlier.effort ? words.earlierLimits : words.earlierLimitsNoLevel)}</p>${link}`;
+  const title = earlier ? `${name} · ${html(words.earlierScore)}` : name;
+  return `<h2>${title}</h2>${earlier ? '' : marker}${missingScoreWords(earlier, locale)}${link}`;
 }
 
 /** Keep earlier measurements off the current cost and speed axes, where a position would invent both values. */

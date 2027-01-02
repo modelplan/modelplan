@@ -211,12 +211,13 @@ export function modelKeys(data: WireCockpitData, rows: QuotaRow[], range: Cockpi
     return { model, current: null, base, ladder };
   };
   const withCatalogueModels = (used: ModelKey[], usageComplete: boolean) => {
-    if (!includeUnused) return used;
     const offered = (model: WireCockpitPublicationModel) => carriers.length > 0 && (showAllModels || carried(model));
     // A legacy feed with no explicit roster cannot establish that a recorded model has been retired.
     const rosterKnown = carriers.length > 0 && carriers.every(carrier => carrier.models !== null);
     const listed = used.map(key => !rosterKnown || !byID.has(key.model.id) || carried(byID.get(key.model.id)!) ? key :
       offered(byID.get(key.model.id)!) ? { ...key, extra: true } : { ...key, chartExcluded: true });
+    // A comparison on any page needs to know which keys have no entry in Models, so these marks come first.
+    if (!includeUnused) return listed;
     // An omitted catalogue model may have used or live evidence that did not fit on the wire, so the roster ends here.
     // A comparison still weighs every offered model: it asks for the rest, which come marked as of unknown use.
     // A local count lists at most 64 models (the wire bound), so a full list may have left out one that was used.

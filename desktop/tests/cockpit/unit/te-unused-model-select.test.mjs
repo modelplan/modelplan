@@ -75,6 +75,70 @@ test('#4218: only a listed model outside Models leads from its comparison name',
   }
 });
 
+test('#4646: a model without a Models entry keeps a plain name, with nothing to focus or press', () => {
+  const original = keyOf(data(published), 'starred');
+  const scoreless = { ...original, base: null, ladder: undefined, model: { ...original.model, efforts: [], recommended: '' } };
+  for (const key of [{ ...scoreless, unlisted: true }, { ...scoreless, chartExcluded: true }]) {
+    for (const locale of ['en', 'zh-CN']) {
+      const html = compare({ ...screen, appearance: { locale }, screenPage: 0, models: [key], chartModels: [key] }, key);
+      assert.doesNotMatch(html, /data-lead|te-lead-|tabindex|<button|role="link"/);
+      // No entry means no words from Models: the three places stay empty, and no tier is named.
+      assert.deepEqual(cells(html), ['—', '—', '—']);
+      assert.doesNotMatch(html, /te-badge|comparison-now|te-no-score| vs |比 /);
+    }
+  }
+});
+
+test('#4646: before any key press, a model that Models leaves off the chart already has no link', () => {
+  const value = data(published);
+  value.details.subscriptions[0].reportedModels = ['starred', 'plain'];
+  // The keys as Quota reads them: no unused catalogue entry is asked for, and the knob can still open a comparison.
+  const keys = modelKeys(value, rows, 'today', now, true, true, false, false, true);
+  const gone = keys.find(key => key.model.id === 'used');
+  assert.equal(gone.chartExcluded, true);
+  for (const preview of [null, 'high']) {
+    const html = compare({ ...screen, preview, screenPage: 0, models: keys, chartModels: keys }, gone);
+    assert.doesNotMatch(html, /data-lead|te-lead-mark/);
+  }
+});
+
+test('#4646: a listed model without figures keeps its link and says what Models says, with no number', () => {
+  const original = keyOf(data(published), 'starred');
+  const unscored = efforts => ({ ...original, base: null, ladder: undefined,
+    model: { ...original.model, efforts, recommended: '' } });
+  const bare = { effort: 'high', label: 'high', ability: null, cost: 2, time: 30, star: false };
+  for (const [locale, sentence] of [['en', 'No score yet; usage still counts'], ['zh-CN', '暂无分数，用量照常统计']]) {
+    for (const key of [unscored([]), unscored([bare])]) {
+      const html = compare({ ...screen, appearance: { locale }, screenPage: 0, models: [key], chartModels: [key] }, key);
+      assert.match(html, /data-lead="model-comparison" data-model="starred"/);
+      assert.match(html, /class="te-lead-mark"/);
+      assert.ok(html.includes(`<p data-role="te-no-score">${sentence}</p>`));
+      assert.deepEqual(cells(html), []);
+      assert.doesNotMatch(html, /te-comparison"|te-bar|—|×/);
+    }
+  }
+});
+
+test('#4646: a former score keeps the Models words for it, never "no score yet"', () => {
+  const original = keyOf(data(published), 'starred');
+  const key = { ...original, base: null, ladder: undefined, model: { ...original.model, efforts: [], recommended: '',
+    earlierScore: { asOf: '2026-05-06', effort: 'high', ability: 41 } } };
+  const html = compare({ ...screen, screenPage: 0, models: [key], chartModels: [key] }, key);
+  assert.match(html, /data-lead="model-comparison"/);
+  assert.match(html, /Earlier benchmark, 2026-05-06; not comparable with new scores/);
+  assert.match(html, /Ability 41 · Cost — · Speed —/);
+  assert.match(html, /Cost, speed, other levels and the former recommendation were not published\./);
+  assert.doesNotMatch(html, /No score yet|comparison-value/);
+});
+
+test('#4646: a scored model keeps its three places while the engine has sent no ladder', () => {
+  const original = keyOf(data(published), 'starred');
+  const key = { ...original, base: null, ladder: undefined };
+  const html = compare({ ...screen, screenPage: 0, models: [key], chartModels: [key] }, key);
+  assert.deepEqual(cells(html), ['—', '—', '—']);
+  assert.doesNotMatch(html, /te-no-score/);
+});
+
 test('previewing a higher tier shows the engine step, not a client computation', () => {
   const key = keyOf(data(published), 'starred');
   const html = compare({ ...screen, preview: 'high' }, key);

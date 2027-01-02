@@ -683,9 +683,12 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
   } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
     'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored',
-    'models-level-focus', 'models-knob-hint', 'models-key-break'].includes(scenario)) {
+    'models-level-focus', 'models-knob-hint', 'models-key-break', 'models-no-figures', 'models-former-score'].includes(scenario)) {
     const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
     const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
+    // #4646: one model key each for a listed model with no score, an unpublished name and a listed model that no plan
+    // offers any more. 'models-former-score' gives the first one the score of an earlier benchmark.
+    const noFigures = scenario === 'models-no-figures' || scenario === 'models-former-score';
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
       const cost = 1 + index;
@@ -714,6 +717,11 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     if (scenario === 'models-key-break') {
       Object.assign(catalog[0], { name: 'GLM-5.3-Flash', efforts: [], recommended: '' });
       catalog[1].name = 'Nova 4 Max';
+    }
+    if (noFigures) {
+      Object.assign(catalog[0], { name: 'Cirrus 2', efforts: [], recommended: '' });
+      Object.assign(catalog[1], { name: 'Borealis 3', efforts: [], recommended: '' });
+      if (scenario === 'models-former-score') catalog[0].earlierScore = { version: 'v1', asOf: '2026-05-06', effort: 'high', ability: 41 };
     }
     if (scenario === 'models-pending') {
       Object.assign(catalog[0], { name: 'Astra 6.2', efforts: [], recommended: '' });
@@ -753,7 +761,8 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     data.details.subscriptions = data.subscriptions.map(({ subscriptionRef }, index) => ({
       subscriptionRef, credits: null, today: [], resetCounts: [],
       reportedModels: catalog.filter((_, modelIndex) => modelIndex % data.subscriptions.length === index &&
-        (scenario !== 'models-nine' || modelIndex !== catalog.length - 1)).map(model => model.id),
+        (scenario !== 'models-nine' || modelIndex !== catalog.length - 1) &&
+        (!noFigures || modelIndex !== 1)).map(model => model.id),
     }));
     const observedEffort = index => {
       if (scenario === 'models-key-break' && index === 0) return null;
@@ -805,6 +814,10 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
       const all = data.details.effortComparisons.today.find(scope => scope.scope === 'all');
       all.models.splice(1, 0, { model: 'unknown', modelDisplay: 'Aurora', tokens: 4500, current: null });
       all.models.push({ model: 'unknown', modelDisplay: 'Aurora Frontier', tokens: 500, current: null });
+    } else if (noFigures) {
+      // Ranked second, so the three keys are the scoreless model, the unpublished name and the one no plan offers.
+      const all = data.details.effortComparisons.today.find(scope => scope.scope === 'all');
+      all.models.splice(1, 0, { model: 'unknown', modelDisplay: 'Aurora', tokens: 4500, current: null });
     } else if (scenario === 'models-capped') {
       data.details.effortComparisons.today.find(scope => scope.scope === 'all').otherModels = 1;
     }

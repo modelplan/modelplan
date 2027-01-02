@@ -1284,6 +1284,9 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-screen [data-lead][data-pressed] { --te-home-hover:rgb(255 255 255 / 17%) }
 .te-deck [data-lead]:is(:hover,[data-pressed]) .te-lead-mark { color:white }
 #cockpit.te-deck[data-kbd-nav] :is([data-lead],.te-where-session,[data-reading-row],.te-time):focus { outline:1px solid var(--te-focus-light); outline-offset:-1px }
+/* #4218: the comparison's linked name has the heading's room, as it had before it was a link. The ring above is drawn just
+   inside the link: 3px on each side, taken back by the margin, keeps it off the letters and the chevron and moves no word. */
+.te-deck .te-compare-head .te-lead-name { max-width:100%; margin-inline:-3px; padding-inline:3px }
 .te-deck .te-screen-title [data-back] {
   position:absolute; left:0; top:0; width:24px; height:40px; padding:0; border:0;
   display:flex; align-items:center; justify-content:center; padding-bottom:4px;

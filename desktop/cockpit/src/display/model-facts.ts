@@ -198,6 +198,16 @@ function successor(model: ModelKey['model'], keys: readonly ModelKey[]) {
   return preferred.length === 1 ? preferred[0].id : undefined;
 }
 
+/** Models has figures for a model only when at least one of its levels has a published ability. */
+export const hasScore = (model: ModelKey['model']) => model.efforts.some(level => level.ability != null);
+
+/** The published former score of a listed model that has no current one. */
+export function earlierScoreOf(key: ModelKey) {
+  const earlier = !hasScore(key.model) && !key.unlisted ? key.model.earlierScore : undefined;
+  return earlier && Number.isFinite(earlier.ability) && earlier.asOf ?
+    { asOf: earlier.asOf, effort: earlier.effort, ability: earlier.ability } : undefined;
+}
+
 /** Resolve history coverage before describing any catalogue-only model as unused. */
 export function projectModelChart(data: WireCockpitData | undefined, rows: readonly QuotaRow[], subscription: boolean,
   range: CockpitRange, now: number, models: readonly ModelKey[], waiting: ReadonlySet<string>) {
@@ -208,14 +218,12 @@ export function projectModelChart(data: WireCockpitData | undefined, rows: reado
     const { model } = key;
     const chartEffort = pointEffort(key) ?? null;
     const unknown = !read || key.useUnknown;
-    const scored = model.efforts.some(level => level.ability != null);
-    const earlier = !scored && !key.unlisted ? model.earlierScore : undefined;
+    const scored = hasScore(model);
     return {
       ...key, fullName: model.name, shortName: key.unlisted ? model.name : shortModelName(model.name, peers),
       publicationStatus: key.unlisted ? 'unlisted' : scored ? 'scored' : 'unscored',
       successorID: scored ? undefined : successor(model, models),
-      earlier: earlier && Number.isFinite(earlier.ability) && earlier.asOf ?
-        { asOf: earlier.asOf, effort: earlier.effort, ability: earlier.ability } : undefined,
+      earlier: earlierScoreOf(key),
       observedEffort: key.current,
       recommendedEffort: scored ? model.efforts.find(level => level.star || level.effort === model.recommended)?.effort ?? null : null,
       chartEffort, provisional: model.efforts.some(level => level.effort === chartEffort && level.provisional),

@@ -405,3 +405,61 @@ for (const row of table) {
     }
   }
 }
+
+// #4218: what the comparison's name does depends on whether Models has an entry for the model.
+for (const locale of LOCALES) {
+  test(`comparison name (${locale}): only a model with a Models entry can be focused or pressed`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    await d.open({ data: teEdgeFixture('models-no-figures', NOW), page: 'quota' });
+    const words = locale === 'en' ? 'No score yet; usage still counts' : '暂无分数，用量照常统计';
+    const link = comparison(d).locator('[data-lead=model-comparison]');
+    // The unpublished name and the listed model that no plan offers any more.
+    for (const index of [1, 2]) {
+      const button = key(d, 'model' + index);
+      const name = await button.getAttribute('title');
+      await button.click();
+      await expect(comparison(d).locator('.te-compare-name')).toHaveText(name);
+      await expect(comparison(d).locator('.te-lead-mark, [role=link], [role=button], button, [tabindex]')).toHaveCount(0);
+      await expect(lower(d).locator('[data-role=comparison-value]')).toHaveText(['—', '—', '—']);
+      await comparison(d).locator('.te-compare-name').click();
+      await pressed(pageKey(d, 'quota'));
+      await expect(d.page.locator('[data-back]')).toHaveCount(0);
+      // End walks to the last thing the keyboard can reach, which is never this heading.
+      await d.page.locator('.te-screen').focus();
+      await d.page.keyboard.press('End');
+      await expect(d.page.locator('.te-screen :focus')).toHaveCount(1);
+      await expect(comparison(d).locator(':focus')).toHaveCount(0);
+    }
+    await key(d, 'model0').click();
+    await expect(link.locator('.te-lead-mark')).toBeVisible();
+    await expect(lower(d).locator('[data-role=te-no-score]')).toHaveText(words);
+    await expect(lower(d).locator('[data-role=comparison-value]')).toHaveCount(0);
+    await link.click();
+    await pressed(pageKey(d, 'models'));
+    await expect(lower(d).locator('[data-role=te-no-score]')).toHaveText(words);
+  });
+
+  test(`comparison name (${locale}): the link shows the whole name, and its keyboard ring covers none of it`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = modelsData(3);
+    data.details.publication.models[0].name = 'Experimental Deep Reasoning 6.2';
+    await d.open({ data, page: 'quota' });
+    await key(d, 'model0').click();
+    const link = comparison(d).locator('[data-lead=model-comparison]');
+    const name = link.locator('.te-compare-name');
+    expect(await name.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    await d.page.locator('.te-screen').focus();
+    await d.page.keyboard.press('End');
+    await expect(link).toBeFocused();
+    // The 1px ring is drawn just inside the link, so the letters and the chevron need more room than that at both ends.
+    const room = await link.evaluate(node => {
+      const box = node.getBoundingClientRect();
+      return [node.querySelector('.te-compare-name').getBoundingClientRect().left - box.left,
+        box.right - node.querySelector('.te-lead-mark').getBoundingClientRect().right,
+        node.getBoundingClientRect().left - node.previousElementSibling.getBoundingClientRect().right];
+    });
+    expect(room[0]).toBeGreaterThanOrEqual(2);
+    expect(room[1]).toBeGreaterThanOrEqual(2);
+    expect(room[2], 'the ring stays clear of the badge').toBeGreaterThanOrEqual(2);
+  });
+}
