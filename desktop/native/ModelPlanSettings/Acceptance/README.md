@@ -32,7 +32,7 @@ Proposed wording for the design review of #4186.
 |---|---|---|---|
 | Signed out, row open | Sign in to {tool}. | 请登录 {tool}。 | Keep the existing status once. Keep the step together for Cursor and Kiro. |
 | Row open with a step | Existing step for the reported cause | 当前原因对应的操作步骤 | Give the step slightly more vertical space than a field row. |
-| Old reading, capability cell | Stale | 读数过期 | Show the full status in the English Settings window. |
+| Old reading, capability cell | Old reading | 读数过期 | Show the full status in the English Settings window. |
 
 ## Read checkpoints from the same controllers
 

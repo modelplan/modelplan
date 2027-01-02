@@ -361,6 +361,9 @@ extension G1SettingsJourneys {
         let label = WireCatalogue.sentence("alerts.updateAvailable", locale: variant.locale)!
         let allRead = variant.words("All read", "全部已读")
         let button = WireCatalogue.sentence("alerts.viewUpdate", locale: variant.locale)!
+        let hint = WireCatalogue.sentence("alerts.close", locale: variant.locale)!
+        let note = WireCatalogue.sentence("alerts.newUnread", locale: variant.locale)!
+        let close = WireCatalogue.sentence("alerts.closeEmpty", locale: variant.locale)!
         let offer = "\(list)?.querySelector('li[data-update-offer]')"
         let details = "\(offer)?.querySelector('small')?.textContent === '9.8.7' && "
             + "\(offer)?.querySelectorAll('button').length === 1 && \(offer)?.querySelector('button')?.textContent === '\(button)'"
@@ -379,6 +382,7 @@ extension G1SettingsJourneys {
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelectorAll('li[data-unread=true]').length === 1 && \(list)?.querySelector('li[data-update-offer][data-unread=true]')?.textContent.includes('\(label)')")
         try await waitForAlertDOM(web, details + " && getComputedStyle(\(offer).querySelector('i'), '::before').backgroundColor === 'rgb(223, 96, 76)'")
+        try await waitForAlertDOM(web, "\(list)?.querySelector('h2 small')?.textContent === '\(hint)' && \(list)?.querySelector('.te-alert-note')?.textContent === '\(note)'")
         images.append(try await frame("alerts-unread"))
         let summary = variant.words("One change", "一项改动")
         let beta = AppUpdateOffer(buildVersion: captureOffer.buildVersion, displayVersion: "1.0.0-beta.9",
@@ -399,6 +403,7 @@ extension G1SettingsJourneys {
         try await toggle()
         try await waitForAlertDOM(web, "\(list)?.querySelector('li[data-update-offer][data-unread=false]')?.textContent.includes('\(label)') && \(list)?.querySelector('h2 .te-unread-count')?.textContent === '\(allRead)'")
         try await waitForAlertDOM(web, details)
+        try await waitForAlertDOM(web, "\(list)?.querySelector('h2 small')?.textContent === '\(close)' && !\(list)?.querySelector('.te-alert-note')")
         images.append(try await frame("alerts-read"))
         try await toggle()
         try await waitForAlertDOM(web, "!\(list)")
