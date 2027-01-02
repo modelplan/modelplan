@@ -515,7 +515,6 @@
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5; #4716
 - 引擎场景：normal
-- 代码与设计不同处：A used-up wait ends at the regular return also when an announced reset is at most 24 hours ahead (#4668). [differs: engine]
 
 ## 42. peak-known-one
 
@@ -719,7 +718,7 @@
 - 不能出现：the announcement in place of the warning, the calm sentence
 - 放不下时：Warning line 300 px (x 30-330), name max 140 px (ellipsis). The announcement has its own grey 11 pt line below and stays whole.
 - 出处：#4668
-- 代码与设计不同处：no scene yet; the line names the run-out alone. [differs: engine]
+- 引擎场景：run_out_announced
 
 ## 59. run-out-announced-reset-passed
 

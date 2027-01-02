@@ -33,6 +33,7 @@
 {"id":"paid-use-overage","scene":"overage"},
 {"id":"prepaid-balance","scene":"eight"},
 {"id":"tight-announced-reset","scene":"tight_announced"},
+{"id":"run-out-announced-reset","scene":"run_out_announced"},
 {"id":"announced-reset","scene":"announced"},
 {"id":"confirmed-reset","scene":"confirmed_reset"},
 {"id":"strip","scene":"normal","gaps":{"a used-up wait that ends at an announced reset within 24 hours":4668}},

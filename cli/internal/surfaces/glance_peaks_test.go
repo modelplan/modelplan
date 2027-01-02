@@ -282,6 +282,7 @@ func TestARowTheUserMustActOnOpensItsSubscription(t *testing.T) {
 }
 
 // A sentence about one subscription carries it. Name and rest end the sentence; only a run-out says its pace before them.
+// A warning is a run-out, or the run-out beside an announced reset (#4668).
 func TestTheConclusionCarriesItsSubscription(t *testing.T) {
 	about := 0
 	for name, s := range goldenScenes(t) {
@@ -294,10 +295,11 @@ func TestTheConclusionCarriesItsSubscription(t *testing.T) {
 		}
 		about++
 		lead := rows.Text{}
-		if g.Subject.Mark == wire.SurfaceMarkWarning {
+		runsOut, mayRunOut := strings.Contains(g.Sentence.EN, " runs out "), strings.Contains(g.Sentence.EN, " may run out ")
+		if runsOut {
 			lead = paceLead
 		}
-		if plus(lead, g.Subject.Name, g.Subject.Rest) != g.Sentence || (g.Subject.Mark == wire.SurfaceMarkWarning) != strings.Contains(g.Sentence.EN, " runs out ") {
+		if plus(lead, g.Subject.Name, g.Subject.Rest) != g.Sentence || (g.Subject.Mark == wire.SurfaceMarkWarning) != (runsOut || mayRunOut) {
 			t.Errorf("%s: %+v / %+v", name, g.Subject, g.Sentence)
 		}
 		if !slices.ContainsFunc(slices.Concat(g.Rows, g.RestRows), func(r wire.SurfaceRow) bool { return r.MemberID == g.Subject.MemberID }) {
