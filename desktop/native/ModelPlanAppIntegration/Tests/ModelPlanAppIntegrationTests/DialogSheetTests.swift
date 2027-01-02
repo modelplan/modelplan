@@ -30,7 +30,7 @@ import ModelPlanEngineClient
     private func window() -> NSWindow {
         let window = NSWindow(contentRect: .init(x: 80, y: 80, width: 480, height: 320), styleMask: [.titled], backing: .buffered, defer: false)
         window.isReleasedWhenClosed = false
-        tearDownOnMain { window.close() }
+        tearDownOnMain { window.orderOut(nil); window.close() }
         return window
     }
 
@@ -114,6 +114,12 @@ import ModelPlanEngineClient
         var context = editor.context; context.capabilities.appCacheClearAvailable = true; editor.update(context: context)
         let calling = window(); calling.orderFront(nil)
         let alert = NSAlert(); alert.addButton(withTitle: "Clear")
+        tearDownOnMain {
+            let sheet = alert.window
+            if calling.attachedSheet === sheet { calling.endSheet(sheet, returnCode: .cancel) }
+            sheet.orderOut(nil)
+            sheet.close()
+        }
         editor.onHostRequest = { _ in AppDialog.show(alert, for: calling) }
         let measures = Measures()
         let privacy = TEPrivacySection(editor: editor, finish: .silver, measureCache: { measures.take(); return 1 })

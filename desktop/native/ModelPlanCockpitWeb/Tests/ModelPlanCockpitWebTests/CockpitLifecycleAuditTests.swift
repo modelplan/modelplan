@@ -406,7 +406,7 @@ import ModelPlanWire
       XCTAssertTrue(page.isAttached)
       let cover = NSWindow(contentRect: window.frame.insetBy(dx: -40, dy: -40), styleMask: [.titled], backing: .buffered, defer: false)
       cover.isReleasedWhenClosed = false
-      defer { cover.orderOut(nil) }
+      defer { cover.close() }
       cover.orderFront(nil)
       app.active = true; app.activations = 0
       page.setAttached(false)
