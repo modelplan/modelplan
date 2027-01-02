@@ -94,7 +94,7 @@ private struct ShadowPixels {
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            view.draw(view.bounds)
+            TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
             return try XCTUnwrap(context.makeImage())
         }
         try await shadowPictures("glance", finish, body: panel, shadow: shadow, bodyImage: plate, to: out, notes: &notes)
@@ -136,7 +136,7 @@ private struct ShadowPixels {
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-            view.draw(view.bounds)
+            TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
             return try XCTUnwrap(context.makeImage())
         }
         let panel = NSPanel(contentRect: CGRect(origin: .zero, size: size), styleMask: [.borderless, .nonactivatingPanel],

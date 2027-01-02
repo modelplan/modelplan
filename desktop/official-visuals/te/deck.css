@@ -677,6 +677,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
+.te-deck .te-alert-note { text-align:right; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+.te-deck [data-role=te-reminder-list] h2 small { text-align:right }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }

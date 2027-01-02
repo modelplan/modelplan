@@ -72,6 +72,33 @@ func TestStartupRequestsReuseTheHandshakeViewWhileNothingChanged(t *testing.T) {
 	}
 }
 
+func TestStartupViewDetectsOnceWithoutLaterInstalls(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
+	cache := t.TempDir()
+	calls := 0
+	b, err := NewSharedBackend(SharedConfig{
+		Detect: func() detect.Report {
+			calls++
+			return detect.Report{SchemaVersion: 1}
+		},
+		LaterInstalled: func(detect.Report) map[string]bool { return nil },
+		Paths: func(a consent.Admission) quota.Paths {
+			return quota.Paths{Cache: cache, Admission: &a}
+		},
+		Cleanup: func(string, bool, consent.EraseGuard) error { return nil },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls = 0 // Count the handshake view separately from the constructor's migration.
+	if _, err := b.Get(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if calls != 1 {
+		t.Fatalf("startup view ran detection %d times, want once", calls)
+	}
+}
+
 // The shared backend's token: a held view stays current only while no change was notified, the
 // consent fence, the watched files (Codex rollouts included) and the detected tools are the same,
 // and it is younger than the reuse window.

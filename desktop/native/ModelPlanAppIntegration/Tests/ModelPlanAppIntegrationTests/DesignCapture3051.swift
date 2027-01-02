@@ -7,6 +7,7 @@
 // runs everywhere and checks both picture lists and the synthetic rows. It lives with the tests so that the hosted
 // compile of a pull request type-checks it.
 import AppKit
+import ModelPlanTEShell
 import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -444,6 +445,8 @@ struct WidgetTableRow: Decodable {
             "card-announced-reset", "card-confirmed-reset", "card-suppressed",
             // The shared engine scenes lack both account arrivals. Capture #3515 pictures them with synthetic events.
             "card-announced-due", "card-confirmed-reset-no-time", "card-saved-key-waits",
+            // No scene shows the run-out beside an announced reset yet (#4668).
+            "card-run-out-announced-reset",
             "strip-run-out", "strip-used-up", "strip-failed", "strip-old",
             "a11y-cell", "a11y-cell-states", "a11y-key-and-add",
             // No scene shows these states yet (#4257).
@@ -451,6 +454,8 @@ struct WidgetTableRow: Decodable {
             // The monthly amount and unfinished removal have no shared scenes yet.
             "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
+            // A line of the menu bar icon's menu is not a picture of a tile or a card.
+            "menu-find-quota-bar",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
@@ -1876,7 +1881,7 @@ struct WidgetTableRow: Decodable {
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         return try XCTUnwrap(context.makeImage())
     }
 
@@ -1907,7 +1912,7 @@ struct WidgetTableRow: Decodable {
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
-        card.cacheDisplay(in: card.bounds, to: pixels)
+        TECompactPlate.withFinishedPictures { card.cacheDisplay(in: card.bounds, to: pixels) }
         let context = try bitmap(size, scale: 2)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)

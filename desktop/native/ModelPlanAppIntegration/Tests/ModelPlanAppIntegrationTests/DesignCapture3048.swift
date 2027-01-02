@@ -8,6 +8,7 @@
 // The capture is skipped unless the design-captures workflow sets the output directory; the other two tests run with the
 // GUI tests. It lives with the tests so that the hosted compile of a pull request type-checks it.
 import AppKit
+import ModelPlanTEShell
 import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -374,7 +375,7 @@ enum CardSlidePlace: String, CaseIterable { case right, left, floating }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         return try XCTUnwrap(context.makeImage())
     }
 
@@ -388,7 +389,7 @@ enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
-        card.cacheDisplay(in: card.bounds, to: pixels)
+        TECompactPlate.withFinishedPictures { card.cacheDisplay(in: card.bounds, to: pixels) }
         XCTAssertNil(card.cardCornersForChecks, "The moving content card has no inset metal frame")
         let context = try bitmap(size)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))

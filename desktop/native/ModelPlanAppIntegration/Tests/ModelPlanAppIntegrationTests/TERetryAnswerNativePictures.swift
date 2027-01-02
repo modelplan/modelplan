@@ -3,6 +3,7 @@
 // in the app's own views with the engine's words. The card is drawn off screen at 2x; the menu is opened and taken from
 // the screen, because AppKit draws a menu only there. Silver and black, English and Chinese.
 import AppKit
+import ModelPlanTEShell
 import ScreenCaptureKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -155,7 +156,7 @@ import ModelPlanWire
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = size
-        card.cacheDisplay(in: card.bounds, to: bitmap)
+        TECompactPlate.withFinishedPictures { card.cacheDisplay(in: card.bounds, to: bitmap) }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)
