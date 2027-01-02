@@ -29,11 +29,12 @@ const (
 // QuotaDay is one local date of the present cycle. UsedPercent is the share of the window used between that date's own
 // readings; a rise across midnight belongs to neither date. Since is set for DaySince alone.
 type QuotaDay struct {
-	Day         string
-	Today       bool
-	State       DayState
-	UsedPercent *float64
-	Since       *time.Time
+	Day            string
+	Today          bool
+	State          DayState
+	UsedPercent    *float64
+	Since          *time.Time
+	LastObservedAt time.Time
 }
 
 // QuotaDaysQuery names the present cycle of one subscription's window.
@@ -101,6 +102,7 @@ func (l PaceLedger) QuotaDays(q QuotaDaysQuery, now time.Time) []QuotaDay {
 }
 
 func (day *QuotaDay) read(d PaceDay, series []PaceDay, cycles []PaceCycle, date time.Time) {
+	day.LastObservedAt = d.LastObservedAt
 	broken := d.Drop || d.Reset || d.LongGap
 	if d.Broken != nil {
 		broken = *d.Broken

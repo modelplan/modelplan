@@ -73,6 +73,29 @@ func TestTightAnnouncedResetLines(t *testing.T) {
 	}
 }
 
+// #4668: a date-only announcement names its day and no clock time.
+func TestAnnouncedDateNamesTheDayAlone(t *testing.T) {
+	now := time.Date(2026, 12, 27, 13, 0, 0, 0, time.Local)
+	end, own := time.Date(2026, 12, 28, 0, 0, 0, 0, time.Local), now.Add(6*24*time.Hour)
+	left, minutes, lead := 47.0, 6*24*60, 11*60
+	hint := advise.Event{Type: advise.WindowTight, Source: "codex", Window: "weekly", At: &own, InMinutes: &minutes,
+		RemainingPercent: &left, AnnouncedAt: &end, Outlook: resetevents.UnknownRate, DerivedAt: now, AnnouncedDate: true}
+	surplus := advise.Event{Type: advise.AnnouncedSurplus, Source: "codex", Window: "weekly", At: &end, InMinutes: &lead,
+		RemainingPercent: &left, Suggest: &advise.Step{Action: "step_up", Label: "High"}, AnnouncedDate: true}
+	for _, tc := range []struct {
+		event  advise.Event
+		zh, en string
+	}{
+		{hint, "官方预告12月27日 前重置", "announced a reset by Dec 27,"},
+		{surplus, "12月27日 前", "by Dec 27"},
+	} {
+		zh, en := (Style{T: ZH}).AdviceLine(tc.event), (Style{T: EN}).AdviceLine(tc.event)
+		if !strings.Contains(zh, tc.zh) || !strings.Contains(en, tc.en) || strings.Contains(zh+en, "00:00") {
+			t.Errorf("got %q / %q", zh, en)
+		}
+	}
+}
+
 // #4078: half a minute after midnight a time rebuilt from a countdown in whole minutes, rounded up, can
 // fall in the previous day. The day is named from the time the hint was derived at.
 func TestAnnouncedResetDayJustAfterMidnight(t *testing.T) {

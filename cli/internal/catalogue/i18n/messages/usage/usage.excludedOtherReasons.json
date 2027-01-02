@@ -1,0 +1,4 @@
+{
+  "en": "{count, plural, one {# more session for another reason.} other {# more sessions for other reasons.}}",
+  "zh-CN": "另有 {count, plural, other {# 个会话}}属于其他原因。"
+}

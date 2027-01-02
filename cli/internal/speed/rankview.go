@@ -384,7 +384,7 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		if admitted != nil && ref != "" && !admitted(ref) {
 			ref = ""
 		}
-		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = scope{responseEnd, s.SubscriptionRef, ref, s.SessionBindingReason()}
+		retained[responseKey{s.Source, s.Key, bindingDayEpoch(s.GrantEpoch)}] = scope{responseEnd, s.SubscriptionRef, ref, s.PublishedBindingReason()}
 		projectRef, projectLabel, kind := s.Project()
 		row := UsageRow{Ref: s.Ref, Source: s.Source, Sources: []string{s.Source}, ProjectRef: refOrNil(projectRef), ProjectKind: kind,
 			SubscriptionRef: refOrNil(ref), SubscriptionRefs: []string{}, FirstAt: s.FirstAt, LastAt: s.LastAt, Sessions: 1, Running: running[s.Ref]}
@@ -460,12 +460,12 @@ func (v PerfView) usageWindow(from string, p Pricer, running map[string]bool, li
 		}
 		row.Cost = v.sessionCostThrough(s, from, responseEnd, p)
 		// An unavailable account's history remains visible without assigning it to a current account.
-		key := [3]string{s.Source, ref, string(s.SessionBindingReason())}
+		key := [3]string{s.Source, ref, string(s.PublishedBindingReason())}
 		i, ok := bindings[key]
 		if !ok {
 			i = len(w.Bindings)
 			bindings[key] = i
-			w.Bindings = append(w.Bindings, UsageBinding{Source: s.Source, SubscriptionRef: ref, Reason: s.SessionBindingReason(), Tokens: TokenSums{Complete: true}})
+			w.Bindings = append(w.Bindings, UsageBinding{Source: s.Source, SubscriptionRef: ref, Reason: s.PublishedBindingReason(), Tokens: TokenSums{Complete: true}})
 		}
 		binding := &w.Bindings[i]
 		binding.Sessions++

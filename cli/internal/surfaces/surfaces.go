@@ -388,10 +388,16 @@ func (m member) balance() bool {
 }
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
-	row := b.base(m, m.balance(), nil)
+	shown := b.counted(m)
+	row := b.base(shown, m.balance(), nil)
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
+	}
+	if by, ok := b.announcedWait(m); ok {
+		// The cell and the lane have no room for the condition, so the speech opens with it (#4668).
+		rest := rows.Text{ZH: strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), EN: strings.TrimPrefix(row.Spoken.EN, m.name.EN)}
+		row.Spoken = plus(announcedByLine(m.name, by), rest)
 	}
 	row.Spoken = plus(row.Spoken, b.keptSaid(m), opensDeck)
 	var spend rows.Text
@@ -419,10 +425,10 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	default:
-		row.Value, row.Unit, row.Detail = b.reading(m.window)
-		row.Bar, row.Short, row.Long = b.bar(m.window), b.cell(m, m.short), b.cell(m, m.long)
+		row.Value, row.Unit, row.Detail = b.reading(shown.window)
+		row.Bar, row.Short, row.Long = b.bar(shown.window), b.cell(shown, shown.short), b.cell(shown, shown.long)
 		if m.displayUsedUp() {
-			row.Detail = b.usedBack(m.returnsAt)
+			row.Detail = b.usedBack(shown.returnsAt)
 		}
 		if row.Unit == (rows.Text{}) {
 			row.Emphasis = wire.SurfaceEmphasisDetail
@@ -484,6 +490,7 @@ var opensDeck = text("，按回车打开完整面板并选中", ", Return opens 
 func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 	var out rows.Text
 	_, read := b.lastOK(m)
+	by, announced := b.announcedWait(m)
 	switch {
 	case m.reading:
 		return nil
@@ -498,14 +505,18 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		}
 	case m.api() && row.Detail == todayText:
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
-	case m.overage() && !m.old():
+	case m.overage() && !m.old() && !announced:
 		out = row.Detail
 	case m.displayUsedUp() && m.returnsAt == nil:
 		// A cell can have room for "—" alone (CR-4412b), so the whole sentence is here for any number of rows. An old
 		// reading's age is left out of it: read says when that was.
 		out = joined(" · ", plus(m.name, b.usedUpSaid(m), runningWords(m)), read)
 	case m.ReadingUsable && m.returnsAt != nil && !m.old():
-		out = joined(" · ", b.returns(&m), read)
+		back := b.returns(&m)
+		if announced {
+			back = announcedByLine(m.name, by)
+		}
+		out = joined(" · ", back, read)
 	default:
 		out = joined(" · ", m.name, read)
 	}
@@ -524,6 +535,14 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = joined(" · ", out, peakUnavailable)
 	}
 	return &out
+}
+
+// announcedByLine is the line of a used-up subscription that waits for an announced reset, with its condition, as the
+// hover and the speech say it.
+func announcedByLine(name, by rows.Text) rows.Text {
+	said := localized(catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.ZH}},
+		catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.EN}})
+	return plus(name, same(" "), said)
 }
 
 // lastOK is the last good read: today its time, else its date, and in the long form both. Empty when it is not known.
@@ -867,6 +886,16 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	about := func(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
 		return plus(m.name, rest), note, &wire.SurfaceSubject{MemberID: m.id, Name: m.name, Rest: rest, Mark: mark, Spoken: plus(m.name, opensDeck)}
 	}
+	ifCovered := text("（如果包含你的账号）", "(if it covers your account)")
+	announcedRest := func(by rows.Text) rows.Text { return wordf(" 官方预告 %s 前重置", " announced reset by %s", by) }
+	// returning says when a used-up subscription is back. An announced reset that counts for it takes the place of the
+	// regular return (#4668); the line then says the state of the quota, so it names no event that news would retire.
+	returning := func(m *member) (rows.Text, rows.Text, *wire.SurfaceSubject) {
+		if by, ok := b.announcedWait(*m); ok {
+			return about(m, wire.SurfaceMarkNone, announcedRest(by), ifCovered)
+		}
+		return about(m, wire.SurfaceMarkNone, b.backAt(m), rows.Text{})
+	}
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -875,6 +904,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return at.Sub(b.in.Now) <= b.reach()
 	}
 	var runOut, back, farBack *member
+	var backAt, farBackAt *time.Time
 	for i := range list {
 		m := &list[i]
 		if m.risk() && within(m.runsOutAt) && (runOut == nil || m.runsOutAt.Before(*runOut.runsOutAt)) {
@@ -883,15 +913,19 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		if !m.ReadingUsable || m.returnsAt == nil {
 			continue
 		}
-		if within(m.returnsAt) && (back == nil || m.returnsAt.Before(*back.returnsAt)) {
-			back = m
+		at, _ := b.usedUpReturn(*m)
+		if within(at) && (back == nil || at.Before(*backAt)) {
+			back, backAt = m, at
 		}
-		if farBack == nil || m.returnsAt.Before(*farBack.returnsAt) {
-			farBack = m
+		if farBack == nil || at.Before(*farBackAt) {
+			farBack, farBackAt = m, at
 		}
 	}
 	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
-	told, news := b.nextAnnouncement(list)
+	// A used-up subscription with a known return is said by that return: news of a reset is only its mark (#4668).
+	told, news := b.nextAnnouncement(slices.DeleteFunc(slices.Clone(list), func(m member) bool {
+		return m.blocker != nil && m.returnsAt != nil
+	}))
 	// Keep the usual subject priority. A nearer conditional reset belongs
 	// to the same subscription as the projected run-out or return.
 	first := runOut
@@ -899,15 +933,22 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		first = back
 	}
 	var priority *member
-	var deadline announcement
+	var due *time.Time
+	var dueBy *rows.ResetEvent
 	for i := range list {
 		m := &list[i]
 		if first != nil && first != m {
 			continue
 		}
-		if t := b.tightDeadline(m); !t.through.IsZero() && (deadline.through.IsZero() || t.through.Before(deadline.through)) {
-			priority, deadline = m, t
+		if at, by := b.tightDeadline(m); by != nil && (dueBy == nil || at.Before(*due)) {
+			priority, due, dueBy = m, at, by
 		}
+	}
+	// #4668: a projected run-out stays a warning beside an announced reset of the same window, and names both.
+	var announced *time.Time
+	var announcedBy *rows.ResetEvent
+	if runOut != nil {
+		announced, announcedBy = b.reset(*runOut, runOut.forecast)
 	}
 	reset, confirmed := b.confirmedReset(list)
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
@@ -917,22 +958,29 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		if farBack == nil {
 			return rows.Text{}
 		}
-		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBack.returnsAt).ZH, b.span(farBack.returnsAt).EN))
+		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBackAt).ZH, b.span(farBackAt).EN))
 	}
 	switch {
-	case !deadline.through.IsZero():
-		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline.through, false))
-		if priority == back {
-			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline.through, false)))
-		}
-		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
-		subject.ResetEventID = &deadline.id
+	case announcedBy != nil:
+		// No ResetEventID: the warning is the quota's own, and stays when the news of the announcement retires.
+		gap := earlyBy(runOut.forecast.ResetsAt.Sub(*runOut.runsOutAt))
+		by := b.latestTime(*announced, announcedBy)
+		rest := localized(catalogue.Message{Key: "glance.runOutEarly", Params: map[string]any{"gap": gap.ZH}},
+			catalogue.Message{Key: "glance.runOutEarly", Params: map[string]any{"gap": gap.EN}})
+		note = localized(catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.ZH}},
+			catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.EN}})
+		return about(runOut, wire.SurfaceMarkWarning, rest, note)
+	case dueBy != nil && priority.blocker != nil && priority.returnsAt != nil:
+		return returning(priority)
+	case dueBy != nil:
+		sentence, note, subject = about(priority, wire.SurfaceMarkNone, announcedRest(b.latestTime(*due, dueBy)), ifCovered)
+		subject.ResetEventID = &dueBy.ID
 		return sentence, note, subject
 	case runOut != nil:
 		sentence, note, subject = about(runOut, wire.SurfaceMarkWarning, wordf(" %s约 %s 用完", " %s runs out ~%s", forecastQuota(long(runOut, runOut.forecast)), b.glanceTime(*runOut.runsOutAt, true)), rows.Text{})
 		return plus(paceLead, sentence), note, subject
 	case back != nil:
-		return about(back, wire.SurfaceMarkNone, b.backAt(back), rows.Text{})
+		return returning(back)
 	case expired != (rows.Text{}):
 		return expired, updates, nil
 	case told != nil:
@@ -969,7 +1017,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		// One line (all-failed-kept): each row says its cause, or has it in its tooltip.
 		return text("现在都读不到", "Nothing can be read now"), rows.Text{}, nil
 	case farBack != nil:
-		return about(farBack, wire.SurfaceMarkNone, b.backAt(farBack), rows.Text{})
+		return returning(farBack)
 	case !slices.ContainsFunc(list, func(m member) bool { return !m.spentForGood() }):
 		return text("现在都用不了 · 恢复时间未知", "Nothing available · return unknown"), rows.Text{}, nil
 	case !slices.ContainsFunc(list, member.current):
@@ -989,6 +1037,18 @@ var (
 	readingLine = text("正在读取额度…", "Reading quotas…")
 	readingNote = text("ModelPlan 会自动重试", "ModelPlan retries on its own")
 )
+
+// earlyBy is how long before its reset a window runs out: ~2d, ~18h or ~20m, rounded as rows.EarlyGap.
+func earlyBy(gap time.Duration) rows.Text {
+	minutes, hours := max(1, int(math.Round(gap.Minutes()))), int(math.Round(gap.Hours()))
+	switch {
+	case minutes < 60:
+		return message(catalogue.Message{Key: "glance.earlyMinutes", Params: map[string]any{"count": strconv.Itoa(minutes)}})
+	case hours < 24:
+		return message(catalogue.Message{Key: "glance.earlyHours", Params: map[string]any{"count": strconv.Itoa(hours)}})
+	}
+	return message(catalogue.Message{Key: "glance.earlyDays", Params: map[string]any{"count": strconv.Itoa(int(math.Round(gap.Hours() / 24)))}})
+}
 
 // returns says when a used-up subscription is back.
 func (b *builder) returns(m *member) rows.Text {

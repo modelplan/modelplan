@@ -354,7 +354,7 @@ for (const [scenario, fixture, variant, model] of [
     } else if (!renderedUsage.includes('usage:30d:' + selected.id + ':' + model) || !renderedUsage.includes('data-reading-value="9300"')) finding(1, 'Historic Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', appearance, now, now, blank).top;
     assert.ok(!where.includes('data-reading-owner="' + selected.id + '"'), 'history is not attributed to the verified account');
-    if (variant === 'imported' && !/unattributed|(sessions?|records) without an account/i.test(where)) finding(2, 'Imported Destination attribution notice');
+    if (variant === 'imported' && !/unattributed|(\d+|more|records) with an unknown account/i.test(where)) finding(2, 'Imported Destination attribution notice');
     if (keys.some(key => key.model.id === model) === explicitImport) finding(3, 'Historic Model keys');
     const originalDocument = globalThis.document;
     globalThis.document = { createElement: () => ({ getContext: () => null }) };
@@ -379,7 +379,7 @@ test('GLM five-hour period has the compact duration label', async () => {
   const c = { appearance: { locale: 'zh-CN' }, local: value => value.zh, tapeOffset: 0, since: () => '', text: () => '', glance: false };
   const rendered = windowRow(c, row.windows[0], row, now);
   const scenario = 'provider-zcode-production-quota-only';
-  const violations = rendered.includes('>5 小时<') ? [] : [{ invariant: 'provider-field-regression', scenario, detail: 'GLM five-hour window label', view: { kind: 'deck', page: 0, scope: 0 } }];
+  const violations = rendered.includes('>5时<') ? [] : [{ invariant: 'provider-field-regression', scenario, detail: 'GLM five-hour window label', view: { kind: 'deck', page: 0, scope: 0 } }];
   const result = classify(violations, new Set([scenario]), { full: true });
   assert.deepEqual(result.unexpected, []);
   assert.deepEqual(result.flipped, [], 'remove the retired GLM duration-label defect');
@@ -401,7 +401,7 @@ for (const [scenario, spec] of Object.entries(SCENARIOS).filter(([, spec]) => sp
     const usage = usageHTML(data, rows, rows, selected, keys, now, now, '30d', 'en', blank, blank, blank).top;
     if (!usage.includes('data-reading-value="9300"')) finding('deck', 1, 'Local-count Usage model and tokens');
     const where = whereHTML(data, rows, rows, selected, '30d', { locale: 'en', showProjectNames: true }, now, now, blank).top;
-    if (!/unattributed|(sessions?|records) without an account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
+    if (!/unattributed|(\d+|more|records) with an unknown account/i.test(where)) finding('deck', 2, 'Local-count Destination attribution notice');
     if (!keys.some(key => key.model.id === spec.provider.model)) finding('deck', 3, 'Local-count Model keys');
     if (rows.length) {
       const originalDocument = globalThis.document;

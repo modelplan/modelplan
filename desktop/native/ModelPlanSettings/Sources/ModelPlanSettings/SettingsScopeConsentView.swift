@@ -680,8 +680,7 @@ import ModelPlanWire
     }
     private var codexInstalled: SettingsText? {
         guard case .result(.codex, .installed) = controller.pluginPhase else { return nil }
-        return .init("Installed. Open Codex and allow the ModelPlan hook to get quota hints.",
-                     "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。")
+        return PluginWords.result(.codex, .installed)
     }
     private func render() {
         for button in buttons {
@@ -748,15 +747,13 @@ import ModelPlanWire
         let installCodex = synchronousButton(codexTitle, id: "scope.plugin.codex", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.codex) }
         let installClaude = synchronousButton(claudeTitle, id: "scope.plugin.claude", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.claudeCode) }
         if rowsMode {
-            installCodex.setAccessibilityLabel(language == .english ? "Install Codex plugin" : "安装 Codex 插件")
-            installClaude.setAccessibilityLabel(language == .english ? "Install Claude Code plugin" : "安装 Claude Code 插件")
+            installCodex.setAccessibilityLabel(PluginWords.installName(.codex).value(language))
+            installClaude.setAccessibilityLabel(PluginWords.installName(.claudeCode).value(language))
             settingsRow(.init("Codex plugin", "Codex 插件"),
-                        note: .init("Codex can warn you before your quota runs out, and suggest a stronger model when there is room.",
-                                    "让 Codex 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
+                        note: PluginWords.note(.codex),
                         result: codexInstalled, buttons: [installCodex], id: "scope.row.plugin.codex")
             settingsRow(.init("Claude Code plugin", "Claude Code 插件"),
-                        note: .init("Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.",
-                                    "让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
+                        note: PluginWords.note(.claudeCode),
                         buttons: [installClaude], id: "scope.row.plugin.claude")
         } else {
             gap()
@@ -766,24 +763,16 @@ import ModelPlanWire
         switch controller.pluginPhase {
         case .idle: break
         case .confirmation(let id, let tool):
-            let name = GeneratedProviders.catalogue.provider(idOrAlias: tool.rawValue)?.en ?? "Claude Code"
-            label(.init("Confirm installing the plugin for " + name + "? This does not grant reading permissions.", "确认安装 " + name + " 插件？这不会授予读取权限。"))
-            line([button(.init("Confirm plugin installation", "确认安装插件"), id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
-                  synchronousButton(.init("Cancel", "取消"), id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
-        case .sending: label(.init("Sending the plugin request…", "正在提交插件请求…"))
-        case .unverified: label(.init("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"))
+            label(PluginWords.question(tool))
+            line([button(PluginWords.confirm, id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
+                  synchronousButton(PluginWords.cancel, id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
+        case .sending: label(PluginWords.sending)
+        case .unverified: label(PluginWords.unverified)
         case .result(let tool, let status):
-            switch status {
-            case .installed:
-                if tool == .codex {
-                    if !rowsMode, let codexInstalled { label(codexInstalled) }
-                } else {
-                    label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
-                }
-            case .planned: label(.init("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"))
-            case .instructions: label(.init("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"))
-            case .failed: label(.init("The plugin installation did not finish. Check the target tool and try again.", "插件安装未完成，请检查目标工具后重试。"))
-            case .unknown: label(.init("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"))
+            if tool == .codex, status == .installed {
+                if !rowsMode, let codexInstalled { label(codexInstalled) }
+            } else {
+                label(PluginWords.result(tool, status))
             }
         }
         if !compactTools, let backend = readerKeys {

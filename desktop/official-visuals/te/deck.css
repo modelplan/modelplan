@@ -445,6 +445,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion { display:flex; gap:0; white-space:nowrap; overflow:hidden }
 .te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted) }
 .te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
+/* A flex row drops the space after the linked name: it takes the 3 pt that stand before "›". */
+.te-deck .te-run-out-conclusion .te-lead-name { margin-right:3px }
 .te-deck .te-run-out-conclusion :is([data-role=deck-run-out],[data-snapshot-role=deck-run-out]) { flex:none; color:var(--te-muted) }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
@@ -560,7 +562,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-event-mark::before { content:attr(data-mark) }
 .te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
 .te-deck .te-quota-conclusion .te-tape-event-name {
-  min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
+  display:inline-block; min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
   font:inherit; vertical-align:bottom; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .te-deck .te-quota-conclusion .te-lead-name { display:inline-flex; vertical-align:bottom; max-width:45% }
@@ -841,6 +843,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* #2501/#2709: the full lines under the projects, stacked from the foot of the glass. */
 .te-deck .te-where-projects .te-where-notes { position:absolute; left:30px; top:32px; width:412px; height:80px; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; pointer-events:none }
 .te-deck .te-where-projects .te-where-notes > p { margin:0; line-height:14px; white-space:nowrap; pointer-events:auto }
+.te-deck .te-where-projects .te-where-notes > .te-where-unknown { align-self:flex-end }
 .te-deck .te-lock-hint { animation:te-lock-hint 3090ms linear both }
 @keyframes te-lock-hint { 0%,100% { opacity:0 } 2.912621%,97.087379% { opacity:1 } }
 .te-deck[data-reduce-motion=true] .te-lock-hint { animation:none }
@@ -849,7 +852,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-sessions { height:193px; margin-left:-30px; padding-left:30px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory }
 .te-deck .te-where-sessions:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-where-session { scroll-snap-align:start }
-.te-deck .te-where-unconfirmed { height:48px; box-sizing:border-box; padding-top:9px; line-height:14px; color:var(--te-muted); scroll-snap-align:start }
+.te-deck .te-where-unconfirmed { height:48px; box-sizing:border-box; padding-top:9px; line-height:14px; color:var(--te-muted); text-align:right; scroll-snap-align:start }
 /* A clipped cell is a scroll box: under the deck's `overscroll-behavior: none` it would keep the wheel from the list. */
 .te-deck .te-where-sessions * { overscroll-behavior:auto }
 /* The last six points of the glass are outside the reading grid. */
@@ -1080,6 +1083,21 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-single-usage > .te-home-usage-value:last-child:has(> b.te-muted) { grid-column:2 / 4 }
 /* #2501: an overage reset or a kept window has no note beside it, so its small line runs on, as on All. */
 .te-deck .te-home-window-row > span:has(+ .te-home-window-note > small:empty) .te-value > small { right:auto; width:184px }
+.te-deck .te-quota-history { grid-column:2 / 5 }
+.te-deck .te-quota-history b { font-size:14px; font-weight:600 }
+/* #4205: a cell too narrow for one line runs on to the row's second line, on the row's two baselines. */
+.te-deck .te-quota-history.te-two-lines { font:500 11px/22px var(--te-font); padding-top:5px }
+.te-deck .te-quota-history.te-two-lines > :is(b,small) { position:static; display:inline; white-space:normal; overflow:visible }
+.te-deck .te-quota-history.te-two-lines > b { font-size:14px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines > small { font-size:11px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines :is(span[title], .te-time-words) { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small::before { content:'· ' }
+.te-deck .te-quota-history.te-two-lines:has(> b) { font-size:14px; padding-top:4px }
+.te-deck .te-quota-history.te-three-lines { line-height:14px; padding-top:3px }
+.te-deck .te-quota-history.te-three-lines > small { line-height:14px }
+.te-deck .te-quota-history.te-three-lines > small + small { display:block }
+.te-deck .te-quota-history.te-three-lines > small + small::before { content:none }
 .te-deck .te-home-window-label b { font-size:14px; font-weight:700 }
 .te-deck .te-home-window-label small { font:500 11px/14px var(--te-font) }
 .te-deck .te-home-line-one, .te-deck .te-home-line-two {
@@ -1102,6 +1120,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-line-one sup { color:var(--te-muted); vertical-align:baseline }
 .te-deck .te-home-line-one sup { font-size:11px; font-weight:500 }
 .te-deck .te-home-line-two, .te-deck .te-home-usage-value small { color:var(--te-muted) }
+.te-deck .te-home-usage-value small.te-home-fact { color:var(--te-ink) }
 .te-deck .te-home-usage-detail { color:var(--te-ink) }
 .te-deck .te-home-usage-detail i { color:var(--te-accent); font-style:normal }
 .te-deck .te-home-usage-detail button {
@@ -1185,6 +1204,15 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
 .te-first-foot h2 { margin-bottom:12px }
+/* #3761: the plugin offer, one line per tool; a question's two keys take their own row. The main key shares the
+   heading's row and the lines stand close, so that the list above keeps four tools and the add key whole. */
+.te-first-foot:has(.te-first-offer) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  column-gap:10px; padding-top:6px }
+.te-first-foot:has(.te-first-offer) > :is(h2, button) { margin:0 0 6px }
+.te-first-offer { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 6px }
+.te-first-offer:last-child { margin-bottom:0 }
+.te-first-offer p { flex:1 1 220px; min-width:0; margin:0; white-space:normal }
+.te-first-offer[data-keys="2"] p { flex-basis:100% }
 .te-first-consent { overflow:auto }
 .te-first-consent h2 { padding:16px 14px 0 }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }
@@ -1276,8 +1304,9 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck .te-usage-grey-key::before { content:''; display:inline-block; width:9px; height:9px; box-sizing:border-box; border:1px solid var(--te-muted); margin-right:5px }
 .te-deck :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { content:''; flex:none; width:9px; height:9px; background:var(--te-past) }
 .te-deck[data-contrast=true] :is(.te-usage-chart,.te-snapshot-usage-chart) h2.te-usage-own-key::before { background:var(--te-muted) }
-/* The unassigned-history sentence takes a whole row, so the rows under it stay on the grid. */
-.te-deck [data-role=te-usage-unbound], .te-deck [data-snapshot-role=te-usage-unbound] { height:48px; margin:0; padding-top:9px; line-height:14px }
+/* The unassigned-history sentence takes a whole row, so the rows under it stay on the grid. Where the sentence under an
+   amount needs two lines, the row is 51 px and nothing of it is cut. */
+.te-deck [data-role=te-usage-unbound], .te-deck [data-snapshot-role=te-usage-unbound] { min-height:48px; margin:0; padding-top:9px; line-height:14px }
 .te-deck .te-usage-price b { display:block; margin-top:5px; color:var(--te-muted); font:700 14px/20px var(--te-font) }
 /* One white 19/600 reading leads a row; the others are 14/700 grey. */
 .te-deck[data-form=deck] .te-value b { font-weight:600 }
@@ -1288,6 +1317,8 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck[data-form=deck] :is(.te-lower,.te-snapshot-lower) > :is([data-role=te-quota-gap],.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 {
   align-items:baseline; margin:-3px 1px 5px 0; font:700 14px/20px var(--te-font); white-space:nowrap }
 .te-deck[data-form=deck] :is(.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 > small { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=deck] .te-where-projects > h2 > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=deck] .te-where-projects > h2 > small[data-role=te-where-account] { flex:none; text-overflow:clip }
 /* Nothing in the glass shows a system scroll bar; the reminder list keeps its own thin mark. */
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions) { scrollbar-width:none }
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions)::-webkit-scrollbar { display:none }

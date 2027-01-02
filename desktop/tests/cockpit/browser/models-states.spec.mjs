@@ -43,6 +43,14 @@ async function teaches(d, form) {
   expect(line.startsWith(shown) && shown.length > 0, `"${shown}" starts "${line}"`).toBe(true);
 }
 
+/** #4126: the app has no settled launch flight yet. The nearest it comes is the 3D view the flight starts from; the change
+ *  that builds the flight puts the two flight rows' checks into the settled view. */
+async function flightStart(d) {
+  await open(d, three());
+  await modelsKey(d);
+  await expect(d.page.locator(VIEW)).toHaveAttribute('data-view', 'wireframe');
+}
+
 /* ---------- the states ---------- */
 
 const CHANGE = '#4222';
@@ -133,6 +141,20 @@ const STATES = {
       const row = table.find(entry => entry.id === 'models-no-score');
       await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(d.locale === 'en' ? row.en : row.zh, { timeout: 1000 });
     }),
+  ],
+  'models-flight-return': [
+    check('the Return key', async d => {
+      await flightStart(d);
+      const [name] = words('models-flight-return', d.locale);
+      await expect(d.page.getByRole('button', { name, exact: true })).toBeVisible({ timeout: 1000 });
+    }, both('#4126')),
+  ],
+  'models-flight-shown-count': [
+    check('how many are shown', async d => {
+      await flightStart(d);
+      const [line] = words('models-flight-shown-count', d.locale);
+      expect(await d.glass()).toMatch(new RegExp(line.replace(/\{(shown|total)\}/g, '\\d+')));
+    }, both('#4126')),
   ],
 };
 

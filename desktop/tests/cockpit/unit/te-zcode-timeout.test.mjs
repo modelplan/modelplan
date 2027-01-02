@@ -101,7 +101,7 @@ test('#2592 after a timeout the lower half of one subscription says why and offe
   const top=quotaRowsHTML(context(seen,locale),selected,seen.rows,now,true);
   for(const window of ['s','w'])assert.ok(top.includes(`data-reading="zai#api_key_api:${window}"`),locale+' keeps window '+window);
   assert.match(top,/class="te-home-single (?:te-home-window-scroll )?stale"/,locale+' keeps them grey');
-  assert.match(top,/data-role="quota-home-single-usage"/,locale+' keeps the usage row');
+  assert.doesNotMatch(top,/data-role="quota-home-single-usage"/,locale+' omits token rows');
  }
 });
 

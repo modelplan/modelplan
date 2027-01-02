@@ -2989,7 +2989,8 @@
             "signed_out_at_read",
             "two_accounts",
             "before_cutoff",
-            "imported_without_session"
+            "imported_without_session",
+            "app_not_running"
           ],
           "type": "string"
         },

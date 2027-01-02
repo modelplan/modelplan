@@ -68,6 +68,11 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 	}
 	slices.SortFunc(times, time.Time.Compare)
 	var out []wire.SurfaceGlanceExpiry
+	// A used-up wait that an announced reset starts or stops counting for is drawn again, with its lane (#4668).
+	announced := make([]bool, visible)
+	for i := range announced {
+		_, announced[i] = b.announcedWait(list[i])
+	}
 	for _, at := range times {
 		later := *b
 		later.in.Now = at
@@ -87,6 +92,9 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 		}
 		glance.Columns = later.columns(list[:visible])
 		for i, m := range list[:visible] {
+			if _, ok := later.announcedWait(m); ok != announced[i] {
+				changed[i], announced[i] = true, ok
+			}
 			if changed[i] || m.old() {
 				glance.Rows[i] = later.glanceRow(m)
 			} else if m.readTime() != nil {
@@ -105,11 +113,14 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 			later.shape(&glance, list)
 		} else if glance.Lanes != nil {
 			lanes := slices.Clone(*glance.Lanes)
-			for _, c := range changes[at] {
-				m := list[c.index]
+			for index, redrawn := range changed {
+				if !redrawn {
+					continue
+				}
+				m := list[index]
 				i := slices.IndexFunc(lanes, func(l wire.SurfaceStripLane) bool { return l.MemberID == m.id })
 				if i >= 0 {
-					if lane := glance.Rows[c.index].Lane; lane != nil {
+					if lane := glance.Rows[index].Lane; lane != nil {
 						lanes[i] = stripLane(m, lane)
 					} else {
 						lanes = slices.Delete(lanes, i, i+1)

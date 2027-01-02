@@ -39,6 +39,23 @@ final class UncleanQuitMarkerTests: XCTestCase {
         _ = m.beginRun(bootTime: boot)
         XCTAssertFalse(m.beginRun(bootTime: boot.addingTimeInterval(3600)))
     }
+    /// #4574: the engine is told a closed stretch only after a normal quit, and only until the next launch.
+    func testOnlyANormalQuitSaysWhenTheAppWasClosed() throws {
+        let m = try marker()
+        let quit = Date(timeIntervalSince1970: 1_800_000_000), launch = quit.addingTimeInterval(172_800)
+        func told() -> String? { try? String(contentsOf: m.closedStretch, encoding: .utf8) }
+        _ = m.beginRun(bootTime: boot)
+        m.noteClosedStretch(launched: launch)
+        XCTAssertNil(told(), "a run that never quit leaves no time")
+        m.endRun(now: quit)
+        m.noteClosedStretch(launched: launch)
+        XCTAssertEqual(told(), "2027-01-15T08:00:00Z,2027-01-17T08:00:00Z")
+        m.noteClosedStretch(launched: launch.addingTimeInterval(60))
+        XCTAssertNil(told(), "the run after it never quit")
+        m.endRun(now: launch)
+        m.noteClosedStretch(launched: quit)
+        XCTAssertNil(told(), "a clock set back proves nothing")
+    }
     func testUnreadableMarkerIsIgnored() throws {
         let m = try marker()
         try FileManager.default.createDirectory(at: m.url.deletingLastPathComponent(), withIntermediateDirectories: true)

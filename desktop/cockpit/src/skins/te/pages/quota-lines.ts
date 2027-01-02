@@ -20,7 +20,7 @@ export function keepWindowScroll(top: HTMLElement) {
 /** Whether a line's text is wider than its box. scrollWidth and clientWidth are whole pixels: less than a pixel of overflow
  *  passes them and is still drawn with an ellipsis. Both widths are read in fractions and as drawn, so a scaled Deck compares
  *  like with like. The measured lines have no padding or border: the box is the room for the text. */
-function cut(line: Element) {
+export function cut(line: Element) {
   const text = document.createRange();
   text.selectNodeContents(line);
   // A thousandth of a pixel is arithmetic noise; a line exactly as wide as its box fits.
@@ -28,6 +28,24 @@ function cut(line: Element) {
 }
 
 export function fitQuotaLines(top: HTMLElement) {
+  for (const line of top.querySelectorAll<HTMLElement>('[data-role=quota-verdict] [data-short]')) {
+    line.textContent = line.dataset.full!;
+    if (cut(line)) line.textContent = line.dataset.short!;
+  }
+  // Keep the full verdict in the fixed fourth column, including the words for an unknown model count.
+  for (const line of top.querySelectorAll<HTMLElement>('[data-role=quota-verdict] .te-home-line-one.te-home-fact')) {
+    line.style.fontSize = '';
+    if (cut(line)) line.style.fontSize = '10px';
+  }
+  // #4205: nothing of today or the recent days is cut. A cell too narrow for one line takes both lines of its row.
+  for (const cell of top.querySelectorAll<HTMLElement>(':is([data-role=quota-today], [data-role=quota-days]) .te-quota-history')) {
+    cell.classList.remove('te-two-lines', 'te-three-lines');
+    if (!cut(cell.firstElementChild!)) continue;
+    cell.classList.add('te-two-lines');
+    // The total since the reset follows the last day. With no room for it there, it has a line of its own. A browser can
+    // also run it past the cell's side without wrapping it, as WebKit does: then the cell is no taller, only cut.
+    if (cell.offsetHeight > 50 || cut(cell)) cell.classList.add('te-three-lines');
+  }
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;
@@ -97,12 +115,15 @@ function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement |
   const word = preview.querySelector<HTMLElement>('[data-role=tape-preview-word]')!;
   const plate = preview.querySelector<HTMLElement>('.te-tape-plate')!;
   const separator = heading.querySelector<HTMLElement>('[data-role=tape-separator]')!;
-  const over = () => heading.scrollWidth > heading.clientWidth;
-  const cut = (text: string, letters: number) => Array.from(text).slice(0, letters).join('').trimEnd() + '…';
+  // In fractions, as cut() reads them. The fact ends the line, so its right edge tells; a name cut by its own box does not
+  // count with its whole text.
+  const excess = () => state.getBoundingClientRect().right - heading.getBoundingClientRect().right;
+  const over = () => excess() > 0.001;
+  const shortened = (text: string, letters: number) => Array.from(text).slice(0, letters).join('').trimEnd() + '…';
   let floor = 0;
   if (name) {
     const whole = name.textContent!, width = name.offsetWidth;
-    name.textContent = cut(whole, 3);
+    name.textContent = shortened(whole, 3);
     // One point to spare: a width is a whole number, the text is not.
     floor = Math.min(width, name.offsetWidth + 1);
     name.textContent = whole;
@@ -123,18 +144,24 @@ function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement |
       () => {
         // One point more than measured, for the same reason.
         if (!name) return;
-        name.style.maxWidth = `${Math.max(floor, name.offsetWidth - (heading.scrollWidth - heading.clientWidth) - 1)}px`;
+        const beyond = Math.max(heading.scrollWidth - heading.clientWidth, Math.ceil(excess()));
+        name.style.maxWidth = `${Math.max(floor, name.offsetWidth - beyond - 1)}px`;
         hugName(name);
       },
       () => {
         const model = state.dataset.model;
         if (!model) return;
         const rest = state.textContent!.slice(model.length);
-        for (let letters = Array.from(model).length - 1; letters >= 3 && over(); letters--) state.textContent = cut(model, letters) + rest;
+        for (let letters = Array.from(model).length - 1; letters >= 3 && over(); letters--) state.textContent = shortened(model, letters) + rest;
       },
     ]) {
-      if (!over()) return;
+      if (!over()) break;
       giveUp();
+    }
+    // The word gave way first. A shorter form after it can leave room for it again, and then it stands.
+    if (word.hidden && !over()) {
+      word.hidden = false;
+      if (over()) word.hidden = true;
     }
   };
   fit(state.title, state.dataset.compact!, state.dataset.tight!);
@@ -161,16 +188,17 @@ export function fitQuotaConclusion(c: TE) {
   else {
     const previewWord = heading.querySelector<HTMLElement>('[data-role=tape-preview-word]');
     if (previewWord) previewWord.hidden = false;
-    // #3192: what a forecast assumes opens its line and goes with the window name when the line overflows.
-    const pace = heading.querySelector<HTMLElement>('[data-role=pace-lead]');
-    if (pace) pace.hidden = false;
+    // #4205: the name, window and time stay when the basis moves to the hover.
+    const pace = heading.querySelector<HTMLElement>('[data-role=pace-basis]');
+    // "Claude Code" takes the room of a long name in both languages.
+    if (pace) pace.hidden = !!name && Array.from(name.textContent ?? '').length > 10;
     const cut = () => heading.scrollWidth > heading.clientWidth || !!name && name.scrollWidth > name.clientWidth;
     if (detail) {
-      detail.textContent = detail.title;
+      detail.style.fontSize = '';
+      detail.textContent = pace ? detail.dataset.compact! : detail.title;
       if (cut()) {
         if (pace) pace.hidden = true;
         detail.textContent = detail.dataset.compact!;
-        if (detail.dataset.tight && cut()) detail.textContent = detail.dataset.tight;
         // #2919: beside the plate and the arrows the subscription's name keeps its room: "(page 2)" goes first, then "reset".
         if (previewWord && detail.hasAttribute('data-announced')) {
           for (const shorter of [detail.dataset.unpaged!, detail.dataset.brief!]) if (cut()) detail.textContent = shorter;
@@ -179,6 +207,8 @@ export function fitQuotaConclusion(c: TE) {
     }
     // #4311: at a chosen moment "Preview" goes before the name is cut: the plate and "Back to now" already say it.
     if (previewWord && cut()) previewWord.hidden = true;
+    // A billed line can still be too wide with its day or page. Keep the name and time at the smaller caption size.
+    if (detail?.hasAttribute('data-paid') && cut()) detail.style.fontSize = '11px';
     const excess = heading.scrollWidth - heading.clientWidth;
     // One point more than measured: both widths are whole numbers, the text is not.
     if (name && excess > 0) {

@@ -15,17 +15,12 @@ type announcement struct {
 	id       string
 	at       time.Time
 	dateOnly bool
-	through  time.Time
 	arrival  rows.ResetArrival
 }
 
 // announcements are those of this subscription within the strip's range, the earliest first. A confirmation that names an
 // announcement replaces it, and a banked reset is no reset of a lane.
 func (b *builder) announcements(m member) []announcement {
-	return b.scheduled(m, false)
-}
-
-func (b *builder) scheduled(m member, deadlines bool) []announcement {
 	out := []announcement{}
 	if !m.hasQuota() {
 		return out
@@ -52,11 +47,8 @@ func (b *builder) scheduled(m member, deadlines bool) []announcement {
 				}
 			}
 		}
-		if !next.dateOnly && e.Provider == "openai" && e.Kind == "direct_reset" {
-			next.through = e.Schedule.Through
-		}
 		today := next.dateOnly && !next.at.After(b.in.Now)
-		if deadlines || today || b.inRange(&next.at) {
+		if today || b.inRange(&next.at) {
 			out = append(out, next)
 		}
 	}
@@ -103,11 +95,120 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 	return whose, next
 }
 
-// A lane marks the middle of a range. The conclusion uses its deadline,
-// including when the midpoint is already past.
-func (b *builder) tightDeadline(m *member) announcement {
+// reset is the window's effective reset (#4668) and the announcement it follows, nil where it is the regular one. It
+// wakes the caller when the announced one passes or lapses.
+func (b *builder) reset(m member, w *rows.Window) (*time.Time, *rows.ResetEvent) {
+	at, by := deadline.Window(b.in.Now, m.row.ID, m.account, *w, b.in.ResetEvents)
+	if by != nil {
+		b.wake(*at)
+		b.wake(by.ExpiresAt)
+	}
+	return at, by
+}
+
+// wait is the reset a used-up window is waited for (#4668): an announced time that is at most a day ahead, and then the
+// announcement it follows, else the regular one. A reading that is not current follows no announcement.
+func (b *builder) wait(m member, w *rows.Window) (*time.Time, *rows.ResetEvent) {
 	if !m.current() {
-		return announcement{}
+		return w.ResetsAt, nil
+	}
+	at, by := b.reset(m, w)
+	if by == nil {
+		return at, nil
+	}
+	b.wake(at.Add(-deadline.Lead))
+	if at.Sub(b.in.Now) > deadline.Lead {
+		return w.ResetsAt, nil
+	}
+	return at, by
+}
+
+// usedUpReturn is when a used-up subscription is back: the last of the waits of what is used up, and the announcement
+// that moved it, nil where it is the regular return. It is unknown while one of them has no reset ahead.
+func (b *builder) usedUpReturn(m member) (*time.Time, *rows.ResetEvent) {
+	if m.blocker == nil || m.returnsAt == nil {
+		return m.returnsAt, nil
+	}
+	var last *time.Time
+	var moved *rows.ResetEvent
+	for _, w := range m.plan() {
+		if *w.RemainingPercent > 0 || w.Full {
+			continue
+		}
+		at, by := b.wait(m, w)
+		if at != nil && (last == nil || at.After(*last)) {
+			last = at
+		}
+		if w == m.blocker {
+			moved = by
+		}
+	}
+	if last == nil || !last.Before(*m.returnsAt) {
+		return m.returnsAt, nil
+	}
+	return last, moved
+}
+
+// announcedWait is the announced time that a used-up subscription waits for, as its line, its hover and its speech
+// write it; false for the regular return. Where another used-up quota resets later by itself, the words still name the
+// announcement, whose condition that return hangs on.
+func (b *builder) announcedWait(m member) (rows.Text, bool) {
+	if _, moved := b.usedUpReturn(m); moved == nil {
+		return rows.Text{}, false
+	}
+	at, by := b.reset(m, m.blocker)
+	return b.latestTime(*at, by), true
+}
+
+// endingAtWait is a used-up window as it is drawn: a copy that ends at its wait where that is an announced time, and
+// the announcement it follows; else the window itself.
+func (b *builder) endingAtWait(m member, w *rows.Window) (*rows.Window, *rows.ResetEvent) {
+	if w == nil || w.RemainingPercent == nil || *w.RemainingPercent > 0 || w.Full || w.OneTime {
+		return w, nil
+	}
+	at, by := b.wait(m, w)
+	if by == nil {
+		return w, nil
+	}
+	moved := *w
+	moved.ResetsAt = at
+	return &moved, by
+}
+
+// counted is a used-up member as its Glance row counts it: where an announced reset moves its return, its cells, its
+// needle and its words count to the same time as its lane. Otherwise every time stays regular, because the row's hover
+// and speech would say no condition.
+func (b *builder) counted(m member) member {
+	until, moved := b.usedUpReturn(m)
+	if moved == nil {
+		return m
+	}
+	m.returnsAt = until
+	window, _ := b.endingAtWait(m, m.window)
+	short, long := window, window
+	if m.short != m.window {
+		short, _ = b.endingAtWait(m, m.short)
+	}
+	if m.long != m.window {
+		long, _ = b.endingAtWait(m, m.long)
+	}
+	m.window, m.short, m.long = window, short, long
+	return m
+}
+
+// latestTime is the latest moment an announcement names, as the sentence writes it; of a date only the day.
+func (b *builder) latestTime(at time.Time, by *rows.ResetEvent) rows.Text {
+	if by.Schedule.Precision == "date" {
+		return b.announcedTime(announcement{at: at.AddDate(0, 0, -1), dateOnly: true})
+	}
+	return b.glanceTime(at, false)
+}
+
+// A lane marks the middle of a range. The conclusion uses the latest moment,
+// including when the midpoint is already past.
+func (b *builder) tightDeadline(m *member) (*time.Time, *rows.ResetEvent) {
+	if !m.current() {
+		return nil, nil
 	}
 	w := m.window
 	if m.blocker != nil {
@@ -115,23 +216,18 @@ func (b *builder) tightDeadline(m *member) announcement {
 	} else if m.risk() {
 		w = m.forecast
 	}
-	if w == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 5*3600 ||
-		(m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight")) {
-		return announcement{}
+	if w == nil || m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight") {
+		return nil, nil
 	}
-	var earliest announcement
-	for _, a := range b.scheduled(*m, true) {
-		if a.through.IsZero() {
-			continue
-		}
-		b.wake(a.through.Add(-deadline.Lead))
-		if deadline.Upcoming(b.in.Now, a.through, w.ResetsAt, a.arrival.State) &&
-			(earliest.through.IsZero() || a.through.Before(earliest.through)) {
-			earliest = a
-		}
+	at, by := b.reset(*m, w)
+	if by == nil {
+		return nil, nil
 	}
-	b.wake(earliest.through)
-	return earliest
+	b.wake(at.Add(-deadline.Lead))
+	if at.Sub(b.in.Now) > deadline.Lead {
+		return nil, nil
+	}
+	return at, by
 }
 
 // announcedTime is the time of an announcement; of a date only the day.

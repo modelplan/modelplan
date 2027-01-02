@@ -72,7 +72,7 @@ final class ReaderCauseTests: XCTestCase {
             let cause = ReaderCause.words("runtime_missing"), step = try XCTUnwrap(cause.nextStep)
             XCTAssertTrue(shown.contains(cause.reason.value(language)), shown)
             XCTAssertTrue(shown.contains(step.value(language)), shown)
-            XCTAssertTrue(shown.contains("Claude · " + (language == .english ? "Stale" : "读数过期")), shown)
+            XCTAssertTrue(shown.contains("Claude · " + (language == .english ? "Old reading" : "读数过期")), shown)
             XCTAssertTrue(shown.contains("Grok · " + (language == .english ? "Unavailable" : "不可用")), shown)
         }
     }

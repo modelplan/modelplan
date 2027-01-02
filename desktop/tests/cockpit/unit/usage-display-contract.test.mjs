@@ -89,11 +89,11 @@ test('Where gives the bilingual lower bound for capped unassigned sessions on ol
   window.otherSessions.count = 1;
   window.sessions = [{ source, subscriptionRef: null, tokens: { total: 8 } }];
   const notice = locale => projectWhere(data, [member], [member], undefined, 'today',
-    { locale, showProjectNames: false }, day, day).sessionNotice;
-  assert.equal(notice('en'), 'At least 1 session without an account');
+    { locale, showProjectNames: false }, day, day).group.line;
+  assert.equal(notice('en'), 'At least 1 more with an unknown account');
   window.sessions.push({ ...window.sessions[0] });
-  assert.equal(notice('en'), 'At least 2 sessions without an account');
-  assert.equal(notice('zh-CN'), '没对上账号 · 至少 2 个会话');
+  assert.equal(notice('en'), 'At least 2 more with an unknown account');
+  assert.equal(notice('zh-CN'), '另有至少 2 个会话账号不明');
 });
 
 test('Where names a hidden No project row separately from the other project count in both languages', () => {

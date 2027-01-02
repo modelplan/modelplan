@@ -2,6 +2,7 @@
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { acceptanceFixture, NOW } from '../acceptance-fixture.mjs';
 import { appearance, commands, pageId, shell } from '../fixture.mjs';
+import { openDeck, quotaHistoryScene } from '../quota-states-fixture.mjs';
 
 const now = Date.parse(NOW);
 const role = (name) => `[data-role="${name}"]`;
@@ -33,28 +34,28 @@ test.use({ timezoneId: 'UTC' });
 
 for (const locale of ['en', 'zh-CN']) {
   test(`#2712 the single Quota range takes priority over the plan in ${locale}`, async ({ page }) => {
-    const { receive, data } = await open(page, 'normal', 'day', locale, data => {
-      const account = data.projection.rows[0].accounts[0];
-      account.plan.name = { en: 'Long subscription plan '.repeat(5), zh: '很长的订阅计划名称'.repeat(8) };
-      account.windows = account.windows.slice(0, 2);
-    });
-    await page.keyboard.press('1');
+    const what = quotaHistoryScene();
+    const { data } = what;
+    const account = data.projection.rows[0].accounts[0];
+    account.plan.name = { en: 'Long subscription plan '.repeat(5), zh: '很长的订阅计划名称'.repeat(8) };
+    const { receive } = await openDeck(page, what, locale, { expect });
     const list = page.locator(role('quota-home-window-scroll'));
     const position = page.locator('.te-screen-title ' + role('quota-home-position'));
     const rail = page.locator(role('quota-home-rail'));
     await expect(list.getByRole('row')).toHaveCount(4);
     await expect(position).toHaveCount(0);
     await expect(rail).toHaveCount(0);
-    const windows = data.projection.rows[0].accounts[0].windows;
-    windows.push({ ...windows[0], id: 'extra', poolKey: 'extra' });
+    data.details.subscriptions = quotaHistoryScene({ resetCards: { codex: 1 } }).data.details.subscriptions;
     await receive('display', { data });
     await expect(list.getByRole('row')).toHaveCount(5);
     await expect(position).toHaveText('1–4 / 5');
     await expect(rail.locator('i')).toHaveCount(5);
+    await expect(list.getByRole('row').last()).toHaveAttribute('data-role', 'quota-days');
     expect(await position.evaluate(node => node.getBoundingClientRect().right <= node.parentElement.getBoundingClientRect().right)).toBe(true);
     await list.focus();
     await page.keyboard.press('End');
     await expect(position).toHaveText('2–5 / 5');
+    await expect(list.locator(role('quota-days'))).toBeInViewport({ ratio: 1 });
     await expect(rail.locator('i').first()).not.toHaveAttribute('data-visible');
     await list.getByRole('row').last().hover();
     await page.mouse.wheel(0, -200);
@@ -205,8 +206,8 @@ test('Q-01 Q-04 Q-05 plan quota stays visible beside an exhausted specialty', as
   await expect(page.locator(role('quota-home-window-scroll'))).toContainText('专项模型');
 });
 
-// #3113: the picture of the plan's daily window kept in its column, with the model's daily window under Usage.
-test('#3113 Quota All keeps the daily plan window beside the model window under Usage', async ({ page }, testInfo) => {
+// #3113: the picture of the plan's daily window kept in its column, with the model's daily window in the spare fourth column.
+test('#3113 Quota All keeps the daily plan window beside the model window in the spare fourth column', async ({ page }, testInfo) => {
   await open(page, 'normal', 'day', 'en', data => {
     const account = data.projection.rows[0].accounts[0];
     const [five, week, extra] = account.windows;
@@ -215,12 +216,12 @@ test('#3113 Quota All keeps the daily plan window beside the model window under 
       { ...extra, ...daily, id: 'model-daily', label: { en: 'Pro daily', zh: 'Pro 每日' }, remainingPercent: 10 }];
     return data;
   });
-  await expect(page.locator('.te-quota-home-labels small')).toHaveText(['5h', 'Week', 'Usage · Today']);
+  await expect(page.locator('.te-quota-home-labels small')).toHaveText(['5h', 'Week', 'Will it last?']);
   const row = page.locator('.te-quota-home-row').filter({ hasText: 'Codex' });
   for (const [cell, id, number, title] of [
     [row.locator('.te-home-quota-cell').nth(0), 'daily', '80%', 'Daily'],
     [row.locator('.te-home-quota-cell').nth(1), 'week', '79%', ''],
-    [row.locator('.te-home-usage-value'), 'model-daily', '10%', 'Pro daily'],
+    [row.locator(role('quota-verdict')), 'model-daily', '10%', 'Pro daily'],
   ]) {
     await expect(cell.locator('[data-reading$=":' + id + '"]')).toBeVisible();
     await expect(cell.locator(role('reading-number'))).toHaveText(number);

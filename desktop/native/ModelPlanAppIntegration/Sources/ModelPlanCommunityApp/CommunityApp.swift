@@ -219,6 +219,7 @@ import ModelPlanWire
         }, ask: { error in
             PreferencesBootstrap.ask(PreferencesBootstrap.message(for: error, directory: folder, language: language))
         }) else { return }
+        UncleanQuitMarker(directory: profile.modelPlanSupport).noteClosedStretch()
         let app = EngineRowsEntry.make(configuration: .init(
             executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",

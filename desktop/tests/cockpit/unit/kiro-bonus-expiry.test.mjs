@@ -17,7 +17,7 @@ const grant = (remaining, lapse = now + 2 * DAY) => ({
 });
 const row = windows => ({
   id: 'kiro', row: { id: 'kiro', name: { en: 'Kiro', zh: 'Kiro' } }, windows, failed: false, consent: false, stale: false,
-  display: { readingUsable: true },
+  display: { readingUsable: true, windows: windows.map(window => ({ id: window.wire.id, state: 'normal' })) },
 });
 const visible = html => html.replace(/<[^>]*>/g, ' ');
 const deck = (locale, more = {}) => ({
@@ -58,7 +58,7 @@ test('the same date as a reset still draws one, so the check above can fail', ()
   window.wire = { ...window.wire, expiresAt: undefined };
   const selected = row([window]);
   assert.match(tapeHTML({}, [selected], selected, now, '7d', 'en', name => name.en), /te-tape-reset/);
-  assert.match(value(deck('en'), window, selected, now, false, true), /In 2d/);
+  assert.match(value(deck('en'), window, selected, now, false, true), /in 2d/);
 });
 
 test('a preview on a forecast counts to the expiry from the time it shows, as it does for a reset', () => {

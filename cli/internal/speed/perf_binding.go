@@ -26,6 +26,9 @@ const (
 	TwoAccounts            BindingReason = "two_accounts"
 	BeforeCutoff           BindingReason = "before_cutoff"
 	ImportedWithoutSession BindingReason = "imported_without_session"
+	// AppAbsent is published in place of BeforeCutoff where the record was made while the app was not running. It is
+	// never stored: every engine knows before_cutoff.
+	AppAbsent BindingReason = "app_not_running"
 )
 
 // BindingPolicyFor declares the account evidence each local reader can supply.
@@ -95,6 +98,14 @@ func (s PerfSession) SessionBindingReason() BindingReason {
 		return SignedOutAtRead
 	}
 	return ""
+}
+
+// PublishedBindingReason is SessionBindingReason as the views name it.
+func (s PerfSession) PublishedBindingReason() BindingReason {
+	if reason := s.SessionBindingReason(); reason != BeforeCutoff || !s.AppNotRunning {
+		return reason
+	}
+	return AppAbsent
 }
 
 // attributedResponseEnd is the latest completed-turn evidence. Response
@@ -169,6 +180,11 @@ func (l *PerfLedger) bindSession(s *PerfSession, at time.Time, first, unattribut
 	}
 	decision := ApplyBinding(BindingPolicyFor(s.Source), s.SubscriptionRef, reason, candidate, cutoff)
 	s.SubscriptionRef, s.BindingReason = decision.SubscriptionRef, decision.Reason
+	if decision.Reason == BeforeCutoff && reason != BeforeCutoff {
+		// Only Codex's cutoff is the age of the account reading, which the app's absence explains. ZCode also puts a
+		// request before it for the store it went to, which its gate does not tell apart.
+		s.AppNotRunning = s.Source == toolid.Codex && l.appAway != nil && l.appAway(at)
+	}
 	if decision.State == BindingBound {
 		if !holding {
 			return

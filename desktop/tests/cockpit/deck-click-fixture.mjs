@@ -81,10 +81,21 @@ export function deckClickFixture(state, clock = edgeClock) {
     const { id, name } = data.projection.rows[2];
     detected = [{ id, name: name.en, detected: true, quotaSources: [], historyConsentPending: true }];
   }
-  for (const group of data.subscriptions) for (const member of group.accounts) {
-    member.account = structuredClone(data.projection.rows.find(row => row.id === member.tool).accounts[0]);
+  const result = withQuotaDisplay(data);
+  if (state === 'ready') {
+    // Codex and the fifth key carry the same exhausted model allowance. The All page shows the
+    // engine's verdict. On the subscription page the extra window still opens the gap.
+    for (const index of [0, 4]) {
+      const account = result.projection.rows[index].accounts[0];
+      const display = account.quotaDisplay[0];
+      display.conclusion = { state: 'model_used_up', windowId: 'extra', modelCount: 1, returnsAt: account.windows[2].resetsAt };
+      display.windows[2].conclusion = display.conclusion;
+    }
   }
-  return { data: withQuotaDisplay(data), detected };
+  for (const group of result.subscriptions) for (const member of group.accounts) {
+    member.account = structuredClone(result.projection.rows.find(row => row.id === member.tool).accounts[0]);
+  }
+  return { data: result, detected };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

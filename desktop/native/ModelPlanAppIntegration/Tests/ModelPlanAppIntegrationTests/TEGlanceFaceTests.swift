@@ -126,6 +126,20 @@ import XCTest
         XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: [], clock: clock, now: later))
     }
 
+    /// A used-up line with an announced time states the quota, not news, so a look does not take it away.
+    func testAUsedUpLineWithAnAnnouncedTimeStaysAfterALook() throws {
+        let (surface, now) = try Self.glance("used_up_announced")
+        let subject = try XCTUnwrap(surface.subject)
+        XCTAssertNil(subject.resetEventId)
+        let event = EngineResetEvent(id: "announced-codex", rowID: "codex", provider: "codex", status: "announced",
+                                     publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                     planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(3600),
+                                     scheduledThrough: now.addingTimeInterval(3600))
+        let clock = DockNewsClockStore()
+        clock.look([DockNewsClock.key(eventID: event.id, status: event.status)], at: now)
+        XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1800)))
+    }
+
     func testUntimedConfirmationRetiresAfterTheNewsGracePeriod() throws {
         let (surface, now) = try Self.glance("confirmed_reset_untimed")
         let subject = try XCTUnwrap(surface.subject)
@@ -355,6 +369,7 @@ import XCTest
         "dense-kept": "kept-dense-old", "no-reading": "failed-cause-texts",
         "causes": "failed-no-valid-reading-must-act", "long-name": "long-name",
         "monthly": "monthly-column-only", "announced": "announced-reset", "all-kept": "all-failed-kept",
+        "run-out-announced": "run-out-announced-reset", "tight-announced": "tight-announced-reset",
         "peak-one": "peak-known-one", "peak-many": "peak-known-many", "peak-tentative": "peak-tentative",
         "peak-unavailable": "peak-unavailable", "empty": "no-tool", "reading": "reading", "consent": "consent-first-run",
     ]
@@ -384,6 +399,15 @@ import XCTest
             ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
+            // A used-up wait ends at an announced time only within a day of it; further ahead the announcement is its mark.
+            ("used-up-announced", try glance("used_up_announced").0),
+            ("used-up-announced-later", try glance("used_up_announced_later").0),
+            ("used-up-announced-later-beside", try glance("used_up_announced_later_beside").0),
+            // A run-out beside an announced reset: a wide wait, a day alone, the latest moment of a range.
+            ("run-out-announced-gap", try glance("run_out_announced_gap").0),
+            ("run-out-announced-date", try glance("run_out_announced_date").0),
+            ("run-out-announced-window", try glance("run_out_announced_window").0),
+            ("tight-announced-today", try glance("tight_announced_today").0),
         ]
         let unread = try shows("failed-no-valid-reading-must-act").0
         let four = try shows("top-key-full-panel").0, second = TEGlanceTarget.row(four.rows[1].memberId)
@@ -769,7 +793,7 @@ import XCTest
             "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
             "some-unreadable-rest-last", "one-readable-rest-last",
             "conclusion-calm", "conclusion-run-out", "used-up-unknown-return", "everything-used-up",
-            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "tight-announced-reset", "confirmed-reset", "strip",
+            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "confirmed-reset", "strip",
             "running", "hidden-one", "all-hidden", "some-hidden-rest-empty", "nothing-readable-none-has-information",
             "readers-off", "consent-later",
         ]

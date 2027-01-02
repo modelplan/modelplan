@@ -206,6 +206,8 @@ extension CommunityCockpitEntryTests {
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
             let click = ContinuousClock.now
             let page = try owner.makePage(context: context, executable: helper)
+            // Close each run's page before the next one opens. The shared observer
+            // checks for lingering WindowServer entries after the last run.
             defer { page.discard() }
             let factory = ms(click)
             var ready: Int?
@@ -283,6 +285,7 @@ extension CommunityCockpitEntryTests {
         }
         coordinator.bind(client: client); owner.coordinator = coordinator
         let surface = SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { true }, activate: {})
+        // Shutdown discards any remaining page before the observer checks for leaks.
         tearDownOnMain { surface.hide(); await coordinator.shutdown(); await composition.stop() }
         surface.applySettings(try XCTUnwrap(applied.last))
         let sessionID = UUID()

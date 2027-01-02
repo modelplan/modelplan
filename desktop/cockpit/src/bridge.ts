@@ -117,9 +117,13 @@ function compatibleDisplay(value:unknown):unknown {
   const newer={...schema,properties:{...schema.properties,key:{type:'string'}}};
   return conforms(summaryMessage,newer,definitions) ? display : value;
 }
+// A newer engine may name a reason for an unassigned record that this page has no sentence for. The page keeps its
+// general sentence for it, so the rest of the reading still shows.
+const binding=definitions.CockpitUsageBinding!;
+const readDefinitions={...definitions,CockpitUsageBinding:{...binding,properties:{...binding.properties,reason:{type:'string'}}}};
 function validData(value:unknown):value is WireCockpitData {
   const bad=(code:string):false=>{why=code;return false;};
-  if(!conforms(value,{$ref:'#/$defs/CockpitData'},definitions)) return bad('data.schema');
+  if(!conforms(value,{$ref:'#/$defs/CockpitData'},readDefinitions)) return bad('data.schema');
   const data=value as WireCockpitData;
   if(data.projection.rowsVersion!==1) return bad('data.rowsVersion');
   if(new Set(data.projection.rows.map(row=>row.id)).size!==data.projection.rows.length) return bad('data.rowDuplicate');

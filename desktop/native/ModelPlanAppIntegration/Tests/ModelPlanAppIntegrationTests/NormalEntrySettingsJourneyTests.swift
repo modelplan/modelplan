@@ -22,10 +22,17 @@ actor SettingsJourneyClient: EngineClient {
     private let inspection = AsyncStream<Void>.makeStream()
     nonisolated func finishInspection() { inspection.continuation.finish() }
     private(set) var checks = 0
+    private(set) var pluginRequests: [WirePluginInstallParams] = []
+    func pluginRequestCount() -> Int { pluginRequests.count }
+    private let pluginAnswers: Bool
+    private let holdsPlugin: Bool
+    private let installation = AsyncStream<Void>.makeStream()
+    nonisolated func finishPlugin() { installation.continuation.finish() }
     init(store: EngineStore, rows: WireRowsSnapshot, grantError: EngineClientError? = nil,
-         checkError: EngineClientError? = .unsupportedCapability) {
+         checkError: EngineClientError? = .unsupportedCapability, pluginAnswers: Bool = false, holdsPlugin: Bool = false) {
         self.store = store; self.rows = rows; self.grantError = grantError
         self.checkError = checkError
+        self.pluginAnswers = pluginAnswers; self.holdsPlugin = holdsPlugin
     }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
@@ -52,7 +59,13 @@ actor SettingsJourneyClient: EngineClient {
     func history(_ request: WireHistoryQueryParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func cockpit(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
     func publication(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
-    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
+    func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion {
+        pluginRequests.append(request)
+        guard pluginAnswers else { throw EngineClientError.unsupportedCapability }
+        // Hold the request open until the test ends the installation.
+        if holdsPlugin { for await _ in installation.stream {} }
+        return .init(requestID: .string("synthetic-plugin"))
+    }
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
 }
 
@@ -256,6 +269,9 @@ actor SettingsJourneyClient: EngineClient {
         let statusCockpit = try XCTUnwrap(englishMenu.items.first { $0.title == "Open Deck" })
         _ = (try XCTUnwrap(statusCockpit.target as? NSObject)).perform(try XCTUnwrap(statusCockpit.action), with: statusCockpit)
         XCTAssertEqual(appearanceConsumer.shows, 1, "The status menu dispatches the retained cockpit route")
+        // #3391: "Open Deck" at the end of the first run takes the same entry.
+        try XCTUnwrap(first.settingsHost.onFirstRunOpenDeck)()
+        XCTAssertEqual(appearanceConsumer.shows, 2, "the first-run page's key opens the Deck")
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Settings…" })
         XCTAssertTrue(englishMenu.items.contains { $0.title == "Open Deck" })
         XCTAssertFalse(englishMenu.items.contains { $0.title.contains(" / ") })

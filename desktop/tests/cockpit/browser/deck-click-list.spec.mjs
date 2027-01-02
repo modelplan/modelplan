@@ -5,7 +5,7 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { deckClickFixture } from '../deck-click-fixture.mjs';
-import { appearance, commands, pageId, sessionId, shell } from '../fixture.mjs';
+import { appearance, rawCommands, pageId, sessionId, shell } from '../fixture.mjs';
 import { edgeClock } from '../te-edge-fixture.mjs';
 
 const fixtures = new URL('../../../native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/Fixtures/', import.meta.url);
@@ -38,7 +38,8 @@ async function openDeck(page, state) {
     } } } };
   });
   await page.goto('/?skin=te&hardware=native&pageId=' + pageId);
-  const send = commands();
+  // The native test uses this exact response, including the fixture's engine verdicts.
+  const send = rawCommands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw) || window.modelPlanCockpit.reject(), send(type, payload));
   const { data, detected } = deckClickFixture(state);
   const update = state === 'update' ? { teUpdateReminder: '00000000-0000-4000-8000-000000000123', teUpdateRead: false } : {};

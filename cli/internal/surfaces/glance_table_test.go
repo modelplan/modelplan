@@ -4,6 +4,7 @@ package surfaces
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -137,6 +138,37 @@ func TestGlanceTableUsedUp(t *testing.T) {
 	back := tableFacts(t, "used-up", "", "{t}", "3天")[1]
 	back.EN = strings.Replace(back.EN, "3天", "3d", 1)
 	row.holds(dense.Value == want[0] && dense.Detail == back, "dense used up: %+v, %+v; want %+v", dense.Value, dense.Detail, back)
+
+	// #4716: an announced reset at most 24 hours ahead is the return, and stands with its condition. It is a week that is
+	// used up: no announcement concerns five hours.
+	weekly := sub{tool: "codex", windows: []rows.WindowInput{week(0, thursday1242)}}
+	near := at(project(weekly, lasting("claude")), now, told(codexAnnouncement(20*hour))).Glance
+	nearRow := drawnRow(t, near, "codex")
+	soon := tableFacts(t, "used-up", "", "{t}后恢复", "20时后恢复", "resets in {t}", "resets in 20h", "{名称}", "Codex", "{name}", "Codex")
+	row.holds(line(near) == soon[3], "announced within a day, the line: %+v, want %+v", line(near), soon[3])
+	row.holds(nearRow.Long != nil && nearRow.Long.Detail == soon[1], "announced within a day, the cell: %+v, want %+v", nearRow.Long, soon[1])
+	says := func(got rows.Text) bool {
+		return strings.Contains(got.ZH, soon[3].ZH) && strings.Contains(got.EN, soon[3].EN)
+	}
+	row.holds(nearRow.Tooltip != nil && says(*nearRow.Tooltip), "announced within a day, the hover: %+v, want %+v", nearRow.Tooltip, soon[3])
+	row.holds(says(nearRow.Spoken), "announced within a day, the speech: %+v, want %+v", nearRow.Spoken, soon[3])
+
+	// Further ahead the line and the row read as without the announcement. This holds today, whatever the mark says.
+	plain := at(project(weekly, lasting("claude")), now).Glance
+	far := at(project(weekly, lasting("claude")), now, told(codexAnnouncement(30*hour))).Glance
+	farRow, plainRow := drawnRow(t, far, "codex"), drawnRow(t, plain, "codex")
+	farRow.Lane, plainRow.Lane = nil, nil
+	if line(far) != line(plain) || !reflect.DeepEqual(farRow, plainRow) {
+		t.Errorf("announced further than a day ahead: %+v and %+v, want %+v and %+v", line(far), farRow, line(plain), plainRow)
+	}
+}
+
+// codexAnnouncement is a reset of Codex announced for an exact time, not yet arrived on its account.
+func codexAnnouncement(after time.Duration) rows.ResetEvent {
+	e := announcedReset("codex", after)
+	e.Provider = "openai"
+	e.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "not_arrived"}}
+	return e
 }
 
 func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {

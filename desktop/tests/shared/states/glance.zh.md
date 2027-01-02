@@ -355,16 +355,16 @@
 
 ## 29. used-up
 
-- 中文字样：用完；{t}后恢复；{名称} 周四 12:42 恢复
-- 英文字样：Used; resets in {t}; {name} resets Thu 12:42
+- 中文字样：用完；{t}后恢复；{名称} 周四 12:42 恢复；{名称} 官方预告 周三 06:30 前重置（如果包含你的账号）
+- 英文字样：Used; resets in {t}; {name} resets Thu 12:42; {name} announced reset by Wed 06:30 (if it covers your account)
 - 情形：A plan window has 0 left
-- 要看到："用完", empty bar, time until it returns; line gives the return time
+- 要看到："用完", empty bar, time until it returns; line gives the return time. An announced reset of this plan counts for that return only when it is at most 24 hours ahead, before the regular reset, and this account's reading says it has not arrived. Then the line reads as the fourth text and no longer gives the regular return, the row counts to the announced time and the lane ends there (row strip). The condition always stands with it: written in the line; the cell and the lane have no room, so the row's hover and speech say the fourth text. Further ahead the line, the row and the lane all keep the regular return, and the announcement is only its mark on the strip. A date without a clock time names the day alone
 - 操作：Subscription P13
-- 不能出现：percentage, run-out warning
+- 不能出现：percentage, run-out warning; within 24 hours, the regular return as the return time; further ahead, the announced time, "官方预告" / "announced reset" and "（如果包含你的账号）" / "(if it covers your account)"
 - 放不下时：80 px cell, 10 px second line. Design has no fallback for 2-4 rows; code (fitGlance) takes a shorter form: words before the time drop first.
-- 出处：design v5; #4257; #4259
+- 出处：design v5; #4257; #4259; #4716
 - 引擎场景：thursday_return
-- 代码与设计不同处：English writes "back in {t}" and "{name} back Thu 12:42" (#4257). [differs: engine]
+- 代码与设计不同处：English writes "back in {t}" and "{name} back Thu 12:42" (#4257). With an announced reset at most 24 hours ahead the line gives the regular return, beside it for Codex the announced time, and the row and the strip keep the regular return (#4668). [differs: engine]
 
 ## 30. used-up-unknown-return
 
@@ -506,14 +506,14 @@
 
 ## 41. strip
 
-- 中文字样：今
-- 英文字样：now
+- 中文字样：今；三 06:30
+- 英文字样：now; Wed 06:30
 - 情形：Deck-like time strip under the conclusion, read only
-- 要看到：Lanes with solid = usable, dots = not, end times, today line, day ticks; no previous/next keys or preview
+- 要看到：Lanes with solid = usable, dots = not, end times, today line, day ticks; no previous/next keys or preview. A used-up wait follows the rule of row used-up: it ends at an announced reset, and writes that time, only when the reset is at most 24 hours ahead; the condition then stands in that row's hover and speech and, when the line is about it, in the line. Further ahead the wait ends at the regular return and writes it, and the announcement is only its mark
 - 操作：none
-- 不能出现：previous/next keys, preview plate, range switch
+- 不能出现：previous/next keys, preview plate, range switch; an announced time more than 24 hours ahead as the end of a used-up wait
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
-- 出处：design v5
+- 出处：design v5; #4716
 - 引擎场景：normal
 
 ## 42. peak-known-one
@@ -718,7 +718,7 @@
 - 不能出现：the announcement in place of the warning, the calm sentence
 - 放不下时：Warning line 300 px (x 30-330), name max 140 px (ellipsis). The announcement has its own grey 11 pt line below and stays whole.
 - 出处：#4668
-- 代码与设计不同处：no scene yet; the line names the run-out alone. [differs: engine]
+- 引擎场景：run_out_announced
 
 ## 59. run-out-announced-reset-passed
 

@@ -43,6 +43,8 @@ import ModelPlanWire
             let confirmed = events.filter { $0.status == "confirmed" && anchor($0) <= now }
             return confirmed.max { anchor($0) < anchor($1) }.map(retired) ?? false
         }
+        // A used-up quota's line names no announcement: it says the state of the quota, not news, so a look keeps it.
+        if subject.rest.en.hasPrefix(WireCatalogue.sentence("glance.announcedResetBy", locale: "en")!) { return false }
         guard subject.rest.en.contains(WireCatalogue.sentence("glance.announcedReset", locale: "en")!) else { return false }
         let settled = Set(events.compactMap(\.confirms))
         let announced = events.filter {
@@ -52,23 +54,8 @@ import ModelPlanWire
         return !announced.isEmpty && announced.allSatisfy(retired)
     }
 
-    private var subject: WireSurfaceSubject? {
-        retiredReset && back.isEmpty ? nil : surface.subject
-    }
-    // A conditional reset can share its line with the ordinary return time.
-    private var back: String {
-        guard retiredReset, let subject = surface.subject else { return "" }
-        let words = local(subject.rest)
-        var locale = "en"
-        if chinese { locale = "zh-CN" }
-        let separator = WireCatalogue.sentence("glance.conditionalResetSeparator", locale: locale)!
-        guard let suffix = words.range(of: separator) else { return "" }
-        return String(words[..<suffix.lowerBound])
-    }
-    private var sentence: String {
-        guard retiredReset else { return local(surface.sentence) }
-        return subject.map { local($0.name) + back } ?? ""
-    }
+    private var subject: WireSurfaceSubject? { retiredReset ? nil : surface.subject }
+    private var sentence: String { retiredReset ? "" : local(surface.sentence) }
     private var note: String { retiredReset ? "" : local(surface.note) }
     var hovered: TEGlanceTarget?
     var pressed: TEGlanceTarget?
@@ -700,7 +687,7 @@ import ModelPlanWire
     }
 
     private func rest(_ subject: WireSurfaceSubject) -> String {
-        (retiredReset ? back : local(subject.rest)).trimmingCharacters(in: .whitespaces)
+        local(subject.rest).trimmingCharacters(in: .whitespaces)
     }
 
     /// What the sentence says before the name: the pace that a forecast assumes (#3192).

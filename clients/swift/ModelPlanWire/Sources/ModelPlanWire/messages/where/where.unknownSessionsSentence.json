@@ -1,0 +1,4 @@
+{
+  "en": "{count, plural, one {ModelPlan can't tell which account this session used, so it isn't counted under any subscription.} other {ModelPlan can't tell which account these sessions used, so they aren't counted under any subscription.}}",
+  "zh-CN": "{count, plural, other {无法确认是哪个账号用的，没算进任何订阅；}}"
+}
