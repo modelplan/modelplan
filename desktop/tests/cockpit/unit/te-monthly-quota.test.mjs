@@ -12,6 +12,7 @@ const { tapeConclusion } = await import('../../../cockpit/.tmp/compiled/src/disp
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
 const { projectWindow } = await import('../../../cockpit/.tmp/compiled/src/display/quota-rows.js');
 const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const { gapCoverage } = await import('../../../cockpit/.tmp/compiled/src/display/quota-preview.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
 const at = ms => new Date(now + ms).toISOString();
@@ -158,6 +159,15 @@ test('expired allowances leave the monthly amount and the expiry notice on both 
       assert.doesNotMatch(html, /No limit reported|未报告上限/);
     }
   }
+});
+
+test('an uncapped amount does not hide that the week beside it covers a gap', () => {
+  const covering = monthlyMember(12.5, [win('weekly', 80, 3 * DAY)]);
+  covering.windows.find(window => window.wire.id === 'weekly').pace = 'on_track';
+  const [blocked] = rowsOf(member('blocked', [win('weekly', 0, DAY)]));
+  const coverage = gapCoverage([blocked, covering], blocked, blocked.windows[0], now, now, null);
+  assert.deepEqual(coverage.ordered, [covering]);
+  assert.equal(coverage.unknown, false);
 });
 
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
