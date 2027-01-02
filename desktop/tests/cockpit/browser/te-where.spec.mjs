@@ -340,6 +340,10 @@ test('MP-07 and D698: capped subscriptions retain project totals, model order an
     await keys.first().click();
     await expect(page.locator('[data-role=te-dot]')).toContainText('Bravo');
   }
+  await expect(page.locator('.te-compare-head .te-compare-name')).toHaveText('Bravo');
+  await expect(projects).toHaveCount(0);
+  await keys.first().click();
+  await expect(projects.locator('li b')).toHaveText('Shared workshop');
   expect(await receive('appearance', { ...appearance, showProjectNames: false })).toBe(true);
   await expect(projects.locator('li b')).toHaveText('Project name hidden');
   await expect(projects.locator('li strong')).toHaveText('12K');

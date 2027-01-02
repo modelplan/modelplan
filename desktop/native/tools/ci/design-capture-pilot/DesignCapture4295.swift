@@ -5,6 +5,7 @@ import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
+@testable import ModelPlanTEShell
 
 extension G1SettingsJourneys {
     #if MODELPLAN_TEST_ONLY_SPI
@@ -27,7 +28,7 @@ extension G1SettingsJourneys {
                 let title = try await web.evaluateJavaScript(selected + ".title") as? String
                 let model = try XCTUnwrap(title)
 
-                func turn(back: Bool) async throws {
+                @MainActor func turn(back: Bool) async throws {
                     try await g1Wait("High ready for a turn") {
                         mount.lastFrame?.currentTier == .h && mount.lastFrame?.previewTier == nil &&
                         mount.input.canUse(knob) && mount.input.knob.shown == .high && !deck.engineBusy
@@ -48,7 +49,7 @@ extension G1SettingsJourneys {
                     }
                 }
 
-                func photograph(_ state: String, otherTier: Bool = false) async throws {
+                @MainActor func photograph(_ state: String, otherTier: Bool = false) async throws {
                     let comparing = otherTier || state == "resting"
                     try await waitDOM(comparing ? "\(values) === 3" : quota)
                     let pressed = try await web.evaluateJavaScript(selected + ".title") as? String

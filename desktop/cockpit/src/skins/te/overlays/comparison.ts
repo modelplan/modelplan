@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import { comparableAcrossModels, displayEffort } from '../../../../shared/runtime/model-display.js';
 import { chartNames, comparisonReference, comparisonCaptions } from '../../../display/model-text.js';
-import { modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
+import { comparisonDestination } from '../../../display/models-comparison.js';
+import { leadName, leadRow, modelNameHTML, unlistedHTML, unlistedNameHTML } from '../label.js';
 import { teWhereWords } from '../../../strings/te/where.js';
 import { teCommonWords, tePageNames } from '../../../strings/te/common.js';
 import { teModelWords } from '../../../strings/te/models.js';
@@ -66,7 +67,10 @@ export function compare(c: TE, key: ModelKey, markCurrent = false, hint = '', ch
   const provisional = key.model.efforts.some(level => level.effort === baseEffort && !comparableAcrossModels(level));
   const marker = recommended ? words.recommendedMark : current ? words.nowMark : '';
   const captions = comparisonCaptions(c.appearance.locale, baseEffort, recommended, provisional);
-  return `<h2 class="te-compare-head">${badge}${modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name')}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
+  const name = modelNameHTML(key.model.name, chartNames(c.models ?? [])(key.model.name), 'span', 'te-compare-name');
+  const destination = c.screenPage === 3 ? undefined : comparisonDestination(key.model.id, c.chartModels ?? []);
+  const title = leadName(name, !!destination, leadRow('model-comparison', undefined, destination));
+  return `<h2 class="te-compare-head">${badge}${title}${note ? `<small>${html(note)}</small>` : ''}${chartHint}</h2>
       <div class="te-comparison">${measures.map(([label, result, cells, baseCells], index) => {
       const needle = baseCells > 0 ? baseCells - 1 : undefined;
       return `<div><span>${label}</span><strong data-role="comparison-value">${result}</strong>

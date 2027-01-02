@@ -45,6 +45,8 @@ private struct EdgeStateList: Decodable {
     let press: @MainActor (String) async throws -> Void
     let waitDOM: @MainActor (String) async throws -> Void
     let image: @MainActor (String) async throws -> [String: Any]
+    /// Delivers other synthetic data to the open Deck, as a later engine reply does.
+    let showData: @MainActor (WireCockpitData) -> Void
 }
 
 /// A scene can report the live window and page when an initial render or later wait fails.
@@ -698,7 +700,11 @@ extension G1SettingsJourneys {
                                                     coordinator.refresh()
                                                 }, scaledImage: { try await scene.image($0, scale: $1) },
                                                 press: { try await scene.press($0) },
-                                                waitDOM: { try await scene.waitDOM($0) }, image: { try await scene.image($0) }))
+                                                waitDOM: { try await scene.waitDOM($0) }, image: { try await scene.image($0) },
+                                                showData: { data in
+                                                    state.fixture = data
+                                                    coordinator.refresh()
+                                                }))
         }
         return try await scene.draw()
     }

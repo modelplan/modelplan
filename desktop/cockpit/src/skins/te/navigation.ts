@@ -63,6 +63,7 @@ export function followRow(c: TE, row: HTMLElement) {
   const range = c.monthRange?.home ?? c.tapeHome ?? c.range;
   c.navigation = { back: {
     row: row.dataset.lead!, screenPage, page, scope, range, alerts, openedAlertIDs: alerts ? [] : null, modelID, pickedModelID,
+    keyComparison: c.keyComparison, preview: row.dataset.lead === 'model-comparison' ? c.preview : null,
     top: c.top.scrollTop, lower: c.lower.scrollTop, listOffset: scrollingList(c)?.scrollTop ?? 0,
   } };
 }
@@ -144,7 +145,7 @@ export function rowKey(c: TE, event: TEKey, target: Element) {
 function nameActions(c: TE) {
   const pages = tePageNames[c.appearance.locale];
   for (const row of c.screen.querySelectorAll<HTMLElement>('[data-lead]')) {
-    let name = row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
+    let name = row.classList.contains('te-lead-name') ? row : row.querySelector<HTMLElement>('.te-lead-name, [data-lead-action]');
     if (!name && row.matches('li')) {
       // The reminder is a sentence. Only the name immediately before the mark is actionable.
       const mark = row.querySelector('.te-lead-mark');
@@ -164,6 +165,12 @@ function nameActions(c: TE) {
     name.dataset.leadAction = '';
     // A shortened model name keeps its full name for assistive technology.
     const full = name.querySelector('[aria-label]')?.getAttribute('aria-label') ?? name.textContent!.trim();
+    // The comparison heading reads the model in full. Only the link announces its destination.
+    const heading = name.parentElement;
+    if (heading?.classList.contains('te-compare-head')) {
+      const parts = [...heading.children].filter(part => part.getAttribute('aria-hidden') !== 'true');
+      heading.setAttribute('aria-label', parts.map(part => part === name ? full : part.textContent).join(' '));
+    }
     name.setAttribute('aria-label', full + ' · ' + pages[page]);
   }
   for (const row of c.screen.querySelectorAll<HTMLElement>(':is([role=row], .te-reminders li, .te-quota-conclusion):not([data-lead])')) {

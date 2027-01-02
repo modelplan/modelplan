@@ -26,9 +26,11 @@ export interface RowOrigin {
   openedAlertIDs: string[] | null;
   modelID: string;
   pickedModelID: string;
+  keyComparison?: boolean;
   top: number;
   lower: number;
   listOffset: number;
+  preview?: string | null;
 }
 
 /** Everything one mounted TE skin shares between its modules; one object per mount, so decks never see each other. */
@@ -96,6 +98,7 @@ export interface TE extends TapeState {
   modelID: string;
   /** #2119: the model the user pressed, kept while it is listed and over a close of the Deck; '' while the choice is automatic. */
   pickedModelID: string;
+  keyComparison?: boolean;
   /** An explicit return to the whole 3D chart suppresses automatic selection until the next choice. */
   allModels3D: boolean;
   /** #2119: until this performance.now() instant, arriving readings still decide an automatic choice: the Deck was just

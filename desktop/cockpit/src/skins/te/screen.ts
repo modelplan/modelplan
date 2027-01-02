@@ -18,7 +18,7 @@ import { keepSessions } from './pages/where.js';
 import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
-import { moreModelsHTML } from './overlays/comparison.js';
+import { compare, moreModelsHTML } from './overlays/comparison.js';
 import { firstRunHTML, focusedConsentHTML } from './overlays/consent.js';
 import { paintReminderKey, remindersHTML } from './overlays/reminders.js';
 import type { PageContext } from './page.js';
@@ -75,6 +75,7 @@ function choose(c: TE) {
     allModels3D: c.allModels3D, showAll: c.showAllModels, previousUnused: !!previousKey?.unused, modelID: lit, pickedModelID: c.pickedModelID,
   }));
   if (c.modelID !== lit) c.preview = null;
+  if (!c.modelID || c.modelID !== lit || c.screenPage === 3) c.keyComparison = false;
   const key = c.models.find(entry => entry.model.id === c.modelID);
   if (c.holdingDial && previousKey?.current !== key?.current) c.preview = null;
   // A change of real tier invalidates a self-comparison on either side of the refresh.
@@ -160,6 +161,7 @@ function lowerHalf(c: TE, { now, selected, pending, visible, key }: Choice, { pa
   const showingEffortPreview = c.preview && key && !c.holdingDial;
   let lowerHTML = c.alerts ? remindersHTML(c, reminderView, now, c.managedSubscriptions ? [] : pending) :
     c.more ? moreModelsHTML(c) :
+    c.keyComparison && key ? compare(c, key) :
     pageView && (pageView.showsFailed || !selected?.failed) && (!showingEffortPreview || pageView.overridesEffortPreview) ? pageView.lower : quotaView.lower;
   if (c.lockHint) {
     const hint = `class="te-lock-hint" role="status">${html(teHardwareWords[c.appearance.locale][c.lockHint])}`;

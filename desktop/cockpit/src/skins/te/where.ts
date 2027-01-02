@@ -42,7 +42,7 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
 
 export const whereHTML = standaloneWhere(renderWhere);
 
-export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
+export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string, lowerCovered = false) {
   const { range, selected, listedRows, permission,
     shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine, emptyProjects,
     overflow, fixedNotice, listText, activity, showsDate, conclusion, listedSubtotal, scrollScope,
@@ -79,7 +79,11 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
       <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
   const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
-  const retainedLabel = appearance.date ? `<span data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</span>${activity ? ' · ' : ''}` : '';
+  // With the lower half covered, the date is the last column's header cell itself.
+  const dateAbove = !!appearance.date && lowerCovered && !noticeOnly;
+  const dateTag = dateAbove ? 'small' : 'span';
+  const retainedLabel = appearance.date ? `<${dateTag} data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</${dateTag}>` : '';
+  const dateBelow = retainedLabel && !dateAbove ? retainedLabel + (activity ? ' · ' : '') : '';
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
@@ -96,10 +100,11 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listText ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(listText)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${dateBelow}${html(activity)}${subtotalLabel}</small></h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
         `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
-    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, appearance.plan)}</div>`,
+    labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${
+      dateAbove ? retainedLabel : lastColumnHTML(words.tokens, appearance.plan)}</div>`,
   };
 }

@@ -209,6 +209,35 @@ test('A stale reading keeps its figures but loses current markers, then midnight
   assert.equal(next.where(kept, []).showsDate, true);
 });
 
+for (const [page, screenPage] of [[createUsagePage(), 1], [createWherePage(), 2]]) {
+  for (const locale of ['en', 'zh-CN']) {
+    const short = locale === 'en' ? 'As of Dec 15' : '截至 12月15日';
+    const full = locale === 'en' ? 'As of Dec 15, 2026' : '截至 2026年12月15日';
+    const role = `data-role="te-${page.id}-retained"`;
+    for (const range of ['7d', '30d']) {
+      test(`#4646 ${page.id} ${locale} ${range} keeps the retained date beside the figures during a key comparison`, () => {
+        const { data, member, day, window } = sample();
+        data.history.usage.recent7d = data.history.usage.recent30d = window;
+        const appearance = { locale, showProjectNames: true };
+        const c = { appearance, screenPage, detected: [] };
+        const model = deckModel(data, day);
+        const midnight = new Date(day).setHours(24, 0, 0, 0);
+        const render = (now, keyComparison) => page.render({ ...c, keyComparison }, {
+          model: model.at(now), now, range, appearance, rows: [member], visible: [member], selected: member, models: [],
+        });
+        const current = render(day, true);
+        assert.doesNotMatch(current.labels + current.top + current.lower, /As of |截至 |te-(usage|where)-retained/);
+        const kept = render(midnight, true);
+        assert.match(kept.top, /data-role="reading-number"/);
+        assert.ok(kept.labels.includes(`${role} title="${full}">${short}</`));
+        assert.equal((kept.labels + kept.top + kept.lower).split(`>${short}<`).length - 1, 1);
+        const closed = render(midnight, false);
+        assert.ok(closed.lower.includes(role) && !closed.labels.includes(role));
+      });
+    }
+  }
+}
+
 test('Usage and Where project full and short labels, amounts, dates and hover text in both languages', () => {
   for (const locale of ['en', 'zh-CN']) {
     const en = locale === 'en';

@@ -52,7 +52,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
   c.screen.innerHTML = '<div class="te-top" role="table"></div><div class="te-lower"></div><output class="te-tape-legend" data-role="te-tape-legend" hidden></output>';
   c.screen.insertAdjacentHTML('afterend', '<output class="te-tape-voice" data-role="te-tape-voice"></output>');
   c.tour = mountTETour(c.root, c.screen, () => {
-    const { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, preview, tapeHome, tapeHover,
+    const { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, keyComparison, preview, tapeHome, tapeHover,
       alerts, openedAlertIDs, navigation, more, gap, widgetTapeMinute, monthRange } = c;
     const tapeInstant = c.tapeOffset && c.model ? c.model.now + c.tapeOffset : 0;
     const wireframe = c.pages.models.wireframe;
@@ -62,7 +62,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       resetTape(c);
       c.tapeTimer?.cancel();
       const tapeOffset = c.model && tapeInstant ? Math.max(0, tapeInstant - c.model.now) : 0;
-      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, preview, tapeHome, tapeHover, tapeOffset,
+      Object.assign(c, { page, screenPage, scope, range, modelID, pickedModelID, allModels3D, keyComparison, preview, tapeHome, tapeHover, tapeOffset,
         alerts, openedAlertIDs, navigation, more, gap, widgetTapeMinute, monthRange });
       if (c.pages.models.wireframe !== wireframe) c.pages.models.onReselect();
       restoreTapeReading(c);
@@ -228,6 +228,7 @@ export function mountTE(root: HTMLElement, actions: CockpitActions, port?: Hardw
       resetHeldInput();
       c.numbers.clear(); c.noteTimer?.cancel(); c.screenMotion?.cancel(); c.note = null;
       c.navigation = undefined;
+      c.keyComparison = false;
       c.glanceOffset = undefined;
       c.model = null; c.detected = []; c.detectedIdle = false; c.detectedReading = false; c.page = 0; c.screenPage = 0; c.pages.models.clear(); c.scope = 'all'; c.gap = null; c.preview = null; dropAlerts(c); c.more = false; c.modelID = ''; c.clearModelComparison?.();
       c.refresh();

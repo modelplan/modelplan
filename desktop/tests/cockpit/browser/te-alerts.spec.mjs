@@ -51,6 +51,32 @@ const reminderKey = page => page.locator('[data-role=te-alert]');
 const acks = page => page.evaluate(() => window.sent.filter(message => message.action === 'unreadAck'));
 
 for (const locale of ['en', 'zh-CN']) {
+  test(`#4218 every model key and Q, W, E leave Alerts in ${locale}`, async ({ page }) => {
+    test.slow();
+    const receive = await openReminders(page, teEdgeFixture('models-five'));
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const alerts = reminderKey(page);
+    const keys = page.locator('[data-role=te-model-key]');
+    for (const [index, letter] of ['q', 'w', 'e', null].entries()) {
+      const key = keys.nth(index);
+      await expect(key).toBeEnabled();
+      for (const shortcut of letter ? [false, true] : [false]) {
+        await alerts.click();
+        await expect(alerts).toHaveAttribute('aria-pressed', 'true');
+        if (shortcut) await page.keyboard.press(letter);
+        else await key.click();
+        await expect(alerts).toHaveAttribute('aria-pressed', 'false', { timeout: 1000 });
+        await expect(page.locator('[data-act=page' + (letter ? 0 : 3) + ']')).toHaveAttribute('aria-pressed', 'true');
+        if (letter) {
+          await expect(key).toHaveAttribute('aria-pressed', 'true');
+          await expect(page.locator('.te-compare-name')).toHaveText(await key.getAttribute('title'));
+          await page.keyboard.press('Escape');
+          await expect(page.locator('.te-compare-head')).toHaveCount(0);
+        }
+      }
+    }
+  });
+
   test(`#3295 an alert leads to the subscription and returns to its row in ${locale}`, async ({ page }, info) => {
     const receive = await openReminders(page, reminderFixture());
     const theme = locale === 'en' ? 'day' : 'night';

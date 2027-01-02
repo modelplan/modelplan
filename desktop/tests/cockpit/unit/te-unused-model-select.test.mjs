@@ -55,6 +55,26 @@ test('selecting it reads ★M, ±0% ×1.0 ×1.0, and never "Now"', () => {
   assert.deepEqual(cells(html), ['±0%', '×1.0', '×1.0']);
 });
 
+test('#4218: only a listed model outside Models leads from its comparison name', () => {
+  const original = keyOf(data(published), 'starred');
+  const key = { ...original, model: { ...original.model, id: 'a&b', name: 'A & B' } };
+  const deck = { ...screen, screenPage: 0, models: [key], chartModels: [key] };
+  for (const screenPage of [0, 1, 2]) {
+    for (const preview of [null, 'high']) {
+      const html = compare({ ...deck, screenPage, preview }, key);
+      assert.match(html, /data-lead="model-comparison" data-model="a&amp;b"/);
+      assert.match(html, /class="te-lead-name"[^>]*><span class="te-name te-compare-name"[^>]*aria-label="A &amp; B"/);
+      assert.match(html, /class="te-lead-mark"/);
+    }
+  }
+  for (const state of [{ screenPage: 3 }, { chartModels: [] }, { chartModels: [{ ...key, unlisted: true }] },
+    { chartModels: [{ ...key, chartExcluded: true }] }]) {
+    const html = compare({ ...deck, ...state }, key);
+    assert.match(html, /class="te-name te-compare-name"/);
+    assert.doesNotMatch(html, /data-lead|te-lead-mark/);
+  }
+});
+
 test('previewing a higher tier shows the engine step, not a client computation', () => {
   const key = keyOf(data(published), 'starred');
   const html = compare({ ...screen, preview: 'high' }, key);

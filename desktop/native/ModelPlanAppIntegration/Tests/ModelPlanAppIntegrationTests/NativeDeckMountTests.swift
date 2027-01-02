@@ -983,7 +983,12 @@ extension NativeDeckMountTests {
                 let glass = try await read()
                 if entered, glass?.shown["lamp:key-model-1"] == "off" {
                     try await pressPart("key-model-1")
-                    _ = try await wait("first model for \(scene.id)") { $0.shown["lamp:key-model-1"] == "orange" }
+                    let selected = try await wait("first model for \(scene.id)") { $0.shown["lamp:key-model-1"] == "orange" }
+                    // Outside Models the first press also opens the comparison. Close it before setting up the scene.
+                    if scene.page != "models", selected.shown["panel"] == "tier-comparison" {
+                        try await pressPart("key-model-1")
+                        _ = try await wait("comparison closed for \(scene.id)") { $0.shown["panel"] != "tier-comparison" }
+                    }
                 }
                 entered = true
                 if scene.page == "alerts" {
