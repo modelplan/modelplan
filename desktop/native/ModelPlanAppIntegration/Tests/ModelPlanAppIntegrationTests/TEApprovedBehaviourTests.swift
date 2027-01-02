@@ -160,11 +160,13 @@ import XCTest
         try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
         let html = Data("<!doctype html><title>deck</title>".utf8)
         try html.write(to: bundle.appendingPathComponent("index.html"))
+        // As in the app: a TE window builds only from an official page, and discards any other one as it opens.
         let manifest = try JSONSerialization.data(withJSONObject: [
-            "schemaVersion": 1, "edition": "community", "interfaceOnly": true,
+            "schemaVersion": 1, "edition": "official", "interfaceOnly": true,
             "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
         try manifest.write(to: bundle.appendingPathComponent("bundle-manifest.json"))
-        let verified = try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        let verified = try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest),
+                                                 allowOfficial: true)
         let settings = try SettingsStore(url: root.appendingPathComponent("settings.json"))
 
         for (scene, shown, click, missingDelivery) in [
