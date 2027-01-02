@@ -127,7 +127,7 @@ import ModelPlanWire
                                   note: t("在任何应用里按下都能打开", "Opens from any app"))
         let findRow = shortcutRow(.toggleDock, chord: p.dockShortcut, registration: policy.dockRegistration,
                                   title: t("找到额度条", "Find the Quota Bar"),
-                                  note: t("额度条被挡住或拖丢时，把它带回原位", "Brings it back when covered or lost"))
+                                  note: t("额度条被挡住或找不到时，指出它在哪里", "Shows where it is when covered or lost"))
 
         let updatesAvailable = capabilities.updateServiceAvailable
         let unavailable = t("此版本不能自动更新", "This build cannot update itself")

@@ -3,11 +3,16 @@ import Foundation
 import ModelPlanSettings
 import ModelPlanDock
 import ModelPlanCockpitWeb
+import ModelPlanWire
 
 /// Strings owned by the normal-entry status menu and its fallback reading window.
 enum EngineRowsText {
     static let showQuotaWidget = SettingsText("Show Quota Bar", "显示额度条")
     static let hideQuotaWidget = SettingsText("Hide Quota Bar", "隐藏额度条")
+    /// The status menu's line below Show Quota Bar, present while the bar is switched on.
+    static let findQuotaWidget = SettingsText(
+        WireCatalogue.sentence("widget.findQuotaBar", locale: SettingsLanguage.english.rawValue)!,
+        WireCatalogue.sentence("widget.findQuotaBar", locale: SettingsLanguage.chinese.rawValue)!)
     static let openGlance = SettingsText("Open Glance", "打开速览")
     static let putBack = SettingsText("Put back under the menu bar", "放回菜单栏下方")
     /// The widget menu's checkable item; the same stored setting as Settings' auto-collapse switch.

@@ -152,9 +152,18 @@ test('the five surfaces use one menu definition and the former lists and labels 
   const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
   const web = 'ModelPlanCockpitWeb/Sources/ModelPlanCockpitWeb/';
   const root = new URL('../../../native/', import.meta.url);
+  // #4671 brings one former line back, Find Quota Bar in the menu bar icon's menu: these two lines and no others.
+  const restored = { [app + 'SurfaceMenu.swift']: [
+    'case .findQuotaBar: return EngineRowsText.findQuotaWidget\n',
+    'case .findQuotaBar: id = "status.findQuotaWidget"\n'
+  ] };
   for (const folder of [app, web]) {
     for (const file of readdirSync(new URL(folder, root)).filter(name => name.endsWith('.swift'))) {
-      const source = native(folder + file);
+      let source = native(folder + file);
+      for (const line of restored[folder + file] ?? []) {
+        assert.equal(source.split(line).length, 2, line);
+        source = source.replace(line, '');
+      }
       assert.doesNotMatch(source, /\b(?:CockpitContextMenu|CockpitMenuTarget|StatusMenuRangeSelector|MenuRangeSummary|teStatusMenu|cockpitPlacementMenuItems|rangeTotalLine)\b/, file);
       assert.doesNotMatch(source, /Attach to menu bar|Float as window|Reset Position|Quota Bar Size|Find Quota Bar|Bring Deck Back|"(?:贴在菜单栏|独立窗口|重置位置|额度条大小|找回完整面板)"/, file);
       assert.doesNotMatch(source, /SettingsText\("Find Quota Bar"|EngineRowsText\.(?:findQuotaWidget|attachToMenuBar|resetPosition|widgetSize|rangeSelector|cockpitMenu)/, file);
@@ -163,7 +172,7 @@ test('the five surfaces use one menu definition and the former lists and labels 
   }
   assert.match(native(app + 'CommunityCockpitApplicationFactory.swift'), /SurfaceMenu\.deck\(moved: page\.isAwayFromMark\)/);
   assert.match(native(app + 'StaticDockPreviewHost.swift'), /SurfaceMenu\.widget\.items/);
-  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil, recovery: lifecyclePaused \? recovery : nil,\s*problem: problem\)/);
+  assert.match(native(app + 'EngineDockMenuApplication.swift'), /SurfaceMenu\.status\(hasUpdate: update != nil, quotaBarOn: widgetShown,\s*recovery: lifecyclePaused \? recovery : nil, problem: problem\)/);
   const host = native(app + 'EngineDockMenuApplication.swift');
   assert.match(host, /let surface = SurfaceMenu\.application/);
   assert.match(host, /windowMinimizeItem = NSMenuItem\(.*keyEquivalent: "m"\)/);
@@ -180,6 +189,31 @@ test('the five surfaces use one menu definition and the former lists and labels 
   assert.match(native(app + 'TEGlanceWindow.swift'), /override func performClose\(_ sender: Any\?\) \{ onDismiss\?\(\) \}/);
   assert.doesNotMatch(native(app + 'TEEntryRouter.swift'), /\bmenuClose\b/);
   assert.doesNotMatch(native(app + 'SurfaceMenu.swift'), /SettingsText\(/);
+});
+
+test('Find Quota Bar is a line of the menu bar icon menu only, while the Quota Bar is on (#4671)', () => {
+  const app = 'ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/';
+  const menu = native(app + 'SurfaceMenu.swift');
+  // Directly below Show Quota Bar, and only with the bar on.
+  assert.match(menu, /rows \+= \[\.openDeck, \.openGlance, \.showQuotaBar\]\s*if quotaBarOn \{ rows\.append\(\.findQuotaBar\) \}/);
+  assert.equal(menu.match(/rows\.append\(\.findQuotaBar\)|\[[^\]]*\.findQuotaBar[^\]]*\]/g).length, 1, 'no other surface lists it');
+  const host = native(app + 'EngineDockMenuApplication.swift');
+  assert.match(host, /actions: addingStatusFind\(to: actions, offered: widgetShown\)/);
+  // The line is never disabled: Find runs while readings are paused too, and so does its shortcut.
+  assert.match(host, /!lifecyclePaused \|\| action == \.toggleDock \|\| inLaunchPause/);
+  const find = native(app + 'EngineDockMenuApplication+Help.swift').split('func findQuotaWidget() {')[1];
+  assert.doesNotMatch(find, /!(?:self\.)?lifecyclePaused/);
+  assert.match(find, /allowDockPresentation\(forFind: true\)/);
+  assert.match(native(app + 'EngineDockMenuApplication+Help.swift'), /func addingStatusFind\([\s\S]*?guard offered else \{ return actions \}[\s\S]*?actions\[\.findQuotaBar\] = \{ \[weak self\] in\s*guard let self, self\.teStatusInputOwner == nil else \{ return \}\s*self\.findQuotaWidget\(\)/);
+  for (const file of ['CommunityCockpitApplicationFactory.swift', 'StaticDockPreviewHost.swift']) {
+    assert.doesNotMatch(native(app + file), /findQuotaBar|findQuotaWidget/, file);
+  }
+  assert.match(native(app + 'EngineRowsText.swift'), /static let findQuotaWidget = SettingsText\(\s*WireCatalogue\.sentence\("widget\.findQuotaBar", locale: SettingsLanguage\.english\.rawValue\)!,\s*WireCatalogue\.sentence\("widget\.findQuotaBar", locale: SettingsLanguage\.chinese\.rawValue\)!\)/);
+  const words = JSON.parse(readFileSync(new URL(
+    '../../../../cli/internal/catalogue/i18n/messages/widget/widget.findQuotaBar.json', import.meta.url), 'utf8'));
+  assert.deepEqual(words, { en: 'Find Quota Bar', 'zh-CN': '找到额度条' });
+  // Find moves nothing, so the shortcut's note says that it shows where the bar is.
+  assert.match(native(app + 'TEGeneralSection.swift'), /note: t\("额度条被挡住或找不到时，指出它在哪里", "Shows where it is when covered or lost"\)/);
 });
 
 test('the Deck only supplies an Open Glance action while the host is available (#3303)', () => {

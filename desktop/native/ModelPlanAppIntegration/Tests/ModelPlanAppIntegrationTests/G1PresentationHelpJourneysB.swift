@@ -127,7 +127,7 @@ private actor G1BEngine: EngineClient {
         let menu = try XCTUnwrap(app.liveStatusMenu)
         // This healthy synthetic fixture has no provider diagnostics or update action.
         // MENU-50 (WP-09): range selector, then the fixed items (the cockpit entry is off in this build).
-        let expected = ["打开完整面板", "打开速览", "显示额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"]
+        let expected = ["打开完整面板", "打开速览", "显示额度条", "找到额度条", "设置…", "关于 ModelPlan", "帮助…", "发送反馈…", "退出 ModelPlan"]
         func titles(_ menu: NSMenu) -> [String] {
             menu.items.filter { !$0.isSeparatorItem }.map(\.title)
         }
@@ -140,7 +140,7 @@ private actor G1BEngine: EngineClient {
         _ = try await app.settingsHost.application.editor.commit(SettingsB21Edit.language(.english))
         let english = titles(try XCTUnwrap(app.liveStatusMenu))
         XCTAssertGreaterThan(english.count, 1)
-        XCTAssertEqual(english, ["Open Deck", "Open Glance", "Show Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"])
+        XCTAssertEqual(english, ["Open Deck", "Open Glance", "Show Quota Bar", "Find Quota Bar", "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "Quit ModelPlan"])
         XCTAssertNotEqual(english, expected, "The check must reject English app-owned actions")
     }
 

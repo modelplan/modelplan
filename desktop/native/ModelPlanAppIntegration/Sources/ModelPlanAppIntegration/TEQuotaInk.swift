@@ -107,6 +107,9 @@ import ModelPlanWire
         text(sign, x: x, baseline: baseline, width: plate.width, size: size, color: .black, bold: true, align: .center)
     }
 
+    /// A mark that names without a current figure, or without any.
+    static let dimmedMark: CGFloat = 0.45
+
     /// The subscription's white mark, else the same monogram the card shows, at the size of its visible drawing.
     /// `byInk` sizes and centres what the image draws, not its box: some marks carry a margin of their own.
     func vendor(_ row: WireSurfaceRow, name: String, zaiMarkEnabled: Bool, center: CGPoint, side: CGFloat = 13,
@@ -121,7 +124,7 @@ import ModelPlanWire
         let size = CGSize(width: image.size.width * side / longest, height: image.size.height * side / longest)
         image.draw(in: CGRect(x: center.x - size.width * inked.midX, y: center.y - size.height * inked.midY,
                               width: size.width, height: size.height),
-                   from: .zero, operation: .sourceOver, fraction: dimmed ?? row.markDimmed ? 0.45 : 1, respectFlipped: true, hints: nil)
+                   from: .zero, operation: .sourceOver, fraction: dimmed ?? row.markDimmed ? Self.dimmedMark : 1, respectFlipped: true, hints: nil)
     }
 
     private static var inks: [String: CGRect] = [:]

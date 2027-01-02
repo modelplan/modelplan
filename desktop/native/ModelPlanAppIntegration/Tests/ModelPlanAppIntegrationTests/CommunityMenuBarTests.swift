@@ -276,14 +276,23 @@ import ModelPlanWire
         XCTAssertFalse(menu.menu.items[1].isEnabled)
         XCTAssertFalse(menu.menu.items[2].isEnabled)
         XCTAssertEqual(menu.menu.items[2].state, .off)
+        // #4671: with the Quota Bar on, Find Quota Bar follows Show Quota Bar and takes no shortcut.
+        menu.replace(with: SurfaceMenu.status(hasUpdate: false, quotaBarOn: true).items(language: .english,
+            actions: [.openDeck: {}, .settings: {}, .about: {}, .feedback: {}], checked: [.showQuotaBar: true]))
+        XCTAssertEqual(menu.menu.items.map { $0.isSeparatorItem ? "—" : $0.title }, [
+            "Open Deck", "Open Glance", "Show Quota Bar", "Find Quota Bar", "—",
+            "Settings…", "About ModelPlan", "Help…", "Send Feedback…", "—", "Quit ModelPlan",
+        ])
+        XCTAssertEqual(menu.menu.items.filter { !$0.keyEquivalent.isEmpty }.map(\.keyEquivalent), ["\r", ",", "q"])
+        XCTAssertEqual(menu.menu.items[3].accessibilityIdentifier(), "status.findQuotaWidget")
     }
 
     func testD695_TEStatusMenuDispatchesCommandsAndShowsUpdateFirst() {
         let menu = DockStatusMenu(labels: [:], handlers: [:])
         var dispatches: [String] = []
-        menu.replace(with: SurfaceMenu.status(hasUpdate: true).items(language: .english, actions: [
+        menu.replace(with: SurfaceMenu.status(hasUpdate: true, quotaBarOn: true).items(language: .english, actions: [
             .openDeck: { dispatches.append("deck") }, .openGlance: { dispatches.append("glance") },
-            .showQuotaBar: { dispatches.append("bar") },
+            .showQuotaBar: { dispatches.append("bar") }, .findQuotaBar: { dispatches.append("find") },
             .settings: { dispatches.append("settings") }, .about: { dispatches.append("about") },
             .help: { dispatches.append("help") }, .feedback: { dispatches.append("feedback") }],
             checked: [.showQuotaBar: true],
@@ -295,7 +304,7 @@ import ModelPlanWire
             XCTAssertTrue(item.isEnabled)
             menu.menu.performActionForItem(at: index)
         }
-        XCTAssertEqual(dispatches, ["update", "deck", "glance", "bar", "settings", "about", "help", "feedback"])
+        XCTAssertEqual(dispatches, ["update", "deck", "glance", "bar", "find", "settings", "about", "help", "feedback"])
     }
 
     private var now: Date { try! WireInstant("2026-10-29T00:00:30Z").date }

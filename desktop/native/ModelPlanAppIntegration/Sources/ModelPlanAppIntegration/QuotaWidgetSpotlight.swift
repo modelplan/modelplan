@@ -163,7 +163,8 @@ enum QuotaWidgetSpotlightEnd: Equatable { case timeout, input, withdrawn, unavai
         phase = .revealing; lastEnd = nil
         onActiveChange?(true)
         task = Task { @MainActor [weak self] in
-            guard let self else { return }
+            // A request ended or replaced before its first run prepares nothing: `prepare` can switch presentation on (#4671).
+            guard let self, self.generation == current, !Task.isCancelled else { return }
             guard await prepare(), self.generation == current, !Task.isCancelled else {
                 if self.generation == current { self.finish(.unavailable) }
                 return
