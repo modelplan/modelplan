@@ -5,7 +5,7 @@ import ModelPlanWire
 /// #3761: the offer of the two tool plugins at the end of the first run, one line per tool. It lives as long as the
 /// first-run page and installs through the consent controller, as Settings does: nothing is sent before the confirmation.
 @MainActor final class FirstRunPluginOffer {
-    private static let tools: [(plugin: WirePluginTool, provider: String)] = [(.codex, "codex"), (.claudeCode, "claude")]
+    private static let tools: [WirePluginTool] = [.codex, .claudeCode]
     private enum State {
         case confirm(UUID), sending, unverified, result(WirePluginInstallStatus)
         var confirmation: UUID? { if case .confirm(let id) = self { id } else { nil } }
@@ -53,7 +53,7 @@ import ModelPlanWire
 
     /// One press on an offer line. `id` is the plugin's wire name.
     func perform(id: String, step: String) {
-        guard offered.contains(id), let tool = Self.tools.first(where: { $0.plugin.rawValue == id })?.plugin else { return }
+        guard offered.contains(id), let tool = Self.tools.first(where: { $0.rawValue == id }) else { return }
         switch step {
         case "install":
             if case .result(.installed)? = states[id] { return }
@@ -86,9 +86,9 @@ import ModelPlanWire
     /// The lines of the page. `ready` names the tools that are on this Mac with an allowed sign-in, and is empty until
     /// the first run is at its end.
     func lines(ready: Set<String>, language: SettingsLanguage) -> [[String: Any]] {
-        Self.tools.compactMap { tool, provider -> [String: Any]? in
+        Self.tools.compactMap { tool -> [String: Any]? in
             let id = tool.rawValue
-            guard ready.contains(provider) else { return nil }
+            guard let provider = GeneratedProviders.catalogue.provider(idOrAlias: id)?.id, ready.contains(provider) else { return nil }
             if !offered.contains(id) {
                 guard eligible, controller.canRequestPlugin, installed(tool) == false else { return nil }
                 offered.insert(id)

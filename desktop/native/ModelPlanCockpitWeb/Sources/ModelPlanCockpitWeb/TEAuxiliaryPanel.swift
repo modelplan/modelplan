@@ -184,7 +184,7 @@ import WebKit
         case ("firstRunRetry", nil, nil): .retryEngine
         case ("firstRunDeck", nil, nil): .openDeck
         case ("firstRunPlugin", let tool?, let step?)
-            where ["codex", "claude-code"].contains(tool) && ["install", "confirm", "cancel"].contains(step):
+            where WirePluginTool(rawValue: tool).isKnown && ["install", "confirm", "cancel"].contains(step):
             .plugin(tool: tool, step: step)
         case ("manage", let tool?, let action?) where ["allow", "permissions", "retry", "update"].contains(action):
             .manage(tool: tool, action: action)

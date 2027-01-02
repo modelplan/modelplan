@@ -618,7 +618,7 @@ for (const [locale, words] of Object.entries(offered)) {
       // While a tool waits there is no offer, whatever the host sent.
       await push(page, state(lines, [...all, tool('cursor', 'Cursor', { attached: false, status: 'waiting', actions: ['allow'] })]));
       await expect(page.locator('[data-first-offer]')).toHaveCount(0);
-      for (const bad of [[{ ...lines[0], tool: 'kiro' }], [{ ...lines[0], keys: [{ ...lines[0].keys[0], step: 'run' }] }], 'codex']) {
+      for (const bad of [[{ ...lines[0], tool: 'Not a tool' }], [{ ...lines[0], keys: [{ ...lines[0].keys[0], step: 'run' }] }], 'codex']) {
         expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state(bad))).toBe(false);
       }
     });

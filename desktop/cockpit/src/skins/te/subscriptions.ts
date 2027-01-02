@@ -11,11 +11,10 @@ const states = ['reading', 'stopped', 'waiting', 'failed', 'signed-out', 'not-fo
 /** #2976, first-run page only: what the tool's own quota consent stands at. `default`: read without a decision; `unsure`: maybe; `none`: no path. */
 const quotaConsents = ['ask', 'allowed', 'default', 'unsure', 'none'] as const;
 const firstRunEngines = ['ready', 'looking', 'failed', 'stopped'] as const;
-const pluginTools = ['codex', 'claude-code'] as const;
 const pluginSteps = ['install', 'confirm', 'cancel'] as const;
 /** #3761: one line of the first run's plugin offer, in the host's words. */
 type PluginLine = {
-  tool: typeof pluginTools[number]; text: string;
+  tool: string; text: string;
   keys: { step: typeof pluginSteps[number]; label: string; spoken?: string; enabled: boolean }[];
 };
 type Route = typeof routes[number];
@@ -100,8 +99,8 @@ export function validSubscriptions(value: Record<string, unknown>, open = false)
   }
   if (value.firstRunEngine !== undefined && !oneOf(value.firstRunEngine, firstRunEngines)) return false;
   const offers = value.firstRunOffers;
-  if (offers !== undefined && (!Array.isArray(offers) || offers.length > pluginTools.length || !offers.every(line => line &&
-    oneOf(line.tool, pluginTools) && bounded(line.text, 512) && Array.isArray(line.keys) && line.keys.length <= 2 &&
+  if (offers !== undefined && (!Array.isArray(offers) || offers.length > 2 || !offers.every(line => line &&
+    typeof line.tool === 'string' && /^[a-z][a-z0-9-]{0,63}$/.test(line.tool) && bounded(line.text, 512) && Array.isArray(line.keys) && line.keys.length <= 2 &&
     line.keys.every((key: Record<string, unknown>) => key && oneOf(key.step, pluginSteps) && bounded(key.label, 128) &&
       (key.spoken === undefined || bounded(key.spoken, 128)) && typeof key.enabled === 'boolean')))) return false;
   if (value.subscriptionFocus !== undefined && !bounded(value.subscriptionFocus, 128)) return false;
