@@ -2,6 +2,7 @@
 package surfaces
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -129,5 +130,42 @@ func TestPerModelQuotasAfterAFailedReadSayThatNothingCanBeRead(t *testing.T) {
 		if code == rows.CodeLoginExpired && (!strings.Contains(spoken.EN, "Sign-in expired") || !strings.Contains(spoken.ZH, "登录过期") || strings.Contains(spoken.EN, "was 20%")) {
 			t.Errorf("%s: spoken %+v", code, spoken)
 		}
+	}
+}
+
+// #4698: after a previewed reset the headline is chosen again, as without a preview, from all model quotas.
+func TestAPreviewChoosesTheHeadlineAgainAfterEachReset(t *testing.T) {
+	flash, pro := model("Flash", 20), model("Pro", 0)
+	flash.ResetsAt, pro.ResetsAt = in(4*hour), in(2*hour)
+	p := project(sub{tool: "antigravity", plan: "pro", windows: []rows.WindowInput{flash, pro}})
+	ids := map[string]string{}
+	for _, w := range p.Rows[0].Accounts[0].Windows {
+		ids[w.Label.EN] = w.ID
+	}
+	for _, tc := range []struct {
+		name   string
+		after  time.Duration
+		window string
+		said   rows.Text
+		left   int
+	}{
+		{"before both resets", hour, "Pro", text("Pro已用完，1时后恢复", "Pro used up, back in 1h"), 0},
+		{"between the resets", 3 * hour, "Flash", text("Flash剩 20%", "Flash 20% left"), 20},
+		{"after both resets", 5 * hour, "Pro", text("Pro剩 100%", "Pro 100% left"), 100}, // equal: the first row
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			row := provedAt(p, now, func(q *Input) { q.Params.At = in(tc.after) }).Widget.Rows[0]
+			card := row.Card
+			if card.Conclusion != tc.said || card.MainWindowID != ids[tc.window] {
+				t.Errorf("card says %+v of %q, want %+v of %s (%q)", card.Conclusion, card.MainWindowID, tc.said, tc.window, ids[tc.window])
+			}
+			left, used := fmt.Sprintf(" · Remaining %d%% · ", tc.left), fmt.Sprintf(" · Used %d%% · ", 100-tc.left)
+			if !strings.Contains(card.MenuLine.EN, left) || !strings.Contains(card.UsedMenuLine.EN, used) {
+				t.Errorf("menu %+v and %+v, want%sand%s", card.MenuLine, card.UsedMenuLine, left, used)
+			}
+			if row.Speech == nil || row.Speech.Window != same(tc.window) {
+				t.Errorf("tile speaks %+v, want %s", row.Speech, tc.window)
+			}
+		})
 	}
 }

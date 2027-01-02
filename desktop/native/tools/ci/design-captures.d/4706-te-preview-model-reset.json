@@ -1,0 +1,23 @@
+{
+  "id": "4706-te-preview-model-reset",
+  "surfaces": [],
+  "filter": "DesignCapture3051/testHostedDesignCapture4706PreviewModelReset",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "preview-model-reset-card-silver-en-US.png",
+    "preview-model-reset-card-silver-zh-CN.png",
+    "preview-model-reset-card-black-en-US.png",
+    "preview-model-reset-card-black-zh-CN.png",
+    "preview-model-reset-card-after-both-silver-en-US.png",
+    "preview-model-reset-card-after-both-silver-zh-CN.png",
+    "preview-model-reset-card-after-both-black-en-US.png",
+    "preview-model-reset-card-after-both-black-zh-CN.png"
+  ],
+  "verifier": null
+}

@@ -344,6 +344,78 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    /// #4698: two model quotas that reset at different times, on the card while the time strip is held between the two
+    /// resets and after both. The app holds the engine's reading of now, and the card is the engine's for the held time.
+    /// The lines are checked in every run; the pictures need an output directory. No menu picture: every menu line is
+    /// that of the reading now.
+    func testHostedDesignCapture4706PreviewModelReset() async throws {
+        let scenario = try XCTUnwrap(json("desktop/native/tools/ci/design-captures.d/4706-te-preview-model-reset.json") as? [String: Any])
+        let outputs = try XCTUnwrap(scenario["outputs"] as? [String])
+        let out = ProcessInfo.processInfo.environment["MODELPLAN_DESIGN_CAPTURE_OUT"].map {
+            URL(fileURLWithPath: $0, isDirectory: true)
+        }
+        if let out {
+            try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
+        }
+        let reading = try teHoverCard("modelsApart")
+        var windows: [DockQuotaWindowInput] = [], ids: [String: String] = [:]
+        for window in reading.windows {
+            let id = try XCTUnwrap(window.windowId), name = try XCTUnwrap(window.hover).name.en
+            let left = try XCTUnwrap(window.remainingFraction) * 100
+            var fact = DockQuotaWindowInput(id: id, period: .week, label: name, remainingPercent: left,
+                resetsAt: wall.addingTimeInterval(name == "Pro" ? 2 * 3600 : 4 * 3600), durationSeconds: 604_800)
+            fact.isGeneral = false
+            windows.append(fact)
+            ids[name] = id
+        }
+        var input = DockInstrumentInput(id: Self.ref(0), name: reading.name.en, windows: windows)
+        input.dataState = .fresh
+        let flashID = try XCTUnwrap(ids["Flash"]), proID = try XCTUnwrap(ids["Pro"])
+        let flash = "dock.card.quota.quota:" + flashID, pro = "dock.card.quota.quota:" + proID
+
+        var written: [String] = []
+        for (suffix, card, hours) in [("", "modelsBetweenResets", 3.0), ("-after-both", "modelsAfterResets", 5.0)] {
+            var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "")
+            row.surfaceCard = reading
+            row.previewCard = try teHoverCard(card)
+            let scene = SuppliedScene(name: card, row: row)
+            for finish in Self.finishes {
+                for (locale, language) in Self.locales {
+                    let file = "preview-model-reset-card\(suffix)-\(finish.name)-\(locale).png"
+                    written.append(file)
+                    try await withSuppliedCard(scene, appearance: finish.appearance, language: language,
+                                               preview: wall.addingTimeInterval(hours * 3600)) { view in
+                        let english = language == .english
+                        func line(_ name: String) -> String? {
+                            view.subviews.compactMap { $0 as? NSTextField }
+                                .first { $0.accessibilityIdentifier() == "dock.card.text." + name }?.stringValue
+                        }
+                        func quota(_ id: String) -> String? {
+                            view.subviews.first { $0.accessibilityIdentifier() == id }?.accessibilityHelp()
+                        }
+                        if suffix.isEmpty {
+                            XCTAssertEqual(line("te.conclusion"), english ? "Flash 20% left" : "Flash剩 20%", file)
+                            XCTAssertEqual(line("te.basis"), english ? "resets in 1h · 14:30" : "1时后恢复 · 14:30", file)
+                            XCTAssertEqual(line("legend.quota"), english ? "quota left 20%" : "额度剩 20%", file)
+                            XCTAssertEqual(line("legend.time"), english ? "time left 1%" : "本周期时间剩 1%", file)
+                            XCTAssertEqual(quota(flash), english ? "20% · in 1h" : "20% · 1时后", file)
+                        } else {
+                            XCTAssertEqual(line("te.conclusion"), english ? "Pro 100% left" : "Pro剩 100%", file)
+                            XCTAssertNil(line("te.basis"), file)
+                            XCTAssertEqual(line("legend.quota"), english ? "quota left 100%" : "额度剩 100%", file)
+                            XCTAssertNil(line("legend.time"), file)
+                            XCTAssertEqual(quota(flash), "100%", file)
+                        }
+                        XCTAssertEqual(quota(pro), "100%", file)
+                        let image = try self.draw(card: view)
+                        if let out { try self.write(image, to: out.appendingPathComponent(file)) }
+                    }
+                }
+            }
+        }
+        XCTAssertEqual(written.sorted(), outputs.sorted(), "the capture writes the registry's pictures")
+    }
+
     // MARK: - The checks that run in every test run
 
     /// The peak card's row comes from the cockpit's reply, which only the app can be given; no output directory is needed.
@@ -1838,7 +1910,7 @@ struct WidgetTableRow: Decodable {
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,
-                                  _ body: @MainActor (DockCardView) throws -> Void) async throws {
+                                  preview: Date? = nil, _ body: @MainActor (DockCardView) throws -> Void) async throws {
         let input = scene.row.input
         let subscription = scene.subscription ?? SettingsSubscription(id: input.id, name: .init(input.name, input.name))
         let content = SuppliedContent(.init(snapshot: .init(inputs: [input], subscriptions: [subscription],
@@ -1853,6 +1925,7 @@ struct WidgetTableRow: Decodable {
         _ = try await store.update { p in p.language = language; p.te.appearance = appearance }
         let coordinator = SettingsApplicationCoordinator(store: store) { host.apply($0) }
         await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
+        host.setTETapePreview(preview)
         try presentSyntheticHostCard(host, id: input.id)
         try body(host.card)
     }
