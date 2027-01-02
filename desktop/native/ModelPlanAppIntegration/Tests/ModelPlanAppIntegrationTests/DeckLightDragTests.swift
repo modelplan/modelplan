@@ -71,13 +71,38 @@ import XCTest
         page.onDisplayTaken = { target = $0 }
         page.makeNativeDeck = { _ in mount }
         page.deckLightFollows = { follows }
-        tearDownOnMain { page.discard() }
         page.open()
         XCTAssertTrue(page.hasNativeDeck, "fixture: the native Deck")
-        let deck = Deck(page: page, metal: mount.metal, window: try XCTUnwrap(page.window), area: try XCTUnwrap(page.dragRegion))
+        let window = try XCTUnwrap(page.window)
+        discardOnTearDown(page, window)
+        let deck = Deck(page: page, metal: mount.metal, window: window, area: try XCTUnwrap(page.dragRegion))
         deck.area.buttonHeld = { true }
         deck.area.systemDrag = { _, _ in }
         return deck
+    }
+
+    /// Discards the Deck at teardown, then waits until the window server has dropped its panel and shadow. AppKit can finish
+    /// closing before the server does, and the window observer looks straight after the last teardown block.
+    private func discardOnTearDown(_ page: CockpitWindowController, _ window: NSWindow) {
+        // Read now: a page that fails to load discards itself and lets go of its window.
+        let numbers = Set(([window] + (window.childWindows ?? [])).map(\.windowNumber))
+        tearDownOnMain {
+            page.discard()
+            let deadline = ContinuousClock.now + .seconds(2)
+            while !numbers.isDisjoint(with: Self.windowsOnScreen()) {
+                if ContinuousClock.now >= deadline {
+                    return XCTFail("Deck windows still on screen after closing: \(numbers.intersection(Self.windowsOnScreen()))")
+                }
+                try? await Task.sleep(for: .milliseconds(10))
+            }
+        }
+    }
+
+    /// This process's windows on screen, read as the window observer reads them.
+    private static func windowsOnScreen() -> Set<Int> {
+        let rows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]] ?? []
+        let own = rows.filter { ($0[kCGWindowOwnerPID as String] as? Int) == Int(getpid()) }
+        return Set(own.compactMap { $0[kCGWindowNumber as String] as? Int })
     }
 
     private func lamp(_ window: CGRect, on screen: CockpitScreen) throws -> TEDeckLight.Lamp {
