@@ -2,9 +2,11 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/modelplan/modelplan/cli/internal/speed"
 )
@@ -16,6 +18,7 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 		runsOn     = iota // the same engine throughout
 		newEngine         // the app stopped and started its engine, as for a locked screen
 		appStarted        // the app was closed and opened again
+		twoDays    = 2 * 24 * 60
 	)
 	for _, tc := range []struct {
 		name   string
@@ -23,7 +26,7 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 		turnAt int
 		want   speed.BindingReason
 	}{
-		{"the app was closed when the turn was made", appStarted, 90, speed.AppAbsent},
+		{"the app was closed for two days when the turn was made", appStarted, 24 * 60, speed.AppAbsent},
 		{"the app ran on and had no reading", runsOn, 90, speed.BeforeCutoff},
 		{"the app stayed open and restarted its engine", newEngine, 90, speed.BeforeCutoff},
 		// The app noted itself at minute 1; a start soon after proves no absence.
@@ -31,6 +34,9 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			j := newBindingJourney(t)
+			// Two days of journey, on a ledger older than all of it.
+			j.start = j.start.Add(-48 * time.Hour)
+			j.write(speed.PerfPath(j.st.Dir), fmt.Sprintf(`{"schemaVersion":1,"since":%q,"rows":[]}`, j.start.Add(-2*time.Hour).Format(time.RFC3339)), j.start)
 			j.rewriteLogin(0)
 			j.verify(0, accountA)
 			j.observe(1)
@@ -45,8 +51,8 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 				appProcess = func() int { return process() + 1 }
 				j.restart()
 			}
-			ref := j.verify(200, accountA)
-			j.observe(201)
+			ref := j.verify(twoDays, accountA)
+			j.observe(twoDays + 1)
 			got := j.usage(ref)
 			if len(got.accounts) != 0 || got.reasons[tc.want] != got.total {
 				t.Fatalf("accounts %v, reasons %v; want all %d tokens without an account as %q", got.accounts, got.reasons, got.total, tc.want)
@@ -61,7 +67,7 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 			}
 			// Later passes and another restart keep what was decided.
 			j.restart()
-			j.observe(300)
+			j.observe(twoDays + 100)
 			if again := j.usage(ref); again.reasons[tc.want] != again.total {
 				t.Fatalf("after another start: %v", again.reasons)
 			}
