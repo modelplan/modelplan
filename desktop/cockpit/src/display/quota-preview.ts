@@ -3,6 +3,11 @@ import { projectedRemaining } from './events.js';
 import { usageOnly } from './quota.js';
 import { lapsesAt, planSlot, planWide, quotaCells, type QuotaRow, type QuotaWindow } from './quota.js';
 
+// Preview entries are relative to the original reading, independent of its freshness timeline.
+export function previewConclusion(row: QuotaRow, instant: number) {
+  return row.preview?.filter(entry => Date.parse(entry.from) <= instant).at(-1)?.conclusion ?? row.initialConclusion;
+}
+
 /** A null preview keeps the engine verdict. Only a scrubbed moment projects the readings forward. */
 export function meteredAt(row: QuotaRow, now: number, preview: number | null) {
   if (preview === null || row.account?.kind === 'api') return row.display.payAsYouGo;

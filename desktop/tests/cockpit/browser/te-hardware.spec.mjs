@@ -1574,7 +1574,7 @@ test('the design captures read the same lamps from the page as the native frame 
   await settled({ 'key-all-lamp': 'off', 'key-sub-1-lamp': 'orange', 'key-page-usage-lamp': 'orange' });
 });
 
-test('the count-only design captures wait for each page to show its local counts (#2400)', async ({ page }) => {
+test('the count-only design captures wait for the correct page and subscription (#2400)', async ({ page }) => {
   const script = edgeCountsShown;
   const states = ['quota-all', 'quota-single', 'usage', 'where', 'models'];
   // Exactly the state on screen is shown, so a capture cannot be taken one page too early.
@@ -1587,7 +1587,8 @@ test('the count-only design captures wait for each page to show its local counts
   const uncounted = structuredClone(data);
   uncounted.history.localCounts = [];
   expect(await receive('display', { data: uncounted })).toBe(true);
-  await shown([]);
+  // Removing local token counts leaves the quota readings intact.
+  await shown(['quota-all']);
   expect(await receive('display', { data })).toBe(true);
   await press('key-sub-1');
   await shown(['quota-single']);

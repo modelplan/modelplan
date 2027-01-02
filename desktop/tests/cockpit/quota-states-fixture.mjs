@@ -3,8 +3,8 @@
 // load, visibility, the seen list, the detected tools, then the display. The words the page is checked for live in
 // tests/shared/states/quota.json, never here.
 import { acceptanceFixture } from './acceptance-fixture.mjs';
-import { causeWords } from './quota-display-fixture.mjs';
-import { appearance, commands, pageId, sampleWithDetails, shell } from './fixture.mjs';
+import { causeWords, withQuotaDisplay } from './quota-display-fixture.mjs';
+import { appearance, commands, pageId, rawCommands, sampleWithDetails, shell } from './fixture.mjs';
 
 /** A Wednesday, so that "Thu 12:42" and "Fri 15:30" are days ahead. The specs run the page in UTC. */
 export const NOW = '2026-12-23T10:40:00Z';
@@ -116,9 +116,9 @@ export function scene(subs, { hidden = [], seen, detected, scope, busy, readersO
   data.details.resetEvents = resetEvents;
   data.details.peaks = peaks;
   if (resetCards) data.details.subscriptions = Object.entries(resetCards).map(([id, count]) => {
-    const expiresAt = after(1440);
+    const expiresAt = after(1440, now);
     return { subscriptionRef: refOf(id), credits: null, today: [], resetCounts: [], resetCards: { state: 'complete', count, earliestExpiresAt: expiresAt, truncated: false,
-      sources: [{ source: 'codex-account', observedAt: after(-1) }],
+      sources: [{ source: 'codex-account', observedAt: after(-1, now) }],
       items: Array.from({ length: count }, (_, i) => ({ id: (i + 1).toString(16).padStart(64, '0'), expiresAt })) } };
   });
   if (readersOff) {
@@ -146,6 +146,20 @@ export const resetEvent = (status, at, { rowId = 'codex' } = {}) => ({ version: 
 export const weekdayPeaks = (rowId, status = 'published') => ['23', '24', '25', '28', '29', '30'].map(day =>
   ({ rowId, status, startsAt: `2026-12-${day}T10:00:00Z`, endsAt: `2026-12-${day}T18:00:00Z` }));
 
+/** Attach the engine's statements to a single subscription at the scene's live clock. */
+export function withVerdict(what, conclusion, windows = {}, preview) {
+  const data = withQuotaDisplay(what.data);
+  const account = data.projection.rows[0].accounts[0];
+  const display = account.quotaDisplay.findLast(entry => !entry.from || entry.from <= what.now);
+  display.conclusion = conclusion;
+  for (const window of display.windows) {
+    const statement = windows[window.id] ?? (window.id === conclusion.windowId ? conclusion : undefined);
+    if (statement) window.conclusion = statement;
+  }
+  if (preview) account.quotaConclusionPreview = preview;
+  return { ...what, data };
+}
+
 /** Opens the Deck's Quota page and delivers one scene. `receive` sends further messages. `query` adds to the page's address. */
 export async function openDeck(page, what, locale, { expect, query = '' }) {
   await page.clock.setFixedTime(new Date(what.now));
@@ -154,7 +168,7 @@ export async function openDeck(page, what, locale, { expect, query = '' }) {
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   await page.goto('/?skin=te&form=deck&pageId=' + pageId + query);
-  const send = commands();
+  const send = what.data.projection.rows[0]?.accounts[0]?.quotaDisplay ? rawCommands() : commands();
   const receive = async (type, payload) => expect(await page.evaluate(raw => window.modelPlanCockpit.receive(raw)
     ? null : window.modelPlanCockpit.reject(), send(type, payload)), type + ' rejected').toBeNull();
   const settings = { ...appearance, theme: what.theme ?? 'day', locale, reduceMotion: true };
@@ -180,4 +194,30 @@ export async function screenText(page) {
           (getComputedStyle(node).display === 'inline' ? '' : '\n');
     return walk(screen);
   })).replace(/[ \t ]+/g, ' ').replace(/ ?\n[ \n]*/g, '\n').trim();
+}
+
+/** The engine's daily readings and verdict for the selected subscription, independently of its token history. */
+export function quotaHistoryScene({ id = 'codex', kind = 'week', today = { state: 'complete', usedPercent: 12 },
+  first = false, incomplete = false, weeks, resetCards, showUsed = false, now = '2026-12-29T10:40:00Z' } = {}) {
+  const reset = after((first ? 7 : kind === 'month' ? 27 : 4) * 1440 - 60, now);
+  const subscription = sub(id, { observed: after(-1, now), windows: [win('five', { reset: after(120, now) }),
+    ...(kind ? [win(kind, { left: 52, reset })] : [])] });
+  const what = scene([subscription], { scope: id, history: true, now, resetCards, showUsed });
+  const { data } = what;
+  data.calculatedOn = now.slice(0, 10);
+  if (kind) {
+    const days = first || id === 'cursor' ? [] : [
+      { day: after(-3 * 1440, now).slice(0, 10), state: 'complete', usedPercent: 6 },
+      { day: after(-2 * 1440, now).slice(0, 10), state: 'complete', usedPercent: 21 },
+      { day: after(-1440, now).slice(0, 10), ...(incomplete ? { state: 'not_enough_readings' } : { state: 'complete', usedPercent: 9 }) },
+    ];
+    if (id !== 'cursor') days.push({ day: data.calculatedOn, today: true, ...today });
+    data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: kind, kind: KINDS[kind].role,
+      usedPercent: 48, days }];
+  }
+  if (weeks) {
+    data.history.cycles = [{ subscriptionRef: subscription.ref, kind: 'weekly', attribution: 'unattributed',
+      cycles: [], pastQuotaWeeks: weeks }];
+  }
+  return what;
 }

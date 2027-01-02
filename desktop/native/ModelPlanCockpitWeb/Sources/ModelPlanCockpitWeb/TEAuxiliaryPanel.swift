@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanTEShell
+import ModelPlanWire
 import OSLog
 import WebKit
 
@@ -14,7 +15,8 @@ import WebKit
 /// Hosts the glass of the one-page first run in the native TE window.
 @MainActor public final class TEAuxiliaryPanel: NSObject, WKNavigationDelegate, NSWindowDelegate {
     public enum Intent: Equatable {
-        case manage(tool: String, action: String), subscriptions, retryEngine
+        case manage(tool: String, action: String), subscriptions, retryEngine, openDeck
+        case plugin(tool: String, step: String)
     }
     struct Request: Decodable {
         let action: String
@@ -103,7 +105,11 @@ import WebKit
 
     private func refreshChrome() {
         if let window, window.title != title { window.title = title }
-        footer?.stringValue = chinese
+        // #3761: beside the plugin offer the footer keeps only its sentence about upload.
+        let offering = (state["firstRunOffers"] as? [Any])?.isEmpty == false
+        footer?.stringValue = offering
+            ? WireCatalogue.sentence("general.noHistoryUploaded", locale: state["locale"] as? String ?? "en")!
+            : chinese
             ? "读取额度周期、余量和重置时间，只在这台 Mac 上保存。\n不上传额度记录，不改任何工具的设置。"
             : "Reads quota periods, remaining amounts and reset times. Keeps them on this Mac.\nNo quota history is uploaded. Tool settings stay as they are."
     }
@@ -176,6 +182,10 @@ import WebKit
         switch (request.action, request.key, request.value) {
         case ("firstRunSubscriptions", nil, nil): .subscriptions
         case ("firstRunRetry", nil, nil): .retryEngine
+        case ("firstRunDeck", nil, nil): .openDeck
+        case ("firstRunPlugin", let tool?, let step?)
+            where WirePluginTool(rawValue: tool).isKnown && ["install", "confirm", "cancel"].contains(step):
+            .plugin(tool: tool, step: step)
         case ("manage", let tool?, let action?) where ["allow", "permissions", "retry", "update"].contains(action):
             .manage(tool: tool, action: action)
         default: nil

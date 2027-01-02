@@ -5,7 +5,6 @@ import { modelKeys } from '../../../cockpit/.tmp/compiled/src/skins/te/quota.js'
 import { modelMap } from '../../../cockpit/.tmp/compiled/src/skins/te/models.js';
 import { usageHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/usage.js';
 import { whereHTML } from '../../../cockpit/.tmp/compiled/src/skins/te/where.js';
-import { renderHomeUsage } from '../quota-page-fixture.mjs';
 
 globalThis.document ??= { createElement: () => ({ getContext: () => null }) };
 const now = new Date(2026, 11, 17, 12).getTime();
@@ -115,44 +114,6 @@ const unboundEntry = (source, over = {}) => ({ source, subscriptionRef: null, st
 const claude = { id: 'claude-account', account: { subscriptionRef: 'claude-account' },
   row: { id: 'claude', name: { en: 'Claude Code', zh: 'Claude Code' } }, consent: false };
 
-test('#2609 Quota never calls a subscription unused while its tool has unassigned history, in both languages', () => {
-  const data = fixture(), measured = { state: 'measured', tokens: 0, unit: 'total' };
-  data.history.subscriptions[0].usage = { today: measured, recent7d: measured, recent30d: measured };
-  data.history.usage.today = { bindings: [] };
-  data.history.usage.recent7d = { bindings: [] };
-  for (const [locale, none, noneTitle, label, title] of [
-    ['en', 'None on this Mac', 'No use on this Mac in this range', 'Unassigned history', /History can’t be linked to an account/],
-    ['zh-CN', '本机未用', '本机在此范围内未用', '记录未归到账号', /分不清历史属于哪个账号/],
-  ]) {
-    const readings = () => {
-      const home = renderHomeUsage({ appearance: { locale }, range: '30d', model: { data }, rows: [row], models: [] }, true, now, now);
-      // The All column and the selected account's own Today and 7 days rows.
-      return [home.column(row), ...home.detailRows(row)];
-    };
-    // Each reading looks at its own range, so the three ranges get the same history.
-    const history = bindings => {
-      for (const window of ['today', 'recent7d', 'recent30d']) data.history.usage[window].bindings = bindings;
-    };
-    history([unboundEntry('zcode')]);
-    for (const html of readings()) {
-      assert.ok(html.includes(label), locale + ' says the history is unassigned');
-      assert.match(html, title);
-      assert.ok(!html.includes(none) && !html.includes(noneTitle), locale + ' does not claim there was no use');
-    }
-    // Sessions without a token count are still use.
-    history([unboundEntry('zcode', { tokens: { total: 0, output: 0, complete: false } })]);
-    for (const html of readings()) assert.ok(html.includes(label));
-    // Another tool's history, or none at all in this range, leaves the measured zero as it was.
-    for (const bindings of [[unboundEntry('claude-code')], []]) {
-      history(bindings);
-      for (const html of readings()) assert.ok(html.includes(none) && !html.includes(label));
-    }
-    // Unassigned history in the 7 days alone marks that row only.
-    data.history.usage.recent7d.bindings = [unboundEntry('zcode')];
-    assert.deepEqual(readings().map(html => html.includes(label)), [false, false, true]);
-  }
-});
-
 test('#2610 Destination counts only the selected account’s unassigned history, in both languages', () => {
   const data = fixture(), usage = data.history.usage.recent30d, rows = [row, claude];
   data.subscriptions.push({ subscriptionRef: claude.id });
@@ -187,54 +148,17 @@ test('#2095 Models distinguishes an empty range from used models without publish
   assert.match(modelMap([unscored], unscored, null, false, 'en').html, /No chart data/);
 });
 
-test('#2095 Quota describes measured zero usage as local in both languages', () => {
-  const data = fixture(), measured = { state: 'measured', tokens: 0, unit: 'total' };
-  data.history.subscriptions[0].usage = { today: measured, recent7d: measured, recent30d: measured };
-  for (const [locale, label] of [['en', 'None on this Mac'], ['zh-CN', '本机未用']]) {
-    const { column } = renderHomeUsage({ appearance: { locale }, range: 'today', model: { data }, rows: [row] }, true, now);
-    assert.ok(column(row).includes(label));
-  }
-});
-
-test('#2592 the usage column describes usage only: a failed ZCode read is neither named there nor called unreported', () => {
-  const timedOut = { ...row, account: { ...row.account, lastFailure: { code: 'timeout' } } };
-  const firstFailure = { ...row, account: undefined, failed: true };
-  for (const [locale, noRecord, notReported, cannotRead] of [
-    ['en', 'No record', 'Not reported', "Can't read"], ['zh-CN', '没有记录', '不提供用量', '读不到'],
-  ]) {
-    const { column, detailRows } = renderHomeUsage({ appearance: { locale }, range: 'today', rows: [row] }, true, now, now);
-    const detailRow = item => detailRows(item).join('');
-    for (const draw of [column, detailRow]) {
-      // #2590: ZCode has a history source, so a gap never says that the vendor reports none; Kiro has no source.
-      assert.ok(draw(row).includes(noRecord) && !draw(row).includes(notReported), locale + ' names the gap only');
-      assert.ok(draw({ ...row, row: { ...row.row, id: 'kiro' } }).includes(notReported), locale + ' keeps the vendor label');
-      // #2501: a vendor with neither local history nor model usage keeps the label too.
-      const walletOnly = { ...row, row: { id: 'deepseek', kind: 'tool', name: { en: 'DeepSeek', zh: 'DeepSeek' } } };
-      assert.ok(draw(walletOnly).includes(notReported), locale + ' keeps the usual missing-usage label');
-      for (const failed of [timedOut, firstFailure]) {
-        const html = draw(failed).replaceAll('&#39;', "'");
-        assert.ok(html.includes(noRecord), locale + ' says there is no usage record');
-        assert.ok(!html.includes(notReported) && !html.includes(cannotRead), locale + ' says nothing about the quota read');
-      }
-    }
-  }
-});
-
-test('#2590 Quota and Usage agree on covered zero and missing history', () => {
+test('#2590 Usage distinguishes covered zero from missing history', () => {
   const member = { ...row, windows: [], display: { cells: [] }, account: { ...row.account, plan: {} } };
   const data = fixture();
   const zero = { state: 'measured', tokens: 0, unit: 'total' };
   const missing = { ...zero, state: 'not-reported' };
   data.history.subscriptions[0].usage = { today: zero, recent7d: missing, recent30d: missing };
   const blank = () => '';
-  for (const [range, expected] of [['today', /<b[^>]*>0/], ['7d', /No record/], ['30d', /No record/]]) {
-    const c = { appearance: { locale: 'en' }, local: name => name.en, text: key => key, range, model: { data }, rows: [member] };
-    const quota = renderHomeUsage(c, true, now).column(member);
+  for (const [range, expected] of [['today', /data-role="reading-number">0/], ['7d', /No record/], ['30d', /No record/]]) {
     const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
-    assert.match(quota, expected);
-    assert.match(usage, range === 'today' ? /data-role="reading-number">0/ : expected);
+    assert.match(usage, expected);
     assert.doesNotMatch(usage, /Not reported/);
-    assert.doesNotMatch(quota, /Not reported/, 'a ZCode range gap does not establish vendor capability');
   }
 });
 
@@ -243,13 +167,9 @@ test('#2590 vendor caption is independent of range and quota read state', () => 
   const blank = () => '';
   for (const id of ['zai', 'kiro']) for (const failed of [false, true]) for (const range of ['today', '7d', '30d']) {
     const member = { ...row, failed, row: { ...row.row, id }, account: { ...row.account, plan: {} } };
-    const c = { appearance: { locale: 'en' }, range, model: { data }, rows: [member] };
-    const quota = renderHomeUsage(c, true, now).column(member);
     const usage = usageHTML(data, [member], [member], undefined, [], now, now, range, 'en', blank, blank, blank).top;
-    for (const surface of [quota, usage]) {
-      assert.match(surface, /No record/);
-      assert.equal(surface.includes('Not reported'), id === 'kiro');
-    }
+    assert.match(usage, /No record/);
+    assert.equal(usage.includes('Not reported'), id === 'kiro');
   }
 });
 
@@ -409,8 +329,6 @@ test('#2590 retained Usage figures carry their delivery date', () => {
 test('#2590 a bound zero-output observation never keeps a total-token figure under output tokens', async () => {
   const { subscriptionUsageTotals } = await import('../../../cockpit/.tmp/compiled/src/skins/te/usage.js');
   const observed = (ref, total, output, complete = true) => ({ ...binding(ref, total, ref), tokens: { total, output, complete } });
-  const column = (data, locale, range) => renderHomeUsage({ appearance: { locale }, range, model: { data }, rows: allRows },
-    true, now).column(allRows[0]);
   // The second subscription's incomplete counts switch the whole page to output tokens. The first had input only,
   // whether or not its range summary counted it.
   for (const summary of [1000, 0]) {
@@ -423,13 +341,6 @@ test('#2590 a bound zero-output observation never keeps a total-token figure und
       assert.match(view.top, /data-reading-value="0" data-reading-unit="output:"/);
       assert.equal(rowSum(view), 500);
       assert.equal(heading(view), rangeName(key) + ' 500 output tokens');
-      for (const [locale, unit, unused] of [['en', 'output', /None on this Mac/], ['zh-CN', '输出', /本机未用/]]) {
-        assert.ok(column(data, locale, range).includes(`>0 <sup>${unit}</sup>`));
-        assert.doesNotMatch(column(data, locale, range), unused, 'input tokens were used');
-      }
     }
   }
-  // With nothing observed at all, the zero still says so.
-  const idle = allData([reading(0), reading(500)], [observed('account-0', 0, 0), observed('account-1', 500, 500, false)]);
-  assert.match(column(idle, 'en', '7d'), /None on this Mac/);
 });

@@ -185,9 +185,21 @@ func (s Style) announcedClock(now, at time.Time) string {
 	return clock
 }
 
+// announcedDay names an announcement without a clock time by its day alone (#4668); end is the end of that day.
+func (s Style) announcedDay(end time.Time) string {
+	day := end.AddDate(0, 0, -1).Local()
+	if s.T == EN {
+		return day.Format("Jan 2")
+	}
+	return fmt.Sprintf("%d月%d日", day.Month(), day.Day())
+}
+
 func (s Style) announcedQuota(e advise.Event, action string) string {
 	now := e.DerivedAt
 	when := s.announcedClock(now, *e.AnnouncedAt)
+	if e.AnnouncedDate {
+		when = s.announcedDay(*e.AnnouncedAt)
+	}
 	kind := s.qt().Kinds[e.Window]
 	if s.T == EN && (e.Window == "weekly" || e.Window == "monthly") {
 		kind = e.Window
@@ -368,10 +380,15 @@ func (s Style) AdviceLine(e advise.Event) string {
 			}
 			// The announcement's own time, in the user's zone; its label is in the publication's language.
 			at := e.At.Local()
-			if s.T.Pts == "pts" {
-				return fmt.Sprintf(t.Announced, "by "+at.Format("Jan 2 15:04"), pct(e.RemainingPercent), s.who(e)) + sep + act
+			english, chinese := "by "+at.Format("Jan 2 15:04"), fmt.Sprintf("%d月%d日 %s 前", at.Month(), at.Day(), at.Format("15:04"))
+			if e.AnnouncedDate {
+				end := *e.At
+				english, chinese = "by "+s.announcedDay(end), s.announcedDay(end)+" 前"
 			}
-			return fmt.Sprintf(t.Announced, fmt.Sprintf("%d月%d日 %s 前", at.Month(), at.Day(), at.Format("15:04")), s.who(e), pct(e.RemainingPercent)) + sep + act
+			if s.T.Pts == "pts" {
+				return fmt.Sprintf(t.Announced, english, pct(e.RemainingPercent), s.who(e)) + sep + act
+			}
+			return fmt.Sprintf(t.Announced, chinese, s.who(e), pct(e.RemainingPercent)) + sep + act
 		}
 		return fmt.Sprintf(t.Surplus, s.who(e), pct(e.RemainingPercent), s.dur(e.InMinutes)) + sep + act
 	case advise.SwitchBack:

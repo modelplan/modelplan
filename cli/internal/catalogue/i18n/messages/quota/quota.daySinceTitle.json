@@ -1,0 +1,4 @@
+{
+  "en": "{date}: used {used}% of the {quota} since the first reading at {time}.",
+  "zh-CN": "{date} 第一次读到额度是在 {time}，从那时起用了{quota}的 {used}%。"
+}

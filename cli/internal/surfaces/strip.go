@@ -9,7 +9,10 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
-type outage struct{ from, until *time.Time } // no until: not back within what is known
+type outage struct {
+	from, until *time.Time       // no until: not back within what is known
+	by          *rows.ResetEvent // the announcement until follows; nil: the window's regular reset
+}
 
 // inRange: the strip draws this instant now. It wakes the caller when that changes, at either end.
 func (b *builder) inRange(at *time.Time) bool {
@@ -219,8 +222,17 @@ func (b *builder) bands(m member, outages []outage) *wire.SurfaceLane {
 		}
 		return band
 	}
+	// An announced date has no time of day: its band names the day.
+	ends := func(band wire.SurfaceBand, o outage) wire.SurfaceBand {
+		if !m.old() && o.by != nil && o.by.Schedule.Precision == "date" {
+			day := b.latestTime(*o.until, o.by)
+			band.Time, band.TimeShort = &day, &day
+			return band
+		}
+		return timed(band, *o.until, false)
+	}
 	usable := true
-	var beyond *time.Time
+	var beyond outage
 	for _, o := range outages {
 		if o.from != nil {
 			if !b.inRange(o.from) {
@@ -231,15 +243,15 @@ func (b *builder) bands(m member, outages []outage) *wire.SurfaceLane {
 		}
 		usable = false
 		if !b.inRange(o.until) {
-			beyond = o.until
+			beyond = o
 			break
 		}
-		out.Bands = append(out.Bands, timed(wire.SurfaceBand{Usable: false, Until: o.until}, *o.until, false))
+		out.Bands = append(out.Bands, ends(wire.SurfaceBand{Usable: false, Until: o.until}, o))
 		usable = true
 	}
 	last := wire.SurfaceBand{Usable: usable}
-	if beyond != nil && beyond.After(b.in.Now) {
-		last = timed(last, *beyond, false)
+	if beyond.until != nil && beyond.until.After(b.in.Now) {
+		last = ends(last, beyond)
 	}
 	out.Bands = append(out.Bands, last)
 	for _, a := range b.announcements(m) {
@@ -275,11 +287,14 @@ func (b *builder) outages(m member) []outage {
 		return nil
 	}
 	list := []outage{}
+	var blocked *time.Time // until when a used-up quota blocks the subscription
 	if m.blocker != nil {
-		list = append(list, outage{until: m.returnsAt})
-		if m.returnsAt == nil {
+		until, by := b.usedUpReturn(m)
+		list = append(list, outage{until: until, by: by})
+		if until == nil {
 			return list
 		}
+		blocked = until
 	}
 	for _, d := range m.Windows {
 		i := slices.IndexFunc(m.account.Windows, func(w rows.Window) bool { return w.ID == d.ID })
@@ -287,10 +302,10 @@ func (b *builder) outages(m member) []outage {
 			continue
 		}
 		// Nothing is spent while another limit blocks the subscription, so a run-out inside that time does not happen.
-		if m.blocker != nil && d.RunsOutAt.Before(*m.returnsAt) {
+		if blocked != nil && d.RunsOutAt.Before(*blocked) {
 			continue
 		}
-		list = append(list, outage{from: d.RunsOutAt, until: m.account.Windows[i].ResetsAt})
+		list = append(list, b.runOutOutage(m, &m.account.Windows[i], d.RunsOutAt))
 	}
 	slices.SortStableFunc(list, func(a, b outage) int {
 		if a.from == nil || b.from == nil {
@@ -302,13 +317,22 @@ func (b *builder) outages(m member) []outage {
 	for _, o := range list {
 		if n := len(apart); n > 0 && !o.from.After(*apart[n-1].until) {
 			if o.until.After(*apart[n-1].until) {
-				apart[n-1].until = o.until
+				apart[n-1].until, apart[n-1].by = o.until, o.by
 			}
 			continue
 		}
 		apart = append(apart, o)
 	}
 	return apart
+}
+
+// runOutOutage ends at the window's effective reset (#4668). A run-out after an announced reset is still projected, and
+// lasts until the regular one.
+func (b *builder) runOutOutage(m member, w *rows.Window, from *time.Time) outage {
+	if at, by := b.reset(m, w); by != nil && from.Before(*at) {
+		return outage{from: from, until: at, by: by}
+	}
+	return outage{from: from, until: w.ResetsAt}
 }
 
 // days label the strip: "now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.

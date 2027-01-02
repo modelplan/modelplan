@@ -63,6 +63,8 @@ import ModelPlanWire
     private let focusRequest = UUID().uuidString
     /// #2976: the first-run page discloses the one path a press on "Allow reading" grants, so no second question follows.
     private let firstRun: Bool
+    /// #3761: the first-run page's offer of the two tool plugins; the host gives none to Settings.
+    var pluginOffer: FirstRunPluginOffer?
     private var pending: Pending?
     private enum Removal { case none, stopped, cleanupPending, removed }
 
@@ -551,7 +553,19 @@ import ModelPlanWire
             if firstRun { result["subscriptionFocusRequest"] = focusRequest }
         }
         if let pending { result["subscriptionPending"] = ["id": pending.id, "action": pending.action] }
+        if let pluginOffer {
+            let lines = pluginOffer.lines(ready: pluginTools(entries), language: language)
+            if !lines.isEmpty { result["firstRunOffers"] = lines }
+        }
         return result
+    }
+
+    /// #3761: once no tool on the page waits, the tools that are on this Mac and whose sign-in is allowed. As the page
+    /// does, this counts neither a declared group nor a dismissed row.
+    private func pluginTools(_ rows: [Row]) -> Set<String> {
+        let listed = rows.filter { !$0.isDeclared && !$0.dismissed }
+        if listed.contains(where: { $0.status == "waiting" && $0.quotaConsent != "none" }) { return [] }
+        return Set(listed.filter { $0.detected && $0.quotaConsent == "allowed" }.map(\.tool))
     }
 
     func cancel() {
@@ -561,6 +575,7 @@ import ModelPlanWire
 
     func factsChanged() {
         let controller = entry.controller
+        pluginOffer?.observe()
         if let facts = controller.facts, acceptedFacts != controller.acceptedFactsCallbackToken {
             acceptedFacts = controller.acceptedFactsCallbackToken
             for (id, notice) in notices { resolve(id, notice, facts: facts) }

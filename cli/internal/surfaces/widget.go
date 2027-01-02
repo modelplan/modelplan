@@ -84,8 +84,6 @@ func (b *builder) previewed(m member, now time.Time) member {
 	plan := m.plan()
 	if len(plan) == 0 && m.headline() != nil {
 		// A model-only card advances with the tape too.
-		said := *m.headline()
-		m.Headline = &said
 		for i := range m.account.Windows {
 			w := &m.account.Windows[i]
 			if w.ResetsAt == nil || w.ResetsAt.After(b.in.Now) || m.display(w) == nil || w.OneTime {
@@ -95,11 +93,8 @@ func (b *builder) previewed(m member, now time.Time) member {
 			w.RemainingPercent, w.ResetsAt = &left, nil
 			w.MCPRemaining = nil
 			m.display(w).State = rows.QuotaStateNormal
-			if w.ID == said.WindowID {
-				said.State = rows.QuotaStateNormal
-				said.Text = localized(catalogue.Message{Key: "hover.restarted", Params: map[string]any{"name": w.Label.ZH}}, catalogue.Message{Key: "hover.restarted", Params: map[string]any{"name": w.Label.EN}})
-			}
 		}
+		m.Headline = rows.HeadlineOf(m.account, m.Windows, b.in.Now) // which quota is the tightest may have changed
 		return m
 	}
 	for _, w := range slices.Concat(plan, m.counts()) {

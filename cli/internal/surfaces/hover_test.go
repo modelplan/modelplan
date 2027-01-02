@@ -260,6 +260,14 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	for name, delay := range map[string]time.Duration{"modelsBefore": 57 * hour, "modelsAfter": 59 * hour} {
 		cards[name] = provedAt(p, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
 	}
+	// #4698: between two resets the preview names the model that is still short.
+	sooner, later := model("Pro", 0), model("Flash", 20)
+	sooner.ResetsAt, later.ResetsAt = in(2*hour), in(4*hour)
+	apart := project(sub{tool: "antigravity", windows: []rows.WindowInput{later, sooner}})
+	cards["modelsApart"] = provedAt(apart, now).Widget.Rows[0].Card
+	for name, delay := range map[string]time.Duration{"modelsBetweenResets": 3 * hour, "modelsAfterResets": 5 * hour} {
+		cards[name] = provedAt(apart, now, func(q *Input) { q.Params.At = in(delay) }).Widget.Rows[0].Card
+	}
 	// The legacy presenter tests supply the engine's words for each source.
 	// A first failure has no subscription or quota, even when the legacy
 	// snapshot has a connection locator. Never pass its diagnostic prose on.

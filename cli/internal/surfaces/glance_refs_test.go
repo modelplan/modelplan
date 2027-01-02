@@ -79,10 +79,11 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 		ID: "confirmed-reset-no-time", Scene: sceneNames{},
 		Gaps: map[string]int{"a scene": 4573},
 	})
-	// #4668 has no shared scene until the engine names the announced time beside a run-out.
-	for _, id := range []string{"run-out-announced-reset", "run-out-announced-reset-passed"} {
-		out = append(out, glanceRef{ID: id, Scene: sceneNames{}, Gaps: map[string]int{"a scene": 4668}})
-	}
+	// #4668: after the announced time the row reads the run-out line in the words that #4257 brings, so it has no scene yet.
+	out = append(out, glanceRef{
+		ID: "run-out-announced-reset-passed", Scene: sceneNames{},
+		Gaps: map[string]int{"a scene": 4257},
+	})
 	return out
 }
 
@@ -238,7 +239,7 @@ func currentGlanceFacts(reset rows.Text) []glanceFact {
 func glanceFacts(t *testing.T) map[string][]glanceFact {
 	t.Helper()
 	words := func(id, field string, values ...string) []rows.Text { return tableFacts(t, id, field, values...) }
-	when := []string{"约 2 天", "约 {t}", "~2d", "~{t}", "周五 15:30", "{t}", "Fri 15:30", "{t}", "周四 12:42", "{t}", "Thu 12:42", "{t}", "周五 20:42", "{t}", "Fri 20:42", "{t}"}
+	when := []string{"约 2 天", "约 {t}", "~2d", "~{t}", "周五 15:30", "{t}", "Fri 15:30", "{t}", "周四 12:42", "{t}", "Thu 12:42", "{t}", "周三 06:30", "{t}", "Wed 06:30", "{t}", "周五 20:42", "{t}", "Fri 20:42", "{t}"}
 	fact := func(name string, holds func(scene) bool) glanceFact { return glanceFact{name, holds} }
 	glance := func(s scene) wire.Surface { return s.Surfaces.Glance }
 	said := func(name string, want rows.Text) glanceFact {
@@ -499,7 +500,9 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 					return c.Value == used[0] && reads(c.Detail, used[1]) && c.Bar != nil && c.Bar.Lit == 0
 				})
 			}),
-			conclusion(used[2]),
+			conclusion(used[2], used[3]),
+			// #4716: the line of a scene with an announced reset at most 24 hours ahead.
+			fact("the announced return with its condition", func(s scene) bool { return reads(line(glance(s)), used[3]) }),
 		},
 		"used-up-unknown-return": {anyCell("\"used\" and an unknown time, without a needle", func(c wire.SurfaceCell) bool {
 			return c.Value == usedUnknown[0] && c.Detail == usedUnknown[1] && c.Bar != nil && c.Bar.Needle == nil
@@ -553,7 +556,8 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 		"confirmed-reset-no-time": {conclusion(longName(words("confirmed-reset-no-time", "")[0]))},
 		"run-out-announced-reset": {
 			fact("the warning with the announced time under it", func(s scene) bool {
-				want := words("run-out-announced-reset", "")
+				// The arrow after the name is drawn by the face.
+				want := words("run-out-announced-reset", "", " ›", "")
 				return reads(glance(s).Sentence, want[0]) && reads(glance(s).Note, want[1])
 			}),
 			anyCell("\"!\" on the cell", func(c wire.SurfaceCell) bool { return c.Mark == wire.SurfaceMarkWarning }),
@@ -585,6 +589,16 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			}),
 			fact("the end time of each segment that ends", func(s scene) bool {
 				return !slices.ContainsFunc(bands(s), func(b wire.SurfaceBand) bool { return b.Until != nil && (b.Time == nil || b.TimeShort == nil) })
+			}),
+			// #4716: the wait ends before the regular reset, within 24 hours, where an announcement is marked.
+			glanceRowFact("a used-up wait that ends at an announced reset within 24 hours", func(r wire.SurfaceRow) bool {
+				if r.Lane == nil || len(r.Lane.Announced) == 0 || len(r.Lane.Bands) == 0 ||
+					!slices.ContainsFunc(glanceCells(r), func(c wire.SurfaceCell) bool { return c.Value == used[0] }) {
+					return false
+				}
+				first := r.Lane.Bands[0]
+				return !first.Usable && first.Until != nil && first.Until.Sub(now) <= 24*time.Hour &&
+					!slices.ContainsFunc(r.Lane.Resets, first.Until.Equal)
 			}),
 		},
 		"peak-known-one":   {hatching, said("the legend", legend)},
