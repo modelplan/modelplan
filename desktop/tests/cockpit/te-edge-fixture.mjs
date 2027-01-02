@@ -771,12 +771,12 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
       today.projects[0].share = today.projects[0].tokens.total / today.tokens.total;
       for (const session of today.sessions) session.share = session.tokens.total / today.tokens.total;
     }
-  } else if (['models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
+  } else if (['models-flight', 'models-nine', 'models-five', 'models-current-high', 'models-close', 'models-unlisted', 'models-capped', 'models-provisional', 'models-recommended',
     'models-empty-range', 'models-unscored-range', 'models-no-chart', 'models-combined-reasons', 'models-wide-gain', 'models-no-speed',
     'models-pending', 'models-unscored-levels', 'models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored',
     'models-level-focus', 'models-knob-hint', 'models-key-break'].includes(scenario)) {
     const crowded = ['models-undrawn-overflow', 'models-earlier-scores-many', 'models-no-speed-unscored'].includes(scenario);
-    const used = scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
+    const used = scenario === 'models-flight' ? 11 : scenario === 'models-no-speed-unscored' ? 18 : scenario === 'models-nine' || crowded ? 9 : 5;
     const catalog = Array.from({ length: used + 6 }, (_, index) => {
       const ability = scenario === 'models-close' && index === 1 ? 10.5 : 10 + index * 5;
       const cost = 1 + index;
@@ -825,6 +825,15 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
       }
     }
     if (scenario === 'models-nine') catalog.at(-1).efforts.find(level => level.star).ability = 1;
+    if (scenario === 'models-flight') {
+      const makers = ['openai', 'anthropic', 'alibaba', 'xiaomi', 'google', 'deepseek', 'kimi', 'meta', 'xai'];
+      makers.forEach((developerId, index) => {
+        const model = catalog[index];
+        model.developerId = developerId;
+        model.efforts[1].time = 15 + index * 5;
+      });
+      catalog[10].efforts[1].time = null;
+    }
     if (scenario === 'models-combined-reasons') {
       Object.assign(catalog[1].efforts[1], { ability: 20, cost: .5, time: 15 });
     }

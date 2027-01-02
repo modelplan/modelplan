@@ -1,0 +1,22 @@
+{
+  "id": "4126-te-community-dial",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4126CommunityDial",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4273.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "community-dial-silver-en-US.png",
+    "community-dial-silver-zh-CN.png",
+    "community-dial-black-en-US.png",
+    "community-dial-black-zh-CN.png"
+  ],
+  "verifier": null
+}

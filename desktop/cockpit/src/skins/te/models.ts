@@ -563,6 +563,11 @@ export function modelMap(models: ModelKey[], chosen: ModelKey | undefined, previ
       used: levels ? comparison.used.length : comparison.count,
       unused: comparison.rings.filter(ring => !ring.key.useUnknown).length,
     });
-  return { ...metadata, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" height="${height}" viewBox="0 0 413 ${height}"${wireframe && chosen ? ' data-act="chart-all"' : ''}
+  // With no time for the pick, use the fastest timed point on this same chart.
+  const flightBase = wireframe ? {
+    cost: reference, speed: focused?.tip?.speed ?? Math.max(0, ...points.map(point => point.speed ?? 0)),
+    effort: focused?.tip?.effort,
+  } : undefined;
+  return { ...metadata, flightBase, html: `<svg data-role="te-effort-map" data-view="${view}" class="te-effort-map" height="${height}" viewBox="0 0 413 ${height}"${wireframe && chosen ? ' data-act="chart-all"' : ''}
     role="${!wireframe && !firstTarget && !entry && !facts?.pressable?.length ? 'img' : 'group'}" aria-label="${html(title)}">${grid}${axes}${corner}${cross}${frontier}${markers}${series.map(model => model.rocket).join('')}${series.map(model => model.body).join('')}</svg>` };
 }

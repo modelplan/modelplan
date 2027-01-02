@@ -1,0 +1,46 @@
+{
+  "id": "4126-te-launch-flight",
+  "surfaces": [],
+  "filter": "G1SettingsJourneys/testHostedDesignCapture4126Flight",
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4273.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "flight-ignition-silver-en-US.png",
+    "flight-ignition-silver-zh-CN.png",
+    "flight-ignition-black-en-US.png",
+    "flight-ignition-black-zh-CN.png",
+    "flight-climb-silver-en-US.png",
+    "flight-climb-silver-zh-CN.png",
+    "flight-climb-black-en-US.png",
+    "flight-climb-black-zh-CN.png",
+    "flight-over-silver-en-US.png",
+    "flight-over-silver-zh-CN.png",
+    "flight-over-black-en-US.png",
+    "flight-over-black-zh-CN.png",
+    "flight-return-silver-en-US.png",
+    "flight-return-silver-zh-CN.png",
+    "flight-return-black-en-US.png",
+    "flight-return-black-zh-CN.png",
+    "flight-makers-silver-en-US.png",
+    "flight-makers-silver-zh-CN.png",
+    "flight-makers-black-en-US.png",
+    "flight-makers-black-zh-CN.png",
+    "flight-partial-silver-en-US.png",
+    "flight-partial-silver-zh-CN.png",
+    "flight-partial-black-en-US.png",
+    "flight-partial-black-zh-CN.png",
+    "flight-rest-silver-en-US.png",
+    "flight-rest-silver-zh-CN.png",
+    "flight-rest-black-en-US.png",
+    "flight-rest-black-zh-CN.png"
+  ],
+  "verifier": null
+}

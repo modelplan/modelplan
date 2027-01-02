@@ -152,7 +152,8 @@ for (const p of tracked.filter((p) => p.startsWith("desktop/") && !inReserved(p)
     continue;
   }
   if (p === "desktop/third-party/notices.json") {
-    assert.equal(code.split("official-visuals").length, 2, "one attribution reference in the notice catalog");
+    assert.equal(code.split("official-visuals").length, 3, "two three.js references in the notice catalog");
+    assert.ok(code.includes('"desktop/official-visuals/runtime/launch-flight/launch-flight.js"'), "flight three.js attribution path");
     assert.ok(code.includes('"desktop/official-visuals/runtime/field-scene/launch-field.js"'), "exact three.js attribution path");
     continue;
   }

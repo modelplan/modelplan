@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 import { resolve,relative,dirname,sep } from 'node:path';
 import { createHash } from 'node:crypto';
 import { selectBuildEdition } from './internal-visual-boundary.mjs';
+import { deckFlight } from './flight-build.mjs';
 const here=fileURLToPath(new URL('.',import.meta.url)),repo=resolve(here,'../..');
 // Internal integration is deliberately unavailable until its independently
 // reviewed helper, trust anchors and exact resource mapping are integrated.
@@ -43,7 +44,14 @@ if (official) {
   // Only this explicit edition reads reserved artwork; the default never does.
   const assets=resolve(repo,'desktop/official-visuals');
   verifyVisualPack(repo);
-  await cp(resolve(assets,'runtime'),resolve(output,'runtime'),{recursive:true});
+  await mkdir(resolve(output,'runtime'),{recursive:true});
+  await cp(resolve(assets,'runtime/manifest.json'),resolve(output,'runtime/manifest.json'));
+  await cp(resolve(assets,'runtime/field-scene'),resolve(output,'runtime/field-scene'),{recursive:true});
+  await cp(resolve(assets,'runtime/launch-flight/launch-flight.js'),resolve(output,'launch-flight.js'));
+  const flightSource=await readFile(resolve(output,'launch-flight.js'),'utf8');
+  await writeFile(resolve(output,'deck-flight.js'),deckFlight(flightSource));
+  await cp(resolve(here,'web/flight.html'),resolve(output,'flight.html'));
+  await cp(resolve(here,'web/flight.js'),resolve(output,'flight.js'));
   await cp(resolve(here,'web/field.html'),resolve(output,'field.html'));
   // D207: the field's fleet r4 rockets read their albedo/material atlases under its asset base, ./assets/art/rockets/, and
   // (WP-22) the 2D fallback its sprites under ./assets/art/rockets/flat/. They move there from the copied pack (no second
@@ -55,10 +63,15 @@ if (official) {
     if(!name.endsWith('.webp')||!expected||createHash('sha256').update(bytes).digest('hex')!==expected)throw Error('Unapproved launch-field rocket atlas: '+name);
     await writeFile(resolve(rocketOut,name),bytes);
   }
+  const flightRockets=resolve(output,'flight-assets/art/rockets');await mkdir(flightRockets,{recursive:true});
+  for(const name of (await readdir(rocketOut)).filter(name=>name.endsWith('.webp')))await cp(resolve(rocketOut,name),resolve(flightRockets,name));
   await rm(rocketPack,{recursive:true});
   // D43: every provider's mark (src/provider-marks.ts) ships under ./assets/brands/, the filled tiles as their glyphs (#2987).
   const marks=resolve(repo,'desktop/third-party/dock-resources/Resources/Marks'),brands=resolve(output,'assets/brands');await mkdir(brands,{recursive:true});
   for(const [name,source] of Object.entries({'openai-white.svg':'openai.svg','claude-rounded.svg':'claude.svg','claude.svg':'claude.svg','zhipu.svg':'zhipu.svg','x-white.svg':'x.svg','qwen.svg':'qwen.svg','alibaba.svg':'qwen.svg','deepseek.svg':'deepseek.svg','kimi-white.svg':'kimi.svg','minimax.svg':'minimax.svg','gemini.svg':'gemini.svg','xiaomi.svg':'xiaomi.svg','cursor.svg':'cursor.svg','copilot.svg':'copilot.svg','opencode.svg':'opencode-outline.svg','zai-white.svg':'zai-white.svg','antigravity.png':'antigravity.png','grok.svg':'grok.svg','kiro.svg':'kiro-glyph.svg','amp.svg':'amp.svg','droid.png':'droid-glyph.png','SOURCES.md':'SOURCES.md'}))await cp(resolve(marks,source),resolve(brands,name));
+  const flightBrands=resolve(output,'flight-assets/brands');await mkdir(flightBrands,{recursive:true});
+  for(const name of ['qwen.svg','zai-white.svg','minimax.svg','gemini.svg','xiaomi.svg','x-white.svg','deepseek.svg'])await cp(resolve(brands,name),resolve(flightBrands,name));
+  await cp(resolve(assets,'runtime/launch-flight/brands'),flightBrands,{recursive:true});
   await cp(resolve(assets,'LICENSE.md'),resolve(output,'VISUAL-LICENSE.md'));
   // Fonts are independently public OFL assets; keep their notices beside them.
   await cp(resolve(repo,'desktop/third-party/fonts'),resolve(output,'fonts'),{recursive:true});

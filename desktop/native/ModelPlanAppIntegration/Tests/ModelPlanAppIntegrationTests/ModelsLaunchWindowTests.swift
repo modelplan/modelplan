@@ -185,6 +185,78 @@ import XCTest
         try await run()
     }
 
+    /// Drive the host with the module's messages. The official bundle and the real renderer
+    /// are exercised by the design capture. No native clock should advance this flight.
+    func testDeckFlightMessagesAndCleanup() throws {
+        _ = NSApplication.shared
+        for reduced in [false, true] {
+            let appearance = CockpitAppearance(theme: .day, locale: .en, profile: .full,
+                                               reduceMotion: reduced, skin: .teSilver)
+            let deck = try NativeDeckMount(appearance: appearance)
+            let window = NSWindow(contentRect: deck.surfaceBounds, styleMask: [.borderless], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            defer { deck.launch.endFlight(); window.close() }
+            deck.install(WKWebView(), in: try XCTUnwrap(window.contentView))
+            deck.place(in: deck.surfaceBounds, scale: 1)
+            window.orderFrontRegardless()
+            let shadow = TEOuterShadowPanel()
+            window.addChildWindow(shadow, ordered: .below)
+            let original = window.frame
+            deck.launch.enableFlight()
+            deck.apply(.init(context: "launch", viewRevision: 1, lamps: [], disabled: [], knobFace: .button, a11ySummary: "Models"))
+            let controller = try XCTUnwrap(deck.launch.controller)
+            let knob = try XCTUnwrap(deck.input.parts["knob"])
+
+            XCTAssertTrue(knob.accessibilityPerformPress())
+            let first = try XCTUnwrap(deck.launch.flight)
+            let panel = try XCTUnwrap(controller.overlay?.picture)
+            XCTAssertEqual(panel.frame, window.screen?.frame)
+            XCTAssertFalse(panel.canBecomeKey || panel.ignoresMouseEvents)
+            XCTAssertNil(controller.overlay?.hit)
+            XCTAssertEqual(deck.launch.display, .preparing)
+            XCTAssertTrue(knob.accessibilityPerformPress())
+            XCTAssertFalse(panel.isVisible)
+            XCTAssertNil(deck.launch.flight)
+            XCTAssertEqual(deck.launch.display, .waiting)
+
+            XCTAssertTrue(knob.accessibilityPerformPress())
+            let flight = try XCTUnwrap(deck.launch.flight)
+            first.onFailure?()
+            controller.tick()
+            XCTAssertEqual(controller.state, .count)
+            if !reduced {
+                for (count, display) in [(3, HardwareLaunchDisplayState.three), (2, .two), (1, .one)] {
+                    flight.onCount?(count)
+                    XCTAssertEqual(deck.launch.display, display)
+                }
+            }
+            XCTAssertEqual(deck.alphaValue, reduced ? 1 : 0)
+            flight.onCount?(0)
+            XCTAssertEqual(controller.state, .launched)
+            XCTAssertEqual(deck.launch.display, reduced ? .back : .skip)
+            flight.onSettled?()
+            XCTAssertEqual(deck.launch.display, .back)
+            XCTAssertEqual(deck.alphaValue, 0)
+            XCTAssertEqual(shadow.alphaValue, 0)
+            XCTAssertEqual(window.frame, original)
+            if reduced { flight.onBack?() } else { controller.press(.click) }
+            XCTAssertEqual(controller.state, .returning)
+            flight.onReturned?()
+            XCTAssertNil(controller.overlay)
+            XCTAssertEqual(deck.launch.display, .waiting)
+            XCTAssertEqual(deck.alphaValue, 1)
+            XCTAssertEqual(shadow.alphaValue, 1)
+
+            XCTAssertTrue(knob.accessibilityPerformPress())
+            let interrupted = try XCTUnwrap(deck.launch.flight)
+            interrupted.onCount?(3)
+            deck.apply(.init(context: "launch", viewRevision: 1, lamps: [], disabled: [], a11ySummary: "Other page"))
+            XCTAssertNil(controller.overlay)
+            XCTAssertEqual(deck.alphaValue, 1)
+            XCTAssertEqual(shadow.alphaValue, 1)
+        }
+    }
+
     func testDeckOverlayOnAvailableDisplays() async throws {
         try await withActiveApplication {
             let screens = NSScreen.screens
@@ -388,7 +460,7 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
     var observers: Int { workspace.live + locks.live + windows.live }
     var numbers: [Int] {
         guard let overlay = controller?.overlay else { return [] }
-        return [overlay.picture.windowNumber, overlay.hit.windowNumber]
+        return [overlay.picture.windowNumber, overlay.hit?.windowNumber].compactMap { $0 }
     }
 
     init() throws {
@@ -648,7 +720,8 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
         defer { bench.controller?.close(.page); bench.deck.close() }
         try bench.start()
         let overlay = try XCTUnwrap(bench.controller?.overlay)
-        for window in [overlay.picture, overlay.hit] {
+        let hit = try XCTUnwrap(overlay.hit)
+        for window in [overlay.picture, hit] {
             XCTAssertGreaterThan(window.level.rawValue, CockpitWindowController.panelLevel.rawValue)
             XCTAssertEqual(window.collectionBehavior, [.canJoinAllSpaces, .fullScreenAuxiliary])
             XCTAssertTrue(window.styleMask.contains(.nonactivatingPanel))
@@ -656,6 +729,6 @@ private final class CountingCenter: NotificationCenter, @unchecked Sendable {
         }
         XCTAssertEqual(overlay.picture.frame, bench.display.frame)
         XCTAssertTrue(overlay.picture.ignoresMouseEvents)
-        XCTAssertFalse(overlay.hit.ignoresMouseEvents)
+        XCTAssertFalse(hit.ignoresMouseEvents)
     }
 }

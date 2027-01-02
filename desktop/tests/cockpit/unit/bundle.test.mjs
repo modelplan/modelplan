@@ -82,6 +82,15 @@ test('both editions have reproducible bounded manifests; community excludes rese
     // D207: the scene flies the website's fleet r4 rockets; their atlases ship once, beside the vendor marks under the
     // scene's base URL (./assets/), byte-equal to the reserved registry, and the community edition has none.
     const atlases=Object.keys(manifest.files).filter(name=>name.startsWith('assets/art/rockets/'));
+    assert.equal(Object.hasOwn(manifest.files,'flight.html'),edition==='official');
+    assert.equal(Object.hasOwn(manifest.files,'flight.js'),edition==='official');
+    assert.equal(Object.hasOwn(manifest.files,'launch-flight.js'),edition==='official');
+    assert.equal(Object.hasOwn(manifest.files,'deck-flight.js'),edition==='official');
+    if (edition==='official') {
+      assert.equal(manifest.files['launch-flight.js'], JSON.parse(readFileSync(project+'../official-visuals/runtime/manifest.json','utf8')).files.find(f=>f.file==='launch-flight/launch-flight.js').sha256);
+      for (const name of atlases.filter(name=>!name.includes('/flat/'))) assert.equal(manifest.files['flight-assets/art/rockets/'+name.slice(19)],manifest.files[name],name);
+      for (const name of ['alibaba','claude','kimi-white','meta','openai-white','xiaomi-mi','qwen','zai-white','minimax','gemini','xiaomi','x-white','deepseek']) assert.ok(manifest.files[`flight-assets/brands/${name}.svg`],name);
+    }
     if(edition==='official'){
       const policy=JSON.parse(readFileSync(project+'../../source-policy.json','utf8')).reservedVisuals.binaries;
       const vehicles=['falcon9','falcon-heavy','new-glenn','vulcan','long-march-2f','long-march-5','long-march-3b','starship'];
@@ -94,15 +103,15 @@ test('both editions have reproducible bounded manifests; community excludes rese
       // Offline only: the component names no network host but the three.js shader citation and the SVG/XHTML namespaces.
       assert.deepEqual([...new Set(code.match(/https?:\/\/[a-z0-9.-]+/gi))].sort(),['http://www.w3.org','https://jcgt.org']);
     } else assert.deepEqual(atlases,[]);
-    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
+    for(const name of Object.keys(manifest.files).filter(name=>name.endsWith('.js')&&name!==scene&&name!=='launch-flight.js'&&name!=='deck-flight.js'&&name!=='flight.js'))assert.doesNotMatch(readFileSync(root+name,'utf8'),/\b(?:setTimeout|setInterval|requestAnimationFrame)\s*\(/,name);
     if(edition==='official'){assert.ok(Object.hasOwn(manifest.files,'assets/brands/SOURCES.md'));assert.match(readFileSync(root+'NOTICES.txt','utf8'),/Vendor marks: third-party trademarks.*assets\/brands\/SOURCES[.]md/);}
     else assert.equal(existsSync(root+'assets/brands'),false,'community has no vendor marks');
     for(const name of Object.keys(manifest.files)){
       if(name.startsWith('runtime/'))assert.ok(edition==='official'&&/^runtime\/(manifest\.json|field-scene\/(README\.md|launch-field\.(js|css)))$/.test(name),name);
-      if(name.endsWith('.webp'))assert.ok(atlases.includes(name),name);
+      if(name.endsWith('.webp'))assert.ok(atlases.includes(name)||name.startsWith('flight-assets/art/rockets/'),name);
       assert.doesNotMatch(name,/workbench-data|three[.]|^study\/|^prototype\//i);
       const brands=['openai-white','claude-rounded','claude','cursor','copilot','opencode','zai-white','zhipu','x-white','qwen','alibaba','deepseek','kimi-white','minimax','gemini','xiaomi','grok','kiro','amp'].map(mark=>`assets/brands/${mark}.svg`);
-      if(name.endsWith('.svg'))assert.ok(edition==='official'&&['assets/te/deck-silver.svg','assets/te/deck-black.svg','assets/te/logo/ring-silver-ink-24.svg','assets/te/logo/ring-silver-ink-32.svg','assets/te/logo/ring-black-ink-24.svg','assets/te/logo/ring-black-ink-32.svg',...brands].includes(name),`unapproved SVG: ${name}`);
+      if(name.endsWith('.svg')&&!name.startsWith('flight-assets/brands/'))assert.ok(edition==='official'&&['assets/te/deck-silver.svg','assets/te/deck-black.svg','assets/te/logo/ring-silver-ink-24.svg','assets/te/logo/ring-silver-ink-32.svg','assets/te/logo/ring-black-ink-24.svg','assets/te/logo/ring-black-ink-32.svg',...brands].includes(name),`unapproved SVG: ${name}`);
     }
     execFileSync(process.execPath,[project+'build.mjs',...(edition==='official'?['--official']:[])],{stdio:'pipe',env:buildEnv});
     assert.deepEqual(JSON.parse(readFileSync(root+'bundle-manifest.json')),manifest);

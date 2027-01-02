@@ -331,6 +331,8 @@ public enum HardwareLaunchDisplayState: String, Codable, Equatable, Sendable {
   case three
   case two
   case one
+  case skip
+  case back
 }
 
 public struct HardwareLaunchDisplay: Codable, Equatable, Sendable {

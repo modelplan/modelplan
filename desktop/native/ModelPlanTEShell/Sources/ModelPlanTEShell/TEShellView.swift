@@ -159,6 +159,29 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     sampleFrame()
   }
 
+  /// Freeze the live lamps, lever, light and finish, with the button at the bright end of its breath.
+  /// The flight uses a separate RGBA target at two pixels per layout point, independent of window scale.
+  public func flightPlate() async throws -> CGImage {
+    let scene = self.scene, surface = self.surface, lamp = light.drawn
+    let device = renderer.device, overrides = renderer.parameterOverrides, contrast = increaseContrast
+    var frame = frameState
+    var button = TELaunchMotion.standing(at: 0)
+    button.setReady(since: -TELaunchMotion.Tune.lampsOn)
+    frame.launch = button.frame(animator.finish, at: 0, reduced: false)
+    let drawing = frame
+    return try await Task.detached {
+      let renderer = try TEShellRenderer(device: device)
+      renderer.parameterOverrides = overrides
+      renderer.increaseContrast = contrast
+      let canvas = try renderer.render(scene, dpr: 2, frame: drawing, layout: surface, lamp: lamp).cgImage()
+      guard let origin = scene.uniforms["uOrigin"], origin.count == 2, let surface,
+            let plate = canvas.cropping(to: CGRect(x: origin[0] * 2, y: origin[1] * 2,
+                                                   width: surface.width * 2, height: surface.height * 2))
+      else { throw TEShellError.encode("Deck plate") }
+      return plate
+    }.value
+  }
+
   public func pressLaunch() {
     animator.pressLaunch()
     sampleFrame()
@@ -195,6 +218,12 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   var seenForTests: Bool?
   var isTickingForTests: Bool { ticker != nil }
 
+  /// The launch overlay covers the whole shell. WindowServer still considers
+  /// the transparent host visible, so suspend its lamp timer explicitly.
+  public var coveredByFlight = false {
+    didSet { if oldValue != coveredByFlight { sampleFrame() } }
+  }
+
   func sampleFrame() {
     if let next = animator.nextFrame() {
       let display = launchDisplay, print = launchPrint
@@ -206,7 +235,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     if animator.takeLaunch() { onLaunch?() }
     let transitioning = animator.isAnimating
     let breathing = animator.isBreathing && (seenForTests ?? (window?.occlusionState.contains(.visible) == true))
-    guard transitioning || breathing, window != nil else {
+    guard !coveredByFlight, transitioning || breathing, window != nil else {
       ticker?.invalidate()
       ticker = nil
       return

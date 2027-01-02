@@ -123,7 +123,7 @@ test('clear starts a new view: old inputs are refused, the old picture keeps the
 
 test('#4273: the shell sends each value of the small display, and a frame may ask for the button', () => {
   const f = fixture();
-  for (const display of ['preparing', 'waiting', 'three', 'two', 'one', 'normal']) {
+  for (const display of ['preparing', 'waiting', 'three', 'two', 'one', 'skip', 'back', 'normal']) {
     assert.equal(f.receive(f.input({ kind: 'launchDisplay', display })), true, display);
     assert.equal(f.taken.at(-1).display, display);
   }
