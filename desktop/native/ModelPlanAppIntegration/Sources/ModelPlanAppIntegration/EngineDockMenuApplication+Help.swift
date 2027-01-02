@@ -86,6 +86,17 @@ extension EngineDockMenuApplication {
         composition.dock.revealForUser(highlight: highlight)
         return true
     }
+    /// The status menu's Find line. Find moves and saves nothing; while the lifecycle is paused it
+    /// cannot run, so the line gets no action and the menu shows it disabled.
+    func addingStatusFind(to actions: [SurfaceMenu.Key: () -> Void], offered: Bool) -> [SurfaceMenu.Key: () -> Void] {
+        guard offered else { return actions }
+        var actions = actions
+        actions[.findQuotaBar] = { [weak self] in
+            guard let self, self.teStatusInputOwner == nil else { return }
+            self.findQuotaWidget()
+        }
+        return actions
+    }
     /// D56 Find Quota Gauges, from the status menu, the shortcut or the end of first run. The
     /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
     /// display dims. Afterwards the normal auto-collapse rules apply again.

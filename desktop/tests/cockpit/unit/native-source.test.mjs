@@ -198,7 +198,8 @@ test('Find Quota Bar is a line of the menu bar icon menu only, while the Quota B
   assert.match(menu, /rows \+= \[\.openDeck, \.openGlance, \.showQuotaBar\]\s*if quotaBarOn \{ rows\.append\(\.findQuotaBar\) \}/);
   assert.equal(menu.match(/rows\.append\(\.findQuotaBar\)|\[[^\]]*\.findQuotaBar[^\]]*\]/g).length, 1, 'no other surface lists it');
   const host = native(app + 'EngineDockMenuApplication.swift');
-  assert.match(host, /if available && widgetShown \{\s*actions\[\.findQuotaBar\] = \{ \[weak self\] in\s*guard let self, self\.teStatusInputOwner == nil else \{ return \}\s*self\.findQuotaWidget\(\)/);
+  assert.match(host, /actions: addingStatusFind\(to: actions, offered: available && widgetShown\)/);
+  assert.match(native(app + 'EngineDockMenuApplication+Help.swift'), /func addingStatusFind\([\s\S]*?guard offered else \{ return actions \}[\s\S]*?actions\[\.findQuotaBar\] = \{ \[weak self\] in\s*guard let self, self\.teStatusInputOwner == nil else \{ return \}\s*self\.findQuotaWidget\(\)/);
   for (const file of ['CommunityCockpitApplicationFactory.swift', 'StaticDockPreviewHost.swift']) {
     assert.doesNotMatch(native(app + file), /findQuotaBar|findQuotaWidget/, file);
   }
