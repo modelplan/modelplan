@@ -3,6 +3,15 @@ import AppKit
 import UniformTypeIdentifiers
 import ModelPlanEngineClient
 import ModelPlanSettings
+import ModelPlanWire
+
+/// The counts the app holds, set on the main thread and read off it when the file is written.
+final class DiagnosticsSessionCounts: @unchecked Sendable {
+    private let lock = NSLock()
+    private var counts: [String: [String: Int]] = [:]
+    var value: [String: [String: Int]] { lock.withLock { counts } }
+    func set(_ new: [String: [String: Int]]) { lock.withLock { counts = new } }
+}
 
 /// Everything one diagnostics file is made from. Plain inputs, so a test builds a bundle from synthetic files.
 public struct DiagnosticsBundleInputs: Sendable {
@@ -22,6 +31,8 @@ public struct DiagnosticsBundleInputs: Sendable {
     public var doctorTimeout: TimeInterval = 20
     /// b8-owner-13: the cockpit size line for versions.txt (`CockpitShellLayout.diagnosticLine`), empty when unknown.
     public var cockpitLine = ""
+    /// Sessions of the last 30 days without an account, per tool and fixed reason code (`sessionCounts`).
+    public var sessionsWithoutAccount: [String: [String: Int]] = [:]
 
     public init(logFiles: [URL], crashReports: URL, helper: URL?, helperEnvironment: [String: String], summary: String, now: Date = Date()) {
         self.logFiles = logFiles; self.crashReports = crashReports; self.helper = helper
@@ -52,6 +63,7 @@ public enum DiagnosticsBundle {
     /// The file names inside the bundle, for the README and the tests.
     public static let readmeName = "README.txt", versionsName = "versions.txt", doctorName = "doctor-readers.json"
     public static let logsFolder = "logs", crashFolder = "crash-reports"
+    public static let sessionsName = "sessions-without-account.txt"
     static let maxTextBytes = 8 * 1024 * 1024
     /// Only `.ips` JSON reports: their fields can be projected to an allowlist (`DiagnosticsBundleFilter.crashReport`).
     static let crashExtensions: Set<String> = ["ips"]
@@ -97,6 +109,8 @@ public enum DiagnosticsBundle {
         let architecture = "x86_64"
         #endif
         try put(DiagnosticsBundleFilter.versions("generated=\(stamp)\nappBundle=\(bundleVersion.isEmpty ? "unknown" : bundleVersion)\n\(inputs.summary)\n\(inputs.cockpitLine.isEmpty ? "" : "cockpit=\(inputs.cockpitLine)\n")macOSBuild=\(osBuild)\narch=\(architecture)\n"), versionsName)
+
+        try put(sessionLines(inputs.sessionsWithoutAccount), sessionsName)
 
         var seen = Set<String>()
         for url in inputs.logFiles where seen.insert(url.lastPathComponent).inserted {
@@ -178,6 +192,19 @@ public enum DiagnosticsBundle {
         return files
     }
 
+    /// One line per tool and reason. Only a catalogue tool name, a fixed reason code and a number can reach the file.
+    static func sessionLines(_ counts: [String: [String: Int]]) -> String {
+        let tools = Set(GeneratedProviders.catalogue.providers.map(\.en))
+        let lines = counts.keys.filter(tools.contains).sorted().flatMap { tool in
+            TEDiagnosticsSection.sessionReasons.compactMap { reason in
+                counts[tool]?[reason].map { "\(tool) \(reason): \($0)" }
+            }
+        }
+        var text = ""
+        for line in lines.isEmpty ? ["none"] : lines { print(line, to: &text) }
+        return text
+    }
+
     static func readme(generated: String) -> String {
         """
         ModelPlan diagnostics (generated \(generated))
@@ -190,6 +217,11 @@ public enum DiagnosticsBundle {
         \(crashFolder)/     ModelPlan .ips crash reports from the last 14 days, reduced to identity and versions, exception
                            type and codes, threads with stack frames, and binary images; application text and paths are dropped
         \(doctorName)  `modelplan doctor readers --json`: reader states, program kinds and fixed error codes only
+        \(sessionsName)
+                           sessions of the last 30 days without an account, one line per tool and reason:
+                           "<tool> <reason>: <number>", the reason being signed_out_at_read, before_cutoff,
+                           app_not_running, two_accounts, imported_without_session or other.
+                           "none": no such session, or the app had not read them when the file was made
 
         Never included: API keys, tokens, cookies, prompt or reply text, account emails or ids.
         Every file was passed through a redaction step that replaces anything shaped like a key, token,

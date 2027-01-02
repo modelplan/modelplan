@@ -80,7 +80,10 @@ func beforeObserveOpen(source string) {
 // an observer whose logs and ledgers are as its last clean pass left them (D397).
 func observeForAppIn(st *store.Store, inventory *logindex.Inventory) func(time.Time) []appserver.ObserveResult {
 	memo := &observeMemo{}
+	closed := speed.NewAppRun(st.Dir, speed.AppClosedPath())
 	return func(now time.Time) []appserver.ObserveResult {
+		// Before the logs are read, so this pass already knows when the app was closed. A failure leaves it unknown.
+		_ = closed.Note(st.Dir, now)
 		ticket := inventory.Ticket() // before the consent it goes with: a later withdrawal voids it
 		x := observeIndex{inventory: inventory, fence: consent.Capture().Fence(), ticket: ticket, memo: memo}
 		codex := quota.CodexHome()

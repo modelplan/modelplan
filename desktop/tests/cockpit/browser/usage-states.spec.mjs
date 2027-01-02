@@ -153,20 +153,20 @@ const STATES = {
   ],
   'usage-sessions-app-not-running': [
     check('records from while the app was not running', async d => {
-      const line = await excludedSessions(d, ['before_cutoff']);
+      const line = await excludedSessions(d, ['app_not_running']);
       await d.rowSays(line, words('usage-sessions-app-not-running', d.locale)[0]);
-    }, both('#4574')),
+    }),
   ],
   'usage-sessions-left-out-mixed': [
     check('the most frequent reason followed by the other session count', async d => {
-      const line = await excludedSessions(d, ['two_accounts', 'before_cutoff', 'before_cutoff', 'two_accounts', 'before_cutoff']);
+      const line = await excludedSessions(d, ['two_accounts', 'app_not_running', 'app_not_running', 'two_accounts', 'app_not_running']);
       const first = words('usage-sessions-app-not-running', d.locale)[0];
       const more = words('usage-sessions-left-out-mixed', d.locale)[0].replace('{n}', '2');
       await d.rowSays(line, first);
       await d.rowSays(line, more);
       const text = await line.innerText();
       expect(text.indexOf(first)).toBeLessThan(text.indexOf(more));
-    }, both('#4574')),
+    }),
   ],
   'usage-model-key-comparison': [
     check('the model comparison on Usage', d => modelKeyComparison(d, 'usage', expect), both('#4646')),

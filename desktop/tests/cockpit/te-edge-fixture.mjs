@@ -55,24 +55,96 @@ const usageNoticeReady = `(() => {
     box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right &&
     notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
 })()`;
+// All sets the notice above the unassigned rows, as one plain line: scroll to the end and read both whole.
+const usageAllReady = `(() => {
+  const list = document.querySelector('[data-role=te-usage-rows]');
+  const glass = list?.closest('.te-top');
+  const notice = list?.querySelector('[data-role=te-usage-unbound]');
+  if (!glass?.clientHeight || !notice?.textContent.trim()) return false;
+  const end = glass.scrollHeight - glass.clientHeight;
+  if (end > 0 && (glass.scrollTop <= 0 || Math.abs(end - glass.scrollTop) >= 2)) {
+    glass.scrollTop = glass.scrollHeight;
+    return false;
+  }
+  const box = notice.getBoundingClientRect();
+  const clip = glass.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && box.top >= clip.top && box.bottom <= clip.bottom &&
+    notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
+})()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
+// #4574: the sentence for records made while the app wasn't running, alone and before the count of another reason.
+const absentLine = /Recorded while the app wasn't running, so not counted to an account\.|App 没运行时的记录，没算进账号。/;
+const othersLine = /1 more session for another reason\.|另有 1 个会话属于其他原因。/;
+const reads = (selector, ...lines) => lines.map(line => `${line}.test(document.querySelector('${selector}')?.textContent)`).join(' && ');
+// #4682: Where says how many sessions have an unknown account; why stands in the hover only.
+const hovers = (selector, ...lines) => lines.map(line => `${line}.test(document.querySelector('${selector}')?.title)`).join(' && ');
+const countLine = count => new RegExp(`^(${count} more with an unknown account|另有 ${count} 个会话账号不明)$`);
+// Under All the unknown sessions are among the listed ones, so the words do not say "more".
+const amongLine = count => new RegExp(`^(${count} with an unknown account|其中 ${count} 个会话账号不明)$`);
+// All has no heading above the unconfirmed sessions: the note stands at the right of the headline.
+const allRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
+  `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 0`;
+const headlineNote = '[data-role=te-where-projects] h2 [data-role=te-where-account]';
+const footNote = '[data-role=te-where-projects] .te-where-notes [data-role=te-where-account]';
+const recordsLine = /^(More records with an unknown account|另有记录账号不明)$/;
 export const unconfirmedScenes = {
   'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
     " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
     " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
   'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
   'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0), ready: usageNoticeReady },
+  'usage-unconfirmed-app-not-running': { keys: ['key-sub-1', 'key-page-usage'],
+    shown: `${shownColumns(6, 6)} && ${reads('[data-role=te-usage-unbound]', absentLine)}`, ready: usageNoticeReady },
+  'usage-unconfirmed-two-reasons': { keys: ['key-sub-1', 'key-page-usage'],
+    shown: `${shownColumns(6, 6)} && ${reads('[data-role=te-usage-unbound]', absentLine, othersLine)}`, ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
+  'usage-unconfirmed-all-app-not-running': { keys: ['key-page-usage'],
+    shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 1 && ${reads('[data-role=te-usage-unbound]', absentLine)}`,
+    ready: usageAllReady },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
   'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
   'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  'where-unconfirmed-app-not-running': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 2)} && ${reads('.te-where-unconfirmed', countLine(2))} && ${hovers('.te-where-unconfirmed', absentLine)}` },
+  'where-unconfirmed-one-session': { keys: ['key-page-where'],
+    shown: `${allRows(1, 2)} && ${reads(headlineNote, amongLine(1))} && ${hovers(headlineNote, absentLine)}` },
+  'where-unconfirmed-two-reasons': { keys: ['key-page-where'],
+    shown: `${allRows(3, 2)} && ${reads(headlineNote, amongLine(3))} && ${hovers(headlineNote, absentLine, othersLine)}` },
   'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  // A headline with the day of its records has no room: the note stands at the foot, under the projects.
+  'where-unconfirmed-foot-note': { keys: ['key-page-where'], shown: `${allRows(3, 2)} && ` +
+    `${all('[data-role=te-where-retained]')} === 1 && ${reads(footNote, amongLine(3))} && ${hovers(footNote, absentLine, othersLine)}` },
+  // Older ZCode history names no session: the note stands where the sessions would.
+  'where-unconfirmed-older-history': { keys: ['key-sub-1', 'key-page-where'], shown: `${all('.te-where-session')} === 0 && ` +
+    `${all('.te-where-unconfirmed')} === 1 && ${reads('.te-where-unconfirmed', recordsLine)}` },
 };
+
+/** A ZCode plan whose history an older engine counted without naming accounts or sessions. */
+function olderHistoryRecords(data, at) {
+  const ref = '0000000000000036';
+  const quota = scene([sub('zai', { ref, observed: at(-2), windows: [win('week', { reset: at(120) })] })], { now: at(0) }).data;
+  data.projection.rows = quota.projection.rows;
+  data.subscriptions = quota.subscriptions;
+  data.details.forecasts = [];
+  data.details.subscriptions = [];
+  const window = { ...data.history.usage.today, sessions: [], sessionCount: 0, projects: [], projectCount: 0,
+    subscriptionProjects: [] };
+  delete window.bindings;
+  data.history.usage.today = data.history.usage.recent7d = data.history.usage.recent30d = window;
+  const models = [{ model: 'model-a', source: 'zcode', pricedTokens: 0, unpricedTokens: 900_000, estimatedUsd: null }];
+  data.history.cost.models = { today: models, recent7d: models, recent30d: models };
+  data.history.cost.daily = data.history.cost.hourly = [];
+  const sums = { inputTokens: null, outputTokens: 0, cacheReadTokens: null, cacheWriteTokens: null, eligibleRequests: 0,
+    observedRequests: 0, generationTps: null, cacheHitRatio: null };
+  data.history.sources = ['zcode'];
+  data.history.subscriptions = [{ subscriptionRef: ref,
+    sources: [{ source: 'zcode', bindingBasis: 'source-wide-current-binding', recent7d: sums, recent30d: sums }] }];
+}
 
 /** Codex and Claude Code over the seven days the Deck opens on. A record's `days` are thousands of tokens, today last. */
 function unconfirmedRecords(data, scenario, at, seed) {
@@ -104,10 +176,21 @@ function unconfirmedRecords(data, scenario, at, seed) {
     // Background review runs and imports belong to no listed session.
     'usage-unconfirmed-all': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
       unbound(codex, 0, [400, 0, 300, 0, 500, 0, 200]), unbound(claude, 0, [2000, 1500, 0, 0, 1000, 0, 0], 'imported_without_session')],
+    'usage-unconfirmed-app-not-running': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'app_not_running')],
+    'usage-unconfirmed-two-reasons': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 0, 0, 0, 0], 'app_not_running'),
+      unbound(codex, 1, [0, 0, 0, 3000, 300, 0, 400], 'signed_out_at_read')],
+    'usage-unconfirmed-all-app-not-running': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
+      unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'app_not_running')],
+    'where-unconfirmed-app-not-running': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running')],
+    'where-unconfirmed-one-session': [bound(codex, 2, onToday(700)), unbound(codex, 1, onToday(350), 'app_not_running')],
+    'where-unconfirmed-two-reasons': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running'),
+      unbound(codex, 1, onToday(100), 'signed_out_at_read')],
     'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
     'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
     'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
     'where-unconfirmed-full-records': [bound(codex, 4, onToday(1000)), unbound(codex, 0, onToday(500), 'imported_without_session')],
+    'where-unconfirmed-foot-note': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running'),
+      unbound(codex, 1, onToday(100), 'signed_out_at_read')],
   }[scenario];
   const sum = list => list.reduce((total, count) => total + count, 0);
   const used = record => sum(record.days) * 1000;
@@ -119,15 +202,22 @@ function unconfirmedRecords(data, scenario, at, seed) {
   const listed = !scenario.startsWith('where-') ? [] : scenario === 'where-unconfirmed-only' ?
     [[null, 'Workshop', 500, true], [null, 'Field notes', 300], [null, 'Atlas', 100]] :
     [[codex.ref, 'Workshop', 450], [codex.ref, 'Field notes', 250], [null, 'Atlas', 350, true], [null, 'Orchard', 150]];
+  if (scenario === 'where-unconfirmed-one-session') listed.pop();
+  if (scenario === 'where-unconfirmed-two-reasons' || scenario === 'where-unconfirmed-foot-note') listed.push([null, 'Library', 100]);
   if (scenario.startsWith('where-unconfirmed-full-')) {
     listed.splice(2, scenario === 'where-unconfirmed-full-records' ? 2 : 0,
       [codex.ref, 'Studio', 200], [codex.ref, 'Library', 100]);
   }
-  const sessions = listed.map(([ref, project, thousands, running = false], index) => ({ ...seed, title: null,
-    sessionRef: (400 + index).toString(16).padStart(16, '0'), subscriptionRef: ref, source: codex.source,
-    projectRef: 'p' + (index + 1), projectLabel: project, running, firstObservedAt: at(-90 - index),
-    lastObservedAt: at(running ? -1 : -30 - index), tokens: tokens(thousands * 1000),
-    share: thousands / sum(listed.map(session => session[2])) }));
+  const countedAgo = scenario === 'where-unconfirmed-foot-note' ? 3 * 24 * 60 : 0;
+  if (countedAgo) data.calculatedOn = at(-countedAgo).slice(0, 10);
+  const sessions = listed.map(([ref, project, thousands, runs = false], index) => {
+    const running = runs && !countedAgo;
+    return { ...seed, title: null,
+      sessionRef: (400 + index).toString(16).padStart(16, '0'), subscriptionRef: ref, source: codex.source,
+      projectRef: 'p' + (index + 1), projectLabel: project, running, firstObservedAt: at(-countedAgo - 90 - index),
+      lastObservedAt: at(running ? -1 : -countedAgo - 30 - index), tokens: tokens(thousands * 1000),
+      share: thousands / sum(listed.map(session => session[2])) };
+  });
 
   // Usage: the account's own models, four of them, so the list above the chart is full.
   const scopes = tools.filter(tool => mine(tool.ref).length).map(tool => {
@@ -587,7 +677,8 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     });
     history.localCounts = [countSource(countOnlyTools[2], data.subscriptions[3].subscriptionRef)];
   } else if (Object.hasOwn(unconfirmedScenes, scenario)) {
-    unconfirmedRecords(data, scenario, at, makeSession(0));
+    if (scenario === 'where-unconfirmed-older-history') olderHistoryRecords(data, at);
+    else unconfirmedRecords(data, scenario, at, makeSession(0));
     return withQuotaDisplay(data);
   } else if (scenario === 'usage-unpublished' || scenario === 'usage-unlisted-effort') {
     // As the engine reports it: an unpublished model has the id "unknown" and its readable name in modelDisplay.

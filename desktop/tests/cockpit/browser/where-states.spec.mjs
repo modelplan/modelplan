@@ -11,6 +11,10 @@ test.use({ timezoneId: 'UTC' });
 const table = readTable('where');
 const ROW = new Map(table.map(row => [row.id, row]));
 const words = (id, locale) => wordsOf(table, id, locale);
+// The reason sentences are the rows of Usage.
+const usageTable = readTable('usage');
+const usageWords = (id, locale) => wordsOf(usageTable, id, locale)[0];
+const absent = locale => usageWords('usage-sessions-app-not-running', locale);
 
 /* ---------- synthetic situations ---------- */
 
@@ -28,8 +32,46 @@ const titles = () => whereData(ref => [session('a', 3_600_000, { ref }),
 const noProject = () => whereData(ref => [session('a', 3_600_000, { ref, state: 'hidden' }),
   session('b', 2_400_000, { ref, state: 'none', kind: 'none', last: '2026-12-30T12:00:00Z' })]);
 const hiddenNames = () => whereData(ref => [session('a', 3_600_000, { ref, state: 'hidden' })]);
+/** The reason of the fixtures' unconfirmed sessions (signed_out_at_read), which no table row words. */
+const signedOut = locale => locale === 'en' ? 'No account was verified when read.' : '读取时没有已验证的账号。';
 const unknownAccount = () => whereData(ref => [session('a', 16_400_000, { ref }),
   session('b', 3_600_000, { ref: null, project: 'Atlas', last: '2026-12-30T12:00:00Z' })], { unbound: true });
+/** One confirmed session and one with an unknown account for each reason given. */
+const unknownReasons = reasons => {
+  const data = whereData(ref => [session('a', 16_400_000, { ref }),
+    ...reasons.map((_, index) => session(String.fromCharCode(98 + index), 900_000, { ref: null, project: 'Atlas',
+      last: '2026-12-30T12:00:00Z' }))], { unbound: true });
+  data.history.usage.today.bindings.filter(binding => binding.subscriptionRef === null)
+    .forEach((binding, index) => { binding.reason = reasons[index]; });
+  return data;
+};
+
+/** The row's whole sentence with the reason set before its last clause, in the plural form for several sessions. */
+const hover = (row, locale, count, reason) => {
+  if (locale === 'zh-CN') return row.tooltip_zh.replace('额度读数不受影响', reason + '额度读数不受影响');
+  const sentence = count === 1 ? row.tooltip_en :
+    row.tooltip_en.replace("this session used, so it isn't", "these sessions used, so they aren't");
+  return sentence.replace('Quota readings', reason + ' Quota readings');
+};
+
+/** What main's checks leave to the branch: the row's note for `count` sessions is one line at the right and whole, and its
+ * hover holds the reason before "Quota readings aren't affected.", which the glass does not say. */
+async function expectNote(d, id, place, count, reason) {
+  const row = ROW.get(id);
+  const note = d.page.locator(place + ' [title]').filter({ hasText: /unknown account|账号不明/ });
+  await expect(note).toHaveText(words(id, d.locale)[0].replace('1', String(count)));
+  await expect(note).toHaveAttribute('title', hover(row, d.locale, count, reason));
+  await d.never(reason);
+  const lines = await note.evaluate(element => {
+    const range = document.createRange();
+    range.selectNodeContents(element);
+    const text = range.getBoundingClientRect(), lower = document.querySelector('[data-role=te-where-projects] h2').getBoundingClientRect();
+    return { height: text.height, right: Math.round(lower.right - text.right), scrolls: element.scrollWidth > element.clientWidth };
+  });
+  expect(lines.height, 'one line').toBeLessThanOrEqual(20);
+  expect(Math.abs(lines.right), 'at the right').toBeLessThanOrEqual(2);
+  expect(lines.scrolls, 'not cut').toBe(false);
+}
 const twoUnknownAccounts = () => whereData(ref => [session('a', 16_400_000, { ref }),
   session('b', 3_600_000, { ref: null, project: 'Atlas', last: '2026-12-30T12:00:00Z' }),
   session('c', 900_000, { ref: null, project: 'Atlas', last: '2026-12-30T11:00:00Z' })], { unbound: true });
@@ -69,20 +111,21 @@ function unknownNote(id, other, options = {}) {
       await open(d, unknownAccount(), options);
       await d.says(words(id, d.locale)[0]);
       await d.never(words(other, d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the note for several sessions', async d => {
       await open(d, twoUnknownAccounts(), options);
       await d.says(words(id, d.locale)[0].replace('1', '2'));
       await d.never(words(other, d.locale)[0].replace('1', '2'));
-    }, both(CHANGE)),
+    }),
     check('the whole sentence on hover', async d => {
       await open(d, unknownAccount(), options);
-      await d.count(`[data-role=te-screen] [title="${d.locale === 'en' ? row.tooltip_en : row.tooltip_zh}"]`, 1);
-    }, both(CHANGE)),
+      // The row sets the reason of Usage before the sentence's last clause, and the fixture's session has one.
+      await d.count(`[data-role=te-screen] [title="${hover(row, d.locale, 1, signedOut(d.locale))}"]`, 1);
+    }),
     check('not the old words', async d => {
       await open(d, unknownAccount(), options);
       await d.never(d.locale === 'en' ? 'without an account' : '没对上账号');
-    }, both(CHANGE)),
+    }),
   ];
 }
 
@@ -201,6 +244,17 @@ const STATES = {
       await expect(d.session('3.6')).toHaveCount(1);
     }),
     ...unknownNote('where-unknown-account-note', 'where-unknown-account-note-chosen'),
+    check('one session: the reason in the hover, one line at the right', async d => {
+      await open(d, unknownReasons(['app_not_running']));
+      await expectNote(d, 'where-unknown-account-note', '[data-role=te-where-projects] h2', 1, absent(d.locale));
+    }),
+    check('several sessions and reasons: the leading reason and the count of the others in the hover', async d => {
+      // Two and two: with equal counts the app not running leads.
+      await open(d, unknownReasons(['signed_out_at_read', 'app_not_running', 'signed_out_at_read', 'app_not_running']));
+      const others = usageWords('usage-sessions-left-out-mixed', d.locale).replace('{n}', '2');
+      await expectNote(d, 'where-unknown-account-note', '[data-role=te-where-projects] h2', 4,
+        absent(d.locale) + (d.locale === 'en' ? ' ' : '') + others);
+    }),
   ],
   'where-unknown-account-note-chosen': [
     check('the chosen account lists its session', async d => {
@@ -208,6 +262,10 @@ const STATES = {
       await expect(d.session('16.4')).toHaveCount(1);
     }),
     ...unknownNote('where-unknown-account-note-chosen', 'where-unknown-account-note', { subscription: 1 }),
+    check('the note heads its sessions, on one line', async d => {
+      await open(d, unknownReasons(['app_not_running']), { subscription: 1 });
+      await expectNote(d, 'where-unknown-account-note-chosen', '[data-role=te-where-sessions]', 1, absent(d.locale));
+    }),
   ],
   'where-account-unknown': [
     check('tokens, no share and no way to a subscription', async d => {
@@ -220,7 +278,9 @@ const STATES = {
     check('the details say the account is unknown', async d => {
       await open(d, unknownAccount());
       await details(d, '3.6');
-      await d.says(words('where-account-unknown', d.locale)[0]);
+      // The note on unknown accounts counts such sessions in the same words; it is not the details.
+      const note = await d.page.locator('[data-role=te-where-account]').innerText();
+      expect((await d.glass()).replace(note, '')).toMatch(new RegExp(words('where-account-unknown', d.locale)[0], 'i'));
     }, both(CHANGE)),
   ],
   'where-empty': [
@@ -251,6 +311,42 @@ const STATES = {
     check('the comparison replaces details', d => modelKeyComparison(d, 'where', expect, details), both('#4646')),
   ],
 };
+
+/** A busy 30 days: `own` sessions of the first subscription and `unknown` without an account, over sixteen projects. The
+ * list holds 200 sessions; the binding counts every one. */
+const busy = (own, unknown) => {
+  const listed = Math.min(own + unknown, 200);
+  const data = whereData(ref => Array.from({ length: listed }, (_, n) =>
+    ({ ...session((n + 1).toString(16), 1_000_000, { ref: n < own ? ref : null, project: 'Project ' + n % 16 }),
+      projectRef: 'p' + n % 16 })), { unbound: true });
+  data.history.usage.today.bindings.at(-1).sessions += own + unknown - listed;
+  return data;
+};
+
+// A chosen account leaves the unknown sessions out of its 128 and says "more"; All counts them among them.
+for (const chosen of [true, false]) for (const unknown of [12, 104]) {
+  const note = `${unknown}${chosen ? ' more' : ''} with an unknown account`;
+  test(`the headline stays whole beside "${note}" (en)`, async ({ page }) => {
+    const d = deck(page, 'en', { expect });
+    await open(d, busy(chosen ? 128 : 128 - unknown, unknown), { range: '30d', ...chosen && { subscription: 1 } });
+    const lower = page.locator('[data-role=te-where-projects]');
+    await expect(lower.locator('h2')).toContainText('30 days · 128 sessions · 16 projects');
+    await expect(lower.locator('[data-role=te-where-account]')).toHaveText(note);
+    const drawn = await lower.evaluate(section => {
+      const heading = section.querySelector('h2'), headline = heading.querySelector(':scope > span') ?? heading;
+      const line = section.querySelector('[data-role=te-where-account]');
+      const last = section.querySelector('li:last-child').getBoundingClientRect();
+      const over = element => element.scrollWidth - element.clientWidth;
+      const remark = heading.querySelector(':scope > small');
+      return { headline: over(headline), remark: over(remark), note: over(line),
+        overlap: heading.contains(line) ? 0 : last.bottom - line.getBoundingClientRect().top };
+    });
+    expect(drawn.headline, 'the headline is not cut').toBeLessThanOrEqual(0);
+    expect(drawn.remark, 'nothing beside it is cut').toBeLessThanOrEqual(0);
+    expect(drawn.note, 'the note is whole').toBeLessThanOrEqual(0);
+    expect(drawn.overlap, 'no project line under the note').toBeLessThanOrEqual(0.5);
+  });
+}
 
 test('the visible, hover and spoken shares use the same sentence', () => {
   for (const locale of LOCALES) for (const scope of ['all', 'one']) {

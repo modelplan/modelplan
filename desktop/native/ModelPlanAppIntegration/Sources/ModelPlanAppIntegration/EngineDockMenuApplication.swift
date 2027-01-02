@@ -266,6 +266,7 @@ struct StatusNoticePresentation {
     var memberRefreshInFlight = Set<String>()
     var unavailableMemberRefreshes = Set<String>()
     private var providerReadHistory = ProviderReadHistory()
+    let diagnosticsSessionCounts = DiagnosticsSessionCounts()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -735,14 +736,6 @@ struct StatusNoticePresentation {
     }
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
-    func updateHistoryDiagnostics(_ bindings: [WireCockpitUsageBinding]) {
-        let counts = TEDiagnosticsSection.sessionCounts(bindings)
-        var context = settings.editor.context
-        guard context.unconfirmedSessions != counts else { return }
-        context.unconfirmedSessions = counts
-        settings.update(context: context)
-    }
-
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 
@@ -1002,12 +995,17 @@ struct StatusNoticePresentation {
         if exportDiagnostics == nil, let bundle = Bundle(url: appBundleURL),
            bundle.bundleURL.standardizedFileURL == Bundle.main.bundleURL.standardizedFileURL, bundle.bundleURL.pathExtension == "app" {
             let helper = engineConfiguration.executableURL, environment = engineConfiguration.allowedEnvironment
+            let sessionCounts = diagnosticsSessionCounts
             exportDiagnostics = { [weak self] language, about, window in
+                // Ask for current counts now; they are read when the file is written, after the user picked a place.
+                self?.settingsHost.onDiagnosticsShown?()
                 let summary = about.diagnosticText
                 let size = CockpitSize(self?.settings.editor.snapshot?.preferences.cockpitSize ?? .automatic)
                 let cockpitLine = CockpitShellLayout.diagnosticLine(size: size, screens: CockpitScreenSelection.system()) ?? ""
                 DiagnosticsExportFlow.present(language: language, window: window, inputs: {
-                    DiagnosticsBundleInputs.live(helper: helper, helperEnvironment: environment, summary: summary, cockpitLine: cockpitLine)
+                    var inputs = DiagnosticsBundleInputs.live(helper: helper, helperEnvironment: environment, summary: summary, cockpitLine: cockpitLine)
+                    inputs.sessionsWithoutAccount = sessionCounts.value
+                    return inputs
                 }, saved: { [weak self] file in self?.diagnosticsExportSaved(file, from: window) })
             }
         }

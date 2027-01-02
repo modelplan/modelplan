@@ -195,6 +195,9 @@ func TestChosenDataFolder(t *testing.T) {
 	put(t, chosen, "releases", hash[:24], "manifest.json")
 	put(t, chosen, "releases", hash[:24], hash+".json")
 	put(t, chosen, "diagnostics", "observe-decisions.json")
+	// #4574: the app's running times and an interrupted write of them are ours too.
+	put(t, chosen, "diagnostics", "app-runs.json")
+	put(t, chosen, "diagnostics", ".speed-1234")
 	put(t, chosen, "observed", "readers", "codex.json")
 	put(t, chosen, "codexbar", "0.83.0", "CodexBarCLI")
 	put(t, chosen, "read-schedule", "codex.read-before.json")

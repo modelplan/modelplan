@@ -43,8 +43,7 @@ export function scrollWhere(top: HTMLElement, key: string, target: Element) {
 export const whereHTML = standaloneWhere(renderWhere);
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
-  const { range, selected, listedRows, permission,
-    shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine, emptyProjects,
+  const { range, selected, listedRows, permission, moreProjects, localLine, waitingLine, emptyProjects,
     overflow, fixedNotice, listText, activity, showsDate, conclusion, listedSubtotal, scrollScope,
     scopeLabel, noticeOnly } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
@@ -67,39 +66,49 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
         ${session.current ? `data-reading-value="${session.tokens}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens)}</span></strong></div>`;
   };
   const sessions = listedRows.map(renderSession).join('');
-  const group = appearance.group ? `<div class="te-where-unconfirmed" role="heading" aria-level="3">
-    <b>${html(appearance.group.label)}</b><br>
-    ${html(appearance.group.reason)}</div>${appearance.group.sessions.map(renderSession).join('')}` : '';
+  const group = appearance.group ? `<div class="te-where-unconfirmed" role="heading" aria-level="3" data-role="te-where-unknown"
+    title="${html(appearance.group.full)}">${html(appearance.group.line)}</div>${appearance.group.sessions.map(renderSession).join('')}` : '';
   // The waiting tools come first in a notice and keep their own markup.
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
-  const projects = shownProjects.map(project =>
-    `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(project.sessionLabel)}</small>
-      <strong>${tokenHTML(project.tokens)}</strong></li>`);
-  if (remainder) projects.push(`<li class="te-where-rest">${nameHTML(remainder.label, 'b')}${
-    remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
-      <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
-  const subtotalLabel = listedSubtotal && !showsDate ? `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
   const retainedLabel = appearance.date ? `<span data-role="te-where-retained" title="${html(appearance.date.full)}">${html(appearance.date.short)}</span>${activity ? ' · ' : ''}` : '';
   // The floating notice never covers text of any session row (#2044): it keeps to the second line of the last column, the only
   // one empty there. A cut one is read on hover.
   // It is the list's last child, held at its foot, so the wheel over it still scrolls the rows.
   const floating = fixedNotice ? `<div class="te-where-foot"><p class="te-muted te-where-more" data-role="te-where-more" title="${html(fixedNotice)}">${html(fixedNotice)}</p></div>` : '';
-  // The lines under the projects stack up from the glass's foot, the waiting tools last.
-  const notes = [
-    moreProjects ? `<p class="te-muted">${words.moreProjects}</p>` : '',
-    accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
-    localLine ? `<p class="te-muted" data-role="te-where-local">${html(words.localUnattributed)}</p>` : '',
-    waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
-  ].join('');
+  const lowerHTML = ({ headNote, footNote, footListed, shownProjects, remainder }: NonNullable<WherePageModel['noteAtFoot']>) => {
+    const projects = shownProjects.map(project =>
+      `<li>${nameHTML(project.name, 'b')}${project.span ? `<span>${html(project.span)}</span>` : ''}<small>${html(project.sessionLabel)}</small>
+      <strong>${tokenHTML(project.tokens)}</strong></li>`);
+    if (remainder) projects.push(`<li class="te-where-rest">${nameHTML(remainder.label, 'b')}${
+      remainder.totals ? `<small>${html(remainder.sessionLabel)}</small>
+      <strong>${tokenHTML(remainder.totals.tokens)}</strong>` : ''}</li>`);
+    // The lines under the projects stack up from the glass's foot, the waiting tools last.
+    const notes = [
+      moreProjects ? `<p class="te-muted">${words.moreProjects}</p>` : '',
+      footNote ? `<p class="te-muted te-where-unknown" data-role="te-where-account" title="${html(footNote.full)}">${html(footNote.line)}</p>` : '',
+      footListed ? `<p class="te-muted te-where-unknown" aria-hidden="true">${html(words.listed)}</p>` : '',
+      localLine ? `<p class="te-muted" data-role="te-where-local">${html(words.localUnattributed)}</p>` : '',
+      waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
+    ].join('');
+    const subtotalLabel = listedSubtotal && !showsDate && !footListed ?
+      `<span aria-hidden="true">${activity ? ' · ' : ''}${html(words.listed)}</span>` : '';
+    // The note takes the headline's right edge from the activity and provenance words; those keep it otherwise.
+    const answer = headNote ? `<span title="${html(conclusion)}">${html(conclusion)}</span>` : html(conclusion);
+    const remark = headNote ?
+      `<small data-role="te-where-account" title="${html(headNote.full)}">${html(headNote.line)}</small>` :
+      `<small>${retainedLabel}${html(activity)}${subtotalLabel}</small>`;
+    return `<h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${answer} ${remark}</h2>
+      ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
+        `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
+      ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}`;
+  };
   return {
     scopeLabel,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listText ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(listText)}</p>` : ''}${floating}</div>`,
+    // The foot layout rides along in a template: the page takes it when the headline is cut beside its note.
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
-      ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
-        `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
-      ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,
+      ${lowerHTML(appearance)}${appearance.noteAtFoot ? `<template>${lowerHTML(appearance.noteAtFoot)}</template>` : ''}</section>`,
     labels: noticeOnly ? '' : `<div class="te-where-labels" aria-hidden="true"><span></span><small>${words.status}</small><small>${words.model}</small>${lastColumnHTML(words.tokens, appearance.plan)}</div>`,
   };
 }

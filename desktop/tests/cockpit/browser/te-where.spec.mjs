@@ -1150,9 +1150,9 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   const rows = sessions.getByRole('row');
   await expect(rows).toHaveCount(6);
   await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
-  // The account sentence stands under the projects, not over a row.
+  // The account note stands under the list, not over a row.
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-where-account]')).toContainText('3 sessions without an account');
+  await expect(page.locator('[data-role=te-where-account]')).toHaveText('3 with an unknown account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
   await expect(rows.last()).toBeFocused();
@@ -1461,21 +1461,22 @@ for (const range of ['7d', '30d']) {
   });
 }
 
-// #2501 design round 2: the account sentences have the full line under the projects, whole, in both languages.
+// #2501 design round 2: the account note is whole, in both languages. It stands at the right of the headline, or on a
+// line of its own under the projects when the headline counts the listed sessions (where.json).
 const accountWords = {
-  en: { plain: '3 sessions without an account', zcode: '3 sessions without an account',
-    reason: 'Two accounts used the same session', may: 'May not be all', more: 'More not listed' },
-  'zh-CN': { plain: '没对上账号 · 3 个会话', zcode: '没对上账号 · 3 个会话',
-    reason: '同一会话使用过两个账号', may: '可能还有会话没列出', more: '还有会话未列出' },
+  en: { note: '3 more with an unknown account', may: 'May not be all', more: 'More not listed' },
+  'zh-CN': { note: '另有 3 个会话账号不明', may: '可能还有会话没列出', more: '还有会话未列出' },
 };
-/** The line is whole, has no ellipsis to use, stands in the glass under the projects and covers none of them. */
-async function expectWholeLine(page, line) {
+/** The line is whole, has no ellipsis to use, stands in the glass at the right and covers no project. */
+async function expectWholeLine(page, line, place) {
   await page.locator('[data-role=te-deck]').evaluate(root => Promise.all(root.getAnimations().map(a => a.finished)));
   await page.evaluate(() => document.fonts.ready.then(() => 0));
   expect(await line.evaluate(node => [node.scrollWidth - node.clientWidth, getComputedStyle(node).textOverflow])).toEqual([0, 'clip']);
   const own = await box(line), glass = await box(page.locator('[data-role=te-screen]'));
-  const last = await box(page.locator('.te-where-projects li').last());
-  expect(own.y).toBeGreaterThanOrEqual(last.y + last.height);
+  const heading = await box(page.locator('[data-role=te-where-projects] h2'));
+  if (place === 'headline') expect(own.y + own.height).toBeLessThanOrEqual((await box(page.locator('.te-where-projects li').first())).y + 0.5);
+  else expect(own.y).toBeGreaterThanOrEqual((await box(page.locator('.te-where-projects li').last())).y);
+  expect(Math.abs(own.x + own.width - heading.x - heading.width), 'at the right').toBeLessThanOrEqual(2);
   expect(own.y + own.height).toBeLessThanOrEqual(glass.y + glass.height);
   expect(own.x + own.width).toBeLessThanOrEqual(glass.x + glass.width);
 }
@@ -1491,16 +1492,18 @@ for (const [locale, words] of Object.entries(accountWords)) {
       await expect(sessions.getByRole('row')).toHaveCount(4);
       await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
       const line = page.locator('[data-role=te-where-account]');
-      await expect(line).toHaveText(source === 'zcode' ? words.zcode : words.plain);
-      await expect(line).toHaveAttribute('title', /single verified account|同一个已验证的账号/);
-      await expectWholeLine(page, line);
+      await expect(line).toHaveText(words.note);
+      // Three reasons with one session each: the fixed order decides which sentence leads.
+      await expect(line).toHaveAttribute('title', /No account was verified when read\.|读取时没有已验证的账号。/);
+      await expectWholeLine(page, line, 'headline');
       // With more sessions than the history lists, the box says only that and the sentence keeps its line.
       data.history.usage.today.otherSessions = { ...other, count: 3, tokens: tokens(12_000) };
       expect(await receive('display', { data })).toBe(true);
       const more = page.locator('[data-role=te-where-more]');
       await expect(more).toHaveText(words.more);
       expect(await more.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
-      await expectWholeLine(page, line);
+      await expect(line).toHaveText(words.note);
+      await expectWholeLine(page, line, 'foot');
     });
   }
 
@@ -1520,8 +1523,8 @@ for (const [locale, words] of Object.entries(accountWords)) {
     await expect(more).toHaveText(words.may);
     expect(await more.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     const line = page.locator('[data-role=te-where-account]');
-    await expect(line).toHaveText(words.plain);
-    await expectWholeLine(page, line);
+    await expect(line).toHaveText(words.note);
+    await expectWholeLine(page, line, 'foot');
   });
 }
 

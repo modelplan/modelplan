@@ -34,6 +34,21 @@ final class ProviderDiagnosticSummaryTests: XCTestCase {
         XCTAssertEqual(counts, ["Codex": ["before_cutoff": 6, "signed_out_at_read": 2]])
     }
 
+    /// Issue #4574: records made while the app was not running are counted apart, and every label is a fixed one.
+    @MainActor func testSessionCountsKeepTheAppNotRunningReasonApart() throws {
+        let absent = try JSONDecoder().decode(WireCockpitUsageBinding.self, from: Data("""
+        {"source":"codex","state":"unbound","sessions":2,"reason":"app_not_running",
+         "tokens":{"input":0,"output":1,"total":1,"cacheRead":0,"cacheWrite":0,"complete":true},"pricedTokens":0}
+        """.utf8))
+        let before = try WireCockpitUsageBinding(source: absent.source, state: .unbound, reason: .beforeCutoff,
+                                                  sessions: 1, tokens: absent.tokens, pricedTokens: 0)
+        let later = try WireCockpitUsageBinding(source: absent.source, state: .unbound, reason: .unknown("a_later_reason"),
+                                                 sessions: 4, tokens: absent.tokens, pricedTokens: 0)
+        let counts = TEDiagnosticsSection.sessionCounts([absent, before, later])
+        XCTAssertEqual(counts, ["Codex": ["app_not_running": 2, "before_cutoff": 1, "other": 4]])
+        XCTAssertTrue(Set(counts.values.flatMap(\.keys)).isSubset(of: TEDiagnosticsSection.sessionReasons))
+    }
+
     private func rows() throws -> [String: RowsRow] {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
             .appendingPathComponent("../../../../../schema/app-cli/captures", isDirectory: true).standardizedFileURL

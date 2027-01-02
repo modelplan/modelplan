@@ -583,7 +583,7 @@ export type WireCockpitUsageBinding = {
   readonly "approximate"?: boolean;
   readonly "costUsd": number | null;
   readonly "pricedTokens": number;
-  readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session";
+  readonly "reason"?: "signed_out_at_read" | "two_accounts" | "before_cutoff" | "imported_without_session" | "app_not_running";
   readonly "sessions": number;
   readonly "slots"?: ReadonlyArray<number>;
   readonly "source": string;
@@ -3992,7 +3992,8 @@ export const definitions: Readonly<Record<string, Schema>> = {
           "signed_out_at_read",
           "two_accounts",
           "before_cutoff",
-          "imported_without_session"
+          "imported_without_session",
+          "app_not_running"
         ],
         "type": "string"
       },

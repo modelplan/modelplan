@@ -217,8 +217,14 @@ final class DiagnosticsBundleTests: XCTestCase {
 
     func testStagedBundleHoldsTheExpectedFilesAndNoSecrets() throws {
         let staged = try folder("diagnostics-staged").appendingPathComponent("ModelPlan-diagnostics-test")
-        let files = try DiagnosticsBundle.stage(try inputs(helper: try doctorHelper(),
-            summary: "app=1.2.3\ncli=0.5.61\nmacOS=15.1\nreaders=\(Self.canary)\nerrors=\n\(Self.canary)"), into: staged)
+        var input = try inputs(helper: try doctorHelper(),
+            summary: "app=1.2.3\ncli=0.5.61\nmacOS=15.1\nreaders=\(Self.canary)\nerrors=\n\(Self.canary)")
+        // Issue #4574: a tool name or a reason that is not a fixed one never reaches the file.
+        input.sessionsWithoutAccount = ["Codex": ["signed_out_at_read": 1, "before_cutoff": 2, "app_not_running": 3,
+                                                  "two_accounts": 4, "imported_without_session": 5, "other": 6,
+                                                  Self.canary: 7, "synthetic-account-123": 8],
+                                        Self.canary: ["before_cutoff": 9], "jane.synthetic@example.com": ["before_cutoff": 10]]
+        let files = try DiagnosticsBundle.stage(input, into: staged)
         XCTAssertEqual(files, [
             "README.txt",
             "crash-reports/ModelPlanCommunity-2026-11-14-201413.ips",
@@ -227,6 +233,7 @@ final class DiagnosticsBundleTests: XCTestCase {
             "logs/ModelPlan.1.log",
             "logs/ModelPlan.log",
             "logs/engine.log",
+            "sessions-without-account.txt",
             "versions.txt",
         ], "only .ips reports are taken")
         // Every file, one by one: no canary, no secret.
@@ -271,7 +278,19 @@ final class DiagnosticsBundleTests: XCTestCase {
         XCTAssertFalse(doctor.contains("message") || doctor.contains("debug") || doctor.contains("email"), doctor)
         let versions = try read("versions.txt")
         for line in ["app=1.2.3", "cli=0.5.61", "macOS=15.1", "readers=<omitted>", "arch="] { XCTAssertTrue(versions.contains(line), line) }
+        XCTAssertEqual(try read("sessions-without-account.txt"), """
+        Codex signed_out_at_read: 1
+        Codex before_cutoff: 2
+        Codex app_not_running: 3
+        Codex two_accounts: 4
+        Codex imported_without_session: 5
+        Codex other: 6
+
+        """, "redaction keeps the counts; only fixed names pass")
         let readme = try read("README.txt")
+        for named in ["sessions-without-account.txt", "\"<tool> <reason>: <number>\""] + TEDiagnosticsSection.sessionReasons {
+            XCTAssertTrue(readme.contains(named), "\(named) not named:\n\(readme)")
+        }
         XCTAssertTrue(readme.contains("Never included"))
         XCTAssertTrue(readme.contains("Nothing was uploaded"))
     }
