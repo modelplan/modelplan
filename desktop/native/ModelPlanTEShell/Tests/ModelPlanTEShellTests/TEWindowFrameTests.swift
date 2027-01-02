@@ -223,6 +223,7 @@ final class TEWindowFrameTests: XCTestCase {
       let row = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: true) as? SettingsSidebarRow)
       let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView)
       row.layoutSubtreeIfNeeded()
+      XCTAssertFalse(try XCTUnwrap(cell.imageView).allowsVibrancy, "row \(index): a selected icon stays readable in light")
       for view in [try XCTUnwrap(cell.textField) as NSView, try XCTUnwrap(cell.imageView)] {
         XCTAssertEqual(row.convert(view.bounds, from: view).midY, row.selectionRect.midY, accuracy: 0.5, "row \(index)")
       }

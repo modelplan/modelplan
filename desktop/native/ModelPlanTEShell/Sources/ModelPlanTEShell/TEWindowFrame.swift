@@ -391,7 +391,7 @@ import ModelPlanShellInterface
   func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let name = titles[parts[row].id] ?? parts[row].id
     let cell = SettingsSidebarCell()
-    let icon = NSImageView(frame: NSRect(x: 19, y: 7, width: 16, height: 16))
+    let icon = SettingsSidebarIcon(frame: NSRect(x: 19, y: 7, width: 16, height: 16))
     icon.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil)
     icon.setAccessibilityElement(false)
     let label = systemLabel(name, size: 13)
@@ -407,6 +407,12 @@ import ModelPlanShellInterface
   func tableViewSelectionDidChange(_ notification: Notification) {
     if table.selectedRow >= 0 { select?(table.selectedRow) }
   }
+}
+
+/// The icon takes the row's colour as it is. Blended with the sidebar's material, the white of a selected row all but
+/// vanishes into the highlight in light appearance.
+@MainActor private final class SettingsSidebarIcon: NSImageView {
+  override var allowsVibrancy: Bool { false }
 }
 
 /// Measured from the top, like the highlight, so the taller row with the group gap keeps them together.
