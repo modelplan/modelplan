@@ -462,4 +462,16 @@ for (const locale of LOCALES) {
     expect(room[1]).toBeGreaterThanOrEqual(2);
     expect(room[2], 'the ring stays clear of the badge').toBeGreaterThanOrEqual(2);
   });
+
+  test(`comparison name (${locale}): a name too long for the heading keeps its chevron inside it`, async ({ page }) => {
+    const d = deck(page, locale, { expect });
+    const data = modelsData(3);
+    data.details.publication.models[0].name = 'Experimental Deep Reasoning Preview 6.2 Extended Thinking Edition for Agents';
+    await d.open({ data, page: 'quota' });
+    await key(d, 'model0').click();
+    const mark = comparison(d).locator('.te-lead-mark');
+    await expect(mark).toBeVisible();
+    expect(await mark.evaluate(node => node.getBoundingClientRect().right - node.closest('.te-compare-head').getBoundingClientRect().right))
+      .toBeLessThanOrEqual(0);
+  });
 }
