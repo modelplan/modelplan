@@ -219,7 +219,8 @@ import CryptoKit
 /// actual runs on the grid instead of letting NSTextFieldCell position them again.
 @MainActor private final class TECardTextField: NSTextField {
     private var baseline: CGFloat = 0
-    private var lines: [(line: CTLine, offset: CGFloat)] = []
+    // `part` is the string a line of `detailLines` was made from; nil, the line is a run of the field's whole string.
+    private var lines: [(line: CTLine, offset: CGFloat, part: String?)] = []
     private var signFill: NSColor?
     private(set) var firstIndent: CGFloat = 0
     override var isFlipped: Bool { true }
@@ -228,9 +229,10 @@ import CryptoKit
 
     // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
     var drawnLines: [(text: String, width: CGFloat)] {
-        let source = stringValue as NSString
         return lines.compactMap { run in
             let line = run.line
+            // A line's range counts in the string it was made from.
+            let source = (run.part ?? stringValue) as NSString
             let range = CTLineGetStringRange(line)
             guard range.location >= 0, range.length <= source.length - range.location else { return nil }
             let visible = Self.advance(line) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
@@ -257,7 +259,7 @@ import CryptoKit
             // Keep the complete string and its identifier on the one accessible row.
             for (index, text) in detailLines.enumerated() where !text.isEmpty {
                 let part = NSAttributedString(string: text, attributes: attributes)
-                lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18))
+                lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18, text))
             }
         } else if badgeIndent > 0 && string.length > 0 {
             // Only the first line shares the column with the sign.
@@ -269,7 +271,7 @@ import CryptoKit
                 let count = CTTypesetterSuggestLineBreak(setter, start, Double(limit))
                 guard count > 0 else { break }
                 let line = CTTypesetterCreateLine(setter, CFRangeMake(start, count))
-                lines.append((line, CGFloat(lines.count) * 18))
+                lines.append((line, CGFloat(lines.count) * 18, nil))
                 start += count
             }
         } else if wraps && string.length > 0 {
@@ -284,15 +286,15 @@ import CryptoKit
             // Core Text's origins are bottom-up. Anchor the first line to the card's
             // baseline and keep the distance to each subsequent line in flipped points.
             for (index, run) in runs.enumerated() {
-                lines.append((run, origins[0].y - origins[index].y))
+                lines.append((run, origins[0].y - origins[index].y, nil))
             }
         } else if Self.advance(full) > width {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             if let clipped = CTLineCreateTruncatedLine(full, Double(width), .end, token) {
-                lines.append((clipped, 0))
+                lines.append((clipped, 0, nil))
             }
         } else {
-            lines.append((full, 0))
+            lines.append((full, 0, nil))
         }
         let measured = string.boundingRect(with: CGSize(width: wraps ? width + firstIndent : 10000, height: 10000),
                                            options: [.usesLineFragmentOrigin, .usesFontLeading])

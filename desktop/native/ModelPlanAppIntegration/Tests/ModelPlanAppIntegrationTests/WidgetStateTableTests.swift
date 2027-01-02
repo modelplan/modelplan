@@ -815,6 +815,7 @@ import ModelPlanWire
             let lines = wrapped.teLinesForChecks("row.monthly-credits.value")
             XCTAssertEqual(lines.count, 2, wrapped.paintedLinesForChecks)
             XCTAssertTrue(lines.allSatisfy { $0.width <= 212 }, wrapped.paintedLinesForChecks)
+            XCTAssertEqual(lines.last?.text, read, wrapped.paintedLinesForChecks)
         }
     }
 
