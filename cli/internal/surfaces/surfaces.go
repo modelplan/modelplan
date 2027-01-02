@@ -201,6 +201,9 @@ func (b *builder) base(m member, showBalance bool, speech *wire.SurfaceSpeech) w
 		reason := m.reason()
 		row.Reason = &reason
 	}
+	if m.State == rows.QuotaStateFailed && failure(m).Code == rows.CodeKeyRemovalUnfinished {
+		row.RunningUntil = nil
+	}
 	return row
 }
 
@@ -404,7 +407,7 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.api() && m.balance():
 		row.Value, row.Detail = same(rows.Money(*m.account.Credits, false)), text("余额", "balance")
 	case spend != (rows.Text{}):
-		row.Value, row.Detail = spend, text("今天", "today")
+		row.Value, row.Detail = spend, todayText
 		row.Spoken = plus(m.name, wordf("，按量付费，今天 %s", ", pay as you go, today %s", row.Value), opensDeck)
 	case m.left == nil && m.State == rows.QuotaStateFailed:
 		row.Mark, row.Value = wire.SurfaceMarkQuestion, cause(m)
@@ -448,6 +451,29 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.PlanIsAge = true
 	}
 	row.Tooltip = b.tooltip(m, row)
+	if m.State == rows.QuotaStateFailed {
+		last := failure(m)
+		if last.Code == rows.CodeKeyRemovalUnfinished && last.NextStep != nil {
+			row.Recovery = last.NextStep
+			tooltip := joined(" · ", *row.Tooltip, *last.NextStep)
+			row.Tooltip = &tooltip
+			short, read := b.lastOK(m)
+			row.Detail = short
+			if at := m.readTime(); at != nil && short != (rows.Text{}) {
+				row.Detail = b.timeOrDate(*at)
+			}
+			failureWords := joined(" · ", cause(m), *last.NextStep, read)
+			row.Spoken = plus(m.name, spokenText(
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.EN}},
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.ZH}},
+			), opensDeck)
+			for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+				if cell != nil {
+					cell.Mark, cell.Emphasis = wire.SurfaceMarkNone, wire.SurfaceEmphasisNone
+				}
+			}
+		}
+	}
 	return row
 }
 
@@ -470,7 +496,7 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		if m.old() {
 			out = joined(" · ", out, read)
 		}
-	case m.api() && row.Detail == text("今天", "today"):
+	case m.api() && row.Detail == todayText:
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
 	case m.overage() && !m.old():
 		out = row.Detail

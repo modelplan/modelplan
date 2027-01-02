@@ -175,7 +175,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
     public static func build(subscriptions: [SettingsSubscription], orderedIDs: [String], hiddenIDs: Set<String>,
                              tools: [FirstRunTool], facts: [String: ToolRowFacts], isReading: (String) -> Bool,
                              keyEntryAvailable: Bool = false, capabilityFacts: [String: [ReaderCapability: CapabilityFacts]] = [:],
-                             unchecked: [String] = [], held: [String] = [], name: (String) -> SettingsText) -> SubscriptionRowModel {
+                             unchecked: [String] = [], held: [String] = [], unfinishedRemoval: (String) -> Bool = { _ in false },
+                             name: (String) -> SettingsText) -> SubscriptionRowModel {
         let byID = Dictionary(subscriptions.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
         let ordered = orderedIDs.filter { byID[$0] != nil }
         let addedTools = Set(ordered.compactMap { byID[$0]?.tool.lowercased() })
@@ -189,6 +190,10 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             // tool as a whole (another account's failure) must not replace it. Only the subscription's own cause counts.
             let stale = sub.source == .stale
             var cause = sub.cause.flatMap { actionableCode($0.code) == nil ? nil : $0 }
+            // The entry can be ahead of the last engine snapshot immediately after Remove.
+            if unfinishedRemoval(tool), sub.source != .denied, sub.source != .readerDisabled {
+                cause = ReaderKeyStatus.removalCause
+            }
             if cause == nil, !stale, let known = toolFacts?.cause,
                actionableCode(known.code) != nil || toolFacts?.state == .needsKeychain || toolFacts?.state == .needsConsent { cause = known }
             let code = cause?.code
@@ -233,15 +238,15 @@ public struct SubscriptionRowModel: Equatable, Sendable {
         func pendingRow(_ tool: String) -> SubscriptionRow {
             let toolFacts = facts[tool]
             let displayName = name(tool)
-            let failCode = actionableCode(toolFacts?.code) ?? Self.consentCode(toolFacts?.code)
-            let failure = failCode == nil ? nil : toolFacts?.cause
+            let failure = unfinishedRemoval(tool) ? ReaderKeyStatus.removalCause : toolFacts?.cause
+            let failCode = actionableCode(failure?.code) ?? Self.consentCode(failure?.code)
             let historyOnly = tool == ReaderKeyProvider.opencodego.rawValue && failCode == "key_missing" &&
                 tools.first(where: { $0.tool == tool })?.canReadHistoryOnly == true
             let failFix = failCode.flatMap { ReaderRowFix.entry(code: $0, tool: tool, toolName: displayName.english, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason) }
             var row = SubscriptionRow(id: tool, tool: tool, name: displayName, plan: "", section: .added,
                                       consent: toolFacts?.consent, state: toolFacts?.state, causeCode: failCode, visible: false,
                                       position: nil, addedCount: ordered.count,
-                                      status: historyOnly ? historyOnlyMissingKey : failure?.settingsLine(tool: tool) ?? SettingsText(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }),
+                                      status: historyOnly ? historyOnlyMissingKey : (failCode == nil ? nil : failure?.settingsLine(tool: tool)) ?? SettingsText(catalogue: { WireCatalogue.sentence("hover.reading", locale: $0)! }),
                                       needsAttention: failCode != "never_read" && failFix.map { !$0.isInformational } ?? false, fix: failFix, canAdd: false)
             row.causeFix = SubscriptionCapabilities.causeButton(tool: tool, toolName: displayName, lastCause: failure?.lastCause, keyEntryAvailable: keyEntryAvailable, reason: failure?.reason)
             return row
@@ -255,7 +260,8 @@ public struct SubscriptionRowModel: Equatable, Sendable {
             let toolFacts = facts[tool.tool]
             let displayName = name(tool.tool)
             if tool.detected {
-                if tool.canRead && isReading(tool.tool) {
+                // #4291: a tool whose older key may be saved here was set up before. It asks for the decision in plain sight.
+                if tool.canRead && (isReading(tool.tool) || toolFacts?.code == "saved_key_waits") {
                     pending.append(pendingRow(tool.tool))
                     continue
                 }

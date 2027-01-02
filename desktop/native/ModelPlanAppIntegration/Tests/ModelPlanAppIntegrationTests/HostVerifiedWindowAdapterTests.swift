@@ -46,6 +46,28 @@ import ModelPlanWire
         let populated = DockContent(snapshot: .init(inputs: [raw], subscriptions: original.snapshot.subscriptions))
         XCTAssertThrowsError(try HostVerifiedWindowAdapter.apply(populated, proofs: [proof(until: now)], now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 }))
     }
+    /// #4291: the card of an account whose read failed says when it was last read, and nothing else about that reading.
+    /// Withheld, switched-off and unbound accounts keep their date to themselves.
+    func testAFailedAccountKeepsOnlyTheDateOfItsLastGoodRead() throws {
+        let read = now.addingTimeInterval(-9 * 86_400)
+        func shown(_ source: SubscriptionSourceState, unstable: Bool = false, code: String? = "saved_key_waits") throws -> DockContentRow {
+            let base = fixture(source: source), input = base.snapshot.inputs[0]
+            let sub = SettingsSubscription(id: input.id, name: .init("Synthetic", "合成"), source: source, isUnstable: unstable)
+            var row = DockContentRow(input: input, reason: "Saved key needs permission", nextStep: "Allow it", originalObservedAt: read,
+                                     plan: "Synthetic plan", sourceName: "Synthetic source", cardReadingState: .error)
+            row.failureCause = code.map { ReaderCause(code: $0, kind: .userMustAct, reason: .init("Saved key needs permission", "保存的密钥需要授权")) }
+            let content = DockContent(snapshot: .init(inputs: [input], subscriptions: [sub], presentationRows: [input.id: row]))
+            let result = try HostVerifiedWindowAdapter.apply(content, proofs: [], now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
+            return try XCTUnwrap(result.snapshot.presentationRows[input.id])
+        }
+        let failed = try shown(.unavailable)
+        XCTAssertEqual(failed.originalObservedAt, read)
+        XCTAssertEqual(failed.plan, ""); XCTAssertEqual(failed.sourceName, "")
+        for source in [SubscriptionSourceState.denied, .readerDisabled] { XCTAssertNil(try shown(source).originalObservedAt, "\(source)") }
+        XCTAssertNil(try shown(.unavailable, unstable: true).originalObservedAt)
+        XCTAssertNil(try shown(.unavailable, code: "ok").originalObservedAt)
+        XCTAssertNil(try shown(.unavailable, code: nil).originalObservedAt)
+    }
     func testUnmatchedDuplicateAndRevokedProofsFailClosed() {
         for proofs in [[proof(member: "other")], [proof(window: "missing")], [proof(), proof()]] {
             XCTAssertThrowsError(try HostVerifiedWindowAdapter.apply(fixture(), proofs: proofs, now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 }))

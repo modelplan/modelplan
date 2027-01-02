@@ -4168,6 +4168,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "unusable",
+          "omission": true,
+          "null": false,
+          "wrongType": true,
+          "strict": false,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "savedGeneration",
           "omission": true,
           "null": false,
@@ -4568,6 +4576,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "walletMenu",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "mainWindowId",
           "omission": true,
           "null": false,
@@ -4824,6 +4840,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "recovery",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "bar",
           "omission": true,
           "null": false,
@@ -5013,6 +5037,17 @@
         "rest",
         "mark",
         "spoken"
+      ]
+    },
+    {
+      "file": "WireSurfaceWalletMenu.json",
+      "type": "WireSurfaceWalletMenu",
+      "optional": [],
+      "required": [
+        "startingBalance",
+        "percent",
+        "remaining",
+        "used"
       ]
     },
     {

@@ -23,6 +23,7 @@ import ModelPlanWire
         var addSubscription: @MainActor () -> Void
         var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
+        var viewUpdate: @MainActor (UUID) -> Void = { _ in }
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
 
@@ -178,6 +179,7 @@ import ModelPlanWire
     func perform(_ action: TEGlanceAction) {
         switch action {
         case .route(let entry): route?(entry)
+        case .viewUpdate(let id): environment.viewUpdate(id)
         case .toggleAlerts:
             if let read = opened {
                 opened = nil

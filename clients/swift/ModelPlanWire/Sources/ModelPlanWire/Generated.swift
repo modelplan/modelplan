@@ -590,6 +590,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `http401`
     case `savedKeyRefused`
     case `keySaveUnconfirmed`
+    case `keyRemovalUnfinished`
     case `unsupportedLogin`
     case `notSignedIn`
     case `privacyBlocked`
@@ -604,6 +605,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `cleanupPending`
     case `fileMissing`
     case `fileUnreadable`
+    case `savedKeyWaits`
     case `fileLinked`
     case `parseError`
     case `schemaChanged`
@@ -658,6 +660,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "http_401": self = .`http401`
         case "saved_key_refused": self = .`savedKeyRefused`
         case "key_save_unconfirmed": self = .`keySaveUnconfirmed`
+        case "key_removal_unfinished": self = .`keyRemovalUnfinished`
         case "unsupported_login": self = .`unsupportedLogin`
         case "not_signed_in": self = .`notSignedIn`
         case "privacy_blocked": self = .`privacyBlocked`
@@ -672,6 +675,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "cleanup_pending": self = .`cleanupPending`
         case "file_missing": self = .`fileMissing`
         case "file_unreadable": self = .`fileUnreadable`
+        case "saved_key_waits": self = .`savedKeyWaits`
         case "file_linked": self = .`fileLinked`
         case "parse_error": self = .`parseError`
         case "schema_changed": self = .`schemaChanged`
@@ -728,6 +732,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`http401`: return "http_401"
         case .`savedKeyRefused`: return "saved_key_refused"
         case .`keySaveUnconfirmed`: return "key_save_unconfirmed"
+        case .`keyRemovalUnfinished`: return "key_removal_unfinished"
         case .`unsupportedLogin`: return "unsupported_login"
         case .`notSignedIn`: return "not_signed_in"
         case .`privacyBlocked`: return "privacy_blocked"
@@ -742,6 +747,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`cleanupPending`: return "cleanup_pending"
         case .`fileMissing`: return "file_missing"
         case .`fileUnreadable`: return "file_unreadable"
+        case .`savedKeyWaits`: return "saved_key_waits"
         case .`fileLinked`: return "file_linked"
         case .`parseError`: return "parse_error"
         case .`schemaChanged`: return "schema_changed"
@@ -7352,6 +7358,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `loginExpired`
     case `temporarilyUnavailable`
     case `saveUnconfirmed`
+    case `removalUnfinished`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7365,6 +7372,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case "login_expired": self = .`loginExpired`
         case "temporarily_unavailable": self = .`temporarilyUnavailable`
         case "save_unconfirmed": self = .`saveUnconfirmed`
+        case "removal_unfinished": self = .`removalUnfinished`
         default: self = .unknown(rawValue)
         }
     }
@@ -7380,6 +7388,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case .`loginExpired`: return "login_expired"
         case .`temporarilyUnavailable`: return "temporarily_unavailable"
         case .`saveUnconfirmed`: return "save_unconfirmed"
+        case .`removalUnfinished`: return "removal_unfinished"
         case .unknown(let value): return value
         }
     }
@@ -9269,6 +9278,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
     public let `inKeychain`: Bool
     public let `otherKeyFound`: Bool
     public let `refused`: Bool?
+    public let `unusable`: Bool?
     public let `savedGeneration`: UInt64?
     public let `outcome`: WireReaderKeyOutcome
     private enum CodingKeys: String, CodingKey {
@@ -9279,10 +9289,11 @@ public struct WireReaderKeyResult: Codable, Sendable {
         case `inKeychain`
         case `otherKeyFound`
         case `refused`
+        case `unusable`
         case `savedGeneration`
         case `outcome`
     }
-    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `savedGeneration`: UInt64? = nil, `outcome`: WireReaderKeyOutcome) throws {
+    public init(`schemaVersion`: Int, `provider`: WireReaderKeyProvider, `region`: WireReaderKeyRegion, `present`: Bool, `inKeychain`: Bool, `otherKeyFound`: Bool, `refused`: Bool? = nil, `unusable`: Bool? = nil, `savedGeneration`: UInt64? = nil, `outcome`: WireReaderKeyOutcome) throws {
         self.`schemaVersion` = `schemaVersion`
         self.`provider` = `provider`
         self.`region` = `region`
@@ -9290,6 +9301,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`inKeychain` = `inKeychain`
         self.`otherKeyFound` = `otherKeyFound`
         self.`refused` = `refused`
+        self.`unusable` = `unusable`
         self.`savedGeneration` = `savedGeneration`
         self.`outcome` = `outcome`
         try validate()
@@ -9304,6 +9316,8 @@ public struct WireReaderKeyResult: Codable, Sendable {
         self.`otherKeyFound` = try c.decode(Bool.self, forKey: .`otherKeyFound`)
         if c.contains(.`refused`), try c.decodeNil(forKey: .`refused`) { throw WireDecodeError.invalidIdentity }
         self.`refused` = try? c.decodeIfPresent(Bool.self, forKey: .`refused`)
+        if c.contains(.`unusable`), try c.decodeNil(forKey: .`unusable`) { throw WireDecodeError.invalidIdentity }
+        self.`unusable` = try? c.decodeIfPresent(Bool.self, forKey: .`unusable`)
         if c.contains(.`savedGeneration`), try c.decodeNil(forKey: .`savedGeneration`) { throw WireDecodeError.invalidIdentity }
         self.`savedGeneration` = try? c.decodeIfPresent(UInt64.self, forKey: .`savedGeneration`)
         self.`outcome` = try c.decode(WireReaderKeyOutcome.self, forKey: .`outcome`)
@@ -9319,6 +9333,7 @@ public struct WireReaderKeyResult: Codable, Sendable {
         try c.encode(`inKeychain`, forKey: .`inKeychain`)
         try c.encode(`otherKeyFound`, forKey: .`otherKeyFound`)
         try c.encodeIfPresent(`refused`, forKey: .`refused`)
+        try c.encodeIfPresent(`unusable`, forKey: .`unusable`)
         try c.encodeIfPresent(`savedGeneration`, forKey: .`savedGeneration`)
         try c.encode(`outcome`, forKey: .`outcome`)
     }
@@ -10231,6 +10246,7 @@ public struct WireSurfaceCard: Codable, Sendable {
     public let `conclusion`: RowsText
     public let `basis`: RowsText
     public let `menuLine`: RowsText
+    public let `walletMenu`: WireSurfaceWalletMenu?
     public let `mainWindowId`: String?
     public let `name`: RowsText
     public let `plan`: RowsText
@@ -10266,6 +10282,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `conclusion`
         case `basis`
         case `menuLine`
+        case `walletMenu`
         case `mainWindowId`
         case `name`
         case `plan`
@@ -10280,7 +10297,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         case `balance`
         case `resetEvent`
     }
-    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `cooldownGuidance`: RowsText? = nil, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `usedMenuLine`: RowsText, `heldUsedMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
+    public init(`headerAge`: RowsText, `hoverReserve`: WireSurfaceReserve? = nil, `heldNote`: RowsText, `readingState`: String, `reason`: RowsText, `guidance`: RowsText, `cooldownGuidance`: RowsText? = nil, `actionLabel`: RowsText, `keptReason`: RowsText, `legendQuota`: RowsText, `legendTime`: RowsText, `stateLabel`: RowsText, `dimmed`: Bool, `dimmedHeadline`: Bool, `wrapBasis`: Bool, `heldMenuLine`: RowsText, `usedMenuLine`: RowsText, `heldUsedMenuLine`: RowsText, `conclusion`: RowsText, `basis`: RowsText, `menuLine`: RowsText, `walletMenu`: WireSurfaceWalletMenu? = nil, `mainWindowId`: String? = nil, `name`: RowsText, `plan`: RowsText, `windows`: [WireSurfaceWindow], `reserve`: WireSurfaceReserve? = nil, `peakUntil`: WireTimestamp? = nil, `lastOk`: RowsText, `cause`: RowsText, `nextStep`: RowsText, `today`: RowsText, `sevenDays`: RowsText, `balance`: RowsText, `resetEvent`: RowsText) throws {
         self.`headerAge` = `headerAge`
         self.`hoverReserve` = `hoverReserve`
         self.`heldNote` = `heldNote`
@@ -10302,6 +10319,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         self.`conclusion` = `conclusion`
         self.`basis` = `basis`
         self.`menuLine` = `menuLine`
+        self.`walletMenu` = `walletMenu`
         self.`mainWindowId` = `mainWindowId`
         self.`name` = `name`
         self.`plan` = `plan`
@@ -10342,6 +10360,8 @@ public struct WireSurfaceCard: Codable, Sendable {
         self.`conclusion` = try c.decode(RowsText.self, forKey: .`conclusion`)
         self.`basis` = try c.decode(RowsText.self, forKey: .`basis`)
         self.`menuLine` = try c.decode(RowsText.self, forKey: .`menuLine`)
+        if c.contains(.`walletMenu`), try c.decodeNil(forKey: .`walletMenu`) { throw WireDecodeError.invalidIdentity }
+        self.`walletMenu` = try c.decodeIfPresent(WireSurfaceWalletMenu.self, forKey: .`walletMenu`)
         if c.contains(.`mainWindowId`), try c.decodeNil(forKey: .`mainWindowId`) { throw WireDecodeError.invalidIdentity }
         self.`mainWindowId` = try c.decodeIfPresent(String.self, forKey: .`mainWindowId`)
         self.`name` = try c.decode(RowsText.self, forKey: .`name`)
@@ -10384,6 +10404,7 @@ public struct WireSurfaceCard: Codable, Sendable {
         try c.encode(`conclusion`, forKey: .`conclusion`)
         try c.encode(`basis`, forKey: .`basis`)
         try c.encode(`menuLine`, forKey: .`menuLine`)
+        try c.encodeIfPresent(`walletMenu`, forKey: .`walletMenu`)
         try c.encodeIfPresent(`mainWindowId`, forKey: .`mainWindowId`)
         try c.encode(`name`, forKey: .`name`)
         try c.encode(`plan`, forKey: .`plan`)
@@ -10790,6 +10811,7 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `value`: RowsText
     public let `unit`: RowsText
     public let `detail`: RowsText
+    public let `recovery`: RowsText?
     public let `mark`: WireSurfaceMark
     public let `emphasis`: WireSurfaceEmphasis
     public let `bar`: WireSurfaceBar?
@@ -10823,6 +10845,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `value`
         case `unit`
         case `detail`
+        case `recovery`
         case `mark`
         case `emphasis`
         case `bar`
@@ -10838,7 +10861,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `lane`
         case `tooltip`
     }
-    public init(`reason`: RowsText? = nil, `card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`reason`: RowsText? = nil, `card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `recovery`: RowsText? = nil, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
         self.`reason` = `reason`
         self.`card` = `card`
         self.`speech` = `speech`
@@ -10857,6 +10880,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`value` = `value`
         self.`unit` = `unit`
         self.`detail` = `detail`
+        self.`recovery` = `recovery`
         self.`mark` = `mark`
         self.`emphasis` = `emphasis`
         self.`bar` = `bar`
@@ -10900,6 +10924,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`value` = try c.decode(RowsText.self, forKey: .`value`)
         self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
         self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
+        if c.contains(.`recovery`), try c.decodeNil(forKey: .`recovery`) { throw WireDecodeError.invalidIdentity }
+        self.`recovery` = try c.decodeIfPresent(RowsText.self, forKey: .`recovery`)
         self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
         self.`emphasis` = try c.decode(WireSurfaceEmphasis.self, forKey: .`emphasis`)
         if c.contains(.`bar`), try c.decodeNil(forKey: .`bar`) { throw WireDecodeError.invalidIdentity }
@@ -10947,6 +10973,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`value`, forKey: .`value`)
         try c.encode(`unit`, forKey: .`unit`)
         try c.encode(`detail`, forKey: .`detail`)
+        try c.encodeIfPresent(`recovery`, forKey: .`recovery`)
         try c.encode(`mark`, forKey: .`mark`)
         try c.encode(`emphasis`, forKey: .`emphasis`)
         try c.encodeIfPresent(`bar`, forKey: .`bar`)
@@ -11306,6 +11333,46 @@ public enum WireSurfaceTile: Codable, Sendable, Equatable {
     public init(from decoder: Decoder) throws { self.init(rawValue: try decoder.singleValueContainer().decode(String.self)) }
     public func encode(to encoder: Encoder) throws { var c = encoder.singleValueContainer(); try c.encode(rawValue) }
 }
+public struct WireSurfaceWalletMenu: Codable, Sendable {
+    public let `startingBalance`: String
+    public let `percent`: Int
+    public let `remaining`: RowsText
+    public let `used`: RowsText
+    private enum CodingKeys: String, CodingKey {
+        case `startingBalance`
+        case `percent`
+        case `remaining`
+        case `used`
+    }
+    public init(`startingBalance`: String, `percent`: Int, `remaining`: RowsText, `used`: RowsText) throws {
+        self.`startingBalance` = `startingBalance`
+        self.`percent` = `percent`
+        self.`remaining` = `remaining`
+        self.`used` = `used`
+        try validate()
+    }
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.`startingBalance` = try c.decode(String.self, forKey: .`startingBalance`)
+        self.`percent` = try c.decode(Int.self, forKey: .`percent`)
+        self.`remaining` = try c.decode(RowsText.self, forKey: .`remaining`)
+        self.`used` = try c.decode(RowsText.self, forKey: .`used`)
+        try validate()
+    }
+    public func encode(to encoder: Encoder) throws {
+        try validate()
+        var c = encoder.container(keyedBy: CodingKeys.self)
+        try c.encode(`startingBalance`, forKey: .`startingBalance`)
+        try c.encode(`percent`, forKey: .`percent`)
+        try c.encode(`remaining`, forKey: .`remaining`)
+        try c.encode(`used`, forKey: .`used`)
+    }
+    private func validate() throws {
+        guard `percent` >= 0 else { throw WireDecodeError.invalidBound }
+        guard `percent` <= 100 else { throw WireDecodeError.invalidBound }
+    }
+}
+
 public struct WireSurfaceWindow: Codable, Sendable {
     public let `hover`: WireSurfaceHoverLine?
     public let `second`: WireSurfaceSecondLine?

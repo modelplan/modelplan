@@ -426,19 +426,18 @@ struct StatusNoticePresentation {
     /// Set by the cockpit factory: the page currently made, attached or not.
     var currentCockpitPage: (() -> CockpitWindowController?)?
     /// D532 option B: the update service sets this when a newer version waits; the cockpit gear shows a small blue lamp.
-    private var updateReminder = AppUpdateReminder()
+    private(set) var updateReminder = AppUpdateReminder()
     private var updateReadMemory: AppUpdateReadMemory?
     private var updateOfferMemory: AppUpdateOfferMemory?
     private var updateOfferChannel: UpdateChannel?
     private let installedVersion: String
     /// The unread offer (lamps and menu-bar dot); `teUpdateAlert` is the listed row, read or not.
     var teUpdateReminder: UUID? { updateReminder.unreadID }
-    var teUpdateAlert: TEUpdateAlert? { updateReminder.alert }
     var onTEReminderChange: (() -> Void)?
     func acknowledgeTEUpdate(_ id: UUID) {
         guard updateReminder.acknowledge(id) else { return }
         if let build = updateReminder.acknowledgedBuild { updateReadMemory?.save(build) }
-        onTEReminderChange?()
+        publishUpdateReminder()
         if usesTEMenuBar { renderMenu() }
     }
 
@@ -1099,8 +1098,8 @@ struct StatusNoticePresentation {
             if let preferences = settings.editor.snapshot?.preferences {
                 updateReminder.automaticChecks = preferences.automaticUpdates
                 updateOfferChannel = preferences.updateChannel
-                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
                 restorePendingUpdate(channel: preferences.updateChannel)
+                updateService.start(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
             } else {
                 updateService.start(automaticChecks: false, channel: UpdateChannel.installed)
             }
@@ -1375,7 +1374,7 @@ struct StatusNoticePresentation {
                 guard let self, confirmed, !self.terminating else { return }
                 self.clearAppCache()
             }
-        case .checkForUpdates: updateService?.checkNow()
+        case .checkForUpdates: checkForUpdates()
         case .exportDiagnostics:
             guard let exportDiagnostics, let preferences = settings.editor.snapshot?.preferences else { return }
             exportDiagnostics(preferences.language, settings.editor.context.about, settingsHost.window)
@@ -1396,36 +1395,29 @@ struct StatusNoticePresentation {
     /// D531: the updater's outcome reaches Settings > About and the cockpit gear's update lamp (D532 option B).
     private func observeUpdate(_ state: SettingsUpdateState, offer: AppUpdateOffer?) {
         guard !terminating else { return }
-        let lit = AppUpdateLamp.lit(after: state, wasLit: appUpdateAvailable)
-        if lit != appUpdateAvailable { setAppUpdateAvailable(lit) }
         var context = settings.editor.context
         let previousAlert = teUpdateAlert
-        let previousOffer = updateReminder.offer
-        updateReminder.observe(state, offer: offer)
-        if let channel = updateOfferChannel, updateReminder.offer != previousOffer {
-            updateOfferMemory?.save(updateReminder.offer, channel: channel)
+        let previousRecord = updateReminder.record
+        let result = updateReminder.observe(state, offer: offer, manual: updateService?.isManualCheck == true)
+        if let channel = updateOfferChannel, updateReminder.record != previousRecord {
+            updateOfferMemory?.save(updateReminder.record, channel: channel)
         }
-        let offeredVersion = updateReminder.offer?.displayVersion
-        let checked = updateService?.lastUpdateCheckDate
-        let settingsChanged = context.updateState != state || context.availableUpdateVersion != offeredVersion
-            || context.lastUpdateCheckDate != checked
-        if settingsChanged {
-            context.updateState = state; context.availableUpdateVersion = offeredVersion
-            context.lastUpdateCheckDate = checked
-            settings.update(context: context)
-        }
+        let settingsChanged = context.applyUpdate(result, reminder: updateReminder,
+                                                  checked: updateService?.lastUpdateCheckDate)
+        if settingsChanged { settings.update(context: context) }
         let reminderChanged = previousAlert != teUpdateAlert
-        if reminderChanged { onTEReminderChange?() }
+        if reminderChanged { publishUpdateReminder() }
         guard settingsChanged || reminderChanged else { return }
         if usesTEMenuBar { renderMenu() }
     }
     private func restorePendingUpdate(channel: UpdateChannel) {
-        guard let offer = updateOfferMemory?.load(channel: channel) else { return }
-        updateReminder.restore(offer)
+        guard let record = updateOfferMemory?.load(channel: channel) else { return }
+        updateReminder.restore(record)
         var context = settings.editor.context
-        context.availableUpdateVersion = updateReminder.offer?.displayVersion
+        let state: SettingsUpdateState = updateReminder.skipped == nil ? .notChecked : .skipped
+        _ = context.applyUpdate(state, reminder: updateReminder, checked: context.lastUpdateCheckDate)
         settings.update(context: context)
-        onTEReminderChange?()
+        publishUpdateReminder()
         if usesTEMenuBar { renderMenu() }
     }
     /// A committed Settings change reaches the updater: the automatic-check toggle and the channel.
@@ -1438,7 +1430,7 @@ struct StatusNoticePresentation {
         }
         updateOfferChannel = preferences.updateChannel
         updateService?.apply(automaticChecks: preferences.automaticUpdates, channel: preferences.updateChannel)
-        if previous != teUpdateAlert { onTEReminderChange?(); if usesTEMenuBar { renderMenu() } }
+        if previous != teUpdateAlert { publishUpdateReminder(); if usesTEMenuBar { renderMenu() } }
     }
     func revealFirstWidget() {
         pendingFirstWidget = false
@@ -1861,7 +1853,7 @@ struct StatusNoticePresentation {
         let version = SettingsAbout(appVersion: offeredVersion).version
         let title = SettingsText("New Version \(version) Available…", "新版本 \(version) 可安装…").value(language)
         return .init(title: title, accessibilityID: "status.installUpdate", action: { [weak self] in
-            self?.updateService?.checkNow()
+            self?.checkForUpdates()
         })
     }
 
@@ -2248,6 +2240,7 @@ struct StatusNoticePresentation {
         }
     }
     private func retireApplicationSurfaces() {
+        updateService?.stop()
         helpRevealTask?.cancel(); helpRevealTask = nil
         spotlight.finish(.cancelled)
         settings.editor.onHostRequest = nil

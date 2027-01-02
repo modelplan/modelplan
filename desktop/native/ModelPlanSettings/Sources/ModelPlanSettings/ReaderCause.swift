@@ -48,13 +48,13 @@ public struct ReaderCause: Equatable, Sendable {
     }
 
     /// The one line a Settings row has for a cause. Where the step is the message (an app to open, #3081: a sign-in file
-    /// behind a link), the line is the step.
+    /// behind a link; #4291: an older key that may be here), the line is the step.
     public func settingsLine(tool: String?) -> SettingsText {
         // Kiro can give a specific remedy after a closed read. The generic retry and switch controls cannot show it.
         if code == "never_read", lastCause == "closed", tool?.lowercased() == SettingsConnectionTool.kiro.rawValue, let step = stepBesideReason {
             return .init(reason.english + Self.join + step.english, reason.chinese + Self.join + step.chinese)
         }
-        return stepRepeatsReason || code == "file_linked" || Self.notOpen(code, tool: tool) ? nextStep ?? reason : reason
+        return stepRepeatsReason || code == "file_linked" || code == "saved_key_waits" || Self.notOpen(code, tool: tool) ? nextStep ?? reason : reason
     }
 
     /// "Last good reading 3h ago · cause: …" / "上次成功读取：3 小时前 · 原因：…" for a kept reading.

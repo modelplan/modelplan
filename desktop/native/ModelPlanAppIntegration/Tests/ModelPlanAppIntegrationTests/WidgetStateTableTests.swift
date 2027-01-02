@@ -474,6 +474,10 @@ import ModelPlanWire
                 let view = try render(kept)
                 let fields = view.subviews.compactMap { $0 as? NSTextField }
                 let message = "\(id) [\(language.rawValue)]\n\(view.paintedLinesForChecks)"
+                if !kept.actionLabel.isEmpty {
+                    XCTAssertFalse(view.subviews.contains { $0.accessibilityIdentifier() == "dock.card.action" }, message)
+                    XCTAssertFalse(view.paintedLinesForChecks.contains(kept.actionLabel), message)
+                }
                 let account = try XCTUnwrap(scene.rows.projection.rows.first?.accounts.first, message)
                 let window = try XCTUnwrap(account.windows.first, message)
                 let success = try XCTUnwrap(EngineResetTimestampContract.date(window.observedAt), message)
@@ -524,7 +528,12 @@ import ModelPlanWire
             let lostView = try render(lost)
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
-            // As in the Go table, the December 15 scene dates the last good read three days earlier.
+            // The date is the last good read, not the failed attempt after it. The test's clock gives the table's own day.
+            let account = try XCTUnwrap(gone.rows.projection.rows.first?.accounts.first, lostView.paintedLinesForChecks)
+            let read = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt), lostView.paintedLinesForChecks)
+            let english = language == .english
+            XCTAssertEqual(lost.teLastOK, (english ? "last ok " : "上次成功 ") + TEWidgetTime.lastRead(read, now: now, chinese: !english),
+                           lostView.paintedLinesForChecks)
             let sceneDate = (sample: "12/18", shown: "12/12")
             check(gone.id, language, try contains(text(lost), gone.id, language, instead: sceneDate), card: lostView)
 

@@ -261,6 +261,21 @@ import ModelPlanWire
         return card
     }
 
+    func testTECardKeepsWindowValuesMutedAtWarningAndCriticalThresholds() throws {
+        let rows = [
+            DockCardRow(id: "quota:main", kind: .quota, label: "Week", value: "10%", remainingFraction: 0.1),
+            DockCardRow(id: "quota:short", kind: .quota, label: "5h", value: "40%", remainingFraction: 0.4, tone: .warning),
+            DockCardRow(id: "quota:extra", kind: .extraQuota, label: "MCP", value: "3", remainingFraction: 0.2, tone: .critical)
+        ]
+        let card = try pixelCard(rows, headline: 48, chinese: false)
+        for row in rows.dropFirst() {
+            let id = "dock.card.text.row." + row.id + ".value"
+            let field = try XCTUnwrap(card.subviews.first { $0.accessibilityIdentifier() == id } as? NSTextField, id)
+            XCTAssertEqual(field.stringValue, row.value, id)
+            XCTAssertEqual(field.textColor, TEQuotaInk.muted, id)
+        }
+    }
+
     func testTECardPaintsBaselinesAndSeparatesWindowColumnsAt2x() throws {
         let sizes: [(header: CGFloat, headline: CGFloat)] = [(22.5, 41), (25, 48), (27.5, 55)]
         for language in [SettingsLanguage.english, .chinese] {

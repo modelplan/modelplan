@@ -46,6 +46,7 @@
           "ProviderMarkSurfacesTests",
           "ResourceDockBridgeTests",
           "SubscriptionMarksAreWhiteTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "TEApprovedBehaviourTests",
           "TEGlanceFaceTests",
@@ -164,6 +165,7 @@
       "classes": {
         "app-integration": [
           "CommunityCockpitEntryTests",
+          "D544APIAccountTests",
           "DockWidgetStripJourneyTests",
           "DockWorkingHostInjectionTests",
           "EngineRowsEntryTests",
@@ -176,6 +178,7 @@
           "ResourceDockBridgeTests",
           "SettingsFrameWindowServerTests",
           "ShowQuotaWidgetRequestTests",
+          "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
           "WidgetStateTableTests",
@@ -213,6 +216,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
@@ -546,6 +550,7 @@
           "FirstRunWindowTests",
           "FixedCalendarTests",
           "H33DockPresenterTests",
+          "NativeDeckDefaultTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
@@ -675,6 +680,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "DesignCapture3048",
           "PressTableTests",
           "SettingsEntryJourneyTests",

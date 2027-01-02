@@ -56,6 +56,8 @@ type ActivityInput struct {
 // CatalogueEntry contains evaluated catalogue facts, not remote display text,
 // paths, signals or hosts. Output names/art keys come from the CLI's title table.
 type CatalogueEntry struct {
+	// A saved key can need a decision before its first successful reading.
+	SavedKey bool
 	ToolID       string
 	ReaderID     string
 	Backend      string

@@ -4053,7 +4053,8 @@
             "error",
             "login_expired",
             "temporarily_unavailable",
-            "save_unconfirmed"
+            "save_unconfirmed",
+            "removal_unfinished"
           ],
           "type": "string"
         }
@@ -4549,6 +4550,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -4563,6 +4565,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6421,6 +6424,9 @@
           "maximum": 1,
           "minimum": 1,
           "type": "integer"
+        },
+        "unusable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -6480,7 +6486,7 @@
           "type": "string"
         },
         "reason": {
-          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted|not_verified)$",
           "type": "string"
         },
         "route": {
@@ -6547,6 +6553,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6561,6 +6568,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6617,6 +6625,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6631,6 +6640,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -8280,6 +8290,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -8294,6 +8305,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -8620,6 +8632,9 @@
         },
         "usedMenuLine": {
           "$ref": "#/$defs/Text"
+        },
+        "walletMenu": {
+          "$ref": "#/$defs/SurfaceWalletMenu"
         },
         "windows": {
           "items": {
@@ -8961,6 +8976,9 @@
         "reason": {
           "$ref": "#/$defs/Text"
         },
+        "recovery": {
+          "$ref": "#/$defs/Text"
+        },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
         },
@@ -9185,6 +9203,32 @@
         "rest",
         "mark",
         "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceWalletMenu": {
+      "additionalProperties": false,
+      "properties": {
+        "percent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remaining": {
+          "$ref": "#/$defs/Text"
+        },
+        "startingBalance": {
+          "type": "string"
+        },
+        "used": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "startingBalance",
+        "percent",
+        "remaining",
+        "used"
       ],
       "type": "object"
     },

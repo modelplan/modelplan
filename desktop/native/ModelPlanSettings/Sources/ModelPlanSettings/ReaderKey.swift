@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import Foundation
+import ModelPlanWire
 
 /// D90 (2026-11-09): an optional manual key for the key-only providers, offered in the Subscriptions
 /// area after auto-detect. A signed app keeps the key in its own Keychain item (P2-54), any
@@ -52,6 +53,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
     case keychainUnavailable
     /// Remove took one of two unconfirmed keys (#4292), and the Keychain refused to delete the other.
     case oneKeyRemoved
+    case removalStopped
+    case removeRefused
     /// A signed ModelPlan app keeps the key in its Keychain item; this build neither reads nor removes it (P2-54).
     case keptBySignedApp
     public init(wire: String) {
@@ -100,6 +103,8 @@ public enum ReaderKeyOutcome: Equatable, Sendable {
         case .keychainUnavailable: return .init("Keychain access needed. Nothing was changed; paste the key again.", "需要允许读取钥匙串。没有做任何更改，请重新粘贴密钥。")
         case .oneKeyRemoved: return .init("Only one of the two keys was removed. Allow Keychain access, then remove again.", "只移除了两个密钥中的一个。请允许读取钥匙串，然后再次移除。")
         case .keptBySignedApp: return ReaderKeyStatus.keptBySignedAppLine
+        case .removalStopped: return ReaderKeyStatus.removalStoppedLine
+        case .removeRefused: return SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removeRefused", locale: $0)! })
         case .failed: return .init("The check could not be completed.", "无法完成检查。")
         }
     }
@@ -118,19 +123,26 @@ public struct ReaderKeyStatus: Equatable, Sendable {
     public let keptBySignedApp: Bool
     /// #2986: the provider refused the key saved now. It stays saved until the user replaces or removes it.
     public let refused: Bool
+    /// #4291: the saved entry holds no key that can be sent, so no provider refused it. `refused` is set too: the user
+    /// replaces or removes it the same way.
+    public let unusable: Bool
     /// #4292: a replacement waits beside the earlier key, and the engine's record does not tell which of them counts.
     public let saveUnconfirmed: Bool
+    /// A key remains in the Keychain after an incomplete removal. Its region is unknown.
+    public let removalStopped: Bool
     public init(present: Bool, region: ReaderKeyRegion?, otherKeyFound: Bool = false, inKeychain: Bool = false,
-                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, saveUnconfirmed: Bool = false) {
+                foundInKeychain: Bool = false, keptBySignedApp: Bool = false, refused: Bool = false, unusable: Bool = false,
+                saveUnconfirmed: Bool = false, removalStopped: Bool = false) {
         self.present = present; self.region = region; self.otherKeyFound = otherKeyFound; self.inKeychain = inKeychain
         self.foundInKeychain = foundInKeychain; self.keptBySignedApp = keptBySignedApp; self.refused = refused
-        self.saveUnconfirmed = saveUnconfirmed
+        self.unusable = unusable; self.saveUnconfirmed = saveUnconfirmed
+        self.removalStopped = removalStopped
     }
     public func keptBySignedBuild() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, keptBySignedApp: true, refused: refused, unusable: unusable)
     }
     public func unconfirmedSave() -> ReaderKeyStatus {
-        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, saveUnconfirmed: true)
+        .init(present: present, region: region, otherKeyFound: otherKeyFound, inKeychain: inKeychain, refused: refused, unusable: unusable, saveUnconfirmed: true)
     }
     public static let unconfirmedLine = SettingsText("Couldn't confirm that your new key was saved, so neither it nor the earlier key is in use. Remove both, then paste your key again.",
                                                      "无法确认新密钥是否已保存，因此新旧密钥都暂不使用。请移除这两个密钥，再重新粘贴。")
@@ -142,8 +154,22 @@ public struct ReaderKeyStatus: Equatable, Sendable {
                                                          "这个密钥由已签名的 ModelPlan 应用保管在钥匙串中，当前版本不会读取或移除它。")
     /// #2986: what the key field says about the key itself, also while another allowed source supplies the reading.
     public static let refusedLine = SettingsText("Key no longer works", "密钥已失效")
+    /// #4291: the same place for an entry that was never sent to a provider.
+    public static let unusableLine = SettingsText(catalogue: { WireCatalogue.sentence("settings.unusableKey", locale: $0)! })
+    /// Why the saved key has to be replaced or removed.
+    public static func problemLine(unusable: Bool) -> SettingsText { unusable ? unusableLine : refusedLine }
     /// The standing line about where the key is, when the user has something to know or decide.
-    public var keychainLine: SettingsText? { saveUnconfirmed ? Self.unconfirmedLine : foundInKeychain ? Self.foundLine : keptBySignedApp ? Self.keptBySignedAppLine : nil }
+    public static let removalStoppedLine = SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalStopped", locale: $0)! })
+    public static let removalStep = SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalStep", locale: $0)! })
+    public static let removalCause = ReaderCause(code: "key_removal_unfinished", kind: .userMustAct,
+        reason: SettingsText(catalogue: { WireCatalogue.sentence("readerKey.removalCause", locale: $0)! }),
+        nextStep: removalStep)
+    public var keychainLine: SettingsText? {
+        if removalStopped { return Self.removalStoppedLine }
+        if saveUnconfirmed { return Self.unconfirmedLine }
+        if foundInKeychain { return Self.foundLine }
+        return keptBySignedApp ? Self.keptBySignedAppLine : nil
+    }
     /// There is a key to test, remove or use, so the entry stays reachable.
     public var hasKey: Bool { present || foundInKeychain || saveUnconfirmed }
     /// The short line on the row when another key was also found (one row; the entered key wins).
@@ -204,8 +230,11 @@ public struct ReaderKeyReply: Equatable, Sendable {
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the last comparison could not tell which of two keys counts (`ReaderKeyStatus.saveUnconfirmed`).
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool
     /// Whether the engine last said that the provider refused the saved key (`ReaderKeyStatus.refused`).
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool
+    /// Whether the engine last said that the saved entry holds no usable key (`ReaderKeyStatus.unusable`).
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool
     /// Saving a key is the user's explicit choice to have this provider read: grant its consent
     /// through the existing grant path. Returns false when the grant could not be requested.
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool
@@ -215,7 +244,9 @@ public extension ReaderKeyBackend {
     var savesInKeychain: Bool { false }
     func savedInKeychain(_ provider: ReaderKeyProvider) -> Bool? { nil }
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { false }
+    func savedKeyUnusable(_ provider: ReaderKeyProvider) -> Bool { false }
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { false }
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool { false }
 }
 
 /// State of one key entry. The typed text lives only here, and is cleared after a successful save,
@@ -261,7 +292,9 @@ public extension ReaderKeyBackend {
     public func refreshStatus() async {
         let current = await backend.status(provider)
         guard current != status else { return }
-        if current.saveUnconfirmed && !status.saveUnconfirmed { message = nil }
+        if (current.saveUnconfirmed && !status.saveUnconfirmed) || (current.removalStopped && !status.removalStopped) {
+            message = nil
+        }
         status = current; onChange?()
     }
     public func test() async {

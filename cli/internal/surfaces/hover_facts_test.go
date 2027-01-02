@@ -410,6 +410,25 @@ func TestMenuCountsTheExactWindowInBothModes(t *testing.T) {
 	}
 }
 
+func TestHoverSavedKeyWaitsForPermission(t *testing.T) {
+	scene := sceneNamed(t, "saved_key_waits")
+	for _, row := range scene.Surfaces.Widget.Rows {
+		if row.RowID != "opencodego" {
+			continue
+		}
+		card := row.Card
+		if card == nil || len(card.Windows) != 0 || card.ActionLabel != (rows.Text{}) ||
+			card.Cause != text("保存的密钥需要授权", "Saved key needs permission") ||
+			card.Guidance != text("可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。", "An older saved key may be here. Allow API key reading to show the quota.") ||
+			card.LastOK != text("上次成功 12/12", "last ok 12/12") ||
+			card.MenuLine != joined(" · ", card.Name, card.Cause, card.Guidance) {
+			t.Fatalf("saved key waiting for permission: %+v", card)
+		}
+		return
+	}
+	t.Fatal("missing OpenCode Go card")
+}
+
 func TestHoverSavedReadBelongsOnlyToTheFailedSubscription(t *testing.T) {
 	const id = "0000000000000001"
 	p := project(sub{tool: "codex", before: true, failed: "login_expired"})

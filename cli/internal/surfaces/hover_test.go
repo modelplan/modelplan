@@ -20,6 +20,21 @@ import (
 // test engine only delivers a rows snapshot.
 func hoverCards() map[string]*wire.SurfaceCard {
 	cards := nativeCards()
+	// DesignCapture3048 uses the snapshot template's "codex" window and adds "short" for Claude.
+	const reset = 3*day + 5*hour + 10*time.Minute
+	for _, slide := range []struct {
+		tool, name string
+		windows    []rows.WindowInput
+	}{
+		{"codex", "Codex", []rows.WindowInput{week(12, reset)}},
+		{"claude", "Claude", []rows.WindowInput{week(62, reset), five(80, 2*hour)}},
+		{"zcode", "ZCode", []rows.WindowInput{week(76, reset)}},
+	} {
+		p := project(plan(slide.tool, slide.windows...))
+		p.Rows[0].Name = rows.Name{EN: slide.name, ZH: slide.name}
+		renameWindows(&p.Rows[0].Accounts[0], map[rows.Role]string{rows.RoleWeekly: "codex", rows.RoleSession: "short"})
+		cards["slide-"+slide.tool] = provedAt(p, now).Widget.Rows[0].Card
+	}
 	add := func(name string, s sub) {
 		if s.tool == "" {
 			s.tool = "codex"
@@ -105,6 +120,12 @@ func hoverCards() map[string]*wire.SurfaceCard {
 		add(name, s)
 	}
 	add("old-two-plans", sub{age: 25 * time.Minute, windows: []rows.WindowInput{week(34, 100*hour)}})
+	// The native wallet test uses the same CNY reading with two starting balances.
+	for _, amount := range []float64{2000, 6000} {
+		wallet := credits(1234.50, "money", "CNY")
+		wallet.Peak = &amount
+		add(fmt.Sprintf("wallet-cny-%.0f", amount), sub{tool: "deepseek", credits: wallet})
+	}
 	// The reset capture labels the two synthetic windows "week" and "five".
 	// Use those identifiers before projecting the cards.
 	for name, windows := range map[string][]rows.WindowInput{
@@ -139,6 +160,16 @@ func hoverCards() map[string]*wire.SurfaceCard {
 	}
 	for _, scene := range scenes() {
 		switch scene.Name {
+		case "glance_date_reset_today":
+			account := scene.input[0]
+			account.running, account.reserve = false, 0
+			account.windows = []rows.WindowInput{week(80, 100*hour)}
+			cards["date-reset-today"] = provedAt(project(account), now, told(scene.ResetEvents...)).Widget.Rows[0].Card
+			account.windows, account.failed, account.before = nil, "login_expired", true
+			badge := provedAt(project(account), now, told(scene.ResetEvents...)).Widget.Rows[0].Card
+			// The host keeps the public notice independently of the failed reading, which has no quota lane.
+			badge.ResetEvent = scene.Surfaces.Widget.Rows[0].Card.ResetEvent
+			cards["date-reset-today-badge"] = badge
 		case "system_permission", "causes":
 			// #3820: the reader has lost the observation. Only the saved date
 			// supplied for this member in the query can restore it.

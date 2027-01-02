@@ -762,7 +762,6 @@
 - 操作：Previous / next event
 - 不能出现：Weekday for today
 - 出处：#4288; #4374 #issuecomment-8248578470
-- 代码与设计不同处：The line names the weekday.
 
 ## 72. format-step-no-updater
 
@@ -876,7 +875,7 @@
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
 - 情形：A model key is pressed on Quota
-- 要看到：Quota stays open. The lower half shows the model comparison. The model name in the comparison title carries › and opens Models at that model. Press the same key or Esc to return.
+- 要看到：Quota stays open. The lower half shows the model comparison. Only for a model with a Models entry does the name in the comparison title carry › and open Models at that model. Without an entry the title shows the plain name, with no › and no button. If the entry has no figures, the comparison shows the words the Models page already uses for that. Press the same key or Esc to return.
 - 操作：P20, P21
 - 不能出现：Any other lower view during comparison
 - 出处：#4218; #4646; presses.json P20, P21; docs/design/4241-beta8-pages.md

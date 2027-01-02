@@ -523,6 +523,29 @@ import XCTest
         try capturePNG("glance_used_" + size, chinese: chinese, dark: dark)
     }
 
+    func testOnlyTheListedUpdateHasTheUpdateAction() throws {
+        let (surface, now) = try Self.glance("glance_used_four")
+        let id = UUID()
+        var face = TEGlanceFace(surface: surface, now: now, chinese: false, dark: false, zaiMarkEnabled: true,
+                                panelWord: Self.panelWord(false), unread: false)
+        let rows = [TEGlanceAlerts.Row(id: "other", memberID: "", name: "", message: "Other", time: ""),
+                    TEGlanceAlerts.Row(id: id.uuidString, memberID: "", name: "", message: "Update", time: "")]
+        face.alerts = TEGlanceAlerts(rows: rows, ids: [], update: nil, listedUpdate: id, chinese: false)
+        XCTAssertNil(face.elements.first { $0.target == .alert("other") }?.action)
+        XCTAssertEqual(face.elements.first { $0.target == .alert(id.uuidString) }?.action, .viewUpdate(id))
+    }
+
+    static func updatePicture(_ offer: TEUpdateAlert, chinese: Bool, dark: Bool, focused: Bool) throws -> Data {
+        let (surface, now) = try glance("glance_used_four")
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, unread: !offer.read, file: "update") {
+            $0.alerts = TEGlanceAlerts(records: [], hidden: [], update: offer, inputs: [], runOuts: [:],
+                                       names: [:], now: now, chinese: chinese)
+            if focused { $0.focused = .alert(offer.id.uuidString) }
+            XCTAssertEqual($0.elements.first { $0.target == .alert(offer.id.uuidString) }?.action, .viewUpdate(offer.id))
+        }
+        return try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:]))
+    }
+
     static func capturePNG(_ scene: String, chinese: Bool, dark: Bool) throws -> Data {
         let (surface, now) = try glance(scene)
         let place = try deckPlace()
@@ -540,6 +563,100 @@ import XCTest
             let drawn = try picture(glance(scene).0, now: now, chinese: locale == "zh-CN", dark: dark, file: scene)
             let file = "glance-cause-saved-key-\(name)-\(dark ? "black" : "silver")-\(locale).png"
             try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+        }
+    }
+
+    /// Draw the engine's finished row, including the step beside the cause.
+    static func drawRemovalStopped(_ scene: String, into file: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try glance(scene)
+        let chinese = locale == "zh-CN"
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: scene)
+        try checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: scene)
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    /// The kept removal row of a plan with a 5-hour and a weekly window. The 5-hour cell is the one the engine makes
+    /// for a kept reading of both.
+    private static func removalWithBothWindows() throws -> (WireSurface, Date) {
+        let (kept, now) = try glance("key_removal_kept")
+        let donor = try XCTUnwrap(glance("kept_keychain").0.rows.first { $0.mark == .question })
+        let five = try JSONSerialization.jsonObject(with: JSONEncoder().encode(XCTUnwrap(donor.short)))
+        let surface = try edited(kept) { rows in
+            let index = try XCTUnwrap(rows.firstIndex { $0["mark"] as? String == "question" })
+            rows[index]["short"] = five
+        }
+        return (surface, now)
+    }
+
+    static func drawRemovalStoppedWithBothWindows(into file: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try removalWithBothWindows()
+        let chinese = locale == "zh-CN"
+        let drawn = try picture(surface, now: now, chinese: chinese, dark: dark, file: "key_removal_kept_two_windows")
+        try checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: "key_removal_kept_two_windows")
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: file)
+    }
+
+    func testAStoppedRemovalBesideBothWindowsIsSaidWhole() throws {
+        let (surface, now) = try Self.removalWithBothWindows()
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        let cells = [try XCTUnwrap(row.short), try XCTUnwrap(row.long)]
+        for cell in cells { XCTAssertEqual(cell.emphasis, WireSurfaceEmphasis.none) }
+        for chinese in [true, false] {
+            for dark in [false, true] {
+                let place = "\(chinese ? "zh" : "en"), \(dark ? "black" : "silver")"
+                let drawn = try Self.picture(surface, now: now, chinese: chinese, dark: dark, file: "key_removal_kept_two_windows")
+                try Self.checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: place)
+                for cell in cells {
+                    let number = chinese ? cell.value.zh : cell.value.en
+                    let line = try XCTUnwrap(drawn.lines.first { $0.text == number }, place)
+                    XCTAssertFalse(line.cut, number)
+                }
+                // The two keys and the product name stand on the hull.
+                let body = Array(drawn.lines.dropFirst(3))
+                for (index, line) in body.enumerated() {
+                    for other in body[(index + 1)...] {
+                        XCTAssertFalse(line.frame.insetBy(dx: 0.2, dy: 0.2).intersects(other.frame), "\(place): \(line) and \(other)")
+                    }
+                }
+            }
+        }
+    }
+
+    private static func checkRemovalWords(_ drawn: Picture, surface: WireSurface, chinese: Bool, scene: String) throws {
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        let cause = row.plan.en.isEmpty ? row.value : row.plan
+        let step = try XCTUnwrap(row.recovery)
+        let date = chinese ? row.detail.zh : row.detail.en
+        let words = [chinese ? cause.zh : cause.en, chinese ? step.zh : step.en, "?", date]
+        for word in words where !word.isEmpty {
+            let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, scene)
+            XCTAssertFalse(line.cut, word)
+        }
+        XCTAssertFalse(drawn.lines.contains { $0.text == "!" })
+    }
+
+    /// The Design-captures scenario `te-saved-key-waits`: OpenCode Go was read before and its older saved key waits (#4291).
+    static func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) throws {
+        let (surface, now) = try glance("saved_key_waits")
+        let drawn = try picture(surface, now: now, chinese: locale == "zh-CN", dark: dark, file: "saved_key_waits")
+        let file = "glance-\(dark ? "black" : "silver")-\(locale).png"
+        try XCTUnwrap(drawn.bitmap.representation(using: .png, properties: [:])).write(to: folder.appendingPathComponent(file))
+    }
+
+    /// #4291: the row of a waiting saved key says the whole cause and the date of the last read, and shows no number.
+    func testAWaitingSavedKeyIsSaidWhole() throws {
+        let (surface, now) = try Self.glance("saved_key_waits")
+        let row = try XCTUnwrap(surface.rows.first { $0.mark == .question })
+        XCTAssertNil(row.short); XCTAssertNil(row.long); XCTAssertNil(row.bar)
+        for chinese in [true, false] {
+            let cause = chinese ? row.value.zh : row.value.en, read = chinese ? row.detail.zh : row.detail.en
+            XCTAssertEqual(cause, chinese ? "保存的密钥需要授权" : "Saved key needs permission")
+            XCTAssertTrue(read.hasPrefix(chinese ? "上次成功 " : "last ok "), read)
+            let drawn = try Self.picture(surface, now: now, chinese: chinese, file: "saved_key_waits")
+            for word in ["?", cause, read] {
+                let line = try XCTUnwrap(drawn.lines.first { $0.text == word }, "\(word): \(drawn.lines.map(\.text))")
+                XCTAssertFalse(line.cut, word)
+            }
         }
     }
 
@@ -580,6 +697,7 @@ import XCTest
         }
         for row in surface.rows {
             all += [row.name, row.plan, row.label, row.value, row.unit, row.detail]
+            if let recovery = row.recovery { all.append(recovery) }
             let plan = chinese ? row.plan.zh : row.plan.en
             if row.emphasis == .none, row.mark == .none, let separator = plan.range(of: " · ") {
                 times.append(String(plan[separator.upperBound...]))
@@ -669,6 +787,9 @@ import XCTest
                     let own: Set<String> = ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese), "!", "?"]
                     let actual = sceneTexts(drawn, surface: surface, chinese: chinese, place: place)
                     XCTAssertEqual(Set(actual).subtracting(words(surface, chinese: chinese)).subtracting(own), [], place)
+                    if surface.rows.contains(where: { $0.recovery != nil }) {
+                        try Self.checkRemovalWords(drawn, surface: surface, chinese: chinese, scene: place)
+                    }
                     // The two keys and the product name stand on the hull; the rest is in the points of the screen.
                     let header = drawn.lines.prefix(3), body = Array(drawn.lines.dropFirst(3))
                     XCTAssertEqual(header.map(\.text), ["ModelPlan", chinese ? "提醒" : "Alerts", Self.panelWord(chinese)], place)
@@ -1553,6 +1674,29 @@ import XCTest
         XCTAssertLessThan(red(drawn, x, y), 60, "hollow while it is not confirmed")
         XCTAssertLessThan(red(drawn, x + 4.5, y), 120, "a dark gap outside the outline")
         XCTAssertGreaterThan(red(drawn, x - 8, y), 200, "the lane goes on beside it")
+    }
+
+    /// #4288: a day-only reset of today began before now. Its mark stands whole beside the now line, not half under it.
+    func testTodaysResetMarkStandsWholeBesideTheNowLine() throws {
+        let (surface, now) = try Self.glance("glance_date_reset_today")
+        let lanes = try XCTUnwrap(surface.lanes)
+        XCTAssertEqual(lanes.first?.lane.announced?.count, 1)
+        let at = try XCTUnwrap(EngineResetTimestampContract.date(lanes.first?.lane.announced?.first))
+        XCTAssertLessThan(at, now, "the mark is the day, which has begun")
+        let drawn = try Self.picture(surface, now: now, chinese: false, file: "announced-today")
+        let x = TEGlanceFace.laneLeft + 8, y = TEGlanceFace.laneMiddle(0)
+        // At 2x the pixel centres are a quarter point past the sample coordinates. Stay inside the
+        // hollow centre and outside the dark gap that #3337 added around the outline.
+        for offset: CGFloat in [-1.5, 0, 1.5] {
+            XCTAssertLessThan(red(drawn, x + offset, y), 60, "inside the diamond at \(x + offset)")
+        }
+        for offset: CGFloat in [-3.5, 3] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "horizontal tip at \(x + offset)")
+            XCTAssertGreaterThan(red(drawn, x, y + offset), 200, "vertical tip at \(y + offset)")
+        }
+        for offset: CGFloat in [-6.5, 6.5] {
+            XCTAssertGreaterThan(red(drawn, x + offset, y), 200, "the lane beside it at \(x + offset)")
+        }
     }
 
     func testTheNeedleOfADenseRowStaysClearOfTheTime() throws {

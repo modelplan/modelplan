@@ -263,6 +263,15 @@ func TestOwnKeyCredentialAdmission(t *testing.T) {
 
 // #4292: save_unconfirmed is an answer for a pasted key alone, from a client that declared it.
 func TestUnconfirmedSaveOutcomeNeedsItsCapabilityAndAPastedKey(t *testing.T) {
+	checkPastedKeyOutcome(t, wire.OutcomeSaveUnconfirmed, CapabilityKeySaveUnconfirmedV1)
+}
+
+func TestUnfinishedRemovalNeedsItsCapabilityAndAPastedKey(t *testing.T) {
+	checkPastedKeyOutcome(t, wire.OutcomeRemovalUnfinished, CapabilityKeyRemovalUnfinishedV1)
+}
+
+func checkPastedKeyOutcome(t *testing.T, outcome wire.CredentialOutcome, capability string) {
+	t.Helper()
 	login := CredentialNeed{Provider: "claude", Scope: testScope}
 	pasted := CredentialNeed{Provider: "zai", Scope: consent.ScopeZaiAccountUsageAPIKey}
 	for name, c := range map[string]struct {
@@ -277,7 +286,7 @@ func TestUnconfirmedSaveOutcomeNeedsItsCapabilityAndAPastedKey(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			capabilities := []string{"rows", "consent", "credentials", CapabilityReaderKeyVault}
 			if c.declared {
-				capabilities = append(capabilities, CapabilityKeySaveUnconfirmedV1)
+				capabilities = append(capabilities, capability)
 			}
 			client := ownKeyServer(t, capabilities, wire.ConsentAllowed)
 			op, err := client.server.RequestCredential(c.need)
@@ -285,7 +294,7 @@ func TestUnconfirmedSaveOutcomeNeedsItsCapabilityAndAPastedKey(t *testing.T) {
 				t.Fatal(err)
 			}
 			credentialRequestOf(t, client)
-			client.send(t, 2, "credentials/result", wire.CredentialResult{OperationID: op, Outcome: wire.OutcomeSaveUnconfirmed})
+			client.send(t, 2, "credentials/result", wire.CredentialResult{OperationID: op, Outcome: outcome})
 			if accepted := client.response(t, 2)["error"] == nil; accepted != c.accepted {
 				t.Fatalf("accepted = %v", accepted)
 			}

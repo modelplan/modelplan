@@ -568,12 +568,20 @@ struct WidgetTableRow: Decodable {
         // Supplied rows and the empty widget's card: each is what the host builds, drawn by the card view.
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
-                for scene in try suppliedScenes() {
+                for scene in try suppliedScenes(language: language) {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name.hasPrefix("date-reset-today") {
+                                let badge = scene.name.hasSuffix("-badge")
+                                XCTAssertEqual(card.teLinesForChecks("sign").map(\.text), badge ? ["?"] : [])
+                                let id = "row.reset-event:announced-codex:announced.value"
+                                let line = language == .english ? "announced reset today (unconfirmed)" : "官宣 今天 重置（待确认）"
+                                try self.assertOneLineEach(card, [(id, line)])
+                                XCTAssertLessThanOrEqual(try XCTUnwrap(card.teLinesForChecks(id).first).width, 197)
+                            }
                             if scene.name.hasPrefix("fallback-") {
                                 try self.assertCannotTell(card, language: language)
                             }
@@ -929,13 +937,14 @@ struct WidgetTableRow: Decodable {
     /// The app on the right edge with the scene's rows, through its normal entry, once the widget shows them.
     private func withApp(_ scene: WidgetScene, appearance: SettingsTheme, size: SettingsSize, language: SettingsLanguage,
                          showPercentages: Bool = true,
+                         autoHide: Bool = false,
                          _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3051-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
         _ = try await settings.update { p in
             p.showDock = true; p.dockEdge = .right; p.size = size; p.language = language
-            p.te.appearance = appearance; p.showPercentages = showPercentages
+            p.te.appearance = appearance; p.showPercentages = showPercentages; p.autoHide = autoHide
             if scene.name == "counted-used-up" { p.percentageMode = .used }
             for _ in 0..<16 { p.onboarding.next() }
         }
@@ -1211,7 +1220,7 @@ struct WidgetTableRow: Decodable {
         switch code {
         case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused", "key_save_unconfirmed": return "zai"
+        case "keychain_denied", "keychain_not_found", "saved_key_refused", "key_save_unconfirmed": return "zai"
         case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
@@ -1221,7 +1230,7 @@ struct WidgetTableRow: Decodable {
     /// The same engine rows feed the Deck, the Settings window and the hover cards.
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let provider = try Self.providerID(for: code)
-        let state = code == "keychain_denied" ? "needs_keychain" :
+        let state = ["keychain_denied", "keychain_not_found"].contains(code) ? "needs_keychain" :
             ["unsupported_client", "saved_key_refused", "key_save_unconfirmed"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
@@ -1472,6 +1481,19 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    func drawRemovalWidget(_ scene: String, name: String, into folder: URL, dark: Bool, locale: String) async throws {
+        let theme: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(name)-\(dark ? "black" : "silver")-\(locale).png"
+        let widget = WidgetScene(name: name, rows: .engine(scene))
+        try await withApp(widget, appearance: theme, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("tile-" + suffix))
+            try presentSyntheticHostCard(host, id: widget.cardMember())
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("card-" + suffix))
+        }
+    }
+
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -1506,8 +1528,51 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    /// #4291: OpenCode Go was read before and its older saved key waits for permission: the widget, the card of its tile
+    /// and the tucked strip. The strip is five points wide, so its picture is eight times as large.
+    func drawSavedKeyWaits(into folder: URL, dark: Bool, locale: String) async throws {
+        let finish: SettingsTheme = dark ? .night : .day
+        let english = locale == "en-US"
+        let language: SettingsLanguage = english ? .english : .chinese
+        let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        let scene = WidgetScene(name: "saved-key-waits", rows: .engine("saved_key_waits"))
+        let row = try XCTUnwrap(teWidgetScene("saved_key_waits").rows.first { $0.needsUser == true })
+        let words = try XCTUnwrap(row.card)
+        let cause = english ? words.cause.en : words.cause.zh, step = english ? words.nextStep.en : words.nextStep.zh
+        try await withApp(scene, appearance: finish, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            let tile = try XCTUnwrap(host.dockView.teTilesForChecks.first { $0.strip == .unreadable })
+            XCTAssertTrue(tile.spoken.contains(cause), tile.spoken)
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("widget-tile-\(suffix)"))
+            let content = try XCTUnwrap(host.cardContent(for: row.memberId))
+            XCTAssertFalse(content.rows.contains { $0.kind == .quota || $0.kind == .extraQuota })
+            try presentSyntheticHostCard(host, id: row.memberId)
+            let fields = host.card.subviews.compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
+            let painted = fields.map(\.stringValue).joined(separator: "\n")
+            XCTAssertTrue(fields.contains { $0.stringValue == "?" }, painted)
+            XCTAssertTrue(fields.contains { $0.stringValue.hasPrefix(cause) }, painted)
+            let read = try XCTUnwrap(content.teLastOK, painted)
+            XCTAssertTrue(fields.contains { $0.stringValue.hasSuffix(read) }, painted)
+            // What the lines say after wrapping: the whole cause and the whole step.
+            XCTAssertTrue(host.card.teLinesForChecks("te.conclusion").map { $0.text }.joined().hasPrefix(cause), painted)
+            XCTAssertEqual(host.card.teLinesForChecks("te.basis").map { $0.text }.joined(), step, painted)
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("widget-card-\(suffix)"))
+        }
+        try await withApp(scene, appearance: finish, size: .medium, language: language, autoHide: true) { app in
+            let host = app.composition.dock
+            for _ in 0..<500 where host.edgePresentation?.state != .sliver {
+                host.refreshPresence()
+                try await Task.sleep(for: .milliseconds(10))
+            }
+            XCTAssertEqual(host.edgePresentation?.state, .sliver)
+            let strip = try host.prepareSliver(size: XCTUnwrap(host.edgePresentation?.placement).sliverFrame.size)
+            XCTAssertEqual(strip.teStrip?.marks.map(\.kind), [.unreadable])
+            try write(try draw(strip, scale: 8), to: folder.appendingPathComponent("widget-strip-\(suffix)"))
+        }
+    }
+
     /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
-    private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
+    func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
                                 check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -1659,7 +1724,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// Consent and reading in progress have no subscription to hover.
-    private func suppliedScenes() throws -> [SuppliedScene] {
+    private func suppliedScenes(language: SettingsLanguage = .english) throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
@@ -1679,6 +1744,8 @@ struct WidgetTableRow: Decodable {
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
             SuppliedScene(name: "paid-spend", row: spend),
+            SuppliedScene(name: "date-reset-today", row: try dateResetRow(language, badge: false)),
+            SuppliedScene(name: "date-reset-today-badge", row: try dateResetRow(language, badge: true)),
             SuppliedScene(name: "fallback-five-hour", row: try singleWindowRow(id: "fallback", period: .fiveHour,
                 label: "5h", chinese: "5时额", duration: 18_000, name: "Pro")),
             SuppliedScene(name: "fallback-daily", row: try singleWindowRow(id: "fallback", period: .day,
@@ -1691,6 +1758,28 @@ struct WidgetTableRow: Decodable {
             SuppliedScene(name: "named-window", row: try singleWindowRow(id: "mcp", period: .other,
                 label: "MCP", duration: 259_200)),
         ]
+    }
+
+    /// Use the engine's finished date-only notice with a reading and with a failed sign-in.
+    private func dateResetRow(_ language: SettingsLanguage, badge: Bool) throws -> DockContentRow {
+        let (snapshot, _) = try WidgetTableRow.live("glance_date_reset_today", at: wall)
+        let event = try XCTUnwrap(snapshot.projection.resetEvents?.first)
+        let card = try teHoverCard(badge ? "date-reset-today-badge" : "date-reset-today")
+        var notice = DockCardRow(id: "reset-event:" + event.id + ":" + event.status.rawValue,
+                                 kind: .notice, label: "", value: "")
+        notice.teNotice = language == .english ? card.resetEvent.en : card.resetEvent.zh
+        var input = DockInstrumentInput(id: Self.ref(0), name: card.name.en, windows: [])
+        input.dataState = badge ? .unavailable : .fresh
+        if !badge {
+            let id = try XCTUnwrap(card.mainWindowId)
+            input.windows = [DockQuotaWindowInput(id: id, period: .week, label: "Week", remainingPercent: 80,
+                resetsAt: wall.addingTimeInterval(360_000), durationSeconds: 604_800)]
+        }
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: badge ? nil : wall,
+                                 plan: language == .english ? card.plan.en : card.plan.zh, additionalRows: [notice])
+        row.surfaceCard = card
+        row.resetNoticeUntil = try XCTUnwrap(EngineResetTimestampContract.date(event.schedule?.through))
+        return row
     }
 
     /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
@@ -1780,8 +1869,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The widget at 2x, as DesignCaptureWidget draws it.
-    private func draw(_ view: NSView) throws -> CGImage {
-        let scale: CGFloat = 2
+    private func draw(_ view: NSView, scale: CGFloat = 2) throws -> CGImage {
         let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)
