@@ -685,6 +685,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminders li i { position:relative; display:block; height:11px; font-style:normal; text-align:center }
 .te-deck .te-reminders li[data-unread=true]:not([data-forecast=true]) i::before {
   content:''; position:absolute; top:5px; left:4px; width:5px; height:5px; border-radius:50%; background:var(--te-ink) }
+.te-deck .te-reminders li[data-update-offer][data-unread=true] i::before { background:var(--te-accent) }
+.te-deck .te-reminders li[data-update-offer]:has(button) { cursor:pointer }
 .te-deck .te-reminders li[data-forecast=true] i { color:var(--te-glass); background:var(--te-ink); font:700 11px/1 var(--te-font) }
 .te-deck .te-reminders li[data-forecast=true][data-unread=false] i { background:var(--te-muted) }
 .te-deck .te-reminders time, .te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }

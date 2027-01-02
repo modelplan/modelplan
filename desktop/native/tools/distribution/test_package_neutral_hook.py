@@ -598,6 +598,7 @@ class OwnerTestCockpitEntryTests(unittest.TestCase):
         self.assertIs(info['ModelPlanCockpitEntryEnabled'], True)
         self.assertNotIn('ModelPlanOwnerTestBuild', info)
         self.assertEqual(info['ModelPlanUpdateChannel'], 'beta')
+        self.assertIs(info['SUAllowsAutomaticUpdates'], False)
         resources = self.fixture.output / 'ModelPlan.app/Contents/Resources'
         self.assertEqual((resources / 'Cockpit/index.html').read_text(), 'synthetic official cockpit')
         self.assertEqual(json.loads((resources / 'build-edition.json').read_text()), {'edition': 'official', 'stage': 'beta'})
