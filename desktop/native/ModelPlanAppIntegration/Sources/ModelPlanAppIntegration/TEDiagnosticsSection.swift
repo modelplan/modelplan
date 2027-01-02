@@ -34,6 +34,10 @@ import ModelPlanWire
 
     func shown() { onShown() }
 
+    /// The fixed reason labels `sessionCounts` files a session under.
+    nonisolated static let sessionReasons = ["signed_out_at_read", "before_cutoff", "app_not_running", "two_accounts",
+                                 "imported_without_session", "other"]
+
     /// Only fixed labels and counts cross into Settings. Records without sessions contribute no row.
     static func sessionCounts(_ bindings: [WireCockpitUsageBinding]) -> [String: [String: Int]] {
         let providers = GeneratedProviders.catalogue.providers
@@ -45,6 +49,7 @@ import ModelPlanWire
             switch binding.reason {
             case .signedOutAtRead: reason = "signed_out_at_read"
             case .beforeCutoff: reason = "before_cutoff"
+            case .appNotRunning: reason = "app_not_running"
             case .twoAccounts: reason = "two_accounts"
             case .importedWithoutSession: reason = "imported_without_session"
             default: reason = "other"
@@ -221,8 +226,11 @@ import ModelPlanWire
         ]
         let counts = c.unconfirmedSessions.keys.sorted().flatMap { tool in
             reasons.compactMap { reason, label -> [String]? in
-                guard let number = c.unconfirmedSessions[tool]?[reason] else { return nil }
-                return [tool, label, String(number)]
+                // A record made while the app was closed also predates the account's verification: one row here. The
+                // diagnostics package counts the two apart.
+                let codes = reason == "before_cutoff" ? [reason, "app_not_running"] : [reason]
+                let numbers = codes.compactMap { c.unconfirmedSessions[tool]?[$0] }
+                return numbers.isEmpty ? nil : [tool, label, String(numbers.reduce(0, +))]
             }
         }
         let key = [[p.language.rawValue, summary]] + values + attempts + counts

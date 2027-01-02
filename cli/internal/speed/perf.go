@@ -62,6 +62,7 @@ type PerfLedger struct {
 	subscription      string                                                 // while observing: the harness account's reference
 	subscriptionSince time.Time                                              // while observing: work started earlier does not take subscription (ZC-1)
 	codexHold         *CodexHold
+	appAway           func(time.Time) bool         // while observing: the app is known not to have run then (app_runs.go)
 	endpoint          ClaudeEndpoint               // while observing: where the caller sees Claude Code run
 	zcodeAllows       func(time.Time, string) bool // current ZCode attribution gate
 	cleared           Cleared                      // while observing: the clear boundaries (cleared.go)
@@ -144,6 +145,9 @@ type PerfSession struct {
 	Unbound       bool          `json:"unbound,omitempty"`
 	Held          *CodexHold    `json:"held,omitempty"`
 	BindingReason BindingReason `json:"bindingReason,omitempty"`
+	// AppNotRunning: the record that found the session before_cutoff was made while the app was not running. An older
+	// engine drops it and keeps the reason it knows.
+	AppNotRunning bool `json:"appNotRunning,omitempty"`
 	// Endpoint says why a Claude Code session is unbound: "other", it did not all run on Claude's own
 	// endpoint; "unrecorded", nothing says where it ran.
 	Endpoint ClaudeEndpoint `json:"endpoint,omitempty"`
@@ -326,6 +330,7 @@ func observePerf(cache string, now time.Time, in Ingest, f func(*PerfLedger) boo
 	l.project, l.subscription, l.subscriptionSince, l.titles = projectorInfo(cache, labels), in.Subscription, in.SubscriptionSince, labels
 	l.zcodeAllows, l.endpoint = in.ZCodeAllows, in.Endpoint
 	l.codexHold = in.CodexHold
+	l.appAway = func(at time.Time) bool { return appNotRunning(cache, at) }
 	l.admission = consent.Capture()
 	l.cleared = LoadCleared(cache)
 	if l.cleared.Newer {

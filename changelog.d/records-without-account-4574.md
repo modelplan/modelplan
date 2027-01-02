@@ -1,0 +1,1 @@
+Codex records made while the app wasn't running now say so on the Usage page instead of naming the verification time. When sessions are left out of an account for different reasons, the page names the most frequent reason and counts the sessions left out for the others. The diagnostics package lists the number of such sessions per tool and reason.

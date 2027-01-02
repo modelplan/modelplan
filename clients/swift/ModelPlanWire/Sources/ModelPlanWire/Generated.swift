@@ -3300,6 +3300,7 @@ public enum WireCockpitBindingReason: Codable, Sendable, Equatable {
     case `twoAccounts`
     case `beforeCutoff`
     case `importedWithoutSession`
+    case `appNotRunning`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -3307,6 +3308,7 @@ public enum WireCockpitBindingReason: Codable, Sendable, Equatable {
         case "two_accounts": self = .`twoAccounts`
         case "before_cutoff": self = .`beforeCutoff`
         case "imported_without_session": self = .`importedWithoutSession`
+        case "app_not_running": self = .`appNotRunning`
         default: self = .unknown(rawValue)
         }
     }
@@ -3316,6 +3318,7 @@ public enum WireCockpitBindingReason: Codable, Sendable, Equatable {
         case .`twoAccounts`: return "two_accounts"
         case .`beforeCutoff`: return "before_cutoff"
         case .`importedWithoutSession`: return "imported_without_session"
+        case .`appNotRunning`: return "app_not_running"
         case .unknown(let value): return value
         }
     }

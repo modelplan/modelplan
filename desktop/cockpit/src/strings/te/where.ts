@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { usageExcludedAppNotRunning, usageExcludedOtherReasons } from '../../../generated/catalogue.js';
+
 export const teWhereWords = {
   en: {
     unlistedModel: ' · Unlisted', unknownModel: 'Unknown model', noLinkedSessions: "No session details recorded",
@@ -33,9 +35,18 @@ export const teWhereWords = {
   },
 } as const;
 
-export function unconfirmedReason(locale: keyof typeof teWhereWords, bindings: readonly { reason?: string }[]) {
+// The line for records without an account: the most frequent reason's sentence, then how many sessions have another.
+export function unconfirmedReason(locale: keyof typeof teWhereWords, bindings: readonly { reason?: string; sessions: number }[]) {
   const words = teWhereWords[locale];
-  const reasons = new Set(bindings.map(binding => binding.reason));
-  const reason = bindings[0]?.reason as keyof typeof words.bindingReasons;
-  return reasons.size === 1 && words.bindingReasons[reason] || words.mixedReasons;
+  const sentence = (reason?: string) => reason === 'app_not_running' ? usageExcludedAppNotRunning(locale) :
+    words.bindingReasons[reason as keyof typeof words.bindingReasons] || words.mixedReasons;
+  const sessions = new Map<string | undefined, number>();
+  for (const { reason, sessions: count } of bindings) sessions.set(reason, (sessions.get(reason) ?? 0) + count);
+  if (sessions.size === 1) return sentence(bindings[0]!.reason);
+  const ranked = [...sessions].filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
+  // No session to count, or two reasons equally frequent: nothing says which sentence leads.
+  if (!ranked.length || ranked[0]![1] === ranked[1]?.[1]) return words.mixedReasons;
+  const lead = sentence(ranked[0]![0]);
+  const others = ranked.slice(1).reduce((sum, [, count]) => sum + count, 0);
+  return others ? lead + (locale === 'en' ? ' ' : '') + usageExcludedOtherReasons(locale, { count: others }) : lead;
 }

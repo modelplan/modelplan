@@ -418,6 +418,7 @@ const (
 	BindingTwoAccounts            CockpitBindingReason = "two_accounts"
 	BindingBeforeCutoff           CockpitBindingReason = "before_cutoff"
 	BindingImportedWithoutSession CockpitBindingReason = "imported_without_session"
+	BindingAppNotRunning          CockpitBindingReason = "app_not_running"
 )
 
 // SurfaceState names what a native form shows; its rows are drawn in every state.

@@ -80,7 +80,13 @@ func beforeObserveOpen(source string) {
 // an observer whose logs and ledgers are as its last clean pass left them (D397).
 func observeForAppIn(st *store.Store, inventory *logindex.Inventory) func(time.Time) []appserver.ObserveResult {
 	memo := &observeMemo{}
+	var since time.Time // the first pass of this engine
 	return func(now time.Time) []appserver.ObserveResult {
+		if since.IsZero() {
+			since = now
+		}
+		// Before the logs are read, so this pass already knows how long no engine ran. A failure leaves it unknown.
+		_ = speed.NoteAppRunning(st.Dir, since, now)
 		ticket := inventory.Ticket() // before the consent it goes with: a later withdrawal voids it
 		x := observeIndex{inventory: inventory, fence: consent.Capture().Fence(), ticket: ticket, memo: memo}
 		codex := quota.CodexHome()
