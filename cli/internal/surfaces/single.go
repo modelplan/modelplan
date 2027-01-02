@@ -207,7 +207,10 @@ func (b *builder) windowLane(m member, w *rows.Window) *wire.SurfaceLane {
 	case *w.RemainingPercent <= 0 && !w.Full:
 		back := outage{}
 		if ahead {
-			back.until, back.by = b.reset(m, w)
+			back.until = w.ResetsAt
+			if m.id == b.announcedBack {
+				back.until, back.by = b.reset(m, w)
+			}
 		}
 		outages = append(outages, back)
 	case shown.State == rows.QuotaStateRunsOut && shown.RunsOutAt != nil:

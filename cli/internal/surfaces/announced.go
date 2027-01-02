@@ -106,6 +106,15 @@ func (b *builder) reset(m member, w *rows.Window) (*time.Time, *rows.ResetEvent)
 	return at, by
 }
 
+// announcedReturn is the announcement that may bring a used-up subscription back before its regular return, and the
+// latest moment it names; nil for a reading that is not current.
+func (b *builder) announcedReturn(m *member) (*time.Time, *rows.ResetEvent) {
+	if !m.current() || m.blocker == nil || m.returnsAt == nil {
+		return nil, nil
+	}
+	return b.reset(*m, m.blocker)
+}
+
 // latestTime is the latest moment an announcement names, as the sentence writes it; of a date only the day.
 func (b *builder) latestTime(at time.Time, by *rows.ResetEvent) rows.Text {
 	if by.Schedule.Precision == "date" {

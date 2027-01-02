@@ -126,6 +126,22 @@ import XCTest
         XCTAssertFalse(TEGlanceFace.isRetiredReset(legacy, events: [], clock: clock, now: later))
     }
 
+    /// The strip ends a used-up wait at the time these words name, so a look does not take them away.
+    func testAUsedUpReturnKeepsItsAnnouncedTimeAfterALook() throws {
+        for name in ["used_up_announced", "used_up_announced_later"] {
+            let (surface, now) = try Self.glance(name)
+            let subject = try XCTUnwrap(surface.subject)
+            let id = try XCTUnwrap(subject.resetEventId)
+            let event = EngineResetEvent(id: id, rowID: "tool", provider: "tool", status: "announced",
+                                         publishedAt: now, expiresAt: now.addingTimeInterval(86400),
+                                         planIDs: nil, confirms: nil, scheduledFrom: now.addingTimeInterval(7200),
+                                         scheduledThrough: now.addingTimeInterval(7200))
+            let clock = DockNewsClockStore()
+            clock.look([DockNewsClock.key(eventID: id, status: "announced")], at: now)
+            XCTAssertFalse(TEGlanceFace.isRetiredReset(subject, events: [event], clock: clock, now: now.addingTimeInterval(1800)), name)
+        }
+    }
+
     func testUntimedConfirmationRetiresAfterTheNewsGracePeriod() throws {
         let (surface, now) = try Self.glance("confirmed_reset_untimed")
         let subject = try XCTUnwrap(surface.subject)
@@ -385,6 +401,14 @@ import XCTest
             ("kept-week-three", try glance("kept_week_three").0),
             ("announced-longer", try glance("announced_claude").0),
             ("run-out-long-name", try glance("run_out_long_name").0),
+            // A used-up wait ends at an announced time only under the sentence that names it, within hours and days ahead.
+            ("used-up-announced", try glance("used_up_announced").0),
+            ("used-up-announced-later", try glance("used_up_announced_later").0),
+            // A run-out beside an announced reset: a wide wait, a day alone, the latest moment of a range.
+            ("run-out-announced-gap", try glance("run_out_announced_gap").0),
+            ("run-out-announced-date", try glance("run_out_announced_date").0),
+            ("run-out-announced-window", try glance("run_out_announced_window").0),
+            ("tight-announced-today", try glance("tight_announced_today").0),
         ]
         let unread = try shows("failed-no-valid-reading-must-act").0
         let four = try shows("top-key-full-panel").0, second = TEGlanceTarget.row(four.rows[1].memberId)

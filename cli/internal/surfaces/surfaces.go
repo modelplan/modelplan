@@ -38,6 +38,9 @@ type builder struct {
 	fixedReadTimes bool
 	// Preview builders keep the clock of the original query.
 	live *builder
+	// announcedBack is the used-up subscription whose return the conclusion gives with an announced time and its
+	// condition. Only its wait on the strip ends at that time (#4668), so the conclusion is written before the lanes.
+	announcedBack string
 }
 
 // readingClock dates observations and schedules their next age change on the live query.
@@ -867,6 +870,21 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	about := func(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
 		return plus(m.name, rest), note, &wire.SurfaceSubject{MemberID: m.id, Name: m.name, Rest: rest, Mark: mark, Spoken: plus(m.name, opensDeck)}
 	}
+	ifCovered := text("（如果包含你的账号）", "(if it covers your account)")
+	// returning says when a used-up subscription is back, and beside it the announced time that may bring it back
+	// sooner, however far ahead (#4668).
+	b.announcedBack = ""
+	returning := func(m *member) (rows.Text, rows.Text, *wire.SurfaceSubject) {
+		at, by := b.announcedReturn(m)
+		if by == nil {
+			return about(m, wire.SurfaceMarkNone, b.backAt(m), rows.Text{})
+		}
+		b.announcedBack = m.id
+		rest := plus(b.backAt(m), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.latestTime(*at, by)))
+		sentence, note, subject := about(m, wire.SurfaceMarkNone, rest, ifCovered)
+		subject.ResetEventID = &by.ID
+		return sentence, note, subject
+	}
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
 			return false
@@ -936,23 +954,25 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		note = localized(catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.ZH}},
 			catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.EN}})
 		return about(runOut, wire.SurfaceMarkWarning, rest, note)
+	case dueBy != nil && priority.blocker != nil && priority.returnsAt != nil:
+		return returning(priority)
 	case dueBy != nil:
-		by := b.latestTime(*due, dueBy)
-		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", by)
-		if priority == back {
-			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", by))
-		}
-		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
+		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.latestTime(*due, dueBy))
+		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, ifCovered)
 		subject.ResetEventID = &dueBy.ID
 		return sentence, note, subject
 	case runOut != nil:
 		sentence, note, subject = about(runOut, wire.SurfaceMarkWarning, wordf(" %s约 %s 用完", " %s runs out ~%s", forecastQuota(long(runOut, runOut.forecast)), b.glanceTime(*runOut.runsOutAt, true)), rows.Text{})
 		return plus(paceLead, sentence), note, subject
 	case back != nil:
-		return about(back, wire.SurfaceMarkNone, b.backAt(back), rows.Text{})
+		return returning(back)
 	case expired != (rows.Text{}):
 		return expired, updates, nil
 	case told != nil:
+		// A used-up subscription still says when it is back; the announcement stands beside that.
+		if _, by := b.announcedReturn(told); by != nil {
+			return returning(told)
+		}
 		sentence, note, subject = about(told, wire.SurfaceMarkNone, wordf(" 官方公告 %s 重置", " announced reset %s", b.announcedTime(news)), text("（待确认）", "(unconfirmed)"))
 		subject.ResetEventID = &news.id
 		return sentence, note, subject
@@ -986,7 +1006,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		// One line (all-failed-kept): each row says its cause, or has it in its tooltip.
 		return text("现在都读不到", "Nothing can be read now"), rows.Text{}, nil
 	case farBack != nil:
-		return about(farBack, wire.SurfaceMarkNone, b.backAt(farBack), rows.Text{})
+		return returning(farBack)
 	case !slices.ContainsFunc(list, func(m member) bool { return !m.spentForGood() }):
 		return text("现在都用不了 · 恢复时间未知", "Nothing available · return unknown"), rows.Text{}, nil
 	case !slices.ContainsFunc(list, member.current):

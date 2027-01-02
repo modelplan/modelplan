@@ -68,6 +68,7 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 	}
 	slices.SortFunc(times, time.Time.Compare)
 	var out []wire.SurfaceGlanceExpiry
+	named := b.announcedBack
 	for _, at := range times {
 		later := *b
 		later.in.Now = at
@@ -86,7 +87,14 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 			}
 		}
 		glance.Columns = later.columns(list[:visible])
+		// The conclusion comes first: it says whose wait ends at an announced time, and the lanes follow it.
+		expired, updates := expiredNotice(list)
+		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
+		glance.NoteDrops = glance.Note == paceBasis
 		for i, m := range list[:visible] {
+			if later.announcedBack != named && (m.id == named || m.id == later.announcedBack) {
+				changed[i] = true
+			}
 			if changed[i] || m.old() {
 				glance.Rows[i] = later.glanceRow(m)
 			} else if m.readTime() != nil {
@@ -97,19 +105,20 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 		if restChanged {
 			glance.Rows[visible] = later.glanceRest(list[visible:])
 		}
-		expired, updates := expiredNotice(list)
-		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
-		glance.NoteDrops = glance.Note == paceBasis
+		named = later.announcedBack
 		if len(list) == 1 || b.dense {
 			glance.Single, glance.PeakLegend, glance.LanesRest = nil, nil, nil
 			later.shape(&glance, list)
 		} else if glance.Lanes != nil {
 			lanes := slices.Clone(*glance.Lanes)
-			for _, c := range changes[at] {
-				m := list[c.index]
+			for index, redrawn := range changed {
+				if !redrawn {
+					continue
+				}
+				m := list[index]
 				i := slices.IndexFunc(lanes, func(l wire.SurfaceStripLane) bool { return l.MemberID == m.id })
 				if i >= 0 {
-					if lane := glance.Rows[c.index].Lane; lane != nil {
+					if lane := glance.Rows[index].Lane; lane != nil {
 						lanes[i] = stripLane(m, lane)
 					} else {
 						lanes = slices.Delete(lanes, i, i+1)

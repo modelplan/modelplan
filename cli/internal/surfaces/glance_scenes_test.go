@@ -142,12 +142,23 @@ func tableScenes() []scene {
 		{Name: "run_out_announced_window", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedRange("codex", friday1600-day, friday1600)}},
 		{Name: "run_out_announced_date", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedDate("codex", announcedFriday)}},
 		{Name: "run_out_announced_passed", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedPassed("codex")}},
-		// Used up while an announcement moves the reset: Codex runs out again after the announced time, and Claude waits for
-		// its five-hour reset, which is the later one.
+		// Used up while an announcement moves the reset: the sentence names Claude with the announced time, and its lane waits
+		// for its five-hour reset, which is the later one. Codex beside it keeps its regular return.
 		{Name: "used_up_announced", input: []sub{
 			{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(0, 6*day)}},
 			{tool: "claude", windows: []rows.WindowInput{five(0, 2*hour), week(0, 6*day)}}},
 			ResetEvents: []rows.ResetEvent{toldOf("codex", hour), toldOf("claude", hour)}},
+		// The announced time is days ahead: only the subscription the sentence names ends its wait there.
+		{Name: "used_up_announced_later", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{five(62, 3*hour), week(0, friday1530+2*day)}},
+			{tool: "claude", windows: []rows.WindowInput{five(80, 3*hour), week(0, friday1530+3*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600), toldOf("claude", friday1600)}},
+		// A wait from a near run-out to an announced time, wide enough for the lane to write it.
+		{Name: "run_out_announced_gap", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, friday1530+2*day), 5*hour)}},
+			lasting("claude")}, ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},
+		// An announcement that names today alone, on the day this clock stands on.
+		{Name: "tight_announced_today", input: []sub{{tool: "codex", windows: []rows.WindowInput{tightNoRunOut(week(47, 6*day))}}, lasting("claude")},
+			ResetEvents: []rows.ResetEvent{announcedDate("codex", time.Date(2026, 12, 15, 0, 0, 0, 0, time.FixedZone("local", 8*3600)).UTC())}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))

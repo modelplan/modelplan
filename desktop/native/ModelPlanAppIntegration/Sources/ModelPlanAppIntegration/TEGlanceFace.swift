@@ -33,6 +33,8 @@ import ModelPlanWire
             let key = DockNewsClock.key(eventID: identity.id, status: event.status)
             return !clock.isLive(key, anchor: identity.anchor, at: now)
         }
+        // A used-up quota's return is not news: the strip ends its wait at the announced time these words name, so they stay.
+        if subject.rest.en.contains(WireCatalogue.sentence("glance.conditionalResetSeparator", locale: "en")!) { return false }
         if let id = subject.resetEventId {
             guard let event = events.first(where: { $0.id == id && $0.status == "announced" }) else { return true }
             return retired(event)
@@ -52,23 +54,8 @@ import ModelPlanWire
         return !announced.isEmpty && announced.allSatisfy(retired)
     }
 
-    private var subject: WireSurfaceSubject? {
-        retiredReset && back.isEmpty ? nil : surface.subject
-    }
-    // A conditional reset can share its line with the ordinary return time.
-    private var back: String {
-        guard retiredReset, let subject = surface.subject else { return "" }
-        let words = local(subject.rest)
-        var locale = "en"
-        if chinese { locale = "zh-CN" }
-        let separator = WireCatalogue.sentence("glance.conditionalResetSeparator", locale: locale)!
-        guard let suffix = words.range(of: separator) else { return "" }
-        return String(words[..<suffix.lowerBound])
-    }
-    private var sentence: String {
-        guard retiredReset else { return local(surface.sentence) }
-        return subject.map { local($0.name) + back } ?? ""
-    }
+    private var subject: WireSurfaceSubject? { retiredReset ? nil : surface.subject }
+    private var sentence: String { retiredReset ? "" : local(surface.sentence) }
     private var note: String { retiredReset ? "" : local(surface.note) }
     var hovered: TEGlanceTarget?
     var pressed: TEGlanceTarget?
@@ -700,7 +687,7 @@ import ModelPlanWire
     }
 
     private func rest(_ subject: WireSurfaceSubject) -> String {
-        (retiredReset ? back : local(subject.rest)).trimmingCharacters(in: .whitespaces)
+        local(subject.rest).trimmingCharacters(in: .whitespaces)
     }
 
     /// What the sentence says before the name: the pace that a forecast assumes (#3192).
