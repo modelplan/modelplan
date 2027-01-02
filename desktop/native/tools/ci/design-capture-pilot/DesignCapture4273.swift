@@ -5,7 +5,7 @@
 // while the flight scene arms the production host. Staged by the Design-captures registry into the integration target.
 import AppKit
 import ModelPlanShellInterface
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import ModelPlanWire
 import WebKit
 import XCTest
@@ -103,22 +103,26 @@ extension G1SettingsJourneys {
         func settle() async throws {
             _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
         }
-        /// Moves the shell's clock and waits for a picture of that moment.
-        func advance(_ ms: Double) async throws {
+        /// A frozen clock may leave the drawable idle. Draw the sampled frame even at rest.
+        func drawShell(_ moment: String) async throws {
             let draws = mount.metal.drawCount
-            clock.advance(ms)
-            try await g1Wait("the shell of \(suffix) after \(ms) ms") { mount.metal.drawCount > draws }
+            mount.metal.draw()
+            try await g1Wait(moment) { mount.metal.drawCount > draws }
         }
-        /// The destination changes at the start of the return. A pending draw can still show the button
-        /// before the timer samples the advanced clock. Wait for the whole scale, then draw that frame.
+        /// Sample before drawing so a pending draw cannot satisfy the wait with the previous frame.
+        func advance(_ ms: Double) async throws {
+            clock.advance(ms)
+            mount.metal.sampleFrame()
+            try await drawShell("the shell of \(suffix) after \(ms) ms")
+        }
+        /// The destination changes at the start of the return. Wait for the whole scale, then draw that frame.
         func settleKnob() async throws {
             clock.advance(2_000)
+            mount.metal.sampleFrame()
             try await g1Wait("the resting knob of \(suffix)") {
                 mount.metal.launchDisplay == .normal && mount.metal.launchPrint == 1
             }
-            let draws = mount.metal.drawCount
-            mount.metal.draw()
-            try await g1Wait("the resting knob drawn in \(suffix)") { mount.metal.drawCount > draws }
+            try await drawShell("the resting knob drawn in \(suffix)")
         }
         /// Waits for the page to draw this chart in this finish, and for its own finite motion to end.
         func chart(_ view: String) async throws {
@@ -190,7 +194,7 @@ extension G1SettingsJourneys {
             XCTAssertEqual(mount.metal.launchDisplay, .normal)
             images.append(try await picture("sinking"))
         }
-        clock.advance(reduced ? 105 : 86)
+        try await advance(reduced ? 105 : 86)
         try await display(words)
         XCTAssertEqual(mount.metal.launchPrint, 0)
         images.append(try await picture(reduced ? "reduce-motion" : "lowest"))
@@ -241,9 +245,8 @@ extension G1SettingsJourneys {
         images.append(try await picture("preview"))
 
         // The host can launch and has no picture yet.
-        let draws = mount.metal.drawCount
         mount.launch.pictureReady = false
-        try await g1Wait("the dark button") { mount.metal.drawCount > draws }
+        try await drawShell("the dark button")
         try await display(WireCatalogue.sentence("launch.preparing", locale: locale)!)
         XCTAssertEqual(mount.metal.launchDisplay, .preparing)
         images.append(try await picture("preparing"))
