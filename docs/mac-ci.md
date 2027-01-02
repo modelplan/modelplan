@@ -569,15 +569,22 @@ data and uploads screenshots and a manifest (45-minute cap). See
 The daily candidate requires version 1.0.0-beta.8 with committed English and Chinese notes.
 Set `DAILY_CANDIDATE=enabled` to enable the candidate, alarm and watchdog on protected main. At 10:17 UTC the daily
 workflow checks the first-parent green commit. It waits for another day while a main train is active.
-It dispatches only after an app change since the last candidate or published Mac release.
+It prepares a package after an app change since the last package or published Mac release.
+It also follows up on a private draft that still needs full proof.
 App paths are desktop, CLI, Swift clients, app CLI schema and the Codex CLI pin. Planning checks the
-required route cases, the updater key and both notes before checking the full train.
+required route cases, the updater key and both notes before checking the train.
 The daily planner skips the pinned engine comparison. The release build compiles the engine from the app commit
 and verifies the bundled helper against that commit before signing.
-If the ordinary train skipped performance and that is the only evidence owed, the daily run requests
-a full train with `owner_gui=true` at that exact main head. The usual three-hour admission rule applies.
-The next daily run checks the result. A running train holds dispatch. A failed measurement stays in
-the readiness record and prevents delivery. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
+When performance is the only evidence owed, a deferred or failed measurement allows private delivery
+after the walkthrough passes. The record lists the outstanding proof. Full readiness and publication
+require a passing measurement at the candidate commit.
+After private delivery, while the app is unchanged, the planner takes the newest first-parent commit
+from the packaged one to green whose train passed completely, and prepares exactly that commit, also
+after process-only merges. Only when there is none, and no train on that line is queued or running,
+does it request a full train with `owner_gui=true` at green when it is the main head. The usual
+three-hour admission rule applies. A failed train allows a new request on a later run. Once a complete
+candidate covers the app changes, the planner stays idle. A failed delivery can retry with the same
+proven walkthrough. A red job is reported as soon as polling sees it.
 
 The candidate dispatch names the SHA, version and train and walkthrough run attempts.
 The release job checks the evidence again before signing. Existing environment approvals apply.
@@ -996,7 +1003,7 @@ runs the pull request's own definition, with no secret and no self-hosted runner
    It builds the pinned merge, runs the headless leg, the GUI selection (below), the
    `desktop/native` checks and the tests of the touched packages. Compile, contract checks and tests block.
    The job has 90 minutes.
-3. **`mac / pictures`** (hosted `macos-15`, 35 minutes) takes its own lane for a `Design-captures:` declaration.
+3. **`mac / pictures`** (hosted `macos-15`, 52 minutes) takes its own lane for a `Design-captures:` declaration.
    It builds the integration target with the harnesses, renders the [design captures](design-captures.md) and uploads
    them as soon as they are ready. The tests may still be running.
 4. **`mac / verdict`** (Linux, the only job with `statuses: write`, runs no repository code) watches the `Build` step
@@ -1024,7 +1031,8 @@ A red one fails the job, and so blocks the merge. A hosted `macos-15` has a wind
 - **Selection.** `gui_test_selection.py types` reads the diff from the live base to the merged checkout. A type counts when a changed or removed line
   lies in its top-level declaration; a changed private declaration, or an extension of a type from outside the repository, stands
   for every visible type of its file. The classes of a changed test file run too. A changed row of a state table
-  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed scene that shows a row, picks the classes that read
+  (`desktop/tests/shared/states/`, `glance-scenes.json`), or a changed engine scene in
+  `schema/app-cli/surfaces/scenes/` that shows a row, picks the classes that read
   the table and those that name the row. Other resources, web sources, workflows and documents
   declare no type and pick nothing; the main train still runs every class.
 - **Build inputs.** Before the build the job makes both cockpit editions and their admission pins, with the commands of

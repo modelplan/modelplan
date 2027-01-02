@@ -58,7 +58,9 @@ type Selection struct {
 	SecretPolicy string   `json:"secretPolicy,omitempty"`
 	// Blocked: why the selected backend does not run: native-off, no-native-reader,
 	// no-key.
-	Blocked string `json:"blocked,omitempty"`
+	Blocked     string `json:"blocked,omitempty"`
+	// SavedKeyWaits: nothing is read and no other source is used until the user decides about a possible older saved key.
+	SavedKeyWaits bool `json:"-"`
 }
 
 var envName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]{0,63}$`)
@@ -275,10 +277,13 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 					// D529: OpenCode's store has an opencode-go entry (existence only; the key is read at fetch).
 					x.KeySet = p.openCodeGoStorePresent()
 				}
+				x.KeySet = x.KeySet || !p.diagnosticsOnly && ManualKeyHeld(p.Cache, x.Provider)
 			}
 			switch {
 			case nativeOff():
 				x.Blocked = "native-off"
+			case p.diagnosticsOnly && x.KeyEnv != "" && knownUnusableKey(p.Cache, x.Provider):
+				x.Blocked = savedKeyRefusedCode
 			case x.KeyEnv != "" && !x.KeySet:
 				x.Blocked = "no-key"
 			}
@@ -300,6 +305,13 @@ func selectionsForProvider(p Paths, admission consent.Admission, only string) ([
 		if x.Provider == "opencodego" && !allowed && x.Backend == BackendNative {
 			// D529: the OpenCode store scope is its own route to the same request.
 			allowed = policy.AllowsScope(consent.ScopeOpenCodeGoAccountUsageOpenCodeStore, mode)
+		}
+		if x.Backend == BackendNative && p.manualKeyNeedsDecision(admission, x.Provider) {
+			x.SavedKeyWaits = x.Blocked != "native-off"
+			allowed = false // the key scope waits for the user's decision; no lower route stands in
+		}
+		if x.Provider == toolid.OpenCodeGo && x.Backend == BackendNative && x.Blocked != "native-off" && p.openCodeGoStoreWaitsForKey(admission) {
+			x.SavedKeyWaits = true // openCodeGoSource already sends nothing here
 		}
 		if !allowed {
 			x.Blocked = "reader-consent-or-privacy"
@@ -572,6 +584,13 @@ func forgetTool(p Paths, tool string, history, identity bool, scopeClass, scope 
 	if history {
 		// The history projection checks its own try-lock before removing the first file.
 		if err := localusage.ForgetProductionHistoryLocked(p.Cache, tool); err != nil {
+			return err
+		}
+	}
+	// A full disconnect removes the sessions themselves below, including holds.
+	// Only a withdrawal that keeps local history must rewrite the bindings.
+	if !history && tool == toolid.Codex && (scope == "" || scope == consent.ScopeCodexRuntimeUsage) {
+		if err := speed.EraseCodexHoldsLocked(p.Cache, func() error { return invalidateCodexHoldPeriod(p.Cache) }); err != nil {
 			return err
 		}
 	}

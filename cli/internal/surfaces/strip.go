@@ -206,7 +206,7 @@ func (b *builder) weekdayHours(days map[string][]rows.Text, starts map[string][]
 // hasQuota: a subscription with a quota window. A prepaid balance, ZCode's count of MCP calls alone and a tool that was
 // never read have none, and no lane.
 func (m member) hasQuota() bool {
-	return !m.reading && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) })
+	return !m.reading && !m.api() && slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool { return !mcpCount(w) && w.UsedCredits == nil })
 }
 
 // bands draws the outages from now to the end of the strip, with the announced resets of the subscription. A segment

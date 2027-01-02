@@ -55,6 +55,23 @@ class UpdateFeedTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'nonempty'):
             add(None, '1', length=0)
 
+    def summaries(self, en, zh):
+        root = ET.fromstring(add(None, '1', notes_en=en, notes_zh=zh))
+        return [root.findtext('.//modelplanSummary' + language) for language in ('En', 'Zh')]
+
+    def test_update_summaries_name_the_first_new_thing_in_both_languages_or_neither(self):
+        # A slogan stands above the notes, as in beta.7.
+        self.assertEqual(self.summaries("Don't run out.\n\n**A & B.** Details\n\n**Second.** More",
+                                        '不被额度卡住。\n\n**重做的完整面板。** 按键、旋钮'), ['A & B', '重做的完整面板'])
+        self.assertEqual(self.summaries('- **List item** text', '* **列表项** 文字'), ['List item', '列表项'])
+        self.assertEqual(self.summaries('Plain notes only', '**有新功能。** 说明'), [None, None])
+        self.assertEqual(self.summaries('**' + 'x' * 121 + '**', '**有新功能。** 说明'), [None, None])
+        notes = Path(feed_module.__file__).parents[2] / 'update/notes'
+        for version in ('beta.5', 'beta.7'):
+            found = self.summaries(*((notes / f'1.0.0-{version}.{language}.md').read_text(encoding='utf-8') for language in ('en', 'zh')))
+            self.assertEqual(found[1], '重做的完整面板')
+            self.assertTrue(found[0].startswith('A rebuilt'))
+
     def test_notes_are_escaped_text_and_no_remote_notes_link(self):
         data = add(None, '1', notes_en='<script>alert(1)</script>')
         self.assertNotIn(b'<script>', data)

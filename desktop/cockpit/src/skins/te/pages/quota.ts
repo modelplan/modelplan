@@ -36,8 +36,10 @@ function detailHTML(detail: NonNullable<Reading>['detail']) {
   }
 }
 
+const missingMark = '<span class="te-missing"></span>';
+
 export function readingHTML(value: Reading) {
-  if (!value) return '<span class="te-missing"></span>';
+  if (!value) return missingMark;
   const { owner, id, unit, number, gap, basis, compactWindow, remaining, reset, current, secondary, muted, warning, needle, detail } = value;
   const reading = `<b${unit ? '' : ' class="te-used-up"'}><span data-role="reading-number">${html(number)}<sup>${unit}</sup></span></b>`;
   const button = gap ? `<button type="button" class="te-gap-reading" data-act="quota-gap"
@@ -91,11 +93,16 @@ function cellsHTML(line: Exclude<QuotaLine, { kind: 'single' | 'lost' }>) {
           data-act="consent-review:${html(line.tool)}">${line.hint}
           ${locationsHTML(line.locations)}</button>`;
   if (line.kind === 'wallet') {
-    const balance = line.amount === null ? '<span class="te-missing"></span>' :
+    const balance = line.lost ? neverReadMark : line.amount === null ? missingMark :
       `<span class="te-value te-payg-value"><span class="te-reading-clip"><b>${html(line.amount)}</b></span><small>${html(line.label)}</small></span>`;
     return `<div class="te-home-quota-cell" role="cell">${balance}</div><div class="te-home-quota-cell" role="cell"><span class="te-missing"></span></div><div class="te-home-usage-value" role="cell" data-role="quota-home-usage"><span class="te-value te-payg-value te-payg-copy"><span class="te-reading-clip"><b>${line.billing}</b></span><small>${line.reset}</small></span></div>`;
   }
-  return line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}</div>`).join('') +
+  const { credits } = line;
+  const style = credits?.muted ? ['te-monthly-credits', 'te-muted'] : ['te-monthly-credits'];
+  const monthly = credits ? `<span class="${style.join(' ')}">${html(credits.amount)}</span>` : '';
+  const cells = line.cells.map((cell, index) => `<div class="te-home-quota-cell" role="cell">${index === 0 && line.lost ? neverReadMark : readingHTML(cell)}${index === 1 ? monthly : ''}</div>`).join('');
+  if (credits?.noLimit) return cells + usageColumn({ title: '', lines: [credits.noLimit] });
+  return cells +
     (line.usage ? usageColumn(line.usage) : `<div class="te-home-usage-value" role="cell">${readingHTML(line.extra)}</div>`);
 }
 

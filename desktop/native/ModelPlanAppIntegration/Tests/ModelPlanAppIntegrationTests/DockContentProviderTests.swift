@@ -14,23 +14,16 @@ import ModelPlanSettings
 }
 @MainActor final class DockContentProviderTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    func testCardStatusUsesPrototypeCopyInBothLanguages() {
+    func testCardAgeTicksInBothLanguagesAndReadingStateComesFromTheEngine() {
         let input = DockInstrumentInput(id: "example", name: "Example", windows: [])
         let age = now.addingTimeInterval(-37 * 60)
-        let cases: [(DockCardReadingState, String, String)] = [
-            (.ok, "", ""),
-            (.loading, "读取中", "Reading"),
-            (.stale, "37分钟前", "37m ago"),
-            (.errorLastGood, "读取失败 · 保留 37分钟前的读数", "Read failed · showing 37m ago"),
-            (.error, "需要读取权限", "Reading permission required")
-        ]
-        for (state, zh, en) in cases {
+        for state in [DockCardReadingState.ok, .loading, .stale, .errorLastGood, .error] {
             let chinese = DockContentRow(input: input, reason: "需要读取权限", nextStep: "", originalObservedAt: age, sourceName: "本地历史", cardReadingState: state)
             let english = DockContentRow(input: input, reason: "Reading permission required", nextStep: "", originalObservedAt: age, sourceName: "Local history", cardReadingState: state)
             XCTAssertEqual(chinese.cardSourceAndAge(at: now, english: false), "本地历史 · 37分钟前")
             XCTAssertEqual(english.cardSourceAndAge(at: now, english: true), "Local history · 37m ago")
-            XCTAssertEqual(chinese.cardBadge(at: now, english: false), zh)
-            XCTAssertEqual(english.cardBadge(at: now, english: true), en)
+            XCTAssertEqual(chinese.cardReadingState, state)
+            XCTAssertEqual(english.cardReadingState, state)
         }
     }
     private func legacy() throws -> JoinedSnapshot {
@@ -98,7 +91,7 @@ import ModelPlanSettings
         XCTAssertEqual(actual.snapshot.subscriptions.map(\.id), expected.subscriptions.map(\.id))
         XCTAssertEqual(actual.snapshot.readerDiagnostics, expected.readerDiagnostics)
         XCTAssertEqual(actual.snapshot.emptyDiagnostic, expected.emptyDiagnostic)
-        XCTAssertNil(actual.menuStatusLines); XCTAssertNil(actual.emptyText)
+        XCTAssertEqual(actual.menuStatusLines, []); XCTAssertNil(actual.emptyText)
     }
     func testActualHostReadsInjectedContentAndMenuThenClearsWithoutLegacyFallback() async throws {
         _ = NSApplication.shared

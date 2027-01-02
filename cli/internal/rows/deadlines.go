@@ -43,7 +43,7 @@ func nextAfter(now time.Time, at ...*time.Time) *time.Time {
 }
 
 func windowNextChange(w Window, now time.Time) *time.Time {
-	if w.RemainingPercent == nil {
+	if !w.hasValue() {
 		return nil // Nothing shown, nothing to withdraw.
 	}
 	var hint *time.Time

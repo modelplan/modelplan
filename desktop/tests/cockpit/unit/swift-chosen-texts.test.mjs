@@ -17,10 +17,23 @@ const ROWS = APP + 'CommunityUnboundDockRows.swift'; // hover card
 const CARD = APP + 'EngineDockContentProvider.swift'; // hover card
 const MENU = APP + 'CommunityMenuBar.swift'; // menus
 
-// #3278: the texts these two files of the hover card still choose by themselves, 105 in all. The number may only go down:
-// a change that takes texts out lowers it here, and #4313 brings the quota words to zero. An addition is red even with a
-// `Swift-texts:` line in the pull request body.
-const LEFT = { [CARD]: 59, [ROWS]: 46 };
+// Keep the whole-file ratchet for diagnostics, reset notices and legacy presentation helpers.
+const LEFT = { [CARD]: 46, [ROWS]: 11 };
+
+test('#4313: bound and unbound quota projections choose zero texts', () => {
+  for (const [file, projection] of [
+    [CARD, /private func project\(_ context: DockContentContext\)[\s\S]*?\n    }/],
+    [ROWS, /enum CommunityUnboundDockRows \{[\s\S]*?\n}/],
+    [APP + 'HostHeldContent.swift', /let lines = inputs[\s\S]*?return \.init\(snapshot:/],
+    [APP + 'HostVerifiedWindowAdapter.swift', /if let card = row\.surfaceCard[\s\S]*?heldMenuWindowID = main/],
+    [APP + 'TEHoverCard.swift', /func teCardContent\(for row:[\s\S]*?\n        lines \+=/],
+  ]) {
+    const source = readFileSync(new URL('../../../../' + file, import.meta.url), 'utf8');
+    const block = source.match(projection)?.[0];
+    assert.ok(block, file);
+    assert.equal(countChosen(block), 0, file);
+  }
+});
 
 test('#3278: the hover card files choose no more texts than recorded, and a lower count is recorded', () => {
   for (const [file, left] of Object.entries(LEFT)) {

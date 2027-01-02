@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 glance.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# Glance 状态表（56 个状态）
+# Glance 状态表（59 个状态）
 
 ## 1. top-key-full-panel
 
@@ -479,7 +479,6 @@
 - 不能出现：A diamond partly covered by the now line or the bar edge
 - 放不下时：Keep all four points visible.
 - 出处：#4288; #4203 #issuecomment-8221256878
-- 代码与设计不同处：no scene yet; the now line and bar edge cover part of the diamond. [differs: native]
 
 ## 39. confirmed-reset
 
@@ -697,6 +696,41 @@
 - 放不下时：Nothing drawn.
 - 出处：decision (D943)
 - 引擎场景：consent_later
+
+## 57. key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：A saved reader key is withheld after unfinished removal
+- 要看到：The user must act. Kept numbers are grey with a question mark. Show the cause and next step.
+- 操作：Subscription P13
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the engine lacks the unfinished removal state. [differs: engine]
+
+## 58. run-out-announced-reset
+
+- 中文字样：{名称} › 预计提前约 2 天用完；官方预告 周五 16:00 前重置（如果包含你的账号）
+- 英文字样：{name} › may run out ~2d early; announced reset by Fri 16:00 (if it covers your account)
+- 情形：A fresh window runs out before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" on the week figure; the warning of conclusion-run-out, and under it a grey line with the announced time and its condition. The warning stays, also for a tight quota with the reset within 24 hours, where tight-announced-reset alone would drop it. A date without a clock time names the day alone
+- 操作：Subscription P13
+- 不能出现：the announcement in place of the warning, the calm sentence
+- 放不下时：Warning line 300 px (x 30-330), name max 140 px (ellipsis). The announcement has its own grey 11 pt line below and stays whole.
+- 出处：#4668
+- 代码与设计不同处：no scene yet; the line names the run-out alone. [differs: engine]
+
+## 59. run-out-announced-reset-passed
+
+- 中文字样：{名称} › 预计提前约 2 天用完
+- 英文字样：{name} › may run out ~2d early
+- 情形：A fresh window runs out before its regular reset; the time of an announced reset has passed and this account's own reading shows no reset
+- 要看到：The warning reckons to the regular reset again and reads as conclusion-run-out
+- 操作：Subscription P13
+- 不能出现：the passed announced time, "官方预告" / "announced reset", "（如果包含你的账号）" / "(if it covers your account)"
+- 放不下时：One 300 px line, as conclusion-run-out.
+- 出处：#4668
+- 代码与设计不同处：no scene yet; the line reads as the note of conclusion-run-out says. [differs: engine]
 
 ## 动效（movements）
 

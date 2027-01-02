@@ -5,12 +5,13 @@
 // No pictures. Fixed clock, synthetic alerts only.
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { base, deck, LOCALES, NOW, readTable, wordsOf } from '../page-states-fixture.mjs';
-import { resetEvent } from '../quota-states-fixture.mjs';
+import { after, openDeck, resetEvent, scene, SEEN_0920, sub, win } from '../quota-states-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
 const table = readTable('alerts');
+const quota = readTable('quota');
 const words = (id, locale) => wordsOf(table, id, locale);
 
 /* ---------- synthetic situations ---------- */
@@ -28,8 +29,42 @@ async function openList(d, data, options) {
 }
 const unread = () => teEdgeFixture('alerts-unread', NOW);
 const quiet = () => base();
+// The engine keeps the same weekly reminder through both failures (#4632).
+const weeklyID = 'a'.repeat(32);
+function weeklyReading(forecast, failure) {
+  const now = after(5, SEEN_0920);
+  const weekly = win('week', { left: forecast ? 70 : 15 });
+  const tool = sub('codex', { windows: [weekly], observed: SEEN_0920, failure });
+  const forecasts = forecast ? { codex: { week: after(60, now) } } : {};
+  const reading = scene([tool], { now, forecasts });
+  reading.data.projection.unread = { records: [{ id: weeklyID, source: tool.id, subscriptionRef: tool.ref,
+    windowId: weekly.kind, severity: forecast ? 'warning' : 'critical', expiresAt: weekly.reset }] };
+  return reading;
+}
+
+const openWeekly = (d, forecast) => openDeck(d.page, weeklyReading(forecast), d.locale, { expect });
+
+async function keptReading(d, forecast = false) {
+  const { receive } = await openWeekly(d, forecast);
+  const failed = weeklyReading(forecast, 'network');
+  await receive('display', { data: failed.data });
+  failed.data.projection.rows[0].accounts[0].lastFailure.at = after(-1, failed.now);
+  await receive('display', { data: failed.data });
+}
+
+// Quota All shows the time alone. The subscription page names the failure and the last successful read.
+async function checkKeptQuotaLine(d, lastRead) {
+  await d.page.locator('[data-role=te-subscription]').first().press('Enter');
+  const line = d.page.locator('.te-lower h2');
+  const cause = wordsOf(quota, 'failed-reading-no-action', d.locale)[0].split(' · ')[0];
+  await d.rowSays(line, cause);
+  await d.rowSays(line.locator('small'), lastRead);
+}
+
+const weeklyRow = d => d.page.locator(`${ITEMS}[data-unread-id="${weeklyID}"]`);
 /** The host's word that a newer version is known, and whether this build can update itself. */
-const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa', teCanUpdate: canUpdate } });
+const update = canUpdate => ({ appearance: { teUpdateReminder: '00000000-0000-4000-8000-0000000000aa',
+  teCanUpdate: canUpdate } });
 /** Codex's last read failed because the format changed; the last good reading is still kept. */
 const formatFailed = () => {
   const data = base();
@@ -46,9 +81,6 @@ const item = (d, name) => d.page.locator(ITEMS).filter({ hasText: name });
 
 /* ---------- the states ---------- */
 
-const CHANGE = '#4224';
-const both = change => ({ en: change, 'zh-CN': change });
-const en = change => ({ en: change });
 /** One thing a state must do. `differs` names the languages where the app does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
 
@@ -61,19 +93,79 @@ const STATES = {
     check('the hint on closing', async d => {
       await openList(d, unread());
       await d.says(words('alerts-open', d.locale)[0]);
-    }, both(CHANGE)),
+    }),
     check('the note on later alerts', async d => {
       await openList(d, unread());
       await d.says(words('alerts-open', d.locale)[1]);
-    }, both(CHANGE)),
+    }),
     check('not the old hint', async d => {
       await openList(d, unread());
       await d.never(d.locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
-    }, both(CHANGE)),
+    }),
     check('no "back" before a reset time', async d => {
       await openList(d, unread());
       await d.never('back in');
-    }, en(CHANGE)),
+    }),
+  ],
+  'alerts-kept-reading-unread': [
+    check('the fresh weekly reminder lights the lamp and has the critical colour', async d => {
+      await openWeekly(d, false);
+      await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '1');
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
+    }),
+    check('the kept quota is grey on Quota All', async d => {
+      await keptReading(d);
+      await expect(d.page.locator('.stale [data-role=reading-number]')).toHaveText('15%');
+    }),
+    check('the subscription shows the cause and last successful read', async d => {
+      await keptReading(d);
+      await checkKeptQuotaLine(d, words('alerts-kept-reading-unread', d.locale)[0]);
+    }),
+    check('the ALERT lamp stays lit', async d => {
+      await keptReading(d);
+      await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '1', { timeout: 1000 });
+    }),
+    check('the unread row keeps its critical colour', async d => {
+      await keptReading(d);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
+      await expect(weeklyRow(d)).toHaveAttribute('data-level', 'red');
+    }),
+    check('closing acknowledges the shown reminder', async d => {
+      await keptReading(d);
+      const key = d.page.locator(KEY);
+      await key.press('Enter');
+      await expect(d.page.locator(LIST)).toBeVisible();
+      await key.press('Enter');
+      const ids = await d.page.evaluate(() => window.sent.filter(m => m.action === 'unreadAck').map(m => m.ids));
+      expect(ids).toEqual([[weeklyID]]);
+    }),
+  ],
+  'alerts-kept-reading-forecast': [
+    check('the fresh reading has a forecast reminder at 70%', async d => {
+      await openWeekly(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-forecast', 'true');
+    }),
+    check('the subscription shows the cause and last successful read for the kept forecast', async d => {
+      await keptReading(d, true);
+      const lastRead = words('alerts-kept-reading-forecast', d.locale)[0].split(' · ')[1];
+      await checkKeptQuotaLine(d, lastRead);
+    }),
+    check('the unread row shows the kept weekly percentage and last successful read', async d => {
+      await keptReading(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(weeklyRow(d)).toHaveAttribute('data-unread', 'true', { timeout: 1000 });
+      await d.rowSays(weeklyRow(d), words('alerts-kept-reading-forecast', d.locale)[0]);
+    }),
+    check('the kept forecast has no run-out warning', async d => {
+      await keptReading(d, true);
+      await d.page.locator(KEY).press('Enter');
+      await expect(d.page.locator(LIST)).toBeVisible();
+      await d.count(`${ITEMS}[data-forecast=true]`, 0);
+      await d.never(d.locale === 'en' ? 'runs out' : '用完');
+    }),
   ],
   'alerts-update-available': [
     check('one row about the update', async d => {
@@ -83,16 +175,16 @@ const STATES = {
     check('what the row says', async d => {
       await openList(d, quiet(), update(true));
       await expect(item(d, 'ModelPlan')).toContainText(words('alerts-update-available', d.locale)[0], { timeout: 1000 });
-    }, en(CHANGE)),
+    }),
     check('its one button', async d => {
       await openList(d, quiet(), update(true));
       await expect(d.page.locator(ACTIONS)).toHaveCount(1);
       await expect(d.page.locator(ACTIONS)).toContainText(words('alerts-update-available', d.locale)[1], { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
     check('no button without an updater', async d => {
       await openList(d, quiet(), update(false));
       await expect(d.page.locator(ACTIONS)).toHaveCount(0, { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
   ],
   'alerts-format-failed': [
     check('the failed read has its row, without a view of an update', async d => {
@@ -100,17 +192,26 @@ const STATES = {
       await expect(item(d, 'Codex')).toHaveCount(1);
       await d.never(words('alerts-update-available', d.locale)[1]);
     }),
+    check('no check beside a known update or without an updater', async d => {
+      for (const options of [update(true), { appearance: { teCanUpdate: false } }]) {
+        await openList(d, formatFailed(), options);
+        await expect(item(d, 'Codex').locator('[data-act=update]')).toHaveCount(0);
+        await expect(item(d, 'Codex').locator('[data-act=reminder-settings]')).toHaveCount(1);
+      }
+    }),
     check('the check for updates', async d => {
       await openList(d, formatFailed(), { appearance: { teCanUpdate: true } });
+      await expect(item(d, 'Codex').locator('button')).toHaveCount(1);
+      await expect(item(d, 'Codex').locator('[data-act=reminder-settings]')).toHaveCount(0);
       await expect(item(d, 'Codex').locator('button').filter({ hasText: words('alerts-format-failed', d.locale)[0] }))
         .toHaveCount(1, { timeout: 1000 });
-    }, both(CHANGE)),
+    }),
   ],
   'alerts-none-unread': [
     check('the key says so on hover', async d => {
       await open(d, quiet());
       await expect(d.page.locator(KEY)).toHaveAttribute('title', words('alerts-none-unread', d.locale)[0], { timeout: 1000 });
-    }, en(CHANGE)),
+    }),
     check('the key is not lit', async d => {
       await open(d, quiet());
       await expect(d.page.locator(KEY)).toHaveAttribute('data-unread', '0');
@@ -121,10 +222,15 @@ const STATES = {
       await openList(d, quiet());
       await d.count(ITEMS, 0);
     }),
+    check('the empty list says how to close', async d => {
+      await openList(d, quiet());
+      await expect(d.page.locator(LIST).locator('small')).toHaveText(
+        d.locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    }),
     check('the empty words', async d => {
       await openList(d, quiet());
       await d.says(words('alerts-empty', d.locale)[0]);
-    }, en(CHANGE)),
+    }),
   ],
   'alerts-waiting-permission': [
     check('the waiting tool keeps its row, without a figure', async d => {

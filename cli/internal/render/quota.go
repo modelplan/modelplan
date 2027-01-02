@@ -373,7 +373,7 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				reset = fmt.Sprintf(q.Expires, q.Dur(*x.ExpiresInMinutes))
 			}
 			kind := q.windowKind(x)
-			creditAmount := x.Kind == "monthly" && x.Limit == "credits" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil
+			creditAmount := x.UsedCredits != nil
 			if creditAmount {
 				kind += " " + q.Credits
 			} else if member, ok := rows.PoolMember(x.Limit, x.ScopeName); ok {
@@ -382,11 +382,11 @@ func (s Style) Quota(w io.Writer, r quota.Report) {
 				kind += " " + LimitName(a.SafeLimit(x.Limit))
 			}
 			var line string
-			if creditAmount || x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
+			if creditAmount {
+				amount := strconv.FormatFloat(*x.UsedCredits, 'f', -1, 64)
+				line = fmt.Sprintf("  %s %s", kind, s.c(hi, amount))
+			} else if x.Kind == "spend" && x.UsedUSD != nil && x.LimitUSD == nil && x.UsedPercent == nil {
 				amount := fmt.Sprintf("$%.2f", *x.UsedUSD)
-				if creditAmount {
-					amount = strconv.FormatFloat(*x.UsedUSD, 'f', -1, 64)
-				}
 				line = fmt.Sprintf("  %s %s", kind, s.c(hi, amount))
 			} else {
 				pace := paceKey(x)

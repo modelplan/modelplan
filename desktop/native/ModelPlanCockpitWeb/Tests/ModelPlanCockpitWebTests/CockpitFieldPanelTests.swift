@@ -30,6 +30,7 @@ final class CockpitFieldPanelTests: XCTestCase {
                                   notifications: notifications, workspaceNotifications: workspace)
     panel.accessibility = { (false, false) }
     panel.openURL = { _ in XCTFail("no website opens unless a test asks") }
+    addTeardownBlock { @MainActor in panel.close() }
     return panel
   }
   // A: the built-in display with the menu bar icon; B: a larger display to its right.

@@ -4053,7 +4053,8 @@
             "error",
             "login_expired",
             "temporarily_unavailable",
-            "save_unconfirmed"
+            "save_unconfirmed",
+            "removal_unfinished"
           ],
           "type": "string"
         }
@@ -4549,6 +4550,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -4563,6 +4565,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6421,6 +6424,9 @@
           "maximum": 1,
           "minimum": 1,
           "type": "integer"
+        },
+        "unusable": {
+          "type": "boolean"
         }
       },
       "required": [
@@ -6480,7 +6486,7 @@
           "type": "string"
         },
         "reason": {
-          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$",
+          "pattern": "^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted|not_verified)$",
           "type": "string"
         },
         "route": {
@@ -6547,6 +6553,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6561,6 +6568,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -6617,6 +6625,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6631,6 +6640,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -8280,6 +8290,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -8294,6 +8305,7 @@
             "cleanup_pending",
             "file_missing",
             "file_unreadable",
+            "saved_key_waits",
             "file_linked",
             "parse_error",
             "schema_changed",
@@ -8412,7 +8424,6 @@
           "items": {
             "$ref": "#/$defs/SurfaceRow"
           },
-          "maxItems": 8,
           "type": "array"
         },
         "rows": {
@@ -8525,13 +8536,64 @@
     "SurfaceCard": {
       "additionalProperties": false,
       "properties": {
+        "actionLabel": {
+          "$ref": "#/$defs/Text"
+        },
         "balance": {
+          "$ref": "#/$defs/Text"
+        },
+        "basis": {
           "$ref": "#/$defs/Text"
         },
         "cause": {
           "$ref": "#/$defs/Text"
         },
+        "conclusion": {
+          "$ref": "#/$defs/Text"
+        },
+        "cooldownGuidance": {
+          "$ref": "#/$defs/Text"
+        },
+        "dimmed": {
+          "type": "boolean"
+        },
+        "dimmedHeadline": {
+          "type": "boolean"
+        },
+        "guidance": {
+          "$ref": "#/$defs/Text"
+        },
+        "headerAge": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldNote": {
+          "$ref": "#/$defs/Text"
+        },
+        "heldUsedMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
+        "hoverReserve": {
+          "$ref": "#/$defs/SurfaceReserve"
+        },
+        "keptReason": {
+          "$ref": "#/$defs/Text"
+        },
         "lastOk": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendQuota": {
+          "$ref": "#/$defs/Text"
+        },
+        "legendTime": {
+          "$ref": "#/$defs/Text"
+        },
+        "mainWindowId": {
+          "type": "string"
+        },
+        "menuLine": {
           "$ref": "#/$defs/Text"
         },
         "name": {
@@ -8547,6 +8609,12 @@
         "plan": {
           "$ref": "#/$defs/Text"
         },
+        "readingState": {
+          "type": "string"
+        },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
         "reserve": {
           "$ref": "#/$defs/SurfaceReserve"
         },
@@ -8556,17 +8624,48 @@
         "sevenDays": {
           "$ref": "#/$defs/Text"
         },
+        "stateLabel": {
+          "$ref": "#/$defs/Text"
+        },
         "today": {
           "$ref": "#/$defs/Text"
+        },
+        "usedMenuLine": {
+          "$ref": "#/$defs/Text"
+        },
+        "walletMenu": {
+          "$ref": "#/$defs/SurfaceWalletMenu"
         },
         "windows": {
           "items": {
             "$ref": "#/$defs/SurfaceWindow"
           },
           "type": "array"
+        },
+        "wrapBasis": {
+          "type": "boolean"
         }
       },
       "required": [
+        "headerAge",
+        "heldNote",
+        "readingState",
+        "reason",
+        "guidance",
+        "actionLabel",
+        "keptReason",
+        "legendQuota",
+        "legendTime",
+        "stateLabel",
+        "dimmed",
+        "dimmedHeadline",
+        "wrapBasis",
+        "heldMenuLine",
+        "usedMenuLine",
+        "heldUsedMenuLine",
+        "conclusion",
+        "basis",
+        "menuLine",
         "name",
         "plan",
         "windows",
@@ -8676,6 +8775,29 @@
       ],
       "type": "object"
     },
+    "SurfaceHoverLine": {
+      "additionalProperties": false,
+      "properties": {
+        "age": {
+          "$ref": "#/$defs/Text"
+        },
+        "detail": {
+          "$ref": "#/$defs/Text"
+        },
+        "name": {
+          "$ref": "#/$defs/Text"
+        },
+        "value": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "name",
+        "value",
+        "detail"
+      ],
+      "type": "object"
+    },
     "SurfaceLane": {
       "additionalProperties": false,
       "properties": {
@@ -8711,6 +8833,25 @@
       "required": [
         "bands",
         "resets"
+      ],
+      "type": "object"
+    },
+    "SurfaceLastRead": {
+      "additionalProperties": false,
+      "properties": {
+        "at": {
+          "format": "date-time",
+          "type": "string"
+        },
+        "memberId": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        }
+      },
+      "required": [
+        "memberId",
+        "at"
       ],
       "type": "object"
     },
@@ -8832,6 +8973,12 @@
         "planIsAge": {
           "type": "boolean"
         },
+        "reason": {
+          "$ref": "#/$defs/Text"
+        },
+        "recovery": {
+          "$ref": "#/$defs/Text"
+        },
         "refill": {
           "$ref": "#/$defs/WidgetRefill"
         },
@@ -8901,6 +9048,22 @@
         "emphasis",
         "peak",
         "spoken"
+      ],
+      "type": "object"
+    },
+    "SurfaceSecondLine": {
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "type": "string"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "kind",
+        "text"
       ],
       "type": "object"
     },
@@ -9043,6 +9206,32 @@
       ],
       "type": "object"
     },
+    "SurfaceWalletMenu": {
+      "additionalProperties": false,
+      "properties": {
+        "percent": {
+          "maximum": 100,
+          "minimum": 0,
+          "type": "integer"
+        },
+        "remaining": {
+          "$ref": "#/$defs/Text"
+        },
+        "startingBalance": {
+          "type": "string"
+        },
+        "used": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "startingBalance",
+        "percent",
+        "remaining",
+        "used"
+      ],
+      "type": "object"
+    },
     "SurfaceWindow": {
       "additionalProperties": false,
       "properties": {
@@ -9052,6 +9241,9 @@
         "detail": {
           "$ref": "#/$defs/Text"
         },
+        "detailOnly": {
+          "type": "boolean"
+        },
         "emphasis": {
           "enum": [
             "value",
@@ -9060,6 +9252,9 @@
             "none"
           ],
           "type": "string"
+        },
+        "hover": {
+          "$ref": "#/$defs/SurfaceHoverLine"
         },
         "mark": {
           "enum": [
@@ -9082,6 +9277,14 @@
         "period": {
           "$ref": "#/$defs/Text"
         },
+        "remainingFraction": {
+          "maximum": 1,
+          "minimum": 0,
+          "type": "number"
+        },
+        "second": {
+          "$ref": "#/$defs/SurfaceSecondLine"
+        },
         "tooltip": {
           "$ref": "#/$defs/Text"
         },
@@ -9090,6 +9293,9 @@
         },
         "value": {
           "$ref": "#/$defs/Text"
+        },
+        "windowId": {
+          "type": "string"
         }
       },
       "required": [
@@ -9198,6 +9404,13 @@
         "hidden": {
           "items": {
             "type": "string"
+          },
+          "maxItems": 256,
+          "type": "array"
+        },
+        "lastReads": {
+          "items": {
+            "$ref": "#/$defs/SurfaceLastRead"
           },
           "maxItems": 256,
           "type": "array"
@@ -9494,6 +9707,17 @@
             "other"
           ],
           "type": "string"
+        },
+        "usedCredits": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "minimum": 0
         },
         "validUntil": {
           "anyOf": [

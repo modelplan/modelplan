@@ -18,7 +18,18 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     }
   }
   private let surface: TELayout.Surface?
-  private let animator: TEShellAnimator
+  let animator: TEShellAnimator
+  /// The native print hands off to the cached cap only at the ends of a stroke.
+  public var drawKeyPrint: ((CGRect, CGContext) -> Void)? {
+    didSet { renderer.printKey = drawKeyPrint; invalidateKeyPrint() }
+  }
+  public var onKeyPrintMoved: ((Bool) -> Void)?
+  private var movingPrint = false
+
+  public func invalidateKeyPrint() {
+    renderer.invalidatePrint()
+    requestDraw()
+  }
   public var models3DSeen: Bool {
     get { animator.models3DSeen }
     set { animator.models3DSeen = newValue }
@@ -213,7 +224,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     didSet { if oldValue != coveredByFlight { sampleFrame() } }
   }
 
-  private func sampleFrame() {
+  func sampleFrame() {
     if let next = animator.nextFrame() {
       let display = launchDisplay, print = launchPrint
       frameState = next
@@ -319,9 +330,11 @@ public final class TEShellView: MTKView, MTKViewDelegate {
   }
 
   /// Re-grab from the last presentation. A detached view has only its sampled frame.
-  private var presentation: (time: Double, angle: Double)?
+  private(set) var presentation: (time: Double, angle: Double, keyDepth: Double)?
   public var displayedKnobAngle: Double? { presentation?.angle ?? frameState.knobAngle }
   public private(set) var drawCount = 0
+  /// The cap actually encoded in the last draw, even when the display reports no timestamp.
+  private(set) var submittedKeyDepth = 0.0
   public func draw(in view: MTKView) {
     guard !refusesDrawable, let pass = currentRenderPassDescriptor, let drawable = currentDrawable,
           let cb = renderer.queue.makeCommandBuffer() else {
@@ -329,12 +342,18 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       return
     }
     let dpr = Double(drawableSize.width) / scene.canvasPoints.width
-    do { try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb, frame: frameState, layout: surface, lamp: light.drawn) }
+    let moving: Bool
+    do {
+      moving = try renderer.encode(scene, dpr: dpr, into: pass, commandBuffer: cb,
+                                   frame: frameState, layout: surface, lamp: light.drawn, compact: nil)
+    }
     catch { assertionFailure(String(describing: error)); return }
     drawCount += 1
     scheduleRetry(after: nil)
     let number = redraw.submitted()
     let angle = frameState.knobAngle ?? 0
+    let keyDepth = moving ? (frameState.pressDepth[TEKeyTravel.pilot] ?? 0) : 0
+    submittedKeyDepth = keyDepth
     drawable.addPresentedHandler { [weak self] shown in
       let time = shown.presentedTime
       guard time > 0 else {
@@ -346,11 +365,22 @@ public final class TEShellView: MTKView, MTKViewDelegate {
       }
       Task { @MainActor [weak self] in
         guard let self, time > (self.presentation?.time ?? 0) else { return }
-        self.presentation = (time, angle)
+        self.presentation = (time, angle, keyDepth)
       }
     }
-    cb.present(drawable)
-    cb.commit()
+    if moving != movingPrint, let onKeyPrintMoved, let metalLayer = layer as? CAMetalLayer {
+      // Commit the change of ownership in the same transaction as the drawable.
+      metalLayer.presentsWithTransaction = true
+      cb.commit()
+      cb.waitUntilScheduled()
+      drawable.present()
+      movingPrint = moving
+      onKeyPrintMoved(moving)
+      metalLayer.presentsWithTransaction = false
+    } else {
+      cb.present(drawable)
+      cb.commit()
+    }
   }
 }
 #endif

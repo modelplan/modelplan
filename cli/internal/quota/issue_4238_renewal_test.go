@@ -3,6 +3,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -96,6 +97,7 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 	}{
 		{"nothing", true}, {"outage", true},
 		{"signed out", false}, {"API key", false}, {"different account", false}, {"hidden", false},
+		{"account changed during limits", false},
 		{"consent withdrawn", false}, {"identity off", false}, {"file absent", false}, {"file not verified", false},
 	} {
 		t.Run(tc.event, func(t *testing.T) {
@@ -150,6 +152,24 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 				if err := RefreshCodexAccount(ctx, cache, fakeCodexLogin(t, "other@example.com", acctResponse), at); err != nil {
 					t.Fatal(err)
 				}
+			case "account changed during limits":
+				// The first account/read sees B. By the time limits arrive, A is back.
+				bin := fakeCodexLogin(t, "other@example.com", acctResponse)
+				script, err := os.ReadFile(bin)
+				if err != nil {
+					t.Fatal(err)
+				}
+				switched := strings.Replace(string(script), `*'"method":"account/rateLimits/read"'*)`,
+					`*'"method":"account/rateLimits/read"'*) email=Someone@Example.com;`, 1)
+				if err := os.WriteFile(bin, []byte(switched), 0o700); err != nil {
+					t.Fatal(err)
+				}
+				if err := RefreshCodexAccount(ctx, cache, bin, at); !errors.Is(err, errCodexAccountChanged) {
+					t.Fatalf("expected a discarded reading, got %v", err)
+				}
+				if in := CodexSessionIngest(cache, at); in.Subscription != "" || in.CodexHold != nil {
+					t.Fatal("the interrupted period still supplies evidence for a session")
+				}
 			case "hidden":
 				if err := RefreshCodexAccount(hiding(cache, ref), cache, good, at); err != nil || !loadAccount(cache).Withheld {
 					t.Fatal("expected hidden snapshot")
@@ -198,5 +218,34 @@ func TestCodexRenewalGapEndsAtAnythingSeenAgainstIt(t *testing.T) {
 				t.Fatalf("binding %q since minute %v, want %q since minute %v", got, since.Sub(acctNow).Minutes(), ref, want.Sub(acctNow).Minutes())
 			}
 		})
+	}
+}
+
+func TestCodexHoldPeriodAcrossClockRollback(t *testing.T) {
+	isolateHome(t)
+	codexGrant(t, consent.ScopeCodexRuntimeUsage)
+	admission := consent.Capture()
+	read := func(previous *accountSnap, ref string, at time.Time) *accountSnap {
+		s := &accountSnap{Status: "ok", SubscriptionRef: ref, LoginGeneration: "login", LoginFileSeen: true,
+			Admission: admission.State().CaptureStamp(consent.ScopeCodexRuntimeUsage), Route: "app-server", ObservedAt: at}
+		s.updateSessionBinding(previous, admission, at)
+		return s
+	}
+	first := read(nil, "A", acctNow)
+	other := read(first, "B", acctNow.Add(-time.Minute))
+	back := read(other, "A", acctNow)
+	if first.HoldPeriod == "" || first.HoldPeriod == back.HoldPeriod {
+		t.Fatal("a switch reused the original period at the same timestamp")
+	}
+	if renewed := read(back, "A", acctNow.Add(5*time.Minute)); renewed.HoldPeriod != back.HoldPeriod {
+		t.Fatal("a continuous reading changed the period")
+	}
+	// The same file after a pause: another account may have been signed in meanwhile.
+	paused := read(back, "A", acctNow.Add(2*time.Hour))
+	if paused.HoldPeriod == back.HoldPeriod {
+		t.Fatal("a long pause kept the period that settles held work")
+	}
+	if !paused.SessionBindingSince.Equal(*back.SessionBindingSince) {
+		t.Fatal("a long pause moved the start of the account")
 	}
 }

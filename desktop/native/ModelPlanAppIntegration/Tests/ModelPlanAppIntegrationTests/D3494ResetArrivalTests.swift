@@ -14,6 +14,19 @@ import ModelPlanEngineStore
 @MainActor struct D3494Scene {
     let now: Date
 
+    /// The two account locators of this fixture are independent of the
+    /// engine's window names. Bind the corresponding finished answers.
+    func supplyCards(_ snapshot: WireRowsSnapshot, to app: EngineDockMenuApplication, picture: String) throws {
+        let card = try teHoverCard(picture)
+        let answers = try snapshot.projection.rows.flatMap { row in
+            try row.accounts.compactMap { account -> WireSurfaceRow? in
+                guard let id = account.subscriptionRef else { return nil }
+                return try teCardRow(card, id: id, tool: row.id)
+            }
+        }
+        app.composition.contentProvider.surfaceRows = { answers }
+    }
+
     func iso(_ offset: TimeInterval) -> String { ISO8601DateFormatter().string(from: now.addingTimeInterval(offset)) }
     func arrived(_ ref: String, at offset: TimeInterval) -> [String: Any] {
         ["subscriptionRef": ref, "state": "arrived", "arrivedAt": iso(offset)]
@@ -29,6 +42,15 @@ import ModelPlanEngineStore
         if let through { event["schedule"] = ["precision": "window", "from": iso(published), "through": iso(through)] }
         if let arrivals { event["arrivals"] = arrivals }
         return event
+    }
+
+    func confirmation(_ id: String, at offset: TimeInterval, basis: String = "published",
+                      arrivals: [[String: Any]]? = nil) -> [String: Any] {
+        var record = event(id, "confirmed", published: offset - 60, arrivals: arrivals)
+        record["kind"] = "direct_reset"
+        record["confirmedAt"] = iso(offset)
+        record["confirmedAtBasis"] = basis
+        return record
     }
 
     func rows(_ events: [[String: Any]], week: (reset: TimeInterval, observed: TimeInterval) = (3 * 86_400, -60),
@@ -104,7 +126,7 @@ import ModelPlanEngineStore
     private let a = "0123456789abcdef", b = "fedcba9876543210"
     private let first = "synthetic-reset-1", second = "synthetic-reset-2"
     /// Noon today, so the card names a time ten minutes earlier with its clock alone.
-    private let now = Calendar.current.date(bySettingHour: 12, minute: 0, second: 0, of: Date())!
+    private let now = Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 12))!
     private var sent: [String] = []
     private var directory: URL!
     /// The settings of the app last launched.
@@ -151,6 +173,8 @@ import ModelPlanEngineStore
             isolatedResetNotificationLedger: directory.appendingPathComponent("ledger.json"), activateSettings: {})
         let clock = now
         app.composition.currentDate = { clock }
+        let picture = snapshot.projection.rows.first?.accounts.first?.windows.count == 2 ? "arrivalBoth" : "arrivalWeek"
+        try scene.supplyCards(snapshot, to: app, picture: picture)
         if byKind {
             app.composition.setNotificationDelivery { [weak self] kind, episode in self?.sent.append(kind.rawValue + "|" + episode) }
         } else {
@@ -161,7 +185,8 @@ import ModelPlanEngineStore
         return app
     }
 
-    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot) async throws {
+    private func read(_ app: EngineDockMenuApplication, _ snapshot: WireRowsSnapshot, picture: String = "arrivalWeek") async throws {
+        try scene.supplyCards(snapshot, to: app, picture: picture)
         let client = try XCTUnwrap(app.composition.client as? S4RowsClient)
         try await client.replaceRows(snapshot)
     }
@@ -300,7 +325,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(arrival.detail, "This Mac now reads the new weekly period")
 
         // A weekly extra pool can have a number while the plan's weekly limit is unknown.
-        try await read(app, scene.rows([reset], weekLimitKey: "week"))
+        try await read(app, scene.rows([reset], weekLimitKey: "week"), picture: "arrivalExtra")
         let notice = try card(app, a, first)
         let unknown = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertEqual(unknown.rows.first { $0.id == "quota:week" }?.kind, .extraQuota)
@@ -316,7 +341,7 @@ import ModelPlanEngineStore
         XCTAssertEqual(try card(app, a, first).detail, "This Mac now reads the new weekly period")
 
         // The weekly reading expires at its reset. The session still has a number.
-        try await read(app, rows([reset], week: (0, -60), fiveHour: true))
+        try await read(app, rows([reset], week: (0, -60), fiveHour: true), picture: "arrivalFive")
         let notice = try card(app, a, first)
         let content = try XCTUnwrap(app.composition.dock.cardContent(for: a))
         XCTAssertNotNil(content.rows.first { $0.id == "quota:five" }?.remainingFraction)
@@ -364,7 +389,7 @@ import ModelPlanEngineStore
     /// A weekly period that began on schedule after the confirmation, and a five-hour one that just began: the engine says
     /// the reset has not arrived, and the app has no rule of its own that says otherwise.
     func testARegularResetNearAnAnnouncementIsNotAnArrival() async throws {
-        let confirmed = event(first, "confirmed", published: -3_600, arrivals: [answer(a, "not_arrived")])
+        let confirmed = scene.confirmation(first, at: -3_600, arrivals: [answer(a, "not_arrived")])
         let app = try await launch(rows([confirmed], week: (604_800 - 1_800, -60), fiveHour: true))
         _ = try await notifications(1)
         let mine = try card(app, a, first)
@@ -468,14 +493,20 @@ import ModelPlanEngineStore
     func testStaleOrMissingReadingsSayNeitherArrivedNorNotArrived() async throws {
         let answers: [(String, [[String: Any]]?)] = [("absent", nil), ("cannot tell", [answer(a, "cannot_tell")]),
             ("unknown state", [answer(a, "later")]), ("arrived without a time", [answer(a, "arrived")])]
-        let app = try await launch(rows([event(first, "confirmed", published: -900)]))
+        let app = try await launch(rows([scene.confirmation(first, at: -900)]))
         for (name, arrivals) in answers {
-            try await read(app, rows([event(first, "confirmed", published: -900, arrivals: arrivals)]))
+            try await read(app, rows([scene.confirmation(first, at: -900, arrivals: arrivals)]))
             let mine = try card(app, a, first)
             XCTAssertEqual(mine.value, "Confirmation received " + clockText(-900), name)
             XCTAssertEqual(mine.detail, "", name)
             XCTAssertEqual(dot(app, a)?.status, .confirmed, name)
         }
+        try await read(app, rows([scene.confirmation(first, at: -900, basis: "observed")]))
+        let observed = try card(app, a, first)
+        XCTAssertEqual(observed.value, "Confirmation received")
+        XCTAssertEqual(observed.teNotice, "extra reset (confirmed)")
+        XCTAssertEqual(observed.detail, "")
+        XCTAssertEqual(dot(app, a)?.status, .confirmed)
         let seen = try await notifications(1)
         XCTAssertEqual(seen, [first + "|Codex limit reset confirmed"])
     }

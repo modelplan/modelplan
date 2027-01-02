@@ -1,0 +1,280 @@
+{
+  "name": "loading",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "claude",
+        "kind": "tool",
+        "order": 0,
+        "name": {
+          "en": "Claude Code",
+          "zh": "Claude Code"
+        },
+        "vendorKey": "claude",
+        "surfaces": [
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "pending",
+        "reason": {
+          "code": "not_read_yet",
+          "class": "nothing_to_do",
+          "text": {
+            "en": "Waiting for the first reading",
+            "zh": "还没读过"
+          }
+        },
+        "nextStep": {
+          "action": "none",
+          "text": {
+            "en": "Wait for the next reading",
+            "zh": "等下一次读取"
+          }
+        },
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "unknown",
+            "subscriptionRef": null,
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": null,
+            "freshUntil": null,
+            "lastFailure": null,
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      },
+      {
+        "id": "codex",
+        "kind": "tool",
+        "order": 1,
+        "name": {
+          "en": "Codex",
+          "zh": "Codex"
+        },
+        "vendorKey": "openai",
+        "surfaces": [
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "pending",
+        "reason": {
+          "code": "not_read_yet",
+          "class": "nothing_to_do",
+          "text": {
+            "en": "Waiting for the first reading",
+            "zh": "还没读过"
+          }
+        },
+        "nextStep": {
+          "action": "none",
+          "text": {
+            "en": "Wait for the next reading",
+            "zh": "等下一次读取"
+          }
+        },
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "unknown",
+            "subscriptionRef": null,
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": null,
+            "freshUntil": null,
+            "lastFailure": null,
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "pending",
+      "reason": {
+        "code": "not_read_yet",
+        "text": {
+          "en": "Waiting for the first reading",
+          "zh": "还没读过"
+        }
+      },
+      "text": {
+        "en": "Reading Claude Code, Codex…",
+        "zh": "正在读取 Claude Code、Codex…"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "loading",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Reading quotas…",
+        "zh": "正在读取额度…"
+      },
+      "note": {
+        "en": "ModelPlan retries on its own",
+        "zh": "ModelPlan 会自动重试"
+      },
+      "rows": [],
+      "restRows": [],
+      "days": []
+    },
+    "widget": {
+      "state": "loading",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "",
+        "zh": ""
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "kind": "reading",
+          "memberId": "",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": true,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "Reading",
+            "zh": "读取中"
+          },
+          "labelLong": {
+            "en": "Reading",
+            "zh": "读取中"
+          },
+          "value": {
+            "en": "",
+            "zh": ""
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "none",
+          "emphasis": "none",
+          "tile": "reading",
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, reading",
+            "zh": "Claude Code，读取中"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}

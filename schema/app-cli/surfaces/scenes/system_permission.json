@@ -1,0 +1,458 @@
+{
+  "name": "system_permission",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "codex",
+        "kind": "tool",
+        "order": 1,
+        "name": {
+          "en": "Codex",
+          "zh": "Codex"
+        },
+        "vendorKey": "openai",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "failed",
+        "reason": {
+          "code": "file_unreadable",
+          "class": "user_must_act",
+          "text": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          }
+        },
+        "nextStep": {
+          "action": "refresh",
+          "text": {
+            "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+            "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-12T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "file_unreadable",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "No permission to read",
+                "zh": "没有读取权限"
+              },
+              "action": "refresh",
+              "nextStep": {
+                "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+                "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Nothing can be read now",
+        "zh": "现在都读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": false,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "last ok 12/12",
+            "zh": "上次成功 12/12"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Codex, quota can't be read. No permission to read. last ok 12/12 10:30, Return opens the Deck on it",
+            "zh": "Codex，读不到额度。没有读取权限。上次成功 12/12 10:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "No permission to read · last ok 12/12 10:30",
+            "zh": "没有读取权限 · 上次成功 12/12 10:30"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": []
+    },
+    "widget": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Codex unreadable",
+        "zh": "Codex 读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "guidance": {
+              "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "conclusion": {
+              "en": "? No permission to read · last ok 12/12",
+              "zh": "? 没有读取权限 · 上次成功 12/12"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/12",
+              "zh": "上次成功 12/12"
+            },
+            "cause": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "nextStep": {
+              "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 12/12 10:30",
+              "zh": "读不到 · 上次成功 12/12 10:30"
+            },
+            "nextStep": {
+              "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000001",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": true,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "Codex, quota can't be read. System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan. No permission to read",
+            "zh": "Codex，读不到额度。系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan。没有读取权限"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}

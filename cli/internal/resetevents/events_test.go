@@ -10,6 +10,51 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestLinkedConfirmationAfterWake(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 11, 46, 0, 0, time.UTC)
+	confirmed := wake.Add(-156 * time.Minute)
+	p := rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool}}}
+	post := record{ID: "reset", Provider: "openai", EventType: "direct_reset_announced", Status: "upstream-announced", PublishedAt: confirmed.Add(-time.Hour)}
+	done := record{Provider: "openai", EventType: "direct_reset_reported_complete", Status: "upstream-confirmed", Confirms: post.ID, PublishedAt: confirmed.Add(time.Minute), ConfirmedAt: &confirmed}
+	d := publication(t, post, done)
+	memo := NewMemo()
+	ProjectWithMemo(publication(t, post), p, post.PublishedAt, memo)
+	for _, process := range []*Memo{memo, memo, NewMemo()} {
+		events, _ := ProjectWithMemo(d, p, wake, process)
+		if len(events) != 1 || events[0].ConfirmedAt == nil || !events[0].ConfirmedAt.Equal(confirmed) {
+			t.Fatalf("want feed confirmation at 09:10, got %+v", events)
+		}
+	}
+	done.ConfirmedAt = nil
+	events, _ := Project(publication(t, post, done), p, wake)
+	if len(events) != 1 || events[0].ConfirmedAt != nil || events[0].ResetTime(nil) != nil {
+		t.Fatalf("a post without a confirmation time must stay untimed: %+v", events)
+	}
+}
+
+func TestChangedConfirmationAfterWake(t *testing.T) {
+	wake := time.Date(2026, 12, 29, 11, 46, 0, 0, time.UTC)
+	confirmed := wake.Add(-156 * time.Minute)
+	p := rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool}}}
+	post := record{ID: "reset", Provider: "openai", EventType: "direct_reset_announced", Status: "upstream-announced", PublishedAt: confirmed.Add(-time.Hour)}
+	memo := NewMemo()
+	ProjectWithMemo(publication(t, post), p, post.PublishedAt, memo)
+	post.Status = "upstream-confirmed"
+	for _, process := range []*Memo{memo, NewMemo()} {
+		events, _ := ProjectWithMemo(publication(t, post), p, wake, process)
+		if len(events) != 1 || events[0].ResetTime(nil) != nil {
+			t.Fatalf("read time leaked into the reset: %+v", events)
+		}
+	}
+	post.ConfirmedAt = &confirmed
+	for _, process := range []*Memo{memo, memo, NewMemo()} {
+		events, _ := ProjectWithMemo(publication(t, post), p, wake, process)
+		if len(events) != 1 || events[0].ResetTime(nil) == nil || !events[0].ResetTime(nil).Equal(confirmed) {
+			t.Fatalf("want feed confirmation at 09:10, got %+v", events)
+		}
+	}
+}
+
 func TestVerifiedResetNormalization(t *testing.T) {
 	now := time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC)
 	p := rows.Projection{Rows: []rows.Row{{ID: "codex", Kind: rows.KindTool, Accounts: []rows.Account{{Plan: rows.Plan{ID: "pro"}}}}}}

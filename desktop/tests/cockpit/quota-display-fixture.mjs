@@ -9,7 +9,7 @@ const ms=value=>value?Date.parse(value):NaN;
 const before=(at,value)=>!(ms(value)<=at); // an absent clock never passes
 
 /** The codes Go gives the class user_must_act (cli/internal/rows/mapping.go); q2-quota-display.test.mjs compares them. */
-export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','key_save_unconfirmed','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
+export const USER_MUST_ACT=new Set(['login_expired','http_401','saved_key_refused','saved_key_waits','key_save_unconfirmed','key_removal_unfinished','http_403','file_unreadable','file_linked','keychain_unset','keychain_denied',
  'keychain_canceled','keychain_not_found','keychain_unavailable','keychain_confirmation_needed']);
 
 /** What the engine says about a cause (tests/shared/cause-words.json, written by cli/internal/surfaces/cause_words_test.go). */

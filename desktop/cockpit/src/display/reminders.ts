@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { consentWaiting } from '../../generated/catalogue.js';
+import { alertsRestore, alertsUsedUpBack, consentWaiting, readingKeptForecast } from '../../generated/catalogue.js';
 import { announcedDate, effectiveAt } from '../calendar-data.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CautionItem } from '../caution.js';
@@ -80,16 +80,22 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
         const when = date ? teEventMonthDay[locale](new Date(at)) : moment(at);
         sentence = (about ? words.announcedAbout : words.announced).replace('{name}', subscription[lang]).replace('{time}', when);
       }
+    } else if (name && item.quota?.keptForecast && item.at != null) {
+      const label = item.quota.window[lang];
+      const word = words.windows[label] ?? label;
+      const window = locale === 'en' ? word.charAt(0).toUpperCase() + word.slice(1) : teQuotaNoun(locale, word, true);
+      const time = readTime(locale, item.at, now, shortTime);
+      sentence = name + ' ' + readingKeptForecast(locale, { window, pct: String(Math.round(item.quota.remaining)), time });
     } else if (name && item.quota) {
       const { window, remaining, resetMinutes, runOutMinutes } = item.quota;
       // Nothing left has its own sentence, with the time it returns; anything left above that never reads as 0%.
       // D759: a forecast is rounded down to the quarter hour, as the Quota page rounds the same run-out.
       const condition = remaining <= 0 ?
-        words.usedUp + (resetMinutes === null ? '' : words.usedUpBack.replace('{time}', moment(Math.round(now + resetMinutes * 60_000)))) :
+        words.usedUp + (resetMinutes === null ? '' : alertsUsedUpBack(locale, { time: moment(Math.round(now + resetMinutes * 60_000)) })) :
         runOutMinutes !== null ?
           words.runOut.replace('{time}', moment(Math.floor(Math.round(now + runOutMinutes * 60_000) / (HOUR / 4)) * (HOUR / 4))) :
           words.remaining.replace('{pct}', remaining < 1 ? '<1' : String(Math.round(remaining))) +
-            (resetMinutes === null ? '' : words.restore.replace('{time}', duration(resetMinutes)));
+            (resetMinutes === null ? '' : alertsRestore(locale, { time: duration(resetMinutes) }));
       // #2988: the name takes 额 unless it says it already or is numbered; a number keeps a space before 约 or 已.
       // #3192: a forecast names the quota in full (每周额度, never 周额) and opens with what it assumes.
       const forecasts = remaining > 0 && runOutMinutes !== null;
@@ -113,12 +119,14 @@ export function projectReminders(items: CautionItem[], rows: readonly QuotaRow[]
       teQuotaWords[locale].lastSuccessful + readTime(locale, lastSuccessfulAt, now, shortTime) : '';
     // A quota row does not repeat the banked-reset count (item.detail): an expiring reserve has its own row.
     const action = item.settings ? retry ? 'reminder-retry' : 'reminder-settings' : undefined;
+    const formatFailed = item.failure?.code === 'schema_changed';
     const member = rows.find(row => row.id === item.member && !row.consent);
     const word = member && (item.announced?.name[lang] ?? item.resetName?.[lang] ?? member.row.name[lang]);
     const at = word ? sentence.indexOf(word) : -1;
     return {
       stable: item.stable, member: item.member, unreadID: item.unreadID, level: item.level, news: item.news,
-      sentence, explicitLink: !!item.resetName, linkStart: at, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang], date: date(item.at),
+      sentence, explicitLink: !!item.resetName, linkStart: at, linkEnd: at < 0 ? 0 : at + word!.length, forecast, last, action, tip: item.tip?.[lang],
+      formatFailed, date: item.quota?.keptForecast ? undefined : date(item.at),
     } as const;
   });
 }

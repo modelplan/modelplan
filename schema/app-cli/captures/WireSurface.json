@@ -48,7 +48,106 @@
   },
   "rows": [
     {
+      "reason": {
+        "en": "Weekly",
+        "zh": "周"
+      },
       "card": {
+        "headerAge": {
+          "en": "",
+          "zh": ""
+        },
+        "hoverReserve": {
+          "name": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "value": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "expiry": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "heldNote": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "readingState": "ok",
+        "reason": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "guidance": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "cooldownGuidance": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "actionLabel": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "keptReason": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "legendQuota": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "legendTime": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "stateLabel": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "dimmed": true,
+        "dimmedHeadline": true,
+        "wrapBasis": true,
+        "heldMenuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "usedMenuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "heldUsedMenuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "conclusion": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "basis": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "menuLine": {
+          "en": "Weekly",
+          "zh": "周"
+        },
+        "walletMenu": {
+          "startingBalance": "¥2000.00",
+          "percent": 62,
+          "remaining": {
+            "en": "Weekly",
+            "zh": "周"
+          },
+          "used": {
+            "en": "Weekly",
+            "zh": "周"
+          }
+        },
+        "mainWindowId": "week",
         "name": {
           "en": "Weekly",
           "zh": "周"
@@ -59,6 +158,34 @@
         },
         "windows": [
           {
+            "hover": {
+              "age": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "name": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "value": {
+                "en": "Weekly",
+                "zh": "周"
+              },
+              "detail": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            },
+            "second": {
+              "kind": "usedUp",
+              "text": {
+                "en": "Weekly",
+                "zh": "周"
+              }
+            },
+            "remainingFraction": 0.5,
+            "detailOnly": true,
+            "windowId": "week",
             "name": {
               "en": "Weekly",
               "zh": "周"
@@ -349,6 +476,8 @@
     },
     "windows": [
       {
+        "detailOnly": true,
+        "windowId": "week",
         "name": {
           "en": "Weekly",
           "zh": "周"

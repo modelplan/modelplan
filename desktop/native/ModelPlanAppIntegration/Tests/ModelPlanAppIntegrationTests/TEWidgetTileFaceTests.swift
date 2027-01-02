@@ -3,14 +3,14 @@ import AppKit
 import Metal
 import ModelPlanSettings
 import ModelPlanShellInterface
-import ModelPlanTEShell
+@_spi(DockResourceChecks) import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 @testable import ModelPlanAppIntegration
 
 /// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
-/// (schema/app-cli/surfaces/scenes.json), and its slots under the pointer and VoiceOver. Headless: no window.
+/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Headless: no window.
 @MainActor final class TEWidgetTileFaceTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
@@ -19,11 +19,9 @@ import XCTest
     }
 
     private static func fixture() throws -> Fixture {
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
-        return try decoder.decode(Fixture.self, from: Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json")))
+        return try decoder.decode(Fixture.self, from: SurfaceScenes.data())
     }
 
     private static func widget(_ id: String) throws -> (WireSurface, Date) {
@@ -82,7 +80,9 @@ import XCTest
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        let lines = face.draw(row, in: CGRect(x: 0, y: 0, width: side, height: side), moment: moment)
+        let lines = TECompactPlate.withFinishedPictures {
+            face.draw(row, in: CGRect(x: 0, y: 0, width: side, height: side), moment: moment)
+        }
         return Picture(lines: lines, bitmap: NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage())))
     }
 
@@ -244,10 +244,11 @@ import XCTest
     func testEveryFixedWordFitsItsRoomAtSmallInEveryLanguage() throws {
         XCTAssertTrue(StaticDockPreviewHost.hasTEFont, "The words are measured in the widget's own face")
         let at = TEWidgetTileLayout.small
+        let monthly = try ["en", "zh-CN"].map { try XCTUnwrap(WireCatalogue.sentence("widget.monthlyUsed", locale: $0)) }
         let places: [(name: String, room: CGFloat, text: TEWidgetTileLayout.Text, words: [String])] = [
             ("beside the mark", 23, at.lowerCaption, ["5h", "5时", "wk", "周", "mo", "月", "back", "恢复", "old", "旧", "used", "已用"]),
             ("under the figure", 41, at.under, ["Balance", "余额", "today", "今天", "Overage", "超额",
-                                                "Reading", "读取中", "No data", "读不到"]),
+                                                "Reading", "读取中", "No data", "读不到"] + monthly),
             ("foot", 44, at.foot, ["Add", "接入", "Hidden", "已隐藏"]),
         ]
         let ink = TEQuotaInk()
@@ -647,7 +648,7 @@ import XCTest
     }
 
     private func rendered(_ view: DockInstrumentView) throws -> NSBitmapImageRep { try Self.rendered(view) }
-    private static func rendered(_ view: DockInstrumentView, scale: CGFloat = 1) throws -> NSBitmapImageRep {
+    private static func rendered(_ view: DockInstrumentView, scale: CGFloat = 1, waitForPlate: Bool = true) throws -> NSBitmapImageRep {
         let context = try XCTUnwrap(CGContext(data: nil, width: Int(view.bounds.width * scale), height: Int(view.bounds.height * scale),
             bitsPerComponent: 8, bytesPerRow: 0, space: try XCTUnwrap(CGColorSpace(name: CGColorSpace.sRGB)),
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
@@ -656,8 +657,78 @@ import XCTest
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        if waitForPlate { TECompactPlate.withFinishedPictures { view.draw(view.bounds) } }
+        else { view.draw(view.bounds) }
         return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
+    func testOnlyTheCurrentPlateCanReplaceTheLastFinishedPicture() throws {
+        let (surface, now) = try Self.widget("tile-current-s-m")
+        let view = DockInstrumentView(frame: .zero)
+        defer { view.dispose() }
+        var completions: [@MainActor (NSImage?) -> Void] = []
+        view.tePlate = TECompactPlate { _, completed in completions.append(completed) }
+        func draw(_ side: CGFloat, dark: Bool = false, edge: DockEdge? = nil) throws -> NSImage? {
+            try apply(surface, to: view, now: now, side: side, dark: dark)
+            view.setTEWidgetDockedEdge(edge)
+            _ = try Self.rendered(view, waitForPlate: false)
+            return view.tePlateForChecks
+        }
+        XCTAssertNil(try draw(48))
+        XCTAssertNil(try draw(48))
+        XCTAssertEqual(completions.count, 1)
+        let original = NSImage(size: view.bounds.size)
+        completions[0](original)
+        XCTAssertTrue(try draw(56) === original)
+        let obsolete = NSImage(size: view.bounds.size)
+        XCTAssertTrue(try draw(64) === original)
+        XCTAssertTrue(try draw(64, dark: true) === original)
+        XCTAssertTrue(try draw(64, dark: true, edge: .right) === original)
+        XCTAssertEqual(completions.count, 5)
+        view.needsDisplay = false
+        completions[1](obsolete)
+        completions[2](nil)
+        XCTAssertFalse(view.needsDisplay)
+        XCTAssertTrue(view.isWaitingForTEPlate)
+        let current = NSImage(size: view.bounds.size)
+        completions[4](current)
+        XCTAssertTrue(view.needsDisplay)
+        completions[3](original)
+        XCTAssertTrue(try draw(64, dark: true, edge: .right) === current)
+        XCTAssertFalse(view.isWaitingForTEPlate)
+    }
+
+    func testRowsAndInputWorkWhileTheFirstPlateNeverFinishes() throws {
+        let (surface, now) = try Self.widget("tile-current-s-m")
+        let row = try XCTUnwrap(surface.rows.first)
+        for dark in [false, true] {
+            let view = DockInstrumentView(frame: .zero)
+            defer { view.dispose() }
+            var requests = 0
+            view.tePlate = TECompactPlate { _, _ in requests += 1 }
+            var draws = 0
+            view.onFirstTERowsDrawn = { draws += 1 }
+            try apply(surface, to: view, now: now, dark: dark)
+            var bitmap: NSBitmapImageRep?
+            let words = view.teStringsPaintedForChecks {
+                bitmap = try? Self.rendered(view, waitForPlate: false)
+            }
+            let picture = try XCTUnwrap(bitmap)
+            let body = try XCTUnwrap(picture.colorAt(x: 1, y: Int(view.bounds.height) - 14)?.usingColorSpace(.sRGB))
+            XCTAssertEqual(body.alphaComponent, 1)
+            let flat = try XCTUnwrap(TEAluminium.finish(dark: dark).middle.usingColorSpace(.sRGB))
+            XCTAssertEqual(body.redComponent, flat.redComponent, accuracy: 1 / 255)
+            XCTAssertEqual(try XCTUnwrap(picture.colorAt(x: 0, y: 0)).alphaComponent, 0)
+            XCTAssertTrue(words.contains(row.value.en + row.unit.en))
+            XCTAssertNil(view.tePlateForChecks)
+            XCTAssertTrue(view.isWaitingForTEPlate)
+            XCTAssertNotNil(view.interactionAnchor(row.memberId))
+            view.setTEWidgetPointed(row.memberId)
+            XCTAssertEqual(view.tePointedIDForChecks, row.memberId)
+            _ = try Self.rendered(view, waitForPlate: false)
+            XCTAssertEqual(requests, 1)
+            XCTAssertEqual(draws, 1)
+        }
     }
 
     /// New numbers, another language, the lamp and the hover reuse the shell; only its geometry or finish draws a new one.

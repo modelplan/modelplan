@@ -16,7 +16,7 @@ const states = [
   'outside-tier-entry', 'outside-tier-preview', 'outside-tier-3d', 'below-low-tier-preview',
   'combined-reasons', 'wide-gain', 'no-speed',
   'current-h-preview-xh', 'unscored-levels-turned',
-  'pending', 'undrawn-3d', 'undrawn-more', 'successor', 'earlier-score', 'earlier-score-successor',
+  'pending', 'undrawn-3d', 'undrawn-more', 'successor', 'successor-3d', 'earlier-score', 'earlier-score-successor',
   'earlier-scores-many', 'earlier-scores-many-3d', 'earlier-score-history-offer', 'undrawn-history-offer',
   'undrawn-overflow', 'undrawn-overflow-3d', 'no-speed-unscored-3d',
 ];

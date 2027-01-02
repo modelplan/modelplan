@@ -111,7 +111,10 @@ private actor RowsEntryClient: EngineClient {
         var client: RowsEntryClient?
         let app = EngineRowsEntry.make(configuration: config, settingsStore: store, createsNativePanels: false,
             makeClient: { _, engine in let value = RowsEntryClient(store: engine, rows: rows); client = value; return value }, activateSettings: {})
-        tearDownOnMain { app.settingsHost.suspend() }
+        tearDownOnMain {
+            app.settingsHost.window?.close()
+            app.settingsHost.suspend()
+        }
         return (app, try XCTUnwrap(client))
     }
 
@@ -322,6 +325,10 @@ private actor RowsEntryClient: EngineClient {
             makeConsole: { let surface = EntryConsoleSurface($0); consoleSurface = surface; return surface },
             activateSettings: { settingsEvents.append("activate"); pressEnded.fulfill() })
         tearDownOnMain { app.settingsHost.suspend() }
+        let row = try XCTUnwrap(fixture.projection.rows.first)
+        let ref = try XCTUnwrap(row.accounts.first?.subscriptionRef)
+        let answer = try teCardRow(teHoverCard("privateMenu"), id: ref, tool: row.id)
+        app.composition.contentProvider.surfaceRows = { [answer] }
         XCTAssertNotNil(app.composition.dock.showSettings, "Normal Dock Settings must not be a nil action")
         XCTAssertNotNil(app.composition.dock.showConsole, "Normal Dock Console must not be a nil action")
         await app.prepare()
@@ -423,6 +430,10 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertEqual(content.snapshot.inputs.first?.dataState, .fresh)
         // macrev2-403-6: model-scoped windows are Other, not the general menu quota.
         XCTAssertFalse((content.menuStatusLines ?? []).joined().contains("73%"))
+        let row = try XCTUnwrap(fixture.projection.rows.first)
+        let ref = try XCTUnwrap(row.accounts.first?.subscriptionRef)
+        let answer = try teCardRow(teHoverCard("expiredMenu"), id: ref, tool: row.id)
+        adapter.surfaceRows = { [answer] }
         let expired = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date(timeIntervalSince1970: 1_830_297_600)))
         XCTAssertNil(expired.snapshot.inputs.first?.windows.first?.remainingPercent)
         // Member identity rule: a verified subscription ref, not its tool row, keys the card.
@@ -458,6 +469,10 @@ private actor RowsEntryClient: EngineClient {
         let store = EngineStore(), source = EngineDockMenuProvider(store: store)
         let adapter = EngineDockContentProvider(source: source)
         let fake = RowsEntryClient(store: store, rows: rows); _ = try await fake.start()
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let ref = try XCTUnwrap(row.accounts.first?.subscriptionRef)
+        let answer = try teCardRow(teHoverCard("bare:cause:runtime_missing:" + row.reason.text.en), id: ref, tool: row.id)
+        adapter.surfaceRows = { [answer] }
         let content = adapter.makeContent(.init(snapshot: nil, diagnostics: .init(), now: Date()))
         let line = (content.menuStatusLines ?? []).joined(separator: " · ")
         XCTAssertTrue(line.contains("Antigravity is not open"), line)
@@ -521,7 +536,7 @@ private actor RowsEntryClient: EngineClient {
         await app.settingsHost.present(paneID: "subscriptions")
         let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
-                       "Quota: can't read · " + ReaderCause.words("parse_error").reason.english)
+                       "Quota: can't read · " + ReaderCause.words("parse_error").reason.english + " · Update ModelPlan")
         // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
         // updater (#1393) sets SubscriptionRowActions.checkUpdate. Until then the row has no button, not a misleading "Open Settings".
         XCTAssertNil(settingNode(view, id: "subscriptions.fix.codex"))

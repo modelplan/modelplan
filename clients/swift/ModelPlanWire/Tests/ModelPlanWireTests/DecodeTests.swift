@@ -634,8 +634,7 @@ extension DecodeTests {
     /// with no value this client does not know.
     func testEverySurfaceSceneDecodes() throws {
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
-        let url = captures.appendingPathComponent("../surfaces/scenes.json").standardizedFileURL
-        let scenes = try JSONDecoder().decode(Scenes.self, from: Data(contentsOf: url)).scenes
+        let scenes = try JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes
         // Go writes the scenes and its tests hold their names and rows. Here only what this client must be able to draw.
         XCTAssertFalse(scenes.isEmpty)
         XCTAssertEqual(Set(scenes.map(\.name)).count, scenes.count, "a scene is written twice")
@@ -649,7 +648,27 @@ extension DecodeTests {
                 }
                 XCTAssertFalse(isGlance && surface.state == .loading && !surface.rows.isEmpty, scene.name)
                 XCTAssertLessThanOrEqual(surface.rows.count, 8, scene.name)
-                XCTAssertTrue(surface.restRows.isEmpty, scene.name)
+                // The Glance never has a second page. The widget sends each subscription behind its last tile "+N", so that
+                // it has its own card and menu line.
+                let behind = surface.restRows
+                if isGlance {
+                    XCTAssertTrue(behind.isEmpty, scene.name)
+                } else {
+                    XCTAssertEqual(surface.rows.filter { $0.kind == .rest }.count, behind.isEmpty ? 0 : 1, scene.name)
+                }
+                if !behind.isEmpty {
+                    XCTAssertEqual(surface.rows.last?.kind, .rest, scene.name)
+                    XCTAssertEqual(surface.rows.last?.value.en, "+\(behind.count)", scene.name)
+                    XCTAssertEqual(surface.rows.last?.value.zh, "+\(behind.count)", scene.name)
+                    let shown = surface.rows.dropLast().map(\.memberId) + behind.map(\.memberId)
+                    XCTAssertFalse(shown.contains(""), scene.name)
+                    XCTAssertEqual(Set(shown).count, shown.count, scene.name + " sends a subscription twice")
+                }
+                for row in behind {
+                    XCTAssertEqual(row.kind, .subscription, scene.name)
+                    XCTAssertFalse(row.card?.menuLine.en.isEmpty ?? true, scene.name)
+                    XCTAssertFalse(row.card?.menuLine.zh.isEmpty ?? true, scene.name)
+                }
                 for row in surface.rows + surface.restRows {
                     XCTAssertFalse(row.spoken.en.isEmpty || row.spoken.zh.isEmpty, scene.name)
                     XCTAssertTrue(row.kind.isKnown, scene.name)

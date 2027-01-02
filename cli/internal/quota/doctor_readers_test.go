@@ -243,7 +243,7 @@ func TestDoctorReadersIdentifiersNeverReachAnyField(t *testing.T) {
 							}
 							for _, item := range value.([]any) {
 								fact := item.(map[string]any)
-								if len(fact) != 6 || !regexp.MustCompile(`^(pasted-key|saved-login|history|api-key|stored-key)$`).MatchString(fact["route"].(string)) || !regexp.MustCompile(`^(zai|opencodego)\.(account_usage\.(api_key|saved_login|opencode_store)|local_history)$`).MatchString(fact["scope"].(string)) || !regexp.MustCompile(`^(unset|granted|denied|outdated)$`).MatchString(fact["consent"].(string)) || !regexp.MustCompile(`^(present|absent|unknown)$`).MatchString(fact["presence"].(string)) || !regexp.MustCompile(`^(privacy_off|privacy_passive|cleanup_pending|consent_denied|consent_outdated|consent_required|not_detected|ready|native_off|not_selected|file_unreadable|keychain_required|history_off|last_login_expired)$`).MatchString(fact["reason"].(string)) {
+								if len(fact) != 6 || !regexp.MustCompile(`^(pasted-key|saved-login|history|api-key|stored-key)$`).MatchString(fact["route"].(string)) || !regexp.MustCompile(`^(zai|opencodego)\.(account_usage\.(api_key|saved_login|opencode_store)|local_history)$`).MatchString(fact["scope"].(string)) || !regexp.MustCompile(`^(unset|granted|denied|outdated)$`).MatchString(fact["consent"].(string)) || !regexp.MustCompile(`^(present|absent|unknown)$`).MatchString(fact["presence"].(string)) || !regexp.MustCompile(`^(privacy_off|privacy_passive|cleanup_pending|consent_denied|consent_outdated|consent_required|not_detected|ready|native_off|not_selected|file_unreadable|keychain_required|history_off|last_login_expired|not_verified)$`).MatchString(fact["reason"].(string)) {
 									t.Fatal("unreviewed route diagnostic", fact)
 								}
 								if _, ok := fact["admitted"].(bool); !ok {
@@ -611,7 +611,7 @@ func TestDoctorReadersOpenCodeStoreCacheOnly(t *testing.T) {
 			if reads != 0 || copies != 0 || probes != 0 {
 				t.Errorf("cache-only doctor: %d key reads, %d database copies, %d store probes", reads, copies, probes)
 			}
-			if row.Routes[1].Presence != "unknown" || row.State == "ok" || row.Windows == 0 {
+			if row.Routes[1].Presence != "unknown" || row.Routes[1].Reason != "not_verified" || row.State == "ok" || row.Windows == 0 {
 				t.Fatalf("unverified store reading: %+v", row)
 			}
 			reads, copies, probes = 0, 0, 0

@@ -1,0 +1,1 @@
+Confirmed extra resets now show the account's restart time or the feed's confirmation time in Glance, the quota card and the Quota page. When neither is known, the confirmation appears without a clock.

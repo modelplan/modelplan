@@ -39,8 +39,9 @@ import ModelPlanWire
         }
         // Older engines send only the finished words. Confirmations use the latest one for the plan.
         if subject.rest.en.hasPrefix(WireCatalogue.sentence("glance.extraReset", locale: "en")!) {
-            let confirmed = events.filter { $0.status == "confirmed" && ($0.confirmedAt ?? .distantFuture) <= now }
-            return confirmed.max { ($0.confirmedAt ?? .distantPast) < ($1.confirmedAt ?? .distantPast) }.map(retired) ?? false
+            func anchor(_ event: EngineResetEvent) -> Date { event.newsIdentity(at: now).anchor }
+            let confirmed = events.filter { $0.status == "confirmed" && anchor($0) <= now }
+            return confirmed.max { anchor($0) < anchor($1) }.map(retired) ?? false
         }
         guard subject.rest.en.contains(WireCatalogue.sentence("glance.announcedReset", locale: "en")!) else { return false }
         let settled = Set(events.compactMap(\.confirms))
@@ -86,9 +87,15 @@ import ModelPlanWire
     private static let right: CGFloat = 338
     private static let short: CGFloat = 150
     private static let long: CGFloat = 246
-    private static let laneLeft: CGFloat = 104
+    static let laneLeft: CGFloat = 104
     /// The line between the rows and the conclusion.
     private static let lower: CGFloat = 232
+    private static let laneTop = lower + 52.5
+    private static let lanePitch: CGFloat = 16
+
+    static func laneMiddle(_ index: Int) -> CGFloat {
+        laneTop + (CGFloat(index) + 0.5) * lanePitch
+    }
 
     // MARK: What it holds
 
@@ -130,8 +137,15 @@ import ModelPlanWire
         }
         for (index, alert) in (alerts?.rows ?? []).enumerated() {
             let spoken = [alert.name, alert.message, alert.time].filter { !$0.isEmpty }.joined(separator: " ")
-            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken,
-                               action: alert.memberID.isEmpty ? nil : .route(.glanceOpenMember(alert.memberID)), tooltip: spoken))
+            let action: TEGlanceAction?
+            if let id = alerts?.listedUpdate, alert.id == id.uuidString {
+                action = .viewUpdate(id)
+            } else if alert.memberID.isEmpty {
+                action = nil
+            } else {
+                action = .route(.glanceOpenMember(alert.memberID))
+            }
+            all.append(Element(target: .alert(alert.id), frame: alertFrame(index), spoken: spoken, action: action, tooltip: spoken))
         }
         if let alerts, let more = alerts.more {
             all.append(Element(target: .alert("more"), frame: alertFrame(alerts.rows.count), spoken: more, action: nil))
@@ -143,7 +157,7 @@ import ModelPlanWire
 
     /// The conclusion, or the line over the alerts, for VoiceOver.
     var summary: String {
-        let parts = alerts.map { [$0.heading, $0.hint] }
+        let parts = alerts.map { [$0.heading, $0.hint, $0.note] }
             ?? [sentence, note, (surface.lanesRest ?? surface.peakLegend).map(local) ?? ""]
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -477,6 +491,27 @@ import ModelPlanWire
         // It takes that cell's reset line where the line only counts down to the 5-hour reset; the number and bar stay above
         // it. A return time, paid use and the name of another window stay, and the cause ends before them with an ellipsis.
         let wideCause = longCause && Self.isBareCountdown(row.short)
+        if !dense, let recovery = row.recovery, asks {
+            let step = local(recovery), date = local(row.detail)
+            let baseline = y + 42.25
+            let dateWidth = ink.width(date, size: 11)
+            let stepWidth = ink.width(step, size: 11)
+            // Move the date to the first line when all three fields would crowd the
+            // cause on the second: into a vacant window column, or with both windows
+            // to the right end, beyond the second number.
+            let causeWidth = ink.width(plan, size: 11)
+            let dateAbove = causeWidth + stepWidth + dateWidth + badge + 14 > Self.right - Self.left
+            let end = dateAbove ? Self.right : Self.right - dateWidth
+            let stepX = end - stepWidth - 8
+            ink.badge("?", x: Self.left, baseline: baseline)
+            ink.text(plan, x: Self.left + badge, baseline: baseline, width: stepX - Self.left - badge - 6,
+                     size: 11, color: TEQuotaInk.muted)
+            ink.text(step, x: stepX, baseline: baseline, width: stepWidth + 0.5, size: 11, color: TEQuotaInk.light)
+            let dateX = !dateAbove ? end : row.short == nil ? Self.short : row.long == nil ? Self.long : Self.right - dateWidth
+            ink.text(date, x: dateX, baseline: dateAbove ? base : baseline, width: dateWidth + 0.5, size: 11, color: TEQuotaInk.muted)
+            drawReading(row, at: y, alone: alone, hideShortTime: true, ink)
+            return
+        }
         if !dense {
             // The wallet's label stands on this line in the second column; every other row without numbers leaves it free.
             let planWidth: CGFloat = hasNumbers(row) || !local(row.detail).isEmpty ? 118 : Self.right - Self.left
@@ -519,7 +554,7 @@ import ModelPlanWire
         if row.short != nil || row.long != nil {
             for (cell, x) in [(row.short, Self.short), (row.long, Self.long)] {
                 guard let cell else { continue }
-                let details = hideShortTime && x == Self.short ? [] : [local(cell.detail), local(cell.detailShort)]
+                let details = (hideShortTime && x == Self.short) || (row.recovery != nil && !dense) ? [] : [local(cell.detail), local(cell.detailShort)]
                 draw(Cell(value: local(cell.value), unit: local(cell.unit), details: details,
                           warning: cell.mark == .warning, emphasis: cell.emphasis, bar: cell.bar), x: x, y: y, ink)
             }
@@ -531,7 +566,7 @@ import ModelPlanWire
             ink.badge("?", x: x, baseline: line)
             ink.text(value, x: x + 15, baseline: line, width: Self.right - x - 15, size: 11, color: TEQuotaInk.light)
             if !dense, !alone {
-                ink.text(detail, x: x, baseline: y + 42.25, width: Self.right - x, size: 11, color: TEQuotaInk.muted)
+                ink.text(row.recovery.map(local) ?? detail, x: x, baseline: y + 42.25, width: Self.right - x, size: 11, color: TEQuotaInk.muted)
             }
             return
         }
@@ -710,8 +745,8 @@ import ModelPlanWire
     private func drawStrip(_ ink: TEQuotaInk) {
         guard let lanes = surface.lanes, !lanes.isEmpty else { return }
         rule(Self.lower + 32, ink)
-        let top = Self.lower + 52.5, pitch: CGFloat = 16, height: CGFloat = 7
-        let bottom = top + CGFloat(lanes.count) * pitch
+        let top = Self.laneTop, height: CGFloat = 7
+        let bottom = top + CGFloat(lanes.count) * Self.lanePitch
         for day in surface.days {
             let label = local(day.label), width = ink.width(label, size: 11), at = EngineResetTimestampContract.date(day.at)
             let x = at.map { min(position($0) - width / 2, Self.right - width) } ?? Self.left
@@ -721,7 +756,7 @@ import ModelPlanWire
             ink.fill(CGRect(x: start - 0.5, y: top, width: 1, height: bottom - top), TEQuotaInk.unlit)
         }
         for (index, lane) in lanes.enumerated() {
-            let middle = top + (CGFloat(index) + 0.5) * pitch
+            let middle = Self.laneMiddle(index)
             ink.text(local(lane.name), x: Self.left, baseline: middle + 3.75, width: 70, size: 11, color: TEQuotaInk.muted)
             // An old value does not say when the subscription can be used now: its lane is one grey band. One that has
             // no value, or waits for consent, has an empty lane.
@@ -745,7 +780,10 @@ import ModelPlanWire
                 ink.fill(CGRect(x: x - 0.5, y: middle - mark / 2, width: 1, height: mark), old ? TEQuotaInk.muted : TEQuotaInk.light)
             }
             for reset in (lane.lane.announced ?? []).compactMap({ EngineResetTimestampContract.date($0) }) {
-                ink.diamond(center: CGPoint(x: position(reset), y: middle))
+                // #4288: only a day-only reset of today lies behind now. Its mark stands 8 pt in, as on the Deck
+                // (#4142): whole and clear of the now line.
+                let x = reset <= now ? Self.laneLeft + 8 : position(reset)
+                ink.diamond(center: CGPoint(x: x, y: middle))
             }
         }
         ink.fill(CGRect(x: Self.laneLeft, y: top - 1, width: 1, height: bottom - top + 1), TEQuotaInk.accent)
@@ -811,13 +849,24 @@ import ModelPlanWire
 
     private func drawAlerts(_ alerts: TEGlanceAlerts, _ ink: TEQuotaInk) {
         rule(Self.lower, ink)
-        let baseline = Self.lower + 19.75
+        let baseline = Self.lower + (alerts.note.isEmpty ? 19.75 : 14)
         let used = ink.text(alerts.heading, x: Self.left, baseline: baseline, width: 200, size: 14, color: TEQuotaInk.light, bold: true)
-        ink.text(alerts.hint, x: Self.left + used + 8, baseline: baseline, width: Self.right - Self.left - used - 8, size: 11,
-                 color: TEQuotaInk.muted, align: .right)
+        let rightColumn = Self.left + used + 8
+        if !alerts.note.isEmpty {
+            ink.text(alerts.note, x: rightColumn, baseline: baseline, width: Self.right - rightColumn, size: 11,
+                     color: TEQuotaInk.muted, align: .right)
+        }
+        let hintLeft = alerts.note.isEmpty ? rightColumn : Self.left
+        ink.text(alerts.hint, x: hintLeft, baseline: alerts.note.isEmpty ? baseline : Self.lower + 28,
+                 width: Self.right - hintLeft, size: 11, color: TEQuotaInk.muted, align: .right)
         rule(Self.lower + 32, ink)
         for (index, row) in alerts.rows.enumerated() {
             let baseline = Self.alertTop + CGFloat(index) * 20 + 13.75
+            if row.id == alerts.listedUpdate?.uuidString {
+                ink.text(row.message, x: Self.left, baseline: baseline, width: Self.right - Self.left, size: 11,
+                         color: alerts.update == nil ? TEQuotaInk.muted : TEQuotaInk.light)
+                continue
+            }
             let time = ink.width(row.time, size: 11), message = Self.left + 78
             ink.text(row.name, x: Self.left, baseline: baseline, width: 70, size: 11, color: TEQuotaInk.muted)
             ink.text(row.message, x: message, baseline: baseline, width: Self.right - message - (time > 0 ? time + 8 : 0), size: 11,

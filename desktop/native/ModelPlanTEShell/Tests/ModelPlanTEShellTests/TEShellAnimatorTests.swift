@@ -1,10 +1,45 @@
 // SPDX-License-Identifier: MIT
 import Foundation
 import ModelPlanShellInterface
-import ModelPlanTEShell
+@testable import ModelPlanTEShell
 import XCTest
 
 final class TEShellAnimatorTests: XCTestCase {
+  func testUsageStrokeHasOneHeightForProjectionAndBothShadows() throws {
+    let clock = TEManualClock()
+    let animator = TEShellAnimator(clock: clock)
+    let id = TEKeyTravel.pilot
+    func press(_ down: Bool) {
+      animator.setControls(pressed: down ? [id: .light] : [:], knobAngle: nil, leverPosition: nil, focus: nil)
+    }
+    press(true)
+    XCTAssertNil(animator.nextFrame(), "the initial sample is still at rest")
+    XCTAssertTrue(animator.isAnimating)
+    clock.advance(29)
+    let half = try XCTUnwrap(animator.nextFrame()?.pressDepth[id])
+    XCTAssertEqual(half, 0.5)
+    XCTAssertEqual(TEKeyTravel.pose(half).cast, 0.3, accuracy: 0.00001)
+    XCTAssertEqual(TEKeyTravel.pose(half).wall, 0)
+    clock.advance(29)
+    XCTAssertEqual(animator.nextFrame()?.pressDepth[id], 1)
+    XCTAssertFalse(animator.isAnimating)
+    let stop = TEKeyTravel.pose(1)
+    XCTAssertEqual(stop.cast, 0)
+    XCTAssertEqual(stop.wall, 1)
+    XCTAssertEqual(76 * Double(1 - stop.scale), 76 * 3.5 / (400 * 76 / 15 + 1), accuracy: 0.00001)
+    press(false)
+    clock.advance(25)
+    XCTAssertEqual(try XCTUnwrap(animator.nextFrame()?.pressDepth[id]), 0.3247183, accuracy: 0.000001)
+    press(true)
+    XCTAssertNil(animator.nextFrame(), "a second press starts at the current height")
+    animator.reduceMotion = true
+    XCTAssertEqual(animator.nextFrame()?.pressDepth[id], 1)
+    press(false)
+    XCTAssertEqual(animator.nextFrame(), .rest)
+    XCTAssertFalse(animator.isAnimating)
+    XCTAssertNil(animator.nextFrame())
+  }
+
   func testModelsPresentationSurvivesHardwareFrameRoundTrip() throws {
     let clock = TEManualClock()
     let animator = TEShellAnimator(clock: clock)

@@ -30,9 +30,15 @@ public struct EngineMenuRefreshResult {
     var contentProvider: EngineDockContentProvider { adapter }
     /// The rows of the native Glance and widget. It asks only while a face wants them: the widget does at every size (#3272).
     private(set) lazy var teSurfaces = TEEngineSurfaces(store: store, client: client,
-        seen: { [weak self] in self?.seenSubscriptions?.ids }, now: { [clock] in clock.now() })
+        seen: { [weak self] in self?.adapter.seenSubscriptions?.ids },
+        lastReads: { [weak self] now in self?.adapter.savedReadsForSurface(now: now) ?? [:] },
+        now: { [clock] in clock.now() })
     private var teWidgetKey: Data?
     private static let teWidgetKeyEncoder: JSONEncoder = { let e = JSONEncoder(); e.outputFormatting = .sortedKeys; return e }()
+    private func currentWidgetKey() -> Data? {
+        let widget = teSurfaces.widget
+        return try? Self.teWidgetKeyEncoder.encode([widget.rows, widget.restRows, teSurfaces.dockRows, teSurfaces.previewCards])
+    }
     /// Repaints the widget when its rows changed. An answer that changes nothing costs no pass.
     private func teSurfacesChanged() {
         // The strip describes the current widget even during a time preview or without a status item.
@@ -41,12 +47,13 @@ public struct EngineMenuRefreshResult {
         // The engine's total can include alerts for hidden subscriptions.
         dock.teUnreadCount = hidden.isEmpty ? unread : min(unread,
             EngineDockMenuApplication.teUnreadAlerts(store.snapshot.rows?.projection.unread, hidden: hidden))
-        let key = try? Self.teWidgetKeyEncoder.encode(teSurfaces.widget)
+        let key = currentWidgetKey()
         guard key != teWidgetKey else { return }
         teWidgetKey = key
         // Between a withdrawal and the next install, and while suspended, the next install reads the rows.
         guard !deadlineLifecycleSuspended, admittedCache.isAdmissible(at: deadlineWall()) else { return }
-        dock.refreshDockContent()
+        // Rebind the answer to the current proof before either the menu or the card can see it.
+        if !refreshCurrentPresentation(at: deadlineWall()) { dock.refreshDockContent() }
     }
     private let admittedCache = HostPairedContentCache()
     private var deadlineLifecycleSuspended = false
@@ -132,6 +139,9 @@ public struct EngineMenuRefreshResult {
                 self.emptyClearInputs = nil
                 self.faceAwaitingReinstall = false
                 self.admittedCache.install(content, evaluatedAt: evaluatedAt)
+                // Record what this install draws, even when the engine has yet to
+                // answer. A first consent can start a query without changing a pixel.
+                self.teWidgetKey = self.currentWidgetKey()
                 self.dock.refreshDockContent()
                 self.traceProjectionInstalled(.widget)
                 self.menuDidChange?()
@@ -251,21 +261,12 @@ public struct EngineMenuRefreshResult {
         latestSettings = value
         setLanguage(preferences.language.rawValue, percentageMode: preferences.percentageMode)
         teSurfaces.configure(preferences)
-        teSurfaces.setWidget(wanted: preferences.showDock)
+        // The status menu also needs the subscription lines when the Dock is hidden.
+        teSurfaces.setWidget(wanted: true)
         dock.apply(value)
         desktopNotifier?.update(value.snapshot.preferences)
         settingsDidChange?(value)
         menuDidChange?()
-    }
-    /// Issue #4289: the hover card's spend line, written as the Usage page writes these totals: an estimate at list prices
-    /// with its mark, the priced part when only a part has a price, and no amount when nothing has one.
-    nonisolated static func cardSpend(_ data: WireCockpitData?, ref: String, now: Date,
-                                      calendar: Calendar = .modelPlan) -> (today: String?, week: String?) {
-        func amount(_ range: CockpitRange) -> String? {
-            CockpitCostTotals.subscription(data, ref: ref, range: range, now: now, calendar: calendar)?
-                .estimatedUSD.flatMap(CockpitCostTotals.text)
-        }
-        return (amount(.today), amount(.sevenDays))
     }
     /// The engine's winner while it still ranks first (the reply can be older than the seven-day window allows),
     /// and whether the ranking covered only part of that window.
@@ -307,7 +308,9 @@ public struct EngineMenuRefreshResult {
             guard let sum = CockpitCostTotals.subscription(store?.snapshot.cockpit, ref: ref, range: .today, now: clock.now()) else { return nil }
             return (sum.tokens, sum.estimatedUSD.flatMap(CockpitCostTotals.text))
         }
-        adapter.cardSpend = { [weak store] ref, now in Self.cardSpend(store?.snapshot.cockpit, ref: ref, now: now) }
+        adapter.surfaceRows = { [weak self] in self?.teSurfaces.dockRows ?? [] }
+        dock.teDockRows = adapter.surfaceRows
+        adapter.previewRows = { [weak self] in self?.teSurfaces.previewCards ?? [] }
         dock.newsClock = adapter.newsClock
         _ = pairedProjection
         dock.teSurface = { [weak self] at in
@@ -317,12 +320,14 @@ public struct EngineMenuRefreshResult {
         }
         teSurfaces.onChange = { [weak self] in self?.teSurfacesChanged() }
         // G3-136: the empty ring's one line comes from the same admitted rows as the menu.
-        dock.emptyStationReason = { [weak self] in
+        let emptyStation = { [weak self] () -> (reason: String, step: String?)? in
             guard let self else { return nil }
             let value = self.provider.dockContent
-            return WidgetEmptyReason.text(status: value.status, rows: value.settingsRows.isEmpty ? value.dockRows : value.settingsRows,
-                                          language: self.adapter.language == "en" ? .english : .chinese)
+            return WidgetEmptyReason.explanation(status: value.status, rows: value.settingsRows.isEmpty ? value.dockRows : value.settingsRows,
+                                                 language: self.adapter.language == "en" ? .english : .chinese)
         }
+        dock.emptyStationReason = { emptyStation()?.reason }
+        dock.emptyStationStep = { emptyStation()?.step }
         dock.onWillRetire = { [weak self] in
             guard let self else { return }
             self.pairedProjection.invalidate()
@@ -369,6 +374,8 @@ public struct EngineMenuRefreshResult {
                 self.menuDidChange?()
                 return
             }
+            // dockRows excludes the previous sequence during the install. Its
+            // next answer therefore rebinds even when the widget bytes repeat.
             self.replacedInputs = nil
             self.adapter.scrubInvalidatedMenus()
             let previous = self.pairedProjection.acceptedDelivery

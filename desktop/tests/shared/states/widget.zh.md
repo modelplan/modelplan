@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（72 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（78 个状态）
 
 ## 1. tile-current-s-m
 
@@ -882,6 +882,73 @@
 - 放不下时：Each line fits in full.
 - 出处：#4385
 - 引擎场景：spent_today
+
+## 73. card-monthly-amount-no-limit
+
+- 中文字样：本月已用 {amount} 点数
+- 英文字样：{amount} credits used this month
+- 情形：The only figure is the month's credit use without a reported limit
+- 要看到：The hover headline gives the amount once. Use 1 credit in English for 1.
+- 操作：Hover card P12
+- 不能出现：Bar, forecast, second window row repeating the amount
+- 出处：#4637; #4642; #4645
+- 代码与设计不同处：no scene yet; the card lacks a monthly amount without a limit. [differs: engine, native]
+
+## 74. tile-monthly-amount-no-limit
+
+- 中文字样：本月已用
+- 英文字样：mo used
+- 情形：The only figure is the month's credit use without a reported limit
+- 要看到：The number is the amount formatted like other credit amounts. The window word marks monthly use.
+- 操作：Tile P11
+- 不能出现：Percentage, reset
+- 出处：#4637; #4642; #4645
+- 代码与设计不同处：no scene yet; the tile lacks a monthly amount without a limit. [differs: engine, native]
+
+## 75. tile-key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：A saved reader key is withheld after unfinished removal
+- 要看到：The user must act. Kept numbers are grey with a question mark. The card gives the cause and next step.
+- 操作：Tile P11
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the tile lacks the unfinished removal state. [differs: engine, native]
+
+## 76. card-key-removal-unfinished
+
+- 中文字样：?；密钥移除未完成；重新粘贴或移除
+- 英文字样：?; Key removal did not finish; Paste it again, or remove it
+- 情形：Quota bar card for a saved reader key withheld after unfinished removal
+- 要看到：Kept numbers are grey with a question mark. The card gives the cause and the step the user must take.
+- 操作：Hover card P12
+- 不能出现：Running lamp, run-out badge
+- 出处：#4633; #4640; #4645
+- 代码与设计不同处：no scene yet; the card lacks the unfinished removal cause and step. [differs: engine, native]
+
+## 77. menu-find-quota-bar
+
+- 中文字样：找到额度条
+- 英文字样：Find Quota Bar
+- 情形：The menu bar icon's menu is open and the Quota Bar is switched on
+- 要看到：One line directly below "Show Quota Bar" / "显示额度条"
+- 操作：The existing Find (findQuotaWidget() and its spotlight): the Quota Bar is brought to view (a collapsed bar slides out, a floating bar stays where it is) and the rest of its display dims for a moment. Any click or key ends the dimming. Nothing is moved or saved.
+- 不能出现：The line while the Quota Bar is off; this line in the Deck, in Glance and in the Quota Bar's own menu
+- 出处：#4671; #3303
+- 代码与设计不同处：no scene yet; the menu bar icon's menu has no such line. [differs: native]
+
+## 78. card-run-out-announced-reset
+
+- 中文字样：! 周额度预计提前约 2 天用完；4天7时后重置；官方预告 周五 16:00 前重置
+- 英文字样：! May run out ~2d early; resets in 4d 7h; Announced reset by Fri 16:00
+- 情形：Fresh window runs out before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" and the headline of card-run-out with the time to the regular reset; after windows and reserve the announced line of card-announced-reset in its short form, links below. The line has no room for "(if it covers your account)", which the spoken label carries
+- 操作：Hover card P12
+- 不能出现："lasts to its reset", the announcement in place of the warning
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge). The announced time and the links are never cut.
+- 出处：#4668
+- 代码与设计不同处：no scene yet; the card has the old headline and the old announcement words. [differs: engine, native]
 
 ## 动效（movements）
 

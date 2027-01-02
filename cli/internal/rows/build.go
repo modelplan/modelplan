@@ -191,7 +191,8 @@ func buildCandidate(in Input, c *candidate) Row {
 	for _, source := range c.sources {
 		out, known := sourceOutcome(source)
 		// #3081: a refused link explains the missing key, so the key route's own report does not replace it.
-		if known && admissionCode(out.Code) && source.Status != "consent_required" && (f.Veto != CodeFileLinked || out.Code != CodeKeyMissing) {
+		// #4291: the route's own "off" does not replace the decision it waits for either.
+		if known && admissionCode(out.Code) && f.Veto != CodeSavedKeyWaits && source.Status != "consent_required" && (f.Veto != CodeFileLinked || out.Code != CodeKeyMissing) {
 			f.Veto = out.Code
 		}
 		if known && out.Code == CodeNoReader {
@@ -228,11 +229,11 @@ func buildCandidate(in Input, c *candidate) Row {
 				continue
 			}
 			anyCurrent = true
-			percent := false
+			usage := false
 			for _, w := range a.Windows {
-				percent = percent || w.RemainingPercent != nil
+				usage = usage || w.hasValue()
 			}
-			balanceOnly = balanceOnly && a.Credits != nil && !percent
+			balanceOnly = balanceOnly && a.Credits != nil && !usage
 		}
 		f.UsageNotReported = anyCurrent && balanceOnly
 		for _, a := range row.Accounts {
@@ -335,6 +336,12 @@ func buildCandidate(in Input, c *candidate) Row {
 	mayPlace := exportValues || allow && !f.Outdated && needsUser(f.Veto)
 	if readBefore, ok := in.Established[c.id]; ok && mayPlace && !f.Declared && !f.Retired && !keepExpired {
 		row.Accounts, kept = keepPlaces(in, readBefore, row)
+	}
+	// The saved key itself needs a decision, even before its first good reading.
+	// Give it a place without inventing an account reference or a last read.
+	if c.catalogue.SavedKey && row.Reason.Code == CodeKeyRemovalUnfinished && mayPlace && !kept && !f.Declared &&
+		!f.Retired && !keepExpired && !hasValue(row.Accounts) {
+		row.Accounts, kept = keepPlaces(in, Established{}, row)
 	}
 	explainFailures(c.id, row.Accounts, c.sources)
 	if row.Reason.Code == CodeNotSignedIn {

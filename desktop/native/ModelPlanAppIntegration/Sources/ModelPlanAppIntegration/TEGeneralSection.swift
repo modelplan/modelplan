@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 
 /// P2-40 General: start at login, language, the two shortcuts, updates and the one-time hints (settings table, "通用").
 /// Deleted by the table and no longer shown here: opening, countdown and menuDisplay (their keys leave the catalogue).
@@ -179,7 +180,7 @@ import ModelPlanTEShell
             .init(id: "shortcuts", title: t("快捷键", "SHORTCUTS"), rows: [openRow, findRow]),
             .init(id: "updates", title: t("更新", "UPDATES"), rows: [
                 .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                      note: updatesAvailable ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
+                      note: updatesAvailable ? WireCatalogue.sentence("general.updateNote", locale: p.language.rawValue)! : unavailable,
                       controls: [updates], enabled: updatesAvailable),
                 .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                       note: updatesAvailable ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,

@@ -100,35 +100,34 @@ import ModelPlanDock
 
     func testSpendIsAnEstimateOfThePricedPartOrNothing() async throws {
         let now = try date("2026-08-20T12:00:00")
-        let cases: [(name: String, days: [Day], today: String?, week: String?)] = [
-            ("all priced", [("2026-08-20", 1_000, 0, 3.4), ("2026-08-18", 1_000, 0, 17.6)], "≈$3.4", "≈$21"),
-            ("partly priced", [("2026-08-20", 600, 400, 3.4), ("2026-08-18", 0, 1_000, 0)], "≈$3.4", "≈$3.4"),
-            ("nothing priced", [("2026-08-20", 0, 1_000, 0), ("2026-08-18", 0, 1_000, 0)], nil, nil),
+        let cases: [(name: String, scene: String, days: [Day], today: String?, week: String?)] = [
+            ("all priced", "spent_today", [("2026-08-20", 1_000, 0, 3.4), ("2026-08-18", 1_000, 0, 17.6)], "≈$3.4", "≈$21"),
+            ("partly priced", "spent_partial", [("2026-08-20", 600, 400, 3.4), ("2026-08-18", 0, 1_000, 0)], "≈$3.4", "≈$3.4"),
+            ("nothing priced", "spent_none", [("2026-08-20", 0, 1_000, 0), ("2026-08-18", 0, 1_000, 0)], nil, nil),
         ]
         for sample in cases {
             let data = try cockpit(sample.days)
             for identifier in settings {
-                let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: now, calendar: mac(identifier))
-                XCTAssertEqual(spend.today, sample.today, "\(sample.name) \(identifier)")
-                XCTAssertEqual(spend.week, sample.week, "\(sample.name) \(identifier)")
+                for (range, expected) in [(CockpitRange.today, sample.today), (.sevenDays, sample.week)] {
+                    let sum = CockpitCostTotals.subscription(data, ref: ref, range: range, now: now, calendar: mac(identifier))
+                    XCTAssertEqual(sum?.estimatedUSD.flatMap(CockpitCostTotals.text), expected, "\(sample.name) \(identifier)")
+                }
             }
-            let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: now, calendar: mac(.gregorian))
             for language in [SettingsLanguage.english, .chinese] {
-                try await assertCard(today: spend.today, week: spend.week, language: language, at: now, sample.name)
+                try await assertCard(scene: sample.scene, today: sample.today, week: sample.week, language: language, at: now, sample.name)
             }
         }
     }
 
     /// The pay-as-you-go card with these amounts: the decided words around them, and no amount where there is none.
-    private func assertCard(today: String?, week: String?, language: SettingsLanguage, at wall: Date,
+    private func assertCard(scene: String, today: String?, week: String?, language: SettingsLanguage, at wall: Date,
                             _ name: String) async throws {
         let english = language == .english
         var input = DockInstrumentInput(id: "paid", name: "Paid", windows: [])
         input.dataState = .fresh
         var row = DockContentRow(input: input, reason: "", nextStep: "")
         row.payAsYouGo = true
-        row.paidToday = today
-        row.paidWeek = week
+        row.surfaceCard = try teHoverCard(scene)
         let provider = SpendCardContent(.init(snapshot: .init(inputs: [input], subscriptions: [],
                                                               presentationRows: [input.id: row])))
         let host = StaticDockPreviewHost(currentDate: { wall }, createsNativePanels: false, contentProvider: provider,
@@ -142,10 +141,12 @@ import ModelPlanDock
         await coordinator.reload(); host.setPresentationAllowed(true); host.refreshDockContent()
         let content = try XCTUnwrap(host.cardContent(for: "paid", at: wall))
         let payment = english ? "pay as you go" : "按量付费，没有额度"
-        XCTAssertEqual(content.rows.first?.value, today.map { english ? "Today \($0)" : "今天 \($0)" } ?? payment, name)
+        // The engine keeps cents on the card where Usage abbreviates the same estimate.
+        XCTAssertEqual(content.rows.first?.value, today.map { english ? "Today \($0)0" : "今天 \($0)0" } ?? payment, name)
         if let week {
+            let amount = week == today ? week + "0" : week
             XCTAssertEqual(content.rows.first { $0.id == "te.basis" }?.value,
-                           (english ? "7 days \(week)" : "7天 \(week)") + " · " + payment, name)
+                           (english ? "7 days \(amount)" : "7天 \(amount)") + " · " + payment, name)
         } else {
             XCTAssertFalse(content.rows.contains { $0.value.contains("$") }, name)
         }

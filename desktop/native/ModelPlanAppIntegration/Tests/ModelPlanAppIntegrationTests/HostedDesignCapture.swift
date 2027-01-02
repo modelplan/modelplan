@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import CryptoKit
+import ModelPlanDock
+import ModelPlanTEShell
 import ScreenCaptureKit
 import XCTest
+@testable import ModelPlanAppIntegration
 
 @MainActor
 func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
+    func waiting(_ view: NSView) -> Bool {
+        if let widget = view as? DockInstrumentView { return widget.isWaitingForTEPlate }
+        if let card = view as? DockCardView { return card.isWaitingForTEPlate }
+        if let glance = view as? TEGlanceFaceView { return glance.isWaitingForTEPlate }
+        if let body = view as? TEGlanceBodyView { return body.isWaitingForTEPlate }
+        return view.subviews.contains(where: waiting)
+    }
+    try await g1Wait("the finished plate and lamps") {
+        window.displayIfNeeded()
+        return !TECompactPlate.hasPendingLamps && window.contentView.map { !waiting($0) } != false
+    }
     let available = try await SCShareableContent.current
     let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber },
                                 "Window \(window.windowNumber) is missing from ScreenCaptureKit's shareable content")
@@ -63,6 +77,12 @@ struct HostedDesignCapture {
             XCTFail("ScreenCaptureKit: \(failure.domain) (\(failure.code)): \(failure.localizedDescription)")
             throw error
         }
+        return try record(image, frame: frame, scale: scale, appearance: window.effectiveAppearance,
+                          scenario: scenario, locale: locale)
+    }
+
+    func record(_ image: CGImage, frame: CGRect, scale: CGFloat, appearance: NSAppearance,
+                scenario: String, locale: String) throws -> [String: Any] {
         let bitmap = NSBitmapImageRep(cgImage: image)
         var colours: [NSColor] = []
         for row in 1...9 {
@@ -93,7 +113,7 @@ struct HostedDesignCapture {
             "headSHA": headSHA,
             "macOSVersion": ProcessInfo.processInfo.operatingSystemVersionString,
             "displayScale": Double(scale),
-            "appearance": window.effectiveAppearance.name.rawValue,
+            "appearance": appearance.name.rawValue,
             "locale": locale,
             "windowSizePoints": ["width": Double(frame.width), "height": Double(frame.height)],
             "imageSizePixels": ["width": image.width, "height": image.height],

@@ -325,7 +325,7 @@ func TestAMigratedKeyIsTestedAndRefreshedForEachProviderAndRegion(t *testing.T) 
 
 func TestKeychainFailuresSendNothingAndKeepTheEntry(t *testing.T) {
 	for status, want := range map[string]string{"denied": "keychain_not_found", "canceled": "keychain_not_found", "not_found": "keychain_not_found",
-		"interaction_required": "keychain_not_found", "save_unconfirmed": "key_save_unconfirmed", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "temporarily_unavailable": "timeout", "ok": "keychain_not_found"} {
+		"interaction_required": "keychain_not_found", "save_unconfirmed": "key_save_unconfirmed", "removal_unfinished": "key_removal_unfinished", "timeout": "timeout", "error": "timeout", "app_required": "timeout", "temporarily_unavailable": "timeout", "ok": "keychain_not_found"} {
 		t.Run(status, func(t *testing.T) {
 			isolateHome(t)
 			ks := &keyServer{body: zaiOKBody}
@@ -594,6 +594,26 @@ func TestSavedGenerationChangesExactlyWithARecordedSave(t *testing.T) {
 	}
 	if record := ReadManualKeyRecord(dir, "zai"); record.Generation != nil {
 		t.Fatal("an unreadable record has a count")
+	}
+}
+
+// An entry that nobody can use (#4291) was still saved once. Its count is known, so the app can tell whether the save
+// that replaces it was recorded, also when the counter file was lost.
+func TestSavedGenerationOfAnUnusableEntryIsKnown(t *testing.T) {
+	isolateHome(t)
+	dir := t.TempDir()
+	entry := `{"schemaVersion":1,"providers":{"zai":{"key":"two words","generation":5}}}`
+	if err := os.WriteFile(ManualKeyPath(dir), []byte(entry), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if record := ReadManualKeyRecord(dir, "zai"); record.Generation == nil || *record.Generation != 5 {
+		t.Fatalf("record = %+v", record)
+	}
+	if err := KeepManualKeyInKeychain(dir, "zai", "global"); err != nil {
+		t.Fatal(err)
+	}
+	if record := ReadManualKeyRecord(dir, "zai"); record.Generation == nil || *record.Generation <= 5 {
+		t.Fatalf("the replacing save repeats a count: %+v", record)
 	}
 }
 

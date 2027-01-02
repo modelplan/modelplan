@@ -609,6 +609,38 @@ test('without a recommendation the native frame still accepts published tiers fo
   expect(await lastFrame(page)).toHaveProperty('previewTier', 'H');
 });
 
+// #4062: a publication can still name a level for a model it has not scored on the current benchmark.
+for (const locale of ['en', 'zh-CN']) {
+  test(`#4062 no level of an unscored model is recommended on the knob, key or small display, ${locale}`, async ({ page }) => {
+    for (const observed of [true, false]) {
+      const data = teEdgeFixture('models-unscored-levels');
+      for (const model of [...data.details.publication.models, ...data.details.publishedModels]) {
+        if (model.id !== 'comparison-0') continue;
+        model.recommended = 'medium';
+        model.efforts.find(level => level.effort === 'medium').star = true;
+      }
+      const deck = await open(page, { native: true, data: observed ? data : withoutCurrentEfforts(data),
+        load: { appearance: { ...appearance, theme: 'day', locale } } });
+      for (const part of ['key-page-models', 'key-model-1']) {
+        await deck.do.press(part);
+        await deck.do.release();
+      }
+      await expect(page.locator('[data-role=te-no-score]')).toBeVisible();
+      const frame = await lastFrame(page);
+      expect(frame).not.toHaveProperty('recommendedTier');
+      const key = frame.legends.find(legend => legend.partId === 'key-model-1');
+      expect(key).not.toHaveProperty('recommended');
+      // The level in use is shown as what it is; with none known the key names no level.
+      expect(key.detail).toBe(observed ? 'M' : '');
+      await expect(page.locator('[data-role=te-detent].recommended')).toHaveCount(0);
+      // The other models' keys keep their own stars.
+      await expect(page.locator('[data-role=te-model-key]').first().locator('.star')).toHaveCount(0);
+      await expect(page.locator('[data-role=te-dot] .star')).toHaveCount(0);
+      await expect(page.locator('[data-role=te-dot]')).not.toContainText(locale === 'en' ? 'Recommended' : '推荐');
+    }
+  });
+}
+
 test('the native frame carries a published fallback separately from current and recommended tiers', async ({ page }) => {
   const { data } = fixture('normal');
   for (const model of [...data.details.publication.models, ...data.details.publishedModels ?? []]) {

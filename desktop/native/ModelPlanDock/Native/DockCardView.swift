@@ -346,6 +346,7 @@ import CryptoKit
     public override init(frame:NSRect){super.init(frame:frame)}
     required init?(coder:NSCoder){fatalError()}
     private let plate = TECompactPlate()
+    public var isWaitingForTEPlate: Bool { plate.hasPendingPicture }
     public override var isFlipped:Bool{true}
     public override func hitTest(_ point:NSPoint)->NSView?{
         guard let hit=super.hitTest(point) else{return nil}
@@ -862,7 +863,7 @@ import CryptoKit
             let line = field(emptyReason.id, emptyReason.value, x: left, baseline: headline, width: right - left,
                              large: true, colour: style.ink, wraps: true)
             basisBaseline += line.lastLineOffset
-            if let hint = value.rows.first(where: { $0.id == "empty-hint" }) {
+            for hint in value.rows where hint.id == "empty-hint" || hint.id == "empty-step" {
                 greyLine(hint.id, hint.value, wraps: true)
             }
         } else if let sentence = value.rows.first(where: { $0.id == "te.conclusion" })?.value {
@@ -937,10 +938,8 @@ import CryptoKit
             let rowID = "row." + row.id
             if row.kind == .quota || row.kind == .extraQuota {
                 _ = field(rowID + ".label", row.label, x: left, baseline: y, width: 34, colour: style.muted)
-                let amount = row.remainingFraction.map { "\(Int(($0 * 100).rounded()))%" }
                 let valueX = max(48, left + min(34, width(row.label, small)) + 4)
-                _ = field(rowID + ".value", row.value.hasSuffix("%") ? amount ?? row.value : row.value,
-                          x: valueX, baseline: y, width: 82 - valueX, colour: style.muted)
+                _ = field(rowID + ".value", row.value, x: valueX, baseline: y, width: 82 - valueX, colour: style.muted)
                 if row.remainingFraction != nil { drawBar(row, main: false, baseline: y) }
                 _ = field(rowID + ".detail", row.detail, x: 148, baseline: y, width: 78, colour: style.muted, align: .right)
             } else if row.kind == .notice {
@@ -1081,7 +1080,7 @@ import CryptoKit
         NSColor.clear.setFill();bounds.fill(using:.copy)
         if let dark = style.aluminiumDark,
            let image = plate.image(.card, size: bounds.size, radius: style.plateRadius, dark: dark,
-                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: []) {
+                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: [], redraw: self) {
             image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
             style.background.setFill()

@@ -8,6 +8,7 @@ import { edgeClock, teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
+import { modelKeyComparison } from '../page-states-fixture.mjs';
 
 test.use({ timezoneId: 'UTC' });
 
@@ -209,6 +210,24 @@ const laterWeek = now => scene([sub('codex', { observed: after(-1, now),
   windows: [win('five', { reset: after(120, now) }), win('week', { reset: after(4 * 1440, now) })] })],
 { scope: 'codex', history: true, now });
 
+/* ---------- a run-out beside an announced reset (#4668) ---------- */
+
+const THU_1600 = '2026-12-24T16:00:00Z';
+const FRI_1600 = '2026-12-25T16:00:00Z';
+/** A row's words as one sentence. */
+const whole = (id, locale) => ROW.get(id)[locale === 'en' ? 'en' : 'zh'];
+/** An announced reset that ends at `through`, for both subscriptions of the Codex plan. */
+function announcedBy(through) {
+  const event = resetEvent('announced', through);
+  event.schedule = { from: after(-360, through), through, precision: 'window' };
+  return event;
+}
+/** The subscription and forecasts of `early`, with an announced reset before its regular one. */
+const beforeAnnouncement = ([subscription, options], through) =>
+  [subscription, { ...options, resetEvents: [announcedBy(through)] }];
+const hoverAndSpeech = async d => flat((await d.page.locator('[data-role=te-screen] :is([title], [aria-label])')
+  .evaluateAll(all => all.flatMap(element => [element.title, element.getAttribute('aria-label') ?? '']))).join(' '));
+
 /* ---------- the states ---------- */
 
 const CHANGE = 'the change after #2501 (issue #3016)';
@@ -219,6 +238,7 @@ const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
 const zh = pr => ({ 'zh-CN': pr });
 const NOT_BUILT = both(PAGE_4205);
+const ANNOUNCED_BESIDE_RUN_OUT = both('#4668');
 /** One statement of the All view's fourth column. */
 const column = (id, open) => check('column 4 says it', async d => { await open(d); await statement(d, id); }, NOT_BUILT);
 /** A statement beside a window of one subscription. */
@@ -233,6 +253,8 @@ const shows = (id, what) => check('the row says it', async d => {
 }, NOT_BUILT);
 /** One thing a state must do. `differs` names the languages where main does not do it yet, and who will change that. */
 const check = (name, run, differs = {}) => ({ name, run, differs });
+// A check that opens several Decks or measures a different viewport needs its own page.
+const separate = (name, run) => ({ ...check(name, run), separate: true });
 
 const justReset = (id, view) => ['week', 'five'].map((kind, index) =>
   check(`the ${kind} window just reset`, async d => {
@@ -279,6 +301,9 @@ const STATES = {
     windows: [win('five', { left: 0, reset: HOURS_2 }), win('week')] })])))],
   'all-model-used-up': [column('all-model-used-up', d => d.open(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })])))],
+  'all-models-used-up': [column('all-models-used-up', d => d.open(scene([sub('claude', {
+    windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' }),
+      win('week', { left: 0, reset: HOURS_2, model: 'sonnet' })] })])))],
   'all-paid-use': [column('all-paid-use', d => d.open(scene([overage()])))],
   'all-just-reset': justReset('all-just-reset', subscription => scene([subscription])),
   'all-cannot-tell': [column('all-cannot-tell', d => d.open(scene([sub('codex')])))],
@@ -349,10 +374,12 @@ const STATES = {
   ],
   'today-used': [shows('today-used', () => dayRows())],
   'today-late': [shows('today-late', () => dayRows())],
+  'today-failed': [shows('today-failed', () => dayRows())],
   'today-nothing': [shows('today-nothing', () => dayRows())],
   'today-no-reading': [shows('today-no-reading', () => dayRows({ observed: '2026-12-22T23:10:00Z' }))],
   'today-incomplete': [shows('today-incomplete', () => dayRows())],
   'days-used': [shows('days-used', () => laterWeek('2026-12-30T10:40:00Z'))],
+  'days-late': [shows('days-late', () => laterWeek('2026-12-30T10:40:00Z'))],
   'days-incomplete': [shows('days-incomplete', () => dayRows())],
   'days-first': [
     check('no row of days', async d => {
@@ -844,14 +871,14 @@ const STATES = {
     check('the amount', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.reads(`${ROWS} .te-payg-value b`, words('prepaid-balance', d.locale)[0].split(' ')[0]);
-    }, en(CHANGE)),
+    }),
     check('the opened row shows the balance', async d => {
       await d.open(scene([sub('gemini', wallet)], { history: true }));
       await d.openRow('Gemini CLI');
       await d.says(words('prepaid-balance', d.locale)[0].split(' ')[0]);
     }),
     // #3289: the engine writes all three; a kept balance says the day it was read.
-    check('the opened row names the balance and when it was read', async d => {
+    separate('the opened row names the balance and when it was read', async d => {
       const label = words('prepaid-balance', d.locale)[0].replace(/^\S+ /, ''), read = d.locale === 'en' ? 'last read' : '上次成功';
       for (const [extra, when] of [[{}, '10:39'], [{ failure: 'network', observed: SEEN_0920 }, '09:20'],
         [{ failure: 'network', observed: SEEN_1218 }, '12/18 09:20'], [{ failure: 'http_401', observed: SEEN_0920 }, '09:20']]) {
@@ -862,7 +889,7 @@ const STATES = {
       }
     }),
     // #3289: a kept balance is a kept number, so a failed sign-in follows the row of a reading that asks the user to act.
-    check('a failed sign-in keeps the grey balance and says what grey means', async d => {
+    separate('a failed sign-in keeps the grey balance and says what grey means', async d => {
       const row = 'failed-reading-user-must-act';
       const colour = () => d.page.locator('[data-role=quota-home-balance] .te-payg-value b').evaluate(node => getComputedStyle(node).color);
       await d.open(opened(sub('gemini', wallet), { history: true }));
@@ -881,7 +908,7 @@ const STATES = {
       await d.open(opened(sub('gemini', wallet), { history: true }));
       expect(await d.glass()).not.toMatch(/\$\d/);
     }, both(CHANGE)),
-    check('both spend notes fit beside their Usage links', async d => {
+    separate('both spend notes fit beside their Usage links', async d => {
       await d.page.setViewportSize({ width: 580, height: 528 });
       await d.open(opened(sub('gemini', wallet), { history: true }));
       await d.says(words('prepaid-balance', d.locale)[1]);
@@ -897,7 +924,7 @@ const STATES = {
         expect(bounds.right).toBeLessThan((await link.boundingBox()).x);
       }
     }),
-    check('the spend notes leave room for the share and Usage link', async d => {
+    separate('the spend notes leave room for the share and Usage link', async d => {
       await d.page.setViewportSize({ width: 580, height: 528 });
       await d.open(scene([sub('gemini', wallet), sub('codex'), sub('claude')], { scope: 'gemini', history: true }));
       const rows = '[data-role=quota-home-single-usage]';
@@ -1059,7 +1086,7 @@ const STATES = {
       const now = '2026-12-30T10:00:00Z';
       await d.open({ ...scene([], { now }), data: teEdgeFixture('capture-date-reset-today', now) });
       await d.says(words('date-reset-today', d.locale)[0], '.te-quota-conclusion [data-announced]');
-    }, both('#4288')),
+    }),
   ],
   'format-step-no-updater': [
     check('the manual step and the sole button', async d => {
@@ -1154,6 +1181,78 @@ const STATES = {
       await d.openRow(LONG_NAME);
     }),
   ],
+  'all-monthly-amount-no-limit': [
+    check('the monthly amount template keeps the amount and the month', async d => {
+      const [amount] = words('all-monthly-amount-no-limit', d.locale);
+      expect(amount).toContain('{amount}');
+      expect(amount).toContain(d.locale === 'en' ? 'month' : '本月');
+    }),
+    check('both no-limit labels', async d => {
+      const month = win('month', { left: null, reset: null });
+      const what = scene([sub('codex', { windows: [month] })]);
+      what.data.projection.rows[0].accounts[0].windows[0].limitKey = 'credits';
+      await d.open(what);
+      const [, status] = words('all-monthly-amount-no-limit', d.locale);
+      await d.says(status, ROWS);
+      await d.says(status, LINE);
+    }, both('#4637')),
+  ],
+  'key-removal-unfinished': [
+    check('the question mark, cause and next step for a kept reading', async d => {
+      // Supply the removal failure as a user action with the engine's own cause and step.
+      const what = opened(failed('other', { state: 'needs_action' }));
+      const failure = what.data.projection.rows[0].accounts[0].lastFailure;
+      const [, enCause, enStep] = words('key-removal-unfinished', 'en');
+      const [, zhCause, zhStep] = words('key-removal-unfinished', 'zh-CN');
+      Object.assign(failure, {
+        class: 'user_must_act', action: 'open_settings_consent',
+        text: { en: enCause, zh: zhCause }, nextStep: { en: enStep, zh: zhStep },
+      });
+      await d.open(what);
+      const [badge, cause, step] = words('key-removal-unfinished', d.locale);
+      expect(await d.texts('.te-lower .te-badge')).toEqual([badge]);
+      await d.says(cause, LINE);
+      await d.says(step, '.te-lower');
+    }, both('#4633')),
+  ],
+  'quota-model-key-comparison': [
+    check('the model comparison on Quota', d => modelKeyComparison(d, 'quota', expect), both('#4646')),
+  ],
+  'all-early-announced-reset': [
+    check('column 4 and its hover name both times', async d => {
+      await d.open(overviewOf(beforeAnnouncement(early(2 * 1440), FRI_1600)));
+      const [statementWords, detail, announced] = words('all-early-announced-reset', d.locale);
+      await d.says(statementWords);
+      await d.says(detail);
+      expect(await hoverAndSpeech(d)).toContain(announced);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'one-early-announced-reset': [
+    check('both times beside the window', async d => {
+      await d.open(opened(...beforeAnnouncement(early(2 * 1440), FRI_1600)));
+      for (const clause of words('one-early-announced-reset', d.locale)) await d.says(clause);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'conclusion-run-out-announced-reset': [
+    check('one line with both times', async d => {
+      await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut, resetEvents: [announcedBy(THU_1600)] }));
+      await d.says(fill(whole('conclusion-run-out-announced-reset', d.locale), 'Codex'), LINE);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'run-out-one-announced-reset': [
+    check('the line without a name', async d => {
+      await d.open(opened(runningOut(),
+        { forecasts: { codex: { week: '2026-12-26T11:30:00Z' } }, resetEvents: [announcedBy(THU_1600)] }));
+      await d.says(whole('run-out-one-announced-reset', d.locale), LINE);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'run-out-announced-reset-hover': [
+    check('the full sentence in the hover', async d => {
+      await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut, resetEvents: [announcedBy(THU_1600)] }));
+      expect(await hoverAndSpeech(d))
+        .toContain(fill(whole('run-out-announced-reset-hover', d.locale), 'Codex'));
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
 };
 
 const LONG_NAME = 'Synthetic subscription with a very long display name';
@@ -1197,11 +1296,14 @@ test('every state of the table has its checks, and every expected failure its no
 
 for (const row of table) for (const locale of LOCALES) {
   const checks = STATES[row.id] ?? [];
-  const passing = checks.filter(c => !c.differs[locale]);
+  const passing = checks.filter(c => !c.differs[locale] && !c.separate);
   if (passing.length) test(`state ${row.id} (${locale})`, async ({ page }) => {
     // The wallet checks reopen the Deck for several readings, sign-in failures and spend layouts.
     if (row.id === 'prepaid-balance') test.slow();
     for (const c of passing) await test.step(c.name, () => c.run(deck(page, locale)));
+  });
+  for (const c of checks.filter(c => c.separate)) test(`state ${row.id} (${locale}), ${c.name}`, async ({ page }) => {
+    await c.run(deck(page, locale));
   });
   for (const c of checks.filter(c => c.differs[locale])) test(`state ${row.id} (${locale}), differs: ${c.name}`, async ({ page }) => {
     test.fail(true, `main differs from design v5; changed by ${c.differs[locale]}`);

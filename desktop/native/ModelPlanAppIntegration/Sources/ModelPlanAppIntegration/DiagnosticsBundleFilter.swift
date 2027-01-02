@@ -179,7 +179,7 @@ public enum DiagnosticsBundleFilter {
         "cache_unavailable", "scope_not_decided", "file_missing", "file_unreadable", "file_linked", "no_key", "not_signed_in",
         "login_expired", "unsupported_login", "region_refused", "keychain_unset", "keychain_denied",
         "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable", "no_plan", "no_limits",
-        "http_401", "saved_key_refused", "key_save_unconfirmed", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
+        "http_401", "saved_key_refused", "saved_key_waits", "key_save_unconfirmed", "key_removal_unfinished", "http_403", "http_429", "http_5xx", "timeout", "network", "parse_error", "schema_changed", "other",
     ]
 
     /// #2986: the words `doctor readers --json` has for the GLM sign-in branch (`zcodeLogin`) and for one route's
@@ -203,7 +203,7 @@ public enum DiagnosticsBundleFilter {
         "reason": .value(.oneOf([
             "ready", "not_detected", "not_selected", "consent_required", "consent_denied", "consent_outdated",
             "privacy_off", "privacy_passive", "cleanup_pending", "native_off", "file_unreadable", "keychain_required",
-            "last_login_expired", "history_off",
+            "last_login_expired", "history_off", "not_verified",
         ])),
     ])
     static let doctorShape: Shape = .object([
