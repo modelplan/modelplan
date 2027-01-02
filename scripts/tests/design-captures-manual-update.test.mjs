@@ -13,12 +13,12 @@ import { harnessText } from "./design-captures-helpers.mjs";
 const registry = readCaptures();
 
 test("manual update results and refresh counts cover both finishes and languages (#3687)", () => {
-  const about = ["about-automatic-off-current", "about-automatic-off-failed", "about-restart-tried", "about-automatic-off-offered"];
+  const general = ["general-automatic-off-current", "general-automatic-off-failed", "general-restart-tried", "general-automatic-off-offered"];
   const pictures = (names) => names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${name}-${finish}-${locale}.png`)));
   const te = registry.scenarios["2487-te-settings"];
   assert.deepEqual(te.outputs, ["manifest.json",
-    ...pictures([...about, "diagnostics-deck-refresh-all", "diagnostics-single-refresh", "diagnostics-deck-refresh-skipped"])]);
+    ...pictures([...general, "diagnostics-deck-refresh-all", "diagnostics-single-refresh", "diagnostics-deck-refresh-skipped"])]);
   assert.ok(registry.surfaces.find((s) => s.path === "desktop/native/ModelPlanSettings/Sources/")
     .scenarios.includes("2487-te-settings"));
   assert.ok(harnessText(te).includes("func " + te.filter.split("/")[1] + "()"));

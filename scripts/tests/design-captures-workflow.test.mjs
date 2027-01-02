@@ -425,11 +425,13 @@ for (const empty of [false, true]) {
   });
 }
 
+// The verifier on #4232's base names the About page that this head's verifier names General.
 function pilotInventory(basePilot) {
-  const scenes = ["about-current", "about-checking", "about-available", "about-automatic-off", "about-updater-unavailable",
-    "about-after-read", "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
+  const page = basePilot ? "about" : "general";
+  const scenes = [...["current", "checking", "available", "automatic-off", "updater-unavailable", "after-read"].map((state) => `${page}-${state}`),
+    "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
     "te-deck-closed-read", "te-deck-alerts-read"];
-  if (!basePilot) scenes.push("about-failed", "te-deck-alerts-summary");
+  if (!basePilot) scenes.push(`${page}-failed`, "te-deck-alerts-summary");
   const ids = scenes.flatMap((scene) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${scene}-${finish}-${locale}`)));
   return ids.map((scenarioID) => {

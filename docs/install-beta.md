@@ -23,7 +23,7 @@ In Finder, open **Applications** and double-click **ModelPlan.app**. If macOS as
 
 By default, ModelPlan checks the beta update feed automatically and offers available updates. You choose whether to install each update. The bundled CLI updates with the app.
 
-To check now, choose **Settings > About > Check for updates**. To turn off automatic checks, switch off **Check for updates automatically** in **Settings > General**.
+To check now, choose **Settings > General > Check for Updates**. To turn off automatic checks, switch off **Check for updates automatically** in **Settings > General**.
 
 ## Where data lives
 
@@ -52,6 +52,6 @@ Removing the app also removes its bundled CLI. Separately installed ModelPlan pl
 
 ## Send beta feedback
 
-Open the [Mac beta feedback form](https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml) to report what happened and what you expected. In the app, choose **Settings > About > Copy diagnostics**, review the output, and paste it into the form. Some fields may be empty or `unknown`; you can still send feedback if diagnostics are unavailable.
+Open the [Mac beta feedback form](https://github.com/modelplan/modelplan/issues/new?template=beta-feedback.yml) to report what happened and what you expected. Choose **Settings > Diagnostics > Export Diagnostics Bundle…**, review the file, and attach it to the form if you wish. You can send feedback without the file.
 
 Issues are public. Never paste tokens, account emails or raw provider responses, including in reproduction steps or diagnostics.

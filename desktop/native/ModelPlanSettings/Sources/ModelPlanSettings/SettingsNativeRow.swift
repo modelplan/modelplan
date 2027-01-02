@@ -23,7 +23,7 @@ public extension SettingsPageContext {
         return parts.joined(separator: " · ")
     }
 
-    /// Both About views use the updater's date and the same local calendar. Sparkle stamps that date when a check
+    /// Both update views use the updater's date and the same local calendar. Sparkle stamps that date when a check
     /// starts and again when it ends, whether or not it failed, so after a failed check it is the time of an attempt.
     func updateCheckDateText(language: SettingsLanguage, automatic: Bool) -> String {
         guard let date = lastUpdateCheckDate else { return "" }
@@ -240,7 +240,7 @@ public extension SettingsPageContext {
                 retireControls(); let button = SettingsActionControl(key: key); surfaceAction = button
                 button.onInvoke = { onSurfaceAction($0, action) }; controls.addArrangedSubview(button)
             }
-            let reveals = key == .exportDiagnostics && context.diagnosticsExportFile != nil
+            let reveals = key == .exportDiagnostics && row.availability == .readOnly && context.diagnosticsExportFile != nil
             let showInFinder = SettingsWords.text("Show in Finder", "在访达中显示", language)
             surfaceAction?.title = key == .diagnostics ? SettingsWords.text("Copy diagnostics", "复制诊断信息", language)
                 : key == .updateStatus ? SettingsWords.text("Check for updates", "检查更新", language)
@@ -249,7 +249,7 @@ public extension SettingsPageContext {
                 && (key != .clearAppCache || context.capabilities.appCacheClearAvailable)
                 && (key != .updateStatus || (context.capabilities.updateServiceAvailable && context.updateState != .checking))
                 && (![.exportDiagnostics, .exportDiagnosticsAbout].contains(key) || reveals || context.capabilities.diagnosticsExportAvailable)
-            if key == .exportDiagnosticsAbout && context.diagnosticsExportFile != nil {
+            if (key == .exportDiagnosticsAbout || (key == .exportDiagnostics && row.availability != .readOnly)) && context.diagnosticsExportFile != nil {
                 if revealAction == nil {
                     let button = SettingsActionControl(key: key); revealAction = button
                     button.setAccessibilityIdentifier("settings.diagnostics.showInFinder")

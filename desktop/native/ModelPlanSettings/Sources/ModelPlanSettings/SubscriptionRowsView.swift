@@ -97,6 +97,9 @@ import ModelPlanWire
         self.configuration = configuration
         super.init(frame: .zero)
         orientation = .vertical; alignment = .leading; spacing = 8
+        if configuration.look != nil {
+            edgeInsets = .init(top: 8, left: 0, bottom: 8, right: 0)
+        }
         setAccessibilityIdentifier("subscriptions.rows")
         build()
     }
@@ -109,9 +112,11 @@ import ModelPlanWire
     /// Scroll the row into view (after the host showed the pane).
     func scrollToRow(_ id: String) {
         guard let view = rowViews[id] else { return }
-        let height = min(view.bounds.height, view.enclosingScrollView?.contentSize.height ?? view.bounds.height)
+        let available = view.enclosingScrollView?.contentSize.height ?? view.bounds.height
+        let height = min(view.bounds.height, max(1, available - 16))
         let top = view.isFlipped ? view.bounds.minY : view.bounds.maxY - height
-        view.scrollToVisible(NSRect(x: 0, y: top, width: view.bounds.width, height: height))
+        let visible = NSRect(x: 0, y: top, width: view.bounds.width, height: height)
+        view.scrollToVisible(visible.insetBy(dx: 0, dy: -8))
     }
     /// Put the keyboard selection back on a row after the host redrew the list (a ⌥↑ / ⌥↓ move rebuilds every row).
     func restoreKeyboardFocus(_ id: String) {
@@ -161,8 +166,21 @@ import ModelPlanWire
         if let help, !enabled { value.toolTip = text(help); value.setAccessibilityHelp(text(help)) }
         return value
     }
-    /// The window's groups have no lines between their rows.
-    private func divider() { if configuration.look == nil { fullWidth(SettingsGrid.divider()) } }
+    private func divider() {
+        let line = SettingsGrid.divider()
+        if configuration.look != nil, let previous = arrangedSubviews.last {
+            setCustomSpacing(0, after: previous)
+            let inset = NSStackView(views: [line])
+            inset.orientation = .vertical
+            inset.alignment = .leading
+            inset.edgeInsets = .init(top: 0, left: Self.hostedTextInset, bottom: 0, right: 0)
+            line.widthAnchor.constraint(equalTo: inset.widthAnchor, constant: -Self.hostedTextInset).isActive = true
+            fullWidth(inset)
+            setCustomSpacing(0, after: inset)
+        } else {
+            fullWidth(line)
+        }
+    }
 
     private func build() {
         let model = configuration.model
@@ -184,9 +202,6 @@ import ModelPlanWire
         }
         for (index, row) in model.added.enumerated() {
             addedRow(row)
-            if configuration.look != nil, index < model.added.count - 1, let line = rowViews[row.id] {
-                setCustomSpacing(2 * Self.hostedPadding, after: line)
-            }
             if index < model.added.count - 1 { divider() }
         }
         if model.added.contains(where: { !$0.isPending }) {
@@ -356,7 +371,11 @@ import ModelPlanWire
     }
 
     private func capabilityHeader() -> NSView {
-        let flex = NSView(); flex.translatesAutoresizingMaskIntoConstraints = false
+        let heading = configuration.look == nil ? "" : WireCatalogue.sentence("settings.namePlan", locale: language.rawValue)!
+        let flex = NSTextField(labelWithString: heading)
+        flex.font = .systemFont(ofSize: 10)
+        flex.textColor = .secondaryLabelColor
+        flex.translatesAutoresizingMaskIntoConstraints = false
         flex.setContentHuggingPriority(.init(1), for: .horizontal); flex.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         var views: [NSView] = [SettingsGrid.spacer(configuration.look == nil ? SettingsGrid.mark : Self.hostedMark), flex]
         for part in ReaderCapability.allCases {
@@ -392,8 +411,9 @@ import ModelPlanWire
         guard let capability = row.capability else { return [] }
         return shownCapability(row, capability).cells.map { cell in
             let paused = cell == Self.pausedQuota
-            let word = NSTextField(labelWithString: text(cell.tableWord))
-            word.font = .systemFont(ofSize: 11); word.lineBreakMode = .byTruncatingTail
+            let word = NSTextField(wrappingLabelWithString: text(cell.tableWord))
+            word.font = .systemFont(ofSize: 11)
+            wrappingLabels.append(word)
             word.textColor = cell.isProblem ? .labelColor : .secondaryLabelColor
             word.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             var views: [NSView] = []
@@ -410,8 +430,11 @@ import ModelPlanWire
             stack.translatesAutoresizingMaskIntoConstraints = false
             stack.widthAnchor.constraint(equalToConstant: capabilityWidth(cell.capability)).isActive = true
             stack.setAccessibilityIdentifier("subscriptions.cap." + cell.capability.rawValue + "." + row.id)
+            stack.setAccessibilityElement(true)
+            stack.setAccessibilityRole(.staticText)
             stack.setAccessibilityLabel(paused ? text(.hiddenReadingPaused) : text(cell.capability.title) + ": " + text(cell.tableWord))
-            stack.toolTip = text(cell.detail ?? cell.word)   // the column is narrow; a long word is truncated in the cell but whole here
+            word.setAccessibilityElement(false)
+            stack.toolTip = text(cell.detail ?? cell.word)
             if let detail = cell.detail { stack.setAccessibilityHelp(text(detail)) }
             return stack
         }
@@ -519,7 +542,7 @@ import ModelPlanWire
         for (step, symbol) in [(up, "arrow.up"), (down, "arrow.down")] {
             // A picture, not a letter: a 26 pt column cannot hold a bordered text button without clipping it.
             step.title = ""; step.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
-            step.imagePosition = .imageOnly; step.bezelStyle = .smallSquare; step.controlSize = .small
+            step.imagePosition = .imageOnly; step.bezelStyle = .smallSquare; step.controlSize = .regular
             step.translatesAutoresizingMaskIntoConstraints = false
             step.widthAnchor.constraint(equalToConstant: SettingsGrid.step).isActive = true
         }

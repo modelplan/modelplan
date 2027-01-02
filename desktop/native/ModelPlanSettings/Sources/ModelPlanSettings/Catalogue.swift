@@ -408,7 +408,7 @@ public enum SettingsCatalogue {
                     if c.v1NormalEntry && [.automaticUpdates, .updateChannel].contains(key) && (!c.capabilities.updateServiceAvailable || c.unavailableControls[key] != nil) { return nil }
                     // No dead control: the export row appears once the app can write the file.
                     if c.v1NormalEntry && key == .exportDiagnosticsAbout && !c.capabilities.diagnosticsExportAvailable { return nil }
-                    guard let d = byKey[key] else { return nil }
+                    guard let d = byKey[isTE && key == .exportDiagnostics ? .exportDiagnosticsAbout : key] else { return nil }
                     let title: SettingsText
                     switch (isTE, key) {
                     case (true, .dockEdge): title = .init("Position", "位置")
@@ -427,7 +427,7 @@ public enum SettingsCatalogue {
                     }
                     guard baseMatches || (perSubscription && !subs.isEmpty) else { return nil }
                     let subtitle: SettingsText
-                    let rowAvailability = availability(key, c)
+                    let rowAvailability = availability(d.key, c)
                     if let reason = c.unavailableControls[key] {
                         subtitle = reason
                     } else if [.exportDiagnostics, .exportDiagnosticsAbout].contains(key), let file = c.diagnosticsExportFile {
@@ -592,7 +592,7 @@ public enum SettingsCatalogue {
         case .updateStatus: return .text(c.updateState.rawValue)
         case .updateChannel: return choices(p.updateChannel)
         case .updateChannelSummary: return .text(p.updateChannel == .stable ? SettingsText("Stable", "正式版").value(p.language) : SettingsText("Beta", "测试版").value(p.language))
-        case .exportDiagnostics: return .text(SettingsText("About › Export diagnostics…", "关于 › 导出诊断包…").value(p.language))
+        case .exportDiagnostics: return isTE ? .action(nil) : .text(SettingsText("About › Export diagnostics…", "关于 › 导出诊断包…").value(p.language))
         case .exportDiagnosticsAbout: return .action(nil)
         }
     }

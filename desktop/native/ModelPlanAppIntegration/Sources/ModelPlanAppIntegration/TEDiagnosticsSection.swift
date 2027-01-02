@@ -7,7 +7,6 @@ import ModelPlanWire
 
 /// P2-42 Diagnostics (its own page, as in the signed prototype): one line per subscription with how it is read, its
 /// state and the last read time; the recent refreshes; and the help links for the three common authorisation problems.
-/// Exporting the diagnostics package is on the About page, so this page only points there.
 @MainActor final class TEDiagnosticsSection: NSObject, TESettingsSection {
     let page: TESettingsPage
     private let editor: SettingsEditor
@@ -67,7 +66,7 @@ import ModelPlanWire
         case "runtime_missing": return tool == SettingsConnectionTool.antigravity.rawValue ? t("未运行", "Not running") : t("缺少运行环境", "No runtime")
         case "timeout": return t("读取超时", "Timed out")
         case "rpc_error": return t("服务出错", "Service error")
-        case "closed": return t("原因未知", "Unknown reason") // #3001: the engine does not know why it closed
+        case "closed": return WireCatalogue.sentence("settings.unknownCause", locale: t.english ? "en" : "zh-CN")!
         case "http_5xx": return t("服务不可用", "Service down")
         case "http_429": return t("请求太频繁", "Rate limited")
         case "schema_changed", "unknown_store_format": return t("格式变了", "New format")
@@ -225,7 +224,8 @@ import ModelPlanWire
                 return [tool, label, String(number)]
             }
         }
-        let key = [[p.language.rawValue, summary]] + values + attempts + counts
+        let key = [[p.language.rawValue, summary, c.diagnosticsExportFile?.path ?? "",
+                    String(c.capabilities.diagnosticsExportAvailable)]] + values + attempts + counts
         guard key != structure else { return }
         structure = key
         let zai = Bundle.main.object(forInfoDictionaryKey: "zaiMarkEnabled") as? Bool ?? false
@@ -252,6 +252,7 @@ import ModelPlanWire
         var groups: [TESettingsGroup] = [
             .init(id: "readers", title: t("订阅读取", "READINGS"),
                   content: TEWindowTable(heading: readerHeading, detail: summary, rows: readerRows, history: false, finish: finish)),
+            feedback(p, t),
         ]
         if !counts.isEmpty {
             let rows = counts.map { TEWindowTable.Row(name: $0[0], status: $0[1], time: $0[2]) }
@@ -271,11 +272,42 @@ import ModelPlanWire
                        "Claude Code keeps its sign-in in the Keychain; macOS asks once, choose Always Allow"), t("说明 ↗", "Details ↗")),
                 help("signin", Self.signedOutTitle(t), t("在那个工具里重新登录，再到订阅里点“重试”", "Sign in again in that tool, then press Retry in Subscriptions"), t("说明 ↗", "Details ↗")),
             ]),
-            .init(id: "foot", content: TEWindowFooter(
-                t("想发给我们看：关于 › 导出诊断…", "To send it to us: About › Export Diagnostics…"), finish: finish)),
         ])
         page.setGroups(groups)
     }
 
+    private func feedback(_ p: SettingsPreferences, _ t: TESettingsText) -> TESettingsGroup {
+        let context = editor.context
+        func button(_ title: String, _ action: Selector) -> NSButton {
+            let key = TEWindowFrame.makeKey(title, style: .grey, finish: finish)
+            key.target = self
+            key.action = action
+            key.setAccessibilityLabel(title)
+            return key
+        }
+        let locale = p.language.rawValue
+        let export = button(WireCatalogue.sentence("settings.exportBundle", locale: locale)!, #selector(exportDiagnostics))
+        var controls: [NSView] = [export]
+        var finder: [NSView] = []
+        var note = WireCatalogue.sentence("settings.exportNote", locale: locale)!
+        if context.diagnosticsExportFile != nil {
+            let reveal = button(t("在访达中显示", "Show in Finder"), #selector(showExport))
+            finder.append(reveal)
+            controls.insert(reveal, at: 0)
+            let rows = try? SettingsCatalogue.rows(preferences: p, context: context, paneID: "diagnostics", structure: .te)
+            note = rows?.first { $0.key == .exportDiagnostics }?.subtitle.value(p.language) ?? note
+        }
+        return .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
+            .init(id: "export", title: t("导出诊断", "Export diagnostics"), note: note, controls: controls,
+                  enabled: context.capabilities.diagnosticsExportAvailable, alwaysEnabled: finder, noteStyle: .path),
+            .init(id: "feedback", title: t("发送反馈", "Send feedback"),
+                  note: WireCatalogue.sentence("settings.feedbackNote", locale: locale)!,
+                  controls: [button(t("发送反馈…", "Send Feedback…"), #selector(sendFeedback))]),
+        ])
+    }
+
+    @objc private func sendFeedback() { try? editor.request(.openLink(.feedback)) }
+    @objc private func exportDiagnostics() { try? editor.request(.exportDiagnostics) }
+    @objc private func showExport() { try? editor.request(.showExportedDiagnostics) }
     @objc private func openHelp() { try? editor.request(.openLink(.consentHelp)) }
 }

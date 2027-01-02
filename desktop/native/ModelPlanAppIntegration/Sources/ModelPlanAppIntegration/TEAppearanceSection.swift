@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanSettings
 import ModelPlanTEShell
+import ModelPlanWire
 
 /// P2-40 Appearance: the body finish, contrast, reduced motion, Deck lighting, the run lamp, haptics and the start-up self test
 /// (settings table, "外观"). The old Rocket theme, transparency and hidden skin are not shown; their stored values
@@ -16,13 +17,14 @@ import ModelPlanTEShell
     private let onDeckLightChange: () -> Void
     private var observer: UUID?
     private var language = ""
-    private var appearance: TEWindowRocker?
+    private var appearance: SettingsPictures?
+    private var allModels: SettingsSwitch?
     private var contrast: TEWindowRocker?
     private var motion: TEWindowRocker?
-    private var deckLight: TEWindowRocker?
+    private var deckLight: SettingsSwitch?
     private var lamp: TEWindowRocker?
-    private var haptics: TEWindowRocker?
-    private var selfTest: TEWindowRocker?
+    private var haptics: SettingsSwitch?
+    private var selfTest: SettingsSwitch?
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish, defaults: UserDefaults = .standard,
          onDeckLightChange: @escaping () -> Void = {}) {
@@ -60,9 +62,10 @@ import ModelPlanTEShell
 
     private func build(english: Bool, _ p: SettingsPreferences) {
         let t = TESettingsText(english: english)
-        let offOn = [t("关", "Off"), t("开", "On")]
-        let appearance = rocker([t("跟随系统", "Follow System"), t("银 · 日", "Silver · Day"), t("黑 · 夜", "Black · Night")],
-                                selected: Self.index(p.te.appearance), name: t("外观", "Appearance")) { [weak self] index in
+        let locale = p.language.rawValue
+        let finishes = [t("跟随系统", "Follow System"), WireCatalogue.sentence("settings.silver", locale: locale)!,
+                        WireCatalogue.sentence("settings.black", locale: locale)!]
+        let appearance = SettingsPictures(kind: .finish, name: t("外观", "Appearance"), labels: finishes) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.appearance([.system, .day, .night][index])) }
         }
         let contrast = rocker([t("标准", "Standard"), t("增强", "Increased")], selected: p.te.contrast ? 1 : 0, name: t("对比度", "Contrast")) { [weak self] index in
@@ -73,22 +76,25 @@ import ModelPlanTEShell
             self?.commit { try await $0.commit(SettingsB20Edit.motion([.system, .on, .off][index])) }
         }
         let deckLightName = t("完整面板光照（实验性）", "Deck lighting (experimental)")
-        let deckLight = rocker(offOn, selected: defaults.bool(forKey: CockpitConsoleOwner.deckLightFollowsKey) ? 1 : 0,
-                               name: deckLightName) { [weak self] index in
+        let deckLight = SettingsSwitch(name: deckLightName) { [weak self] on in
             guard let self else { return }
-            self.defaults.set(index == 1, forKey: CockpitConsoleOwner.deckLightFollowsKey)
+            self.defaults.set(on, forKey: CockpitConsoleOwner.deckLightFollowsKey)
             self.onDeckLightChange()
         }
         self.deckLight = deckLight
+        let models = SettingsSwitch(name: t("显示全部模型", "Show all models")) { [weak self] on in
+            self?.commit { try await $0.commit(SettingsB20Edit.showAllModels(on)) }
+        }
+        allModels = models
         let lamp = rocker([t("呼吸", "Breathing"), t("常亮", "Steady")], selected: (p.te.runLamp ?? .breathing) == .steady ? 1 : 0,
                           name: t("运行灯", "Run lamp")) { [weak self] index in
             self?.commit { try await $0.commit(TESurfaceEdit.runLamp(index == 1 ? .steady : .breathing)) }
         }
-        let haptics = rocker(offOn, selected: p.te.haptics ? 1 : 0, name: t("触感反馈", "Haptics")) { [weak self] index in
-            self?.commit { try await $0.commit(TESurfaceEdit.haptics(index == 1)) }
+        let haptics = SettingsSwitch(name: t("触感反馈", "Haptics")) { [weak self] on in
+            self?.commit { try await $0.commit(TESurfaceEdit.haptics(on)) }
         }
-        let selfTest = rocker(offOn, selected: p.te.selfTest ? 1 : 0, name: t("启动自检", "Start-up self test")) { [weak self] index in
-            self?.commit { try await $0.commit(TESurfaceEdit.selfTest(index == 1)) }
+        let selfTest = SettingsSwitch(name: t("启动自检", "Start-up self test")) { [weak self] on in
+            self?.commit { try await $0.commit(TESurfaceEdit.selfTest(on)) }
         }
         (self.appearance, self.contrast, self.motion, self.lamp, self.haptics, self.selfTest) =
             (appearance, contrast, motion, lamp, haptics, selfTest)
@@ -103,8 +109,8 @@ import ModelPlanTEShell
                 .init(id: "teDeckLight", title: deckLightName,
                       note: t("拖动完整面板时，光照随位置变化。减弱动态效果开启时，光照固定。",
                               "Lighting shifts as you drag the Deck. Reduce motion keeps it fixed."), controls: [deckLight]),
-            ]),
-            .init(id: "lamp", title: t("运行灯", "RUN LAMP"), rows: [
+                .init(id: "showAllModels", title: t("显示全部模型", "Show all models"),
+                      note: WireCatalogue.sentence("settings.showAllModelsNote", locale: locale)!, controls: [models]),
                 .init(id: "teRunLamp", title: t("运行灯", "Run lamp"),
                       note: t("白灯表示这个工具在最近 10 分钟内运行过；选“常亮”只是不再呼吸，其他动效不变",
                               "White means the tool ran in the last 10 minutes. Steady stops the breathing. Other motion continues."), controls: [lamp]),
@@ -123,10 +129,11 @@ import ModelPlanTEShell
         appearance?.selectDetent(Self.index(p.te.appearance))
         contrast?.selectDetent(p.te.contrast ? 1 : 0)
         motion?.selectDetent(Self.index(p.motion))
-        deckLight?.selectDetent(defaults.bool(forKey: CockpitConsoleOwner.deckLightFollowsKey) ? 1 : 0)
+        deckLight?.state = defaults.bool(forKey: CockpitConsoleOwner.deckLightFollowsKey) ? .on : .off
+        allModels?.state = p.showAllModels ? .on : .off
         lamp?.selectDetent((p.te.runLamp ?? .breathing) == .steady ? 1 : 0)
-        haptics?.selectDetent(p.te.haptics ? 1 : 0)
-        selfTest?.selectDetent(p.te.selfTest ? 1 : 0)
+        haptics?.state = p.te.haptics ? .on : .off
+        selfTest?.state = p.te.selfTest ? .on : .off
     }
 
     private static func index(_ value: SettingsTheme) -> Int { value == .system ? 0 : (value == .day ? 1 : 2) }

@@ -61,7 +61,7 @@ public struct SettingsStructure: Equatable, Sendable {
     ])
     // Retained in the preference decoder for existing profiles and the legacy surface.
     static let teRetiredKeys: Set<SettingKey> = [
-        .source, .diagnostics,
+        .source, .diagnostics, .updateChannelSummary, .exportDiagnosticsAbout,
         .theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin,
         .redBelow, .yellowBelow, .sliverAlert, .magnification, .captureHiding, .dockPosition,
         .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
@@ -69,18 +69,16 @@ public struct SettingsStructure: Equatable, Sendable {
         .teKeySounds,
     ]
     public static let te = SettingsStructure(provisional: [
-        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "general", keys: [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])]),
-        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])]),
+        .init(id: "general", title: .init("General", "通用"), groups: [.init(id: "general", keys: [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .updateStatus, .resetHints])]),
+        .init(id: "appearance", title: .init("Appearance", "外观"), groups: [.init(id: "te", keys: [.teAppearance, .teContrast, .motion, .showAllModels, .teRunLamp, .teHaptics, .teSelfTest])]),
         .init(id: "dock", title: .init("Quota Bar", "额度条"), groups: [
             .init(id: "display", keys: [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay]),
-            .init(id: "sequence", title: .init("Order", "顺序"), keys: [.order]),
         ]),
         .init(id: "notifications", title: .init("Notifications", "通知"), groups: [.init(id: "main", keys: [.notificationConsent, .notificationSystemSettings, .reset, .official, .forecast, .expiring, .stale])]),
-        .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [.init(id: "subscriptions", keys: [.visible, .alias, .detectedReaders, .optionalReaders])]),
-        .init(id: "models", title: .init("Models", "模型"), groups: [.init(id: "main", keys: [.showAllModels])]),
+        .init(id: "subscriptions", title: .init("Subscriptions", "订阅"), groups: [.init(id: "subscriptions", keys: [.order, .visible, .alias, .detectedReaders, .optionalReaders])]),
         .init(id: "privacy", title: .init("Data & Privacy", "数据与隐私"), groups: [.init(id: "main", keys: [.projectNames, .retention, .clearAppCache, .privacyStatement])]),
-        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics])]),
-        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .updateStatus, .updateChannelSummary, .cliStatus, .architecture, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])]),
+        .init(id: "diagnostics", title: .init("Diagnostics", "诊断"), groups: [.init(id: "main", keys: [.readerDetails, .exportDiagnostics, .feedback, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp])]),
+        .init(id: "about", title: .init("About", "关于"), groups: [.init(id: "main", keys: [.appVersion, .architecture, .cliStatus, .websiteLink, .methodologyLink, .privacyLink, .repositoryLink, .licenses])]),
         .init(id: "plugins", title: .init("Plugins", "插件"), groups: []),
     ])
     /// Historical input only; not the default. Retained for generic compatibility/regression tests.

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ScreenCaptureKit
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -87,7 +88,7 @@ private actor SettingsSceneEngine: EngineClient {
 /// each state of the engine's scenes, silver and black, English and Chinese, Subscriptions once with nine
 /// subscriptions, and with the DeepSeek row: its open key field (#3135), its never-detected reading path and its row
 /// after Remove (#3404), and the GLM row after its last key is removed (#3975). The window has one width and
-/// grows with its page, so each picture shows the whole page at that width, also where a smaller display would scroll it.
+/// stays at 640 × 580, so each picture shows the page at its current scroll position.
 /// Both editions use the system window. Every account, name and path is invented. Opt-in: the design capture
 /// 3151-te-settings-window (design-capture-pilot/DesignCapture3151.swift) sets TESETTINGS_WINDOW_OUTPUT.
 @MainActor final class SettingsWindowCaptureTests: XCTestCase {
@@ -133,7 +134,7 @@ private actor SettingsSceneEngine: EngineClient {
 
     /// The sections other than notifications, by pane and by the key the window selects.
     private static let sections = [("general", "section-general"), ("appearance", "section-appearance"),
-                                   ("dock", "section-widget"), ("subscriptions", "section-subs"), ("models", "section-models"),
+                                   ("dock", "section-widget"), ("subscriptions", "section-subs"),
                                    ("privacy", "section-privacy"), ("diagnostics", "section-diag"), ("about", "section-about")]
 
     private func schema(_ path: String) throws -> [String: Any] {
@@ -293,7 +294,10 @@ private actor SettingsSceneEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(
                 executableURL: URL(fileURLWithPath: "/Applications/ModelPlan.app/Contents/Helpers/modelplan"),
                 applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
-            settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
+            // The accent host is an app bundle. Keep the synthetic engine on the test bundle so prepare()
+            // does not install the packaged app's login, notification, shortcut or update services.
+            settingsStore: store, createsNativePanels: false, bundleURL: Bundle(for: Self.self).bundleURL,
+            dockEnvironment: normalEntryTestEnvironment,
             deadlineNow: { now }, makeClient: { _, target in SettingsSceneEngine(store: target, facts: consent, rows: rows) },
             activateSettings: {})
         app.settingsHost.aboutReader = { [] }
@@ -416,12 +420,12 @@ private actor SettingsSceneEngine: EngineClient {
                         }
                     } else {
                         let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
-                        let switcher = try XCTUnwrap(page.controls.compactMap { $0 as? NSSegmentedControl }.first)
-                        XCTAssertEqual(switcher.selectedSegment, 1)
-                        switcher.selectedSegment = 0
+                        let switcher = try XCTUnwrap(page.controls.compactMap { $0 as? NSSwitch }.first)
+                        XCTAssertEqual(switcher.state, .on)
+                        switcher.state = .off
                         XCTAssertTrue(switcher.sendAction(switcher.action, to: switcher.target))
                         try await self.wait("the saved notification opt-in") {
-                            frame.statusText != nil && switcher.selectedSegment == 1
+                            frame.statusText != nil && switcher.state == .on
                         }
                     }
                     let expected = english ? "Could not save this change. The saved settings are retained."
@@ -591,13 +595,13 @@ private actor SettingsSceneEngine: EngineClient {
         let window = try XCTUnwrap(app.settingsHost.window, file)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
         XCTAssertEqual(frame.selectedSection, key, file)
-        XCTAssertEqual(window.appearance?.name, frame.finish == .black ? .darkAqua : .aqua, file)
+        XCTAssertNil(window.appearance, file)
+        XCTAssertEqual(window.frame.size, NSSize(width: 640, height: 580), file)
         XCTAssertFalse(window.styleMask.contains(.fullSizeContentView), file)
         // A page that measures itself in the background (the privacy cache) resizes the window once it has the number.
         try await Task.sleep(for: .milliseconds(500))
         try await prepare?(frame)
         // The whole page in one picture, whatever the size of the display that draws it.
-        frame.maximumContentHeight = 4000
         frame.layoutSubtreeIfNeeded()
         if let page = frame.bodyView.subviews.first as? TESettingsPage {
             // The hosted stack has now laid out the wrapping label at the column width.
@@ -611,6 +615,12 @@ private actor SettingsSceneEngine: EngineClient {
         try await settle(frame, in: window)
         // A picture of a displaced page is not blank when its lower rows are still in sight, so its place is checked too.
         XCTAssertNil(displacement(of: frame, in: window), file)
+        let sidebar = try XCTUnwrap(frame.navigationTable?.superview, file)
+        let detail = try XCTUnwrap(frame.bodyView.enclosingScrollView?.superview, file)
+        XCTAssertEqual(sidebar.frame.minX, 0, file)
+        XCTAssertEqual(sidebar.frame.width, 163, file)
+        XCTAssertEqual(detail.frame.minX, 164, file)
+        XCTAssertEqual(detail.frame.width, 476, file)
         let chrome = try XCTUnwrap(frame.superview, file)
         let bounds = chrome.bounds
         let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
@@ -1002,9 +1012,19 @@ private actor SettingsSceneEngine: EngineClient {
             app.scopeConsentEntry.readerKeys = SceneKeys()
             let file = press.map { "settings-subs-check-key-press-\($0)-\(suffix)" } ?? "settings-subs-key-rejected-\(suffix)"
             _ = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+                let details = "subscriptions.details.kimi"
+                try await self.wait("the paused row offers its own step") {
+                    self.control("subscriptions.causeFix.kimi", in: frame) != nil
+                }
+                XCTAssertNil(self.control("subscriptions.fix.kimi", in: frame))
+                try XCTUnwrap(self.control(details, in: frame) as? NSButton, details).performClick(nil)
                 try await self.wait("the refused rows and the paused one are drawn") {
                     self.control("subscriptions.fix.minimax", in: frame) != nil && self.control("subscriptions.causeFix.kimi", in: frame) != nil &&
                         self.control("subscriptions.fix.kimi", in: frame) != nil && self.control("subscriptions.fix." + pasted, in: frame) != nil
+                }
+                try XCTUnwrap(self.control(details, in: frame) as? NSButton, details).performClick(nil)
+                try await self.wait("the paused row shows one repair again") {
+                    self.control("subscriptions.fix.kimi", in: frame) == nil
                 }
                 guard let press else { return }
                 let id = "subscriptions.fix." + press
@@ -1324,12 +1344,205 @@ private actor SettingsSceneEngine: EngineClient {
             : "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。", in: row))
     }
 
+    private func captureAdditionalStates(_ scenes: Scenes, finish: TEWindowFrame.Finish, english: Bool,
+                                         suffix: String, folder: URL) async throws -> [[String: Any]] {
+        let app = try await launch(scenes, finish: finish, english: english)
+        defer { app.settingsHost.suspend() }
+        let editor = app.settingsHost.application.editor
+        // The capture runs in a process of its own, which has to be a regular app before it can be the active one.
+        let policy = NSApplication.shared.activationPolicy()
+        NSApp.setActivationPolicy(.regular)
+        NSApp.finishLaunching()
+        defer { NSApp.setActivationPolicy(policy) }
+        var images = [[String: Any]]()
+        images.append(try await picture(app, pane: "appearance", key: "section-appearance", scenes: scenes, prepare: { view in
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            frame.scrollBodyToTop()
+            frame.layoutSubtreeIfNeeded()
+            let clip = try XCTUnwrap(frame.bodyView.enclosingScrollView?.contentView)
+            XCTAssertEqual(NSScroller.preferredScrollerStyle, .overlay)
+            XCTAssertEqual(clip.bounds.minY, 0)
+            // The product hides the hint when the body fits its clip, with the same half point of slack.
+            let overflows = frame.bodyView.bounds.height > clip.bounds.height + 0.5
+            // The English page is the one that proves the visible hint; the Chinese page fits its clip.
+            if english { XCTAssertTrue(overflows) }
+            let hint = try XCTUnwrap(self.control("settings.continuation", in: frame))
+            XCTAssertEqual(!hint.isHiddenOrHasHiddenAncestor, overflows)
+        }, file: "settings-appearance-\(english ? "scroll-hint" : "no-scroll-hint")-\(suffix)", into: folder))
+
+        images.append(try await picture(app, pane: "diagnostics", key: "section-diag", scenes: scenes, prepare: { view in
+            var context = editor.context
+            context.capabilities.diagnosticsExportAvailable = true
+            context.unavailableControls.removeValue(forKey: .exportDiagnostics)
+            context.diagnosticsExportFile = URL(fileURLWithPath: "/synthetic/Exports/ModelPlan-diagnostics.zip")
+            editor.update(context: context)
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            page.revealGroup("feedback")
+            XCTAssertTrue(self.says("ModelPlan-diagnostics.zip", in: page))
+            let finder = try XCTUnwrap(page.controls.compactMap { $0 as? NSButton }.first {
+                $0.action == NSSelectorFromString("showExport")
+            })
+            XCTAssertTrue(finder.isEnabled)
+            let clip = try XCTUnwrap(page.enclosingScrollView?.contentView)
+            XCTAssertTrue(clip.bounds.contains(finder.convert(finder.bounds, to: clip)))
+        }, file: "settings-diag-exported-\(suffix)", into: folder))
+
+        images.append(try await picture(app, pane: "dock", key: "section-widget", scenes: scenes, prepare: { view in
+            let window = try XCTUnwrap(view.window)
+            XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccentColorName") as? String, "AccentColor")
+            XCTAssertNotNil(NSColor(named: "AccentColor", bundle: .main))
+            try await self.activate(window, "the Quota Bar page is active and key")
+        }, file: "settings-widget-active-\(suffix)", into: folder))
+
+        try await editor.commit(SettingsB21Edit.autoHide(true))
+        images.append(try await picture(app, pane: "dock", key: "section-widget", scenes: scenes, prepare: { view in
+            let frame = try XCTUnwrap(view as? TEWindowFrame)
+            let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+            let reveal = try XCTUnwrap(page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+            XCTAssertTrue(reveal.isEnabled)
+            XCTAssertTrue(self.says(english ? "After a pause: the bar opens" : "停一下：指针停稳片刻才展开", in: page))
+            page.revealGroup("collapse")
+        }, file: "settings-widget-collapse-on-\(suffix)", into: folder))
+        // Last: the sidebar keeps the keyboard focus it gets here.
+        images += try await sidebarKeyboardFocusPicture(app, scenes: scenes, file: "settings-sidebar-keyboard-focus-\(suffix)",
+                                                        into: folder)
+        return images
+    }
+
+    /// This process runs no AppKit event loop, so activation and key focus arrive only when their events are taken, and
+    /// late: ask again while they are missing, as ModelsLaunchWindowTests does.
+    private func activate(_ window: NSWindow, _ what: String) async throws {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        var asked = ContinuousClock.now
+        try await wait(what) {
+            for _ in 0..<32 {
+                guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
+                                                  dequeue: true) else { break }
+                NSApp.sendEvent(event)
+            }
+            if NSApp.isActive && window.isKeyWindow { return true }
+            if ContinuousClock.now - asked >= .milliseconds(500) {
+                asked = .now
+                print("Settings capture not active yet: active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            return false
+        }
+    }
+
+    /// #4058: the sidebar moved with the arrow keys to another row. The picture is the window as the window server holds
+    /// it: nothing redraws the list for it, so a row the app did not draw again by itself keeps its old highlight.
+    private func sidebarKeyboardFocusPicture(_ app: EngineDockMenuApplication, scenes: Scenes, file: String,
+                                             into folder: URL) async throws -> [[String: Any]] {
+        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
+        try await invent(app, scenes, permission: nil, nineSubscriptions: false, namesTools: true)
+        let window = try XCTUnwrap(app.settingsHost.window, file)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
+        let table = try XCTUnwrap(frame.navigationTable, file)
+        try await activate(window, "the window is active and key before the arrow keys")
+        XCTAssertTrue(window.makeFirstResponder(table), file)
+        try await Self.settle(frame, in: window)
+        XCTAssertEqual(table.selectedRow, 0, file)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        for _ in 0..<2 {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: down, charactersIgnoringModifiers: down, isARepeat: false, keyCode: 125), file))
+            try await Self.settle(frame, in: window)
+        }
+        XCTAssertEqual(table.selectedRow, 2, file)
+        XCTAssertEqual(frame.selectedSection, "section-widget", file)
+        XCTAssertTrue(window.firstResponder === table, file)
+        try await Task.sleep(for: .milliseconds(500))
+        // Its own call of the window server, so that every scene staging this file compiles without further helpers.
+        let image: CGImage
+        do {
+            let shared = try await SCShareableContent.current
+            let subject = try XCTUnwrap(shared.windows.first { $0.windowID == window.windowNumber }, file)
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int(window.frame.width * window.backingScaleFactor)
+            configuration.height = Int(window.frame.height * window.backingScaleFactor)
+            configuration.showsCursor = false
+            configuration.ignoreShadowsSingleWindow = true
+            if #available(macOS 14.2, *) { configuration.includeChildWindows = false }
+            image = try await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: subject), configuration: configuration)
+        } catch {
+            XCTFail("\(file): ScreenCaptureKit: \(error)")
+            return []
+        }
+        let picture = NSBitmapImageRep(cgImage: image)
+        let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]), file)
+        try png.write(to: folder.appendingPathComponent(file))
+        try checkSelectedIcon(of: table, in: window, picture: picture, file: file)
+        return [["file": file, "section": "section-widget",
+                 "windowSizePoints": ["width": Double(window.frame.width), "height": Double(window.frame.height)]]]
+    }
+
+    /// The approved design draws the selected row's icon white in light and in dark. Its white pixels are counted in the
+    /// picture itself, inside the icon's own box, where only the highlight and the icon are drawn.
+    private func checkSelectedIcon(of table: NSTableView, in window: NSWindow, picture: NSBitmapImageRep,
+                                   file: String) throws {
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: false) as? NSTableCellView, file)
+        let icon = try XCTUnwrap(cell.imageView, file)
+        // The window's own coordinates start at its lower left corner, the picture's rows at the top.
+        let box = icon.convert(icon.bounds, to: nil)
+        let scale = CGFloat(picture.pixelsWide) / window.frame.width
+        var white = 0
+        for y in Int((window.frame.height - box.maxY) * scale)..<Int((window.frame.height - box.minY) * scale) {
+            for x in Int(box.minX * scale)..<Int(box.maxX * scale) {
+                guard let pixel = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.8 { white += 1 }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(white, 8, "\(file): the selected sidebar icon is not white")
+    }
+
+    /// #4058: scroll Subscriptions to its end, where the read access card closes.
+    private func scrollToReadAccessEnd(_ view: NSView) throws {
+        let frame = try XCTUnwrap(view as? TEWindowFrame)
+        frame.layoutSubtreeIfNeeded()
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+        frame.setBodyHeight(page.contentHeight, reduceMotion: true)
+        frame.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, frame.bodyView.frame.height - scroll.contentView.bounds.height)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The page is at its end and the whole bottom border of the read access card is in sight. The card ends where its
+    /// pane does.
+    private func checkReadAccessEnd(_ view: NSView, _ file: String) throws {
+        let frame = try XCTUnwrap(view as? TEWindowFrame, file)
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage, file)
+        let card = try XCTUnwrap(page.subviews.compactMap { $0 as? SettingsSubscriptionsPane }.first, file)
+        XCTAssertNotNil(card.permissionsHeading, file)
+        let clip = try XCTUnwrap(frame.bodyView.enclosingScrollView?.contentView, file)
+        XCTAssertGreaterThanOrEqual(clip.bounds.maxY, frame.bodyView.bounds.height - 0.5, "\(file): not at the end")
+        let box = clip.convert(card.bounds, from: card)
+        XCTAssertGreaterThan(box.maxY, clip.bounds.minY, file)
+        XCTAssertLessThanOrEqual(box.maxY, clip.bounds.maxY + 0.5, "\(file): the card's bottom border is cut off")
+    }
+
     func testCaptureSettingsWindowWhenRequested() async throws {
         guard let destination = ProcessInfo.processInfo.environment["TESETTINGS_WINDOW_OUTPUT"] else {
             throw XCTSkip("Set TESETTINGS_WINDOW_OUTPUT to capture the Settings window")
         }
         let folder = URL(fileURLWithPath: destination, isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let defaults = UserDefaults.standard
+        let arguments = defaults.volatileDomain(forName: UserDefaults.argumentDomain)
+        func setArguments(_ domain: [String: Any]) {
+            defaults.removeVolatileDomain(forName: UserDefaults.argumentDomain)
+            defaults.setVolatileDomain(domain, forName: UserDefaults.argumentDomain)
+        }
+        var captureArguments = arguments
+        captureArguments["AppleShowScrollBars"] = "WhenScrolling"
+        setArguments(captureArguments)
+        defer { setArguments(arguments) }
         let application = NSApplication.shared
         let appearance = application.appearance
         defer { application.appearance = appearance }
@@ -1404,6 +1617,12 @@ private actor SettingsSceneEngine: EngineClient {
                         image["contrastRatio"] = try contrast(label, file: file)
                     }
                     images.append(image)
+                    if pane == "subscriptions" {
+                        let end = "settings-subs-read-access-end-" + suffix
+                        images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
+                            prepare: { try self.scrollToReadAccessEnd($0) }, file: end, into: folder))
+                        try checkReadAccessEnd(try XCTUnwrap(app.settingsHost.window?.contentView), end)
+                    }
                     if pane == "about" {
                         // Reopen the page with its own fixed reader, independent of the host's PATH.
                         await app.settingsHost.present(paneID: "general", origin: .userInitiated)
@@ -1525,6 +1744,13 @@ private actor SettingsSceneEngine: EngineClient {
                     file: "settings-subs-zai-removed-\(suffix)", into: folder))
                 glm.settingsHost.suspend()
                 images.append(try await savedSignInPicture(finish: finish, english: english, suffix: suffix, into: folder))
+            }
+        }
+        for finish in TEWindowFrame.Finish.allCases {
+            application.appearance = NSAppearance(named: finish == .black ? .darkAqua : .aqua)
+            for english in [true, false] {
+                let suffix = "\(finish.rawValue)-\(english ? "en-US" : "zh-CN").png"
+                images += try await captureAdditionalStates(scenes, finish: finish, english: english, suffix: suffix, folder: folder)
             }
         }
         let manifest = try JSONSerialization.data(withJSONObject: ["captures": images], options: [.prettyPrinted, .sortedKeys])

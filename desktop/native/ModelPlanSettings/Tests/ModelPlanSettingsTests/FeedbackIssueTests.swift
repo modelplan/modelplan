@@ -54,6 +54,8 @@ final class FeedbackIssueTests: XCTestCase {
         }
     }
     func testAboutOffersExportNextToFeedback() {
+        let diagnostics = SettingsStructure.te.panes.first { $0.id == "diagnostics" }?.groups.flatMap(\.keys) ?? []
+        XCTAssertTrue(diagnostics.contains(.feedback) && diagnostics.contains(.exportDiagnostics))
         let keys = SettingsStructure.task65.panes.first { $0.id == "about" }?.groups.flatMap(\.keys) ?? []
         XCTAssertTrue(keys.contains(.feedback) && keys.contains(.exportDiagnosticsAbout))
     }

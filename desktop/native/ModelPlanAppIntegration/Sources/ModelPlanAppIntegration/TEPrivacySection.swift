@@ -13,12 +13,12 @@ import ModelPlanTEShell
     private let measureCache: @Sendable () -> Int64?
     private var observer: UUID?
     private var structure = ""
-    private var names: TEWindowRocker?
+    private var names: SettingsSwitch?
     private let sizeText: TEWindowValueText
     private var clearKey: NSButton?
     private var measurement = 0
     private var sheetObserver: NSObjectProtocol?
-    /// The local usage history import, the page's last group; absent where the app has none.
+    /// The local usage history import, before the privacy statement.
     private var historyImport: TEHistoryImportGroup?
 
     init(editor: SettingsEditor, finish: TEWindowFrame.Finish, measureCache: @escaping @Sendable () -> Int64? = { nil },
@@ -86,18 +86,16 @@ import ModelPlanTEShell
             structure = key
             build(p, clearAvailable: available)
         }
-        names?.selectDetent(p.showProjectNames ? 1 : 0)
+        names?.state = p.showProjectNames ? .on : .off
         historyImport?.update()
     }
 
     private func build(_ p: SettingsPreferences, clearAvailable: Bool) {
         let t = TESettingsText(english: p.language == .english)
-        let rocker = TEWindowRocker(labels: [t("关", "Off"), t("开", "On")], selected: p.showProjectNames ? 1 : 0, finish: finish)
-        rocker.focusView.setAccessibilityLabel(t("显示项目名", "Show project names"))
-        rocker.onSelection = { [weak self] index in
+        let rocker = SettingsSwitch(name: t("显示项目名", "Show project names")) { [weak self] on in
             guard let self else { return }
             Task { @MainActor in
-                await self.status.save { _ = try await self.editor.commit(SettingsB22Edit.projectNames(index == 1)) }
+                await self.status.save { _ = try await self.editor.commit(SettingsB22Edit.projectNames(on)) }
                 self.refresh()
             }
         }
@@ -113,7 +111,7 @@ import ModelPlanTEShell
         link.action = #selector(openPrivacy)
         link.setAccessibilityLabel(t("打开隐私说明", "Open the privacy statement"))
         page.setGroups([
-            .init(id: "display", title: t("显示", "DISPLAY"), rows: [
+            .init(id: "display", title: "", rows: [
                 .init(id: "projectNames", title: t("显示项目名", "Show project names"),
                       note: t("去向页和通知里写项目文件夹名；关掉后写“项目 1”“项目 2”",
                               "The Projects page and notifications use project folder names; off shows “Project 1”, “Project 2”"),
@@ -126,11 +124,12 @@ import ModelPlanTEShell
                               "Reading cache and icons; rebuilt on the next read. Subscriptions, consent, settings and CLI data stay untouched"),
                       controls: [sizeText, clear], enabled: clearAvailable),
             ]),
-            .init(id: "statement", title: t("说明", "NOTES"), rows: [
+        ] + (historyImport.map { [$0.group(language: p.language)] } ?? []) + [
+            .init(id: "statement", title: "", rows: [
                 .init(id: "privacyStatement", title: t("隐私说明", "Privacy statement"),
                       note: t("读什么、存在哪、不做什么", "What is read, where it is kept, what is never done"), controls: [link]),
             ]),
-        ] + (historyImport.map { [$0.group(language: p.language)] } ?? []))
+        ])
     }
 
     /// The host asks for confirmation and clears on "Clear". Without a window the answer is in before the request returns;

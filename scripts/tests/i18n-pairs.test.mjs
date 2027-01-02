@@ -26,6 +26,12 @@ test('the cockpit tables and the Swift tree have no unpaired Chinese outside the
  assert.deepEqual(await tableFindings(),[]);
 });
 
+product.test('feedback describes automatic attachments in both languages', () => {
+  const note = JSON.parse(readFileSync(join(root, messages, 'settings/settings.feedbackNote.json'), 'utf8'));
+  assert.match(note.en, /No file is attached automatically\.$/);
+  assert.match(note['zh-CN'], /不会自动附上文件。$/);
+});
+
 product.test('Go, Swift and TE literal counts can only decrease', () => {
   assert.deepEqual(checkLiterals(), []);
 });

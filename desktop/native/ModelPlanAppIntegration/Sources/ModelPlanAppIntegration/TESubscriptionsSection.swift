@@ -14,9 +14,9 @@ import ModelPlanTEShell
     private var consentObserver: UUID?
     private var language: SettingsLanguage?
     /// The consent view and plugin rows (reading permissions, keys, aliases), the rest of "My subscriptions".
-    private let content: SettingsHostedPane?
+    private let content: SettingsSubscriptionsPane?
 
-    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, content: SettingsHostedPane? = nil,
+    init(editor: SettingsEditor, finish: TEWindowFrame.Finish, consent: ScopeConsentController?, content: SettingsSubscriptionsPane? = nil,
          manage: @escaping (String?) -> Void) {
         self.content = content
         self.editor = editor
@@ -26,6 +26,7 @@ import ModelPlanTEShell
         page = TESettingsPage(finish: finish)
         super.init()
         content?.onHeightChange = { [weak page] in page?.invalidateRowSizes() }
+        content?.listPane.onHeightChange = content?.onHeightChange
         editorObserver = editor.observeChanges { [weak self] in self?.refresh() }
         consentObserver = consent?.observe { [weak self] in self?.refresh() }
         refresh()
@@ -41,13 +42,10 @@ import ModelPlanTEShell
     func refresh() {
         guard let preferences = editor.snapshot?.preferences else { return }
         let t = TESettingsText(english: preferences.language == .english)
-        let detected = consent?.settingsTools.filter(\.detected) ?? []
         if language != preferences.language {
             language = preferences.language
             build(t)
         }
-        let names = detected.map { SettingsScopeConsentView.toolName($0.tool).value(preferences.language) }.joined(separator: t("、", ", "))
-        page.update(row: "detected", enabled: true, note: names.isEmpty ? t("还没有检测结果", "No tools reported yet") : names)
     }
 
     private func build(_ t: TESettingsText) {
@@ -55,12 +53,17 @@ import ModelPlanTEShell
         manageKey.setAccessibilityIdentifier("subscriptions.connect")
         manageKey.target = self
         manageKey.action = #selector(openManager)
-        page.setGroups([
-            .init(id: "subscriptions", title: t("我的订阅", "MY SUBSCRIPTIONS"), rows: [
-                .init(id: "detected", title: t("本机找到的工具", "Tools found on this Mac")),
-            ], accessory: manageKey),
-        ] + (content.map { pane in [TESettingsGroup(id: "permissions", content: pane,
-                                                    keyViews: { [weak pane] in pane?.keyViews ?? [] })] } ?? []))
+        let title = t("我的订阅", "MY SUBSCRIPTIONS")
+        if let pane = content {
+            page.setGroups([
+                .init(id: "subscriptions", title: title, content: pane.listPane, accessory: manageKey,
+                      keyViews: { [weak pane] in pane?.listPane.keyViews ?? [] }),
+                .init(id: "permissions", content: pane, heading: { [weak pane] in pane?.permissionsHeading },
+                      keyViews: { [weak pane] in pane?.keyViews ?? [] })
+            ])
+        } else {
+            page.setGroups([.init(id: "subscriptions", title: title, rows: [], accessory: manageKey)])
+        }
     }
 
     @objc private func openManager() { manage(nil) }

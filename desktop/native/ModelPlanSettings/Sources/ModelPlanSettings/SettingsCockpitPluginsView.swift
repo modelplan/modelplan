@@ -117,7 +117,7 @@ import AppKit
             guard let plugin = listed.first(where: { $0.id == entry.id }) else { continue }
             let view = row(plugin, entry: entry, first: index == 0, last: index == known.count - 1, prefs: prefs, order: order)
             list.addArrangedSubview(view); view.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
-            if look == nil, index < known.count - 1 {
+            if index < known.count - 1 {
                 let line = SettingsGrid.divider(); list.addArrangedSubview(line); line.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
             }
         }

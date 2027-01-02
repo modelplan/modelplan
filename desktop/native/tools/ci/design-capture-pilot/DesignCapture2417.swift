@@ -78,7 +78,7 @@ extension G1SettingsJourneys {
                 }
                 updater.onStateChange?(.skipped, offer)
                 XCTAssertNil(app.teUpdateAlert)
-                let window = try await teSettings(app, pane: "about", variant)
+                let window = try await teSettings(app, pane: "general", variant)
                 defer { window.orderOut(nil) }
                 let text = try visibleText(window)
                 XCTAssertTrue(text.contains(variant.words("Skipped 1.0 Beta 9", "已跳过 1.0 测试版 9")))
@@ -87,7 +87,7 @@ extension G1SettingsJourneys {
                     .first { $0.action == NSSelectorFromString("checkForUpdates") })
                 XCTAssertEqual(check.title, variant.words("Check for Updates", "检查更新"))
                 XCTAssertTrue(check.isEnabled)
-                images.append(try await captureSettled(capture, window, scenario: "about-update-skipped-\(variant.suffix)", locale: locale))
+                images.append(try await captureSettled(capture, window, scenario: "general-update-skipped-\(variant.suffix)", locale: locale))
             }
         }
         try capture.writeManifest([
@@ -174,7 +174,7 @@ extension G1SettingsJourneys {
             let updater = item.state == .unavailable ? nil : CaptureUpdater()
             let app = try await entry(locale: variant.locale, updateService: updater, automaticUpdates: item.automatic)
             updater?.onStateChange?(item.state, item.state == .available ? captureOffer : nil)
-            let window = try await teSettings(app, pane: "about", variant)
+            let window = try await teSettings(app, pane: "general", variant)
             defer { window.orderOut(nil) }
             let views = flatten(try XCTUnwrap(window.contentView)).filter { !$0.isHiddenOrHasHiddenAncestor }
             let button = try XCTUnwrap(views.compactMap { $0 as? NSButton }.first {
@@ -183,7 +183,7 @@ extension G1SettingsJourneys {
             XCTAssertEqual(button.title, item.button)
             XCTAssertEqual(button.isEnabled, item.enabled)
             XCTAssertTrue(try visibleText(window).contains(item.subtitle), item.id)
-            images.append(try await captureSettled(capture, window, scenario: "about-\(item.id)-\(variant.suffix)",
+            images.append(try await captureSettled(capture, window, scenario: "general-\(item.id)-\(variant.suffix)",
                                                    locale: variant.locale))
         }
 
@@ -334,16 +334,16 @@ extension G1SettingsJourneys {
             try await g1Wait("the native Deck Alerts key to accept input") { mount.input.canUse(deckKey) && !deck.engineBusy }
             XCTAssertTrue(deckKey.accessibilityPerformPress(), "The native Deck Alerts key accepted the press")
         }
-        // The About update row is still there after the reminder was read.
-        let about = try await teSettings(app, pane: "about", variant)
+        // The General update row is still there after the reminder was read.
+        let about = try await teSettings(app, pane: "general", variant)
         XCTAssertTrue(try visibleText(about).contains(variant.words("Version 9.8.7 is available", "新版本 9.8.7 可安装")))
-        images.append(try await captureSettled(capture, about, scenario: "about-after-read-\(variant.suffix)", locale: variant.locale))
+        images.append(try await captureSettled(capture, about, scenario: "general-after-read-\(variant.suffix)", locale: variant.locale))
         updater.lastUpdateCheckDate = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         updater.onStateChange?(.failed, nil)
         let failure = variant.words("Could not check for updates · Tried today at 10:12 · Version 9.8.7 is available",
                                     "没能检查更新 · 今天 10:12 试过 · 新版本 9.8.7 可安装")
-        try await g1Wait("the About row to name the failed check") { (try? visibleText(about))?.contains(failure) == true }
-        images.append(try await captureSettled(capture, about, scenario: "about-failed-\(variant.suffix)", locale: variant.locale))
+        try await g1Wait("the General row to name the failed check") { (try? visibleText(about))?.contains(failure) == true }
+        images.append(try await captureSettled(capture, about, scenario: "general-failed-\(variant.suffix)", locale: variant.locale))
         about.orderOut(nil)
         coordinator.close()
         try await g1Wait("the Deck to close") { !deckWindow.isVisible }
@@ -358,6 +358,7 @@ extension G1SettingsJourneys {
         let key = "document.querySelector('[data-role=te-alert]')"
         let list = "document.querySelector('[data-role=te-reminder-list]')"
         let root = "document.querySelector('[data-role=te-deck]')"
+        // Match the Deck's update row in both its unread and read states.
         let label = WireCatalogue.sentence("alerts.updateAvailable", locale: variant.locale)!
         let allRead = variant.words("All read", "全部已读")
         let button = WireCatalogue.sentence("alerts.viewUpdate", locale: variant.locale)!

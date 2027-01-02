@@ -53,8 +53,8 @@ import ModelPlanWire
 
     /// Leaves the window closed on a section no entry under check asks for.
     private func reset(_ app: EngineDockMenuApplication) async throws {
-        await app.settingsHost.present(paneID: "models")
-        try await expect("section-models", after: "reset", in: app)
+        await app.settingsHost.present(paneID: "appearance")
+        try await expect("section-appearance", after: "reset", in: app)
         app.settingsHost.window?.close()
         XCTAssertNil(app.settingsHost.window)
     }
@@ -70,7 +70,7 @@ import ModelPlanWire
         try await reset(app)
         let command = try XCTUnwrap(app.applicationMenu.items.first?.submenu?.items.first { $0.title == "Settings…" })
         XCTAssertTrue(NSApp.sendAction(try XCTUnwrap(command.action), to: command.target, from: command))
-        try await expect("section-models", after: "app menu Settings…", in: app)
+        try await expect("section-appearance", after: "app menu Settings…", in: app)
 
         try await reset(app)
         let application = try XCTUnwrap(app.applicationMenu.items.first?.submenu)
@@ -79,7 +79,7 @@ import ModelPlanWire
 
         try await reset(app)
         try XCTUnwrap(app.composition.dock.showSettings)()
-        try await expect("section-models", after: "Quota Bar Settings", in: app)
+        try await expect("section-appearance", after: "Quota Bar Settings", in: app)
         try await reset(app)
         try XCTUnwrap(app.composition.dock.showConsent)()
         try await expect("section-subs", after: "Widget consent", in: app)
@@ -89,7 +89,7 @@ import ModelPlanWire
         // The console takes an intent only from a Deck that is up.
         deck.wantsVisible = true
         let intents: [(CockpitIntent, String, String)] = [
-            (.openSettings, "section-models", "Settings"),
+            (.openSettings, "section-appearance", "Settings"),
             (.openSettingsSubscriptions, "section-subs", "manage subscriptions"),
             (.openSettingsRow("supported"), "section-subs", "a subscription row"),
             (.openSettingsRow("detected"), "section-subs", "a detected tool"),
@@ -102,7 +102,7 @@ import ModelPlanWire
         }
         try await reset(app)
         deck.handle(.openSettingsUpdate)
-        try await expect("section-about", after: "Deck: update", in: app)
+        try await expect("section-general", after: "Deck: update", in: app)
     }
 
     func testNativeGlanceAddOpensSubscriptions() async throws {
@@ -124,9 +124,9 @@ import ModelPlanWire
         func controls(_ view: NSView) -> [NSButton] {
             (view as? NSButton).map { [$0] } ?? view.subviews.flatMap(controls)
         }
-        let order = try XCTUnwrap(controls(frame.bodyView).first { $0.accessibilityLabel() == "Adjust the subscription order" })
-        order.performClick(nil)
-        try await expect("section-subs", after: "Quota Bar order", in: app)
+        XCTAssertFalse(controls(frame.bodyView).contains { $0.accessibilityLabel() == "Adjust the subscription order" })
+        await app.settingsHost.present(paneID: "subscriptions")
+        try await expect("section-subs", after: "Subscriptions", in: app)
         let add = try XCTUnwrap(controls(frame.bodyView).first { $0.accessibilityIdentifier() == "subscriptions.connect" })
         add.performClick(nil)
         XCTAssertTrue(app.settingsHost.window === window)

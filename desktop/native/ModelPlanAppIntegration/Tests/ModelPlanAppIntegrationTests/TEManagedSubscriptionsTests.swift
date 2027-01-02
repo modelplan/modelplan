@@ -574,11 +574,19 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             }
             for cause in ["network", "timeout", "not_signed_in", "login_expired"] {
                 fail(cause)
-                // A fix that is itself Retry is the one button; a named fix keeps Retry beside it.
-                let own = ["network", "timeout"].contains(cause)
-                XCTAssertEqual(page.find("subscriptions.retry." + id) == nil, own, cause)
-                XCTAssertNotNil(page.find("subscriptions.fix." + id), cause)
-                try page.press((own ? "fix." : "retry.") + id)
+                let transient = ["network", "timeout"].contains(cause)
+                XCTAssertNil(page.find("subscriptions.retry." + id), cause)
+                let fix = try page.button("fix." + id)
+                XCTAssertTrue(fix.isEnabled, cause)
+                if transient {
+                    try page.press("fix." + id)
+                } else {
+                    XCTAssertFalse(fix.title.contains(language == .english ? "Retry" : "重试"), cause)
+                    try page.press("details." + id)
+                    try page.press("retry." + id)
+                    try page.press("details." + id)
+                    XCTAssertNil(page.find("subscriptions.retry." + id), cause)
+                }
                 XCTAssertFalse(try page.words(id).isEmpty)
             }
             XCTAssertEqual(retries, Array(repeating: "codex", count: 4))
@@ -815,7 +823,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
         }
     }
 
-    @MainActor func testPageShowsRetryAlongsideCauseAndKeepsHiddenRowsInOrder() async throws {
+    @MainActor func testPageShowsOneRetryForNetworkFailureAndKeepsHiddenRowsInOrder() async throws {
         for language in [SettingsLanguage.english, .chinese] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
@@ -823,7 +831,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let id = "0000000000000011"
             var context = manager.editor.context
             context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), plan: "Pro", source: .unavailable,
-                                           cause: .words("not_signed_in", tool: "codex"), tool: "codex", readRoute: .runtimeRpc),
+                                           cause: .words("network", tool: "codex"), tool: "codex", readRoute: .runtimeRpc),
                                      .init(id: "claude", name: .init("Claude Code", "Claude Code"), source: .fresh, tool: "claude")]
             manager.editor.update(context: context)
             entry.controller.onRetryTool = { _ in }
@@ -837,10 +845,14 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                 try XCTUnwrap(view.superview).convert(view.alignmentRect(forFrame: view.frame), to: nil).minX
             }
             XCTAssertEqual(try edge(status), try edge(plan), accuracy: 1, "the reason starts under the name")
-            let retry = try page.button("retry." + id)
+            let retry = try page.button("fix." + id)
+            XCTAssertNil(page.find("subscriptions.retry." + id))
+            XCTAssertNil(page.find("subscriptions.fix.claude"))
+            XCTAssertNil(page.find("subscriptions.retry.claude"))
+            XCTAssertNil(page.find("subscriptions.status.claude"))
             XCTAssertGreaterThanOrEqual(retry.bounds.width + 0.5, retry.fittingSize.width, retry.title)
             XCTAssertGreaterThanOrEqual(retry.bounds.width, retry.attributedTitle.size().width, retry.title)
-            try page.press("retry." + id)
+            try page.press("fix." + id)
             entry.controller.setRetryNotice(.unanswered, tool: "codex")
             let words = try page.words(id)
             XCTAssertTrue(words.contains(reason))
@@ -869,6 +881,7 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let second = other.convert(other.bounds, to: page.window.contentView).midY
             XCTAssertNotEqual(first, second)
             try page.press("details." + id)
+            XCTAssertNil(page.find("subscriptions.retry." + id))
             try page.press("dismiss." + id)
             try await page.wait { manager.editor.snapshot?.preferences.subscriptions.hiddenIDs.contains(id) == true }
             XCTAssertEqual((page.find("subscriptions.visible." + id) as? NSSwitch)?.state, .off)

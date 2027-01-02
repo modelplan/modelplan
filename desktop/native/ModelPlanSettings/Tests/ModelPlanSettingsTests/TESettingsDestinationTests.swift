@@ -12,19 +12,18 @@ final class TESettingsDestinationTests: XCTestCase {
     private static let table: [SettingKey: Destination] = {
         var t: [SettingKey: Destination] = [:]
         func put(_ pane: String, _ keys: [SettingKey]) { for key in keys { t[key] = .pane(pane) } }
-        put("general", [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .resetHints])
-        put("appearance", [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp])
-        put("dock", [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay, .order])
+        put("general", [.login, .loginSystemSettings, .language, .openShortcut, .dockShortcut, .automaticUpdates, .updateChannel, .updateStatus, .resetHints])
+        put("appearance", [.teAppearance, .teContrast, .teHaptics, .teSelfTest, .motion, .teRunLamp, .showAllModels])
+        put("dock", [.showDock, .size, .dockEdge, .autoHide, .reveal, .fullscreen, .dockDisplay, .activeDisplay])
         put("notifications", [.notificationConsent, .notificationSystemSettings, .reset, .official, .forecast, .expiring, .stale])
-        put("subscriptions", [.visible, .alias, .detectedReaders, .optionalReaders])
-        put("models", [.showAllModels])
+        put("subscriptions", [.order, .visible, .alias, .detectedReaders, .optionalReaders])
         put("privacy", [.projectNames, .retention, .clearAppCache, .privacyStatement])
-        put("diagnostics", [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics])
-        put("about", [.appVersion, .cliStatus, .architecture, .updateStatus, .updateChannelSummary, .websiteLink, .methodologyLink,
-                      .privacyLink, .repositoryLink, .feedback, .exportDiagnosticsAbout, .licenses])
+        put("diagnostics", [.readerDetails, .refreshHistory, .diskAccessHelp, .keychainHelp, .consentHelp, .exportDiagnostics, .feedback])
+        put("about", [.appVersion, .cliStatus, .architecture, .websiteLink, .methodologyLink,
+                      .privacyLink, .repositoryLink, .licenses])
         for key in [SettingKey.theme, .transparency, .skin, .percentageMode, .showPercentages, .percentagePin, .redBelow, .yellowBelow,
                     .sliverAlert, .magnification, .captureHiding, .dockPosition, .opening, .countdown, .menuDisplay, .cockpitSize, .clearCLI,
-                    .source, .diagnostics,
+                    .source, .diagnostics, .updateChannelSummary, .exportDiagnosticsAbout,
                     .teKeySounds] { // #2608: hidden until a key sound sample ships
             t[key] = .retired
         }

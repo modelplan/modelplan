@@ -17,7 +17,7 @@ is the D5 build: no Sparkle, no feed URL, no key; `check_app_architectures.py` r
   user, and the check sends nothing but the request for the feed.
 
 The app runs quiet information checks hourly with up to five minutes of jitter, even while an offer awaits an answer.
-It checks on launch and wake if overdue. Settings > About has
+It checks on launch and wake if overdue. Settings > General has
 "Check for updates" and the update channel (stable or beta).
 
 ## Two feeds, one per channel (R1393-9)
@@ -120,7 +120,7 @@ whose archive does not keep the entry closed (`tools/distribution/README.md`).
 1. Install the owner test package from the private draft: `shasum -a 256 -c SHA256SUMS`, compare with the run summary,
    then `spctl -a -vv ModelPlan.app` must print `source=Notarized Developer ID`.
 2. Release a beta with a higher build number (any later `main` commit) as above and publish its feed.
-3. In the owner test app, Settings > About > "Check for updates" (or wait for the hourly check and press the update in Alerts).
+3. In the owner test app, Settings > General > "Check for updates" (or wait for the hourly check and press the update in Alerts).
    Sparkle offers the new version. "Later" keeps the owner test app. Installing replaces it with the release app
    (cockpit open on beta since D770, closed on stable), which also proves the install path.
 4. The install path on its own: install the previous beta release, update to the new one, check the version, `spctl`

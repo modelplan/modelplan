@@ -63,6 +63,7 @@ private actor RowsEntryClient: EngineClient {
     func hide() {}
 }
 @MainActor final class EngineRowsEntryTests: XCTestCase {
+    /// Search from the window: the subscription rows have their own card, outside the consent view.
     private func settingNode(_ root: NSView, id: String) -> NSView? {
         if root.accessibilityIdentifier() == id { return root }
         for child in root.subviews { if let found = settingNode(child, id: id) { return found } }
@@ -455,7 +456,7 @@ private actor RowsEntryClient: EngineClient {
         let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.id == "codex" })
         XCTAssertEqual(subscription.causeCode, "runtime_missing")
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView)
         view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: can't read · The tool runtime is missing")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Install Node.js")
@@ -520,7 +521,7 @@ private actor RowsEntryClient: EngineClient {
         XCTAssertEqual(line.causeCode, "usage_not_reported")
         XCTAssertNil(try app.composition.dock.cardContent(for: line.id), "no widget ring or card")
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + line.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("usage percentage"), status)
         await app.composition.stop()
@@ -534,7 +535,7 @@ private actor RowsEntryClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
                        "Quota: can't read · " + ReaderCause.words("parse_error").reason.english + " · Update ModelPlan")
         // b8-owner-56 (#1462): a changed format cannot be fixed by a retry; the only fix is "Check for updates", drawn once the D531
@@ -551,7 +552,7 @@ private actor RowsEntryClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("Sign-in expired"), status)
@@ -568,7 +569,7 @@ private actor RowsEntryClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue, "Quota: needs permission", "b8-owner-56: the part, then its state")
         XCTAssertEqual((settingNode(view, id: "subscriptions.fix.codex") as? NSButton)?.title, "Allow Keychain reading")
         await app.composition.stop()
@@ -582,7 +583,7 @@ private actor RowsEntryClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         let retained = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == "codex" && $0.source == .stale })
         let status = try XCTUnwrap((settingNode(view, id: "subscriptions.status." + retained.id) as? NSTextField)?.stringValue)
         XCTAssertTrue(status.contains("reading is old"), status)
@@ -620,7 +621,7 @@ private actor RowsEntryClient: EngineClient {
         for _ in 0..<300 where app.lifecycleState?.reason != .awaitingConsent { try await Task.sleep(for: .milliseconds(10)) }
         XCTAssertEqual(app.lifecycleState?.reason, .awaitingConsent)
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView)
         view.layoutSubtreeIfNeeded()
         let status = try XCTUnwrap(settingNode(view, id: "subscriptions.status.codex") as? NSTextField).stringValue
         let button = try XCTUnwrap(settingNode(view, id: "subscriptions.fix.codex") as? NSButton)
@@ -655,7 +656,7 @@ private actor RowsEntryClient: EngineClient {
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         defer { app.composition.dock.close() }
         await app.settingsHost.present(paneID: "subscriptions")
-        let view = app.scopeConsentEntry.view; view.layoutSubtreeIfNeeded()
+        let view = try XCTUnwrap(app.settingsHost.window?.contentView); view.layoutSubtreeIfNeeded()
         XCTAssertEqual((settingNode(view, id: "subscriptions.status.codex") as? NSTextField)?.stringValue,
                        "Quota: temporarily unavailable · The quota could not be read; the reason is unknown")
         let updated = try failedRows(state: "failed", code: "runtime_missing", accountless: true)

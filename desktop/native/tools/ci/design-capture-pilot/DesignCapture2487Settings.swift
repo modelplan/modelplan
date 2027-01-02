@@ -25,11 +25,11 @@ extension G1SettingsJourneys {
         try await editor.commit(TESurfaceEdit.appearance(dark ? .night : .day))
         app.settingsHost.opensNewWindow = true
         defer { app.settingsHost.suspend() }
-        await app.settingsHost.present(paneID: "about", origin: .userInitiated)
+        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
         let window = try XCTUnwrap(app.settingsHost.window)
-        let about = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        XCTAssertEqual(about.selectedSection, "section-about")
-        XCTAssertEqual(about.finish, dark ? .black : .silver)
+        let general = try XCTUnwrap(window.contentView as? TEWindowFrame)
+        XCTAssertEqual(general.selectedSection, "section-general")
+        XCTAssertEqual(general.finish, dark ? .black : .silver)
         window.center()
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         var images: [[String: Any]] = []
@@ -43,7 +43,7 @@ extension G1SettingsJourneys {
             let content = try XCTUnwrap(window.contentView)
             content.layoutSubtreeIfNeeded()
             XCTAssertTrue(flatten(content).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let scenario = "about-automatic-off-\(state.rawValue)-\(suffix)"
+            let scenario = "general-automatic-off-\(state.rawValue)-\(suffix)"
             images.append(try await capture.capture(window, scenario: scenario, locale: locale, scale: 2))
         }
         // A restart retains the date and may also retain an offer, but has no result for that check.
@@ -55,12 +55,12 @@ extension G1SettingsJourneys {
             context.lastUpdateCheckDate = today
             context.availableUpdateVersion = offered ? "1.0.5" : nil
             editor.update(context: context)
-            about.layoutSubtreeIfNeeded()
+            general.layoutSubtreeIfNeeded()
             let attempt = language == .english ? "Update check tried today at 10:12" : "今天 10:12 试过检查更新"
             let offer = language == .english ? "Version 1.0.5 is available" : "新版本 1.0.5 可安装"
             let note = offered ? offer + " · " + attempt : attempt
-            XCTAssertTrue(flatten(about).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
-            let name = offered ? "about-automatic-off-offered" : "about-restart-tried"
+            XCTAssertTrue(flatten(general).compactMap { $0 as? NSTextField }.contains { $0.stringValue == note }, note)
+            let name = offered ? "general-automatic-off-offered" : "general-restart-tried"
             images.append(try await capture.capture(window, scenario: "\(name)-\(suffix)", locale: locale, scale: 2))
         }
         await app.settingsHost.present(paneID: "diagnostics", origin: .userInitiated)

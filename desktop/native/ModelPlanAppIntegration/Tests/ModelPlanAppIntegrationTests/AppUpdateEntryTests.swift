@@ -214,14 +214,14 @@ private actor IdleEngineClient: EngineClient {
             XCTAssertFalse(app.appUpdateAvailable)
             for language in [SettingsLanguage.english, .chinese] {
                 try await editor.commit(SettingsB21Edit.language(language))
-                let section = TEAboutSection(editor: editor, finish: .silver)
+                let section = TEGeneralSection(editor: editor, finish: .silver)
                 section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
                 section.page.layoutSubtreeIfNeeded()
                 let notes = section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
                 let english = language == .english
                 XCTAssertTrue(notes.contains(english ? "Skipped 1.0 Beta 9" : "已跳过 1.0 测试版 9"))
                 XCTAssertFalse(notes.contains(english ? "Up to date" : "已是最新"))
-                let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+                let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString("checkForUpdates") })
                 XCTAssertEqual(key.title, english ? "Check for Updates" : "检查更新")
                 XCTAssertTrue(key.isEnabled)
             }
@@ -307,8 +307,8 @@ private actor IdleEngineClient: EngineClient {
         let window = SettingsWindowController(editor: editor, environmentProvider: { .init() })
         window.usesTESettingsContent = true
         defer { window.close() }
-        window.selectPane("about")
-        let section = TEAboutSection(editor: editor, finish: .silver)
+        window.selectPane("general")
+        let section = TEGeneralSection(editor: editor, finish: .silver)
         // The standalone page has no host to size it. Its layout creates the note labels after each rebuild.
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         func aboutNotes() -> [String] {

@@ -46,6 +46,27 @@ test('TE Settings sends a typed preference request and applies the finish only w
   expect(await page.evaluate(() => window.sent.at(-1))).toEqual({ action: 'close' });
 });
 
+test('#4240 the About sentence fits the Deck panel in both languages', async ({ page }) => {
+  const receive = await openPanel(page, 'about');
+  for (const [locale, sentence] of [
+    ['en', "Don't run out mid-task. Don't let quota go to waste."],
+    ['zh-CN', '不被额度卡住，也不让额度白白过期。'],
+  ]) {
+    expect(await receive({ ...state, locale })).toBe(true);
+    const line = page.getByText(sentence, { exact: true });
+    await expect(line).toBeInViewport({ ratio: 1 });
+    const fits = await line.evaluate(async node => {
+      await document.fonts.ready;
+      const range = document.createRange();
+      range.selectNodeContents(node);
+      const text = range.getBoundingClientRect();
+      const panel = node.closest('.te-panel').getBoundingClientRect();
+      return range.getClientRects().length === 1 && text.left >= panel.left && text.right <= panel.right;
+    });
+    expect(fits, locale).toBe(true);
+  }
+});
+
 test('TE About shows the app version and sends a fixed link identifier', async ({ page }) => {
   const receive = await openPanel(page, 'about');
   expect(await receive(state)).toBe(true);

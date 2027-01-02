@@ -244,7 +244,7 @@ import ModelPlanWire
         var context = editor.context
         context.capabilities.diagnosticsExportAvailable = true
         editor.update(context: context)
-        let section = TEAboutSection(editor: editor, finish: .silver)
+        let section = TEDiagnosticsSection(editor: editor, finish: .silver)
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         func show() -> NSButton? {
             section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == "Show in Finder" }
@@ -286,9 +286,9 @@ import ModelPlanWire
         let section = TEGeneralSection(editor: editor, finish: .silver)
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
-        let login = try XCTUnwrap(section.page.controls.first as? NSSegmentedControl)
+        let login = try XCTUnwrap(section.page.controls.first as? NSSwitch)
         let was = editor.snapshot?.preferences.openAtLogin ?? true
-        login.selectedSegment = was ? 0 : 1
+        login.state = was ? .off : .on
         _ = login.sendAction(login.action, to: login.target)
         try await waitUntil { editor.snapshot?.preferences.openAtLogin == !was }
 
@@ -380,6 +380,9 @@ import ModelPlanWire
         defer { other.close() }
         let elsewhere = try chord(in: other)
         XCTAssertTrue(section.capture(elsewhere) === elsewhere, "typing in another window is not swallowed")
+        var context = editor.context
+        context.updateState = .checking
+        editor.update(context: context)
         XCTAssertEqual(section.recording, .openCockpit)
         XCTAssertNil(section.capture(try chord(in: window)))
         try await waitUntil { editor.snapshot?.preferences.openShortcut.isUnassigned == false }
@@ -417,15 +420,20 @@ import ModelPlanWire
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
         let rockers = section.page.controls.compactMap { $0 as? NSSegmentedControl }
-        XCTAssertEqual(rockers.count, 7, "appearance, contrast, motion, Deck lighting, run lamp, haptics, self test; no key sound (#2608)")
-        rockers[0].selectedSegment = 2 // Black · Night
-        _ = rockers[0].sendAction(rockers[0].action, to: rockers[0].target)
+        XCTAssertEqual(rockers.count, 3)
+        XCTAssertEqual(section.page.controls.compactMap { $0 as? NSSwitch }.count, 4)
+        let finish = try XCTUnwrap(section.page.subviews.compactMap { $0 as? SettingsPictures }.first)
+        XCTAssertEqual(finish.accessibilityRole(), .radioGroup)
+        let choices = finish.subviews.compactMap { $0 as? NSButton }
+        XCTAssertEqual(choices.count, 3)
+        XCTAssertTrue(choices.allSatisfy { $0.accessibilityRole() == .radioButton && $0.image?.size == NSSize(width: 96, height: 60) })
+        XCTAssertEqual(choices.filter { $0.state == .on }.count, 1)
+        choices[2].performClick(nil)
         try await waitUntil { editor.snapshot?.preferences.te.appearance == .night }
-        rockers[2].selectedSegment = 1 // Reduce motion: on
-        _ = rockers[2].sendAction(rockers[2].action, to: rockers[2].target)
+        XCTAssertEqual(choices[2].state, .on)
+        fire(rockers[1], 1)
         try await waitUntil { editor.snapshot?.preferences.motion == .on }
-        rockers[4].selectedSegment = 1 // Steady
-        _ = rockers[4].sendAction(rockers[4].action, to: rockers[4].target)
+        fire(rockers[2], 1)
         try await waitUntil { editor.snapshot?.preferences.te.runLamp == .steady }
     }
 
@@ -440,21 +448,17 @@ import ModelPlanWire
         let section = TEAppearanceSection(editor: editor, finish: .silver, defaults: defaults) {
             changes.append(defaults.bool(forKey: key))
         }
-        let english = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        let english = try XCTUnwrap(section.page.controls[3] as? NSSwitch)
         XCTAssertEqual(english.accessibilityLabel(), "Deck lighting (experimental)")
-        XCTAssertEqual(english.label(forSegment: 0), "Off")
-        XCTAssertEqual(english.label(forSegment: 1), "On")
-        XCTAssertEqual(english.selectedSegment, 0)
+        XCTAssertEqual(english.state, .off)
         XCTAssertNil(defaults.object(forKey: key))
         fire(english, 1)
         XCTAssertTrue(defaults.bool(forKey: key))
 
         try await editor.commit(SettingsB21Edit.language(.chinese))
-        let chinese = try XCTUnwrap(section.page.controls[3] as? NSSegmentedControl)
+        let chinese = try XCTUnwrap(section.page.controls[3] as? NSSwitch)
         XCTAssertEqual(chinese.accessibilityLabel(), "完整面板光照（实验性）")
-        XCTAssertEqual(chinese.label(forSegment: 0), "关")
-        XCTAssertEqual(chinese.label(forSegment: 1), "开")
-        XCTAssertEqual(chinese.selectedSegment, 1)
+        XCTAssertEqual(chinese.state, .on)
         fire(chinese, 0)
         XCTAssertFalse(defaults.bool(forKey: key))
         XCTAssertEqual(changes, [true, false])
@@ -471,15 +475,25 @@ import ModelPlanWire
         _ = control.sendAction(control.action, to: control.target)
     }
 
+    private func fire(_ control: NSSwitch, _ segment: Int) {
+        control.state = segment == 1 ? .on : .off
+        _ = control.sendAction(control.action, to: control.target)
+    }
+
+    private func positionButtons(_ section: TEQuotaBarSection) throws -> [NSButton] {
+        let group = try XCTUnwrap(section.page.subviews.compactMap { $0 as? SettingsPictures }.last)
+        return group.subviews.compactMap { $0 as? NSButton }
+    }
+
     func testQuotaBarOffersLeftAndRightOnlyUntilTheWidgetHostCanFloat() async throws {
         let editor = try await editor()
         XCTAssertFalse(editor.context.capabilities.dockFloatingAvailable, "false until P2-35")
         let section = TEQuotaBarSection(editor: editor, finish: .silver)
-        XCTAssertEqual(rockers(section)[2].segmentCount, 2)
+        XCTAssertEqual(try positionButtons(section).count, 2)
         var context = editor.context
         context.capabilities.dockFloatingAvailable = true
         editor.update(context: context)
-        XCTAssertEqual(rockers(section)[2].segmentCount, 3)
+        XCTAssertEqual(try positionButtons(section).count, 3)
     }
 
     func testQuotaBarPositionFloatKeepsTheSavedEdgeAndHeight() async throws {
@@ -489,16 +503,30 @@ import ModelPlanWire
         editor.update(context: context)
         try await editor.commit(SettingsB21Edit.dockPlacement(displayID: nil, edge: .left, alongFraction: 0.3))
         let section = TEQuotaBarSection(editor: editor, finish: .silver)
-        let r = rockers(section) // show, size, position, full-screen, auto-collapse, reveal
-        XCTAssertEqual(r.count, 6)
-        fire(r[2], 2) // free float
+        let position = try positionButtons(section)
+        XCTAssertEqual(position.count, 3)
+        position[2].performClick(nil)
         try await waitUntil { editor.snapshot?.preferences.dockFloating == true }
         XCTAssertEqual(editor.snapshot?.preferences.dockEdge, .left)
         XCTAssertEqual(editor.snapshot?.preferences.dockAlongFraction, 0.3)
-        fire(r[2], 1) // right: docks on that edge at the same height
+        position[1].performClick(nil)
         try await waitUntil { editor.snapshot?.preferences.dockFloating == nil }
         XCTAssertEqual(editor.snapshot?.preferences.dockEdge, .right)
         XCTAssertEqual(editor.snapshot?.preferences.dockAlongFraction, 0.3)
+    }
+
+    func testCollapsePreviewShowsAHeaderAndCellsOnTheDockedEdge() throws {
+        let preview = CollapsePreview(frame: NSRect(x: 0, y: 0, width: 100, height: 28))
+        for left in [true, false] {
+            preview.left = left
+            let image = try XCTUnwrap(preview.bitmapImageRepForCachingDisplay(in: preview.bounds))
+            preview.cacheDisplay(in: preview.bounds, to: image)
+            let x = (left ? 6 : 30) * image.pixelsWide / 100
+            let colors = (7...20).compactMap { image.colorAt(x: x, y: $0 * image.pixelsHigh / 28) }
+            XCTAssertGreaterThan(Set(colors).count, 2)
+            let screen = try XCTUnwrap(image.colorAt(x: image.pixelsWide * 18 / 100, y: image.pixelsHigh / 2))
+            XCTAssertGreaterThan(screen.alphaComponent, 0)
+        }
     }
 
     func testQuotaBarFullscreenIsInvertedAndRevealKeepsAnOldValueUntilChanged() async throws {
@@ -508,23 +536,24 @@ import ModelPlanWire
         try await editor.commit(SettingsB21Edit.fullscreen(true))
         let section = TEQuotaBarSection(editor: editor, finish: .black)
         let r = rockers(section)
-        XCTAssertEqual(r[5].selectedSegment, 1, "300 ms reads as After a pause")
+        let fullscreen = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSwitch }.dropFirst().first)
+        XCTAssertEqual(r[0].selectedSegment, 1, "300 ms reads as After a pause")
         XCTAssertEqual(editor.snapshot?.preferences.revealMilliseconds, 300, "and is not rewritten")
-        fire(r[3], 1) // Hide in full-screen apps: on
+        fire(fullscreen, 1)
         try await waitUntil { editor.snapshot?.preferences.showOverFullscreen == false }
-        fire(r[3], 0)
+        fire(fullscreen, 0)
         try await waitUntil { editor.snapshot?.preferences.showOverFullscreen == true }
-        fire(r[5], 0) // Instantly
+        fire(r[0], 0)
         try await waitUntil { editor.snapshot?.preferences.revealMilliseconds == 100 }
     }
 
     func testModelsAndPrivacySwitchesAreSavedAtOnce() async throws {
         let editor = try await editor()
-        let models = TEModelsSection(editor: editor, finish: .silver)
-        fire(rockers(models)[0], 1)
+        let models = TEAppearanceSection(editor: editor, finish: .silver)
+        fire(try XCTUnwrap(models.page.controls[4] as? NSSwitch), 1)
         try await waitUntil { editor.snapshot?.preferences.showAllModels == true }
         let privacy = TEPrivacySection(editor: editor, finish: .silver, measureCache: { 1_048_576 })
-        fire(rockers(privacy)[0], 0)
+        fire(try XCTUnwrap(privacy.page.controls.first as? NSSwitch), 0)
         try await waitUntil { editor.snapshot?.preferences.showProjectNames == false }
     }
 
@@ -573,7 +602,7 @@ import ModelPlanWire
                 let section = TEGeneralSection(editor: editor, finish: .silver) { opened.append($0) }
                 let notes = shown(section)
                 let key = section.page.controls.compactMap { $0 as? NSButton }.first { $0.accessibilityLabel() == words[0] }
-                let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSegmentedControl }.first)
+                let rocker = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSSwitch }.first)
                 XCTAssertEqual(rocker.isEnabled, state != .unavailable, "\(state)")
                 if outside {
                     XCTAssertNil(key)
@@ -706,7 +735,7 @@ import ModelPlanWire
     }
 
     func testAboutShowsTheFourUpdateStatesAndNeverOffersWhatItCannotDo() {
-        typealias Row = TEAboutSection.UpdateRow
+        typealias Row = TEGeneralSection.UpdateRow
         XCTAssertEqual(Row.make(state: .notChecked, version: nil, automatic: true, serviceAvailable: true), .notChecked)
         XCTAssertEqual(Row.make(state: .notChecked, version: "1.0.5", automatic: true, serviceAvailable: true), .available("1.0.5"),
                        "an offer kept from the last launch can be installed before the next check")
@@ -727,7 +756,7 @@ import ModelPlanWire
     func testAboutShowsTheFailedAttemptAndKeepsTheKnownOffer() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.automaticUpdates(true))
-        let section = TEAboutSection(editor: editor, finish: .silver)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
         let today = try XCTUnwrap(Calendar.current.date(bySettingHour: 10, minute: 12, second: 0, of: Date()))
         for language in [SettingsLanguage.english, .chinese] {
             try await speak(editor, language)
@@ -749,7 +778,7 @@ import ModelPlanWire
             let failed = english ? "Could not check for updates · Tried today at 10:12" : "没能检查更新 · 今天 10:12 试过"
             XCTAssertTrue(shown(section).contains(failed + " · " + available))
             XCTAssertEqual(reminder.unreadID, id)
-            let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+            let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString("checkForUpdates") })
             XCTAssertEqual(button.title, english ? "Install…" : "安装…")
             XCTAssertTrue(button.isEnabled)
         }
@@ -776,7 +805,7 @@ import ModelPlanWire
                                   (older, (english ? "Last tried " : "上次尝试 ") + day.string(from: older))] {
                 context.lastUpdateCheckDate = date
                 editor.update(context: context)
-                let notes = shown(TEAboutSection(editor: editor, finish: .silver))
+                let notes = shown(TEGeneralSection(editor: editor, finish: .silver))
                 XCTAssertTrue(notes.contains(failed + " · " + words), "\(notes)")
                 XCTAssertFalse(notes.contains { $0.hasPrefix(failed) && ($0.contains("Checked") || $0.contains("检查过")) },
                                "\(notes)")
@@ -797,7 +826,7 @@ import ModelPlanWire
             try await speak(editor, language)
             let date = context.updateCheckDateText(language: language, automatic: false)
             XCTAssertFalse(date.isEmpty)
-            XCTAssertTrue(shown(TEAboutSection(editor: editor, finish: .silver)).contains { $0.hasSuffix(" · " + date) })
+            XCTAssertTrue(shown(TEGeneralSection(editor: editor, finish: .silver)).contains { $0.hasSuffix(" · " + date) })
         }
     }
 
@@ -822,7 +851,7 @@ import ModelPlanWire
                 context.availableUpdateVersion = nil
                 context.lastUpdateCheckDate = date
                 editor.update(context: context)
-                let notes = shown(TEAboutSection(editor: editor, finish: .silver))
+                let notes = shown(TEGeneralSection(editor: editor, finish: .silver))
                 XCTAssertTrue(notes.contains(note), "\(note): \(notes)")
                 XCTAssertEqual(notes.contains(never), date == nil, "\(notes)")
             }
@@ -840,14 +869,17 @@ import ModelPlanWire
         section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
         section.page.layoutSubtreeIfNeeded()
         let keys = section.page.controls.compactMap { $0 as? NSButton }
-        XCTAssertTrue(keys.contains { $0.accessibilityLabel() == "安装新版本" || $0.accessibilityLabel() == "Install the new version" })
-        XCTAssertGreaterThanOrEqual(keys.count, 8, "update, four links, notices, feedback, export")
+        XCTAssertEqual(keys.count, 5, "four links and notices")
+        let general = TEGeneralSection(editor: editor, finish: .silver)
+        XCTAssertTrue(general.page.controls.compactMap { $0 as? NSButton }.contains { $0.action == NSSelectorFromString("checkForUpdates") })
+        let diagnostics = TEDiagnosticsSection(editor: editor, finish: .silver)
+        XCTAssertTrue(diagnostics.page.controls.contains { ($0 as? NSButton)?.action == NSSelectorFromString("exportDiagnostics") })
     }
 
     func testUpdateTitleDimsOnlyWhenUnavailable() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.language(.chinese))
-        let section = TEAboutSection(editor: editor, finish: .silver)
+        let section = TEGeneralSection(editor: editor, finish: .silver)
         section.page.frame = NSRect(x: 0, y: 0, width: 464, height: 650)
         func titleColor(_ state: SettingsUpdateState) throws -> NSColor {
             var context = editor.context
@@ -855,9 +887,9 @@ import ModelPlanWire
             context.capabilities.updateServiceAvailable = state != .unavailable
             editor.update(context: context)
             section.page.layoutSubtreeIfNeeded()
-            let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+            let key = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString("checkForUpdates") })
             XCTAssertEqual(key.isEnabled, state == .current)
-            let title = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSTextField }.last { $0.stringValue == "更新" })
+            let title = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSTextField }.last { $0.stringValue == "更新状态" })
             return try XCTUnwrap(title.attributedStringValue.attribute(.foregroundColor, at: 0, effectiveRange: nil) as? NSColor)
         }
         let normal = try titleColor(.current)
@@ -907,10 +939,10 @@ import ModelPlanWire
                                             cause: .words("closed", tool: "cursor"), tool: "cursor")
         for reader in [paused, unpaused] {
             XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .chinese), "读不到 · 原因未知")
-            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown reason")
+            XCTAssertEqual(TEDiagnosticsSection.state(reader, hidden: false, language: .english), "Can't read · Unknown cause")
         }
         XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: false)), "原因未知")
-        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown reason")
+        XCTAssertEqual(TEDiagnosticsSection.shortReason("closed", tool: "", text: TESettingsText(english: true)), "Unknown cause")
     }
 
     /// Every word the reader table can draw fits its own column in both languages, so no cell is cut with "…".
@@ -923,7 +955,8 @@ import ModelPlanWire
             let fields = table.subviews.flatMap { $0.subviews }.compactMap { $0 as? NSTextField }
             XCTAssertEqual(fields.count, 5, file: file, line: line)
             for field in fields {
-                XCTAssertLessThanOrEqual(field.cell?.cellSize.width ?? .infinity, field.bounds.width + 0.5,
+                let box = NSRect(x: 0, y: 0, width: field.bounds.width, height: 10_000)
+                XCTAssertLessThanOrEqual(field.cell?.cellSize(forBounds: box).height ?? .infinity, field.bounds.height + 0.5,
                                          field.stringValue, file: file, line: line)
             }
         }
@@ -992,13 +1025,19 @@ import ModelPlanWire
         func labels(_ view: NSView) -> [String] {
             [view.accessibilityLabel()].compactMap { $0 } + view.subviews.flatMap { labels($0) }
         }
-        for (language, summary) in [(SettingsLanguage.chinese, "一台看得见额度、能比较档位的小仪器"),
-                                    (.english, "A small instrument for seeing quota and comparing tiers")] {
+        for (language, summary) in [(SettingsLanguage.chinese, "不被额度卡住，也不让额度白白过期。"),
+                                    (.english, "Don't run out mid-task. Don't let quota go to waste.")] {
             try await speak(editor, language)
             let section = TEAboutSection(editor: editor, finish: .silver)
             section.page.frame = NSRect(x: 0, y: 0, width: 456, height: 400)
             section.page.layoutSubtreeIfNeeded()
             XCTAssertTrue(labels(section.page).contains { $0.hasSuffix(summary) }, "\(labels(section.page))")
+            // The line truncates at its tail, so the whole sentence must fit the width it is laid out in.
+            func fields(_ view: NSView) -> [NSTextField] {
+                [view as? NSTextField].compactMap { $0 } + view.subviews.flatMap { fields($0) }
+            }
+            let line = try XCTUnwrap(fields(section.page).first { $0.stringValue == summary }, summary)
+            XCTAssertLessThanOrEqual(line.intrinsicContentSize.width, line.alignmentRect(forFrame: line.frame).width, summary)
         }
     }
 
@@ -1078,13 +1117,13 @@ import ModelPlanWire
         XCTAssertFalse(words.contains("SUBSCRIPTIONS"), "no section of its own: \(words)")
         let labels = section.page.subviews.compactMap { $0 as? NSTextField }
         let title = try XCTUnwrap(labels.first { $0.stringValue == "MY SUBSCRIPTIONS" })
-        let tools = try XCTUnwrap(labels.first { $0.stringValue == "Tools found on this Mac" })
+        XCTAssertFalse(words.contains("Tools found on this Mac"))
         let key = try XCTUnwrap(section.page.subviews.compactMap { $0 as? NSButton }.first { $0.title == "Add…" })
         let box = key.alignmentRect(forFrame: key.frame)
         XCTAssertEqual(box.midY, title.frame.midY, accuracy: 1.5, "on the header line")
-        XCTAssertEqual(box.maxX, 432, accuracy: 0.5, "against the right edge of the column")
+        XCTAssertEqual(box.maxX, section.page.bounds.width - 24, accuracy: 0.5, "against the right edge of the column")
         XCTAssertGreaterThanOrEqual(box.minX, title.frame.maxX)
-        XCTAssertGreaterThan(tools.frame.minY, box.maxY - 2, "the first row of the section")
+        XCTAssertGreaterThanOrEqual(box.minY, 0)
         _ = key.sendAction(key.action, to: key.target)
         XCTAssertEqual(opened, [nil])
     }
@@ -1303,7 +1342,7 @@ import ModelPlanWire
             let link = try XCTUnwrap(section.page.controls.compactMap { $0 as? TEWindowLink }
                 .first { $0.title.hasPrefix("Third-party notices") })
             XCTAssertEqual(link.isEnabled, !notices.isEmpty)
-            XCTAssertEqual(link.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil) == nil, notices.isEmpty)
+            XCTAssertNil(link.attributedTitle.attribute(.underlineStyle, at: 0, effectiveRange: nil))
             XCTAssertEqual(link.alphaValue, 1, "AppKit handles disabled text")
         }
     }
@@ -1317,7 +1356,7 @@ import ModelPlanWire
         let url = try XCTUnwrap(TEWindowLayoutResource.url)
         let surface = try XCTUnwrap(TELayout.decode(Data(contentsOf: url)).surfaces.first { $0.id == "settings" })
         let panes = ["general": "general", "appearance": "appearance", "widget": "dock", "notify": "notifications",
-                     "subs": "subscriptions", "models": "models", "privacy": "privacy", "diag": "diagnostics", "about": "about"]
+                     "subs": "subscriptions", "privacy": "privacy", "diag": "diagnostics", "about": "about"]
         let app = NSApplication.shared
         let appearance = app.appearance
         defer { app.appearance = appearance }
@@ -1369,7 +1408,6 @@ import ModelPlanWire
             let pages: [(String, TESettingsSection)] = [("general", TEGeneralSection(editor: editor, finish: finish)),
                                                          ("appearance", TEAppearanceSection(editor: editor, finish: finish)),
                                                          ("quotabar", TEQuotaBarSection(editor: editor, finish: finish)),
-                                                         ("models", TEModelsSection(editor: editor, finish: finish)),
                                                          ("about", TEAboutSection(editor: editor, finish: finish, readPath: { [] })),
                                                          ("diagnostics", TEDiagnosticsSection(editor: editor, finish: finish)),
                                                          ("privacy", TEPrivacySection(editor: editor, finish: finish, measureCache: { 12_400_000 }))]
@@ -1392,11 +1430,13 @@ import ModelPlanWire
                 frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                 frame.layoutSubtreeIfNeeded()
                 section.page.layoutSubtreeIfNeeded()
-                XCTAssertEqual(frame.bodyView.convert(frame.bodyView.bounds, to: frame).minX + 8, 184, "the content column starts at 184")
+                let content = frame.bodyView.convert(frame.bodyView.bounds, to: frame)
+                XCTAssertEqual(content.minX, 164, "the sidebar includes the divider")
+                XCTAssertEqual(content.minX + 20, 184, "the content column starts at 184")
                 window.displayIfNeeded()
                 let chrome = try XCTUnwrap(window.contentView?.superview)
                 var bounds: NSRect { chrome.bounds }
-                XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5, name)
+                XCTAssertEqual(window.frame.height, 580, accuracy: 0.5, name)
                 func capture(_ stem: String) throws {
                     let bitmap = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(bounds.width * 2),
                         pixelsHigh: Int(bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
@@ -1405,7 +1445,7 @@ import ModelPlanWire
                     chrome.cacheDisplay(in: bounds, to: bitmap)
                     try XCTUnwrap(bitmap.representation(using: .png, properties: [:])).write(to: out.appendingPathComponent(stem + (english ? "-en-" : "-") + finish.rawValue + ".png"))
                 }
-                if name == "about" {
+                if name == "general" {
                     let states: [(String, SettingsUpdateState)] = [("latest", .current), ("available", .available),
                         ("checking", .checking), ("not-checked", .notChecked), ("failed", .failed), ("unavailable", .unavailable), ("off", .notChecked)]
                     // #3387: each picture holds the state it is named for. A kept offer would turn "not checked" and
@@ -1425,16 +1465,16 @@ import ModelPlanWire
                         section.page.layoutSubtreeIfNeeded()
                         frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                         frame.layoutSubtreeIfNeeded()
-                        let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first)
+                        let button = try XCTUnwrap(section.page.controls.compactMap { $0 as? NSButton }.first { $0.action == NSSelectorFromString("checkForUpdates") })
                         XCTAssertEqual(button.isEnabled, label != "checking" && label != "unavailable", label)
-                        XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5, label)
+                        XCTAssertEqual(window.frame.height, 580, accuracy: 0.5, label)
                         let words = section.page.subviews.compactMap { ($0 as? NSTextField)?.stringValue }
                         XCTAssertTrue(pictured.insert(words).inserted, "about-\(label) says the same as an earlier picture")
                         if label == "not-checked" { XCTAssertTrue(words.contains("尚未检查"), "\(words)") }
                         if label == "off" { XCTAssertTrue(words.contains { $0.hasPrefix("自动检查已关") }, "\(words)") }
-                        try capture("about-" + label)
+                        try capture("general-" + label)
                     }
-                    continue
+                    editor.update(context: context)
                 }
                 if name == "diagnostics" {
                     try capture("diagnostics-waiting")
@@ -1466,7 +1506,7 @@ import ModelPlanWire
                     section.page.layoutSubtreeIfNeeded()
                     frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                     frame.layoutSubtreeIfNeeded()
-                    XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5)
+                    XCTAssertEqual(window.frame.height, 580, accuracy: 0.5)
                     try capture("diagnostics-no-history")
                     context.refreshHistory = samples
                     editor.update(context: context)
@@ -1474,7 +1514,7 @@ import ModelPlanWire
                     section.page.layoutSubtreeIfNeeded()
                     frame.setBodyHeight(section.page.contentHeight, reduceMotion: true)
                     frame.layoutSubtreeIfNeeded()
-                    XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, section.page.contentHeight), accuracy: 0.5)
+                    XCTAssertEqual(window.frame.height, 580, accuracy: 0.5)
                 }
                 try capture(name)
                 if name == "general" {
@@ -1619,12 +1659,14 @@ import ModelPlanWire
                 let ids = ["subscriptions.alias.locked." + item.id, "subscriptions.name." + item.id]
                 let label = try XCTUnwrap(all(view).first { ids.contains($0.accessibilityIdentifier()) } as? NSControl, item.id)
                 XCTAssertEqual((label as? NSButton)?.title ?? label.stringValue, item.name.value(language))
-                XCTAssertLessThanOrEqual(label.intrinsicContentSize.width, label.bounds.width + 1, "cut off: \(item.id)")
+                let box = NSRect(x: 0, y: 0, width: label.bounds.width, height: 10_000)
+                let needed = try XCTUnwrap(label.cell).cellSize(forBounds: box)
+                XCTAssertLessThanOrEqual(needed.height, label.bounds.height + 1, "cut off: \(item.id)")
                 let quotaID = "subscriptions.cap.quota." + item.id
                 let quota = try XCTUnwrap(all(view).first { $0.accessibilityIdentifier() == quotaID } as? NSStackView, quotaID)
                 let word = try XCTUnwrap(quota.arrangedSubviews.last as? NSTextField, quotaID)
-                let needed = try XCTUnwrap(word.cell).cellSize.width
-                XCTAssertLessThanOrEqual(needed, word.bounds.width + 0.5, "cut off: \(quotaID) \(word.stringValue)")
+                let neededWidth = try XCTUnwrap(word.cell).cellSize.width
+                XCTAssertLessThanOrEqual(neededWidth, word.bounds.width + 0.5, "cut off: \(quotaID) \(word.stringValue)")
                 if name == "subscriptions-retry", item.id == "codex" {
                     XCTAssertEqual(word.stringValue, language == .english ? "Old reading" : "读数过期")
                 }

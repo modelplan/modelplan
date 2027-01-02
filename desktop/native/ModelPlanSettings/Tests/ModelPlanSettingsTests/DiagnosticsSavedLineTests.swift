@@ -15,6 +15,10 @@ import XCTest
             XCTAssertFalse(before.subtitle.english.hasPrefix("Diagnostics file saved"), "no line before an export")
         }
         context.diagnosticsExportFile = file
+        let te = try SettingsCatalogue.rows(preferences: .init(), context: context, paneID: "diagnostics", structure: .te)
+        let export = try XCTUnwrap(te.first { $0.key == .exportDiagnostics })
+        XCTAssertEqual(export.value, .action(nil))
+        XCTAssertTrue(export.subtitle.english.contains(file.lastPathComponent))
         for (pane, key) in [("diagnostics", SettingKey.exportDiagnostics), ("about", .exportDiagnosticsAbout)] {
             let row = try XCTUnwrap(SettingsCatalogue.rows(preferences: .init(), context: context, paneID: pane).first { $0.key == key })
             XCTAssertEqual(row.subtitle, SettingsText("Diagnostics file saved: ModelPlan-diagnostics-20261224-101500.zip, in the “Exports” folder.",

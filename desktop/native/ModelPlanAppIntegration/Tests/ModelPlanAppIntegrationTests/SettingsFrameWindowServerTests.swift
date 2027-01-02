@@ -30,15 +30,17 @@ import ModelPlanWire
         await host.present(origin: .userInitiated)
         let window = try XCTUnwrap(host.window)
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        XCTAssertEqual(frame.navigationKeys.count, 9)
+        let table = try XCTUnwrap(frame.navigationTable)
+        XCTAssertEqual(table.numberOfRows, 8)
         window.makeKeyAndOrderFront(nil)
         frame.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         CATransaction.flush()
 
         for visit in 1...2 {
-            for button in frame.navigationKeys.dropFirst() + frame.navigationKeys.prefix(1) {
-                let id = try XCTUnwrap(button.identifier?.rawValue)
+            for index in [1, 2, 3, 4, 5, 6, 7, 0] {
+                let button = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: true))
+                let id = try XCTUnwrap(button.accessibilityIdentifier())
                 let oldPage = try XCTUnwrap(frame.bodyView.subviews.first)
                 let point = button.convert(NSPoint(x: button.bounds.midX, y: button.bounds.midY), to: nil)
                 // #4236: read before the click, and said only if the page does not change. A hosted Mac's click lands
@@ -50,10 +52,9 @@ import ModelPlanWire
                         windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1,
                         pressure: type == .leftMouseDown ? 1 : 0))
                 }
-                // NSButton tracks the press synchronously and takes its release from the AppKit event queue.
-                let down = try mouse(.leftMouseDown)
-                NSApp.postEvent(try mouse(.leftMouseUp), atStart: true)
-                window.sendEvent(down)
+                // The sidebar selects on mouse down. Deliver both events to the window in order.
+                window.sendEvent(try mouse(.leftMouseDown))
+                window.sendEvent(try mouse(.leftMouseUp))
                 frame.layoutSubtreeIfNeeded()
                 window.displayIfNeeded()
                 CATransaction.flush()
@@ -61,8 +62,8 @@ import ModelPlanWire
                 print("Settings \(id) visit \(visit): \(milliseconds) ms")
                 XCTAssertLessThanOrEqual(milliseconds, 100, "\(id) visit \(visit)")
                 XCTAssertEqual(frame.selectedSection, id)
-                XCTAssertEqual(button.state, .on)
-                XCTAssertEqual(window.title, button.title)
+                XCTAssertEqual(table.selectedRow, index)
+                XCTAssertEqual(window.title, (table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView)?.textField?.stringValue)
                 let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
                 XCTAssertFalse(page === oldPage, "\(id) visit \(visit): \(focus)")
                 XCTAssertTrue(page.window === window)
@@ -93,18 +94,20 @@ import ModelPlanWire
     /// The switch or menu with this spoken name.
     private func control(_ name: String, in view: NSView) -> NSControl? {
         if let found = view as? NSControl, found.accessibilityLabel() == name,
-           found is NSSegmentedControl || found is NSPopUpButton { return found }
+           found is NSSegmentedControl || found is NSPopUpButton || found is NSSwitch { return found }
         for child in view.subviews { if let found = control(name, in: child) { return found } }
         return nil
     }
 
     private func position(_ control: NSControl?) -> Int {
-        (control as? NSSegmentedControl)?.selectedSegment ?? (control as? NSPopUpButton)?.indexOfSelectedItem ?? -1
+        if let toggle = control as? NSSwitch { return toggle.state == .on ? 1 : 0 }
+        return (control as? NSSegmentedControl)?.selectedSegment ?? (control as? NSPopUpButton)?.indexOfSelectedItem ?? -1
     }
 
     private func press(_ control: NSControl) {
         let next = position(control) == 0 ? 1 : 0
         if let menu = control as? NSPopUpButton { menu.selectItem(at: next) }
+        else if let toggle = control as? NSSwitch { toggle.state = next == 1 ? .on : .off }
         else { (control as? NSSegmentedControl)?.selectedSegment = next }
         _ = control.sendAction(control.action, to: control.target)
     }
@@ -346,11 +349,12 @@ import ModelPlanWire
         await host.present(origin: .userInitiated)
         XCTAssertTrue(first.isVisible, "unchanged inputs reopen the same window")
         XCTAssertEqual(first.frame.origin, chosen)
+        await host.present(paneID: "privacy")
         first.close()
 
         try await app.editor.commit(SettingsB21Edit.language(.english))
         let second = try await presentNewFrame()
-        XCTAssertEqual(second.title, "General")
+        XCTAssertEqual((second.contentView as? TEWindowFrame)?.selectedSection, "section-privacy")
         XCTAssertEqual(second.frame.origin, chosen)
 
         // A place on no display (it was unplugged) is not carried over.
@@ -394,7 +398,11 @@ extension SettingsFrameWindowServerTests {
         XCTAssertEqual(window.title, "订阅")
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
         XCTAssertEqual(frame.selectedSection, "section-subs")
-        XCTAssertTrue(frame.navigationKeys.allSatisfy { isChinese($0.title) })
+        let table = try XCTUnwrap(frame.navigationTable)
+        for index in 0..<table.numberOfRows {
+            let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView)
+            XCTAssertTrue(isChinese(cell.textField?.stringValue ?? ""))
+        }
         XCTAssertTrue(entry.view.window === window, "the consent view stays on the page")
         XCTAssertTrue(words(in: entry.view).contains("读取和工具插件"))
         XCTAssertFalse(words(in: entry.view).contains(heading))
@@ -418,12 +426,25 @@ extension SettingsFrameWindowServerTests {
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let preview = try SettingsFramePreview(editor: app.editor, presence: presence, consentEntry: entry)
         tearDownOnMain { preview.hide() }
+        func checkSplit() throws {
+            let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
+            frame.layoutSubtreeIfNeeded()
+            let sidebar = try XCTUnwrap(frame.navigationTable?.superview)
+            let detail = try XCTUnwrap(frame.bodyView.enclosingScrollView?.superview)
+            XCTAssertEqual(sidebar.frame.minX, 0)
+            XCTAssertEqual(sidebar.frame.width, 163)
+            XCTAssertEqual(detail.frame.minX, 164)
+            XCTAssertEqual(detail.frame.width, 476)
+        }
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
+        try checkSplit()
         preview.show(paneID: "general")
         XCTAssertNil(entry.view.window)
+        try checkSplit()
         preview.show(paneID: "subscriptions")
         XCTAssertTrue(entry.view.window === preview.hostWindow)
+        try checkSplit()
     }
 
     /// #3151: every pane a menu, Glance, Deck, notice or first-run link names opens that section of the new window.
@@ -439,8 +460,10 @@ extension SettingsFrameWindowServerTests {
         XCTAssertEqual(frame.selectedSection, "section-general", "no pane name: the window opens on General")
         let links = [("privacy", "section-privacy"), ("subscriptions", "section-subs"), ("about", "section-about"),
                      ("diagnostics", "section-diag"), ("notifications", "section-notify"), ("dock", "section-widget"),
-                     ("models", "section-models"), ("appearance", "section-appearance"), ("general", "section-general"),
-                     ("plugins", "section-subs")]
+                     ("models", "section-appearance"), ("appearance", "section-appearance"), ("general", "section-general"),
+                     ("plugins", "section-subs"), ("order", "section-subs"), ("updates", "section-general"),
+                     ("updateStatus", "section-general"), ("updateChannelSummary", "section-general"),
+                     ("exportDiagnosticsAbout", "section-diag"), ("feedback", "section-diag")]
         for (pane, section) in links {
             await host.present(paneID: pane, origin: .userInitiated)
             XCTAssertTrue(window.isVisible, pane)
@@ -460,16 +483,7 @@ extension SettingsFrameWindowServerTests {
         preview.show(paneID: "about")
         let window = try XCTUnwrap(NSApp.windows.first { !before.contains($0.windowNumber) && $0.isVisible })
         let frame = try XCTUnwrap(window.contentView as? TEWindowFrame)
-        var opens = 0
-        preview.onManageSubscriptions = { focus in
-            XCTAssertNil(focus, "the page button opens the manager without picking a subscription")
-            opens += 1
-        }
-
-        let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" })
-        key.performClick(nil)
-
-        XCTAssertEqual(opens, 0, "the section key only shows the page")
+        frame.navigationTable?.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false)
         XCTAssertEqual(frame.selectedSection, "section-subs")
         func buttons(in view: NSView) -> [NSButton] {
             view.subviews.flatMap { ($0 as? NSButton).map { [$0] } ?? buttons(in: $0) }
@@ -477,7 +491,6 @@ extension SettingsFrameWindowServerTests {
         frame.layoutSubtreeIfNeeded()
         let manage = try XCTUnwrap(buttons(in: frame.bodyView).first { $0.title == "Add…" })
         manage.performClick(nil)
-        XCTAssertEqual(opens, 0)
         XCTAssertTrue(window === preview.hostWindow)
         XCTAssertEqual(frame.selectedSection, "section-subs")
     }
@@ -502,15 +515,14 @@ extension SettingsFrameWindowServerTests {
             XCTAssertEqual(frame.selectedSection, key)
         }
         let top = window.frame.maxY
-        for id in ["models", "privacy", "appearance", "widget", "subs", "general"] {
-            let key = try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-" + id })
-            key.performClick(nil)
+        for (index, id) in [(5, "privacy"), (1, "appearance"), (2, "widget"), (4, "subs"), (0, "general")] {
+            frame.navigationTable?.selectRowIndexes(IndexSet(integer: index), byExtendingSelection: false)
             frame.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
-            XCTAssertEqual(frame.bounds.height, max(window.contentMinSize.height, page.contentHeight), accuracy: 0.5, id)
+            XCTAssertEqual(window.frame.height, 580, accuracy: 0.5, id)
             XCTAssertEqual(window.frame.maxY, top, accuracy: 1, id)
-            XCTAssertTrue(frame.navigationKeys.last?.nextKeyView === page.controls.first, id)
-            XCTAssertTrue(page.controls.last?.nextKeyView === frame.navigationKeys.first, id)
+            XCTAssertTrue(frame.navigationTable?.nextKeyView === page.controls.first, id)
+            XCTAssertTrue(page.controls.last?.nextKeyView === frame.navigationTable, id)
             let first = try XCTUnwrap(page.controls.first)
             XCTAssertTrue(window.makeFirstResponder(first), id)
             XCTAssertTrue(window.firstResponder === first, id)
@@ -584,13 +596,40 @@ extension SettingsFrameWindowServerTests {
         frame.layoutSubtreeIfNeeded()
         let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView, "the right side scrolls as one")
         XCTAssertFalse(scroll.hasHorizontalScroller)
-        XCTAssertEqual(frame.bounds.height, 600, accuracy: 0.5, "a page taller than the display allows stops there")
+        XCTAssertEqual(frame.window?.frame.height, 580)
+        let panes = page.subviews.compactMap { $0 as? SettingsHostedPane }
+        XCTAssertEqual(panes.count, 2)
+        let list = try XCTUnwrap(find("subscriptions.rows", in: page) as? NSStackView)
+        let listPane = try XCTUnwrap(panes.first)
+        XCTAssertTrue(list.isDescendant(of: listPane))
+        XCTAssertEqual(list.edgeInsets.top, 8)
+        let caption = try XCTUnwrap(find("subscriptions.added.note", in: list))
+        XCTAssertGreaterThanOrEqual(caption.convert(caption.bounds, to: page).minY - listPane.frame.minY, 7)
+        let permissionPane = try XCTUnwrap(panes.last as? SettingsSubscriptionsPane)
+        let heading = try XCTUnwrap(permissionPane.permissionsHeading)
+        XCTAssertGreaterThan(heading.convert(heading.bounds, to: page).minY, listPane.frame.maxY)
+        XCTAssertNil(find("scope.row.permissions", in: listPane))
+        XCTAssertNotNil(find("scope.row.permissions", in: permissionPane))
         for id in ids {
             let row = try XCTUnwrap(find("subscriptions.row." + id, in: frame.bodyView), id)
+            let index = try XCTUnwrap(list.arrangedSubviews.firstIndex(of: row))
+            if id != ids.last {
+                let divider = try XCTUnwrap(list.arrangedSubviews.dropFirst(index + 1).first as? NSStackView)
+                let line = try XCTUnwrap(divider.arrangedSubviews.first as? NSBox)
+                XCTAssertEqual(line.boxType, .separator)
+                XCTAssertGreaterThan(line.bounds.width, 0)
+                XCTAssertGreaterThan(line.convert(line.bounds, to: list).minX, 0)
+            }
+            let top = try XCTUnwrap((row as? NSStackView)?.arrangedSubviews.first as? NSStackView)
+            let disclosure = try XCTUnwrap(find("subscriptions.details." + id, in: row) as? NSButton)
+            XCTAssertTrue(top.arrangedSubviews.first === disclosure)
+            XCTAssertEqual(disclosure.imagePosition, .imageOnly)
+            XCTAssertEqual(disclosure.contentTintColor, .secondaryLabelColor)
+            XCTAssertNotNil(disclosure.image)
             XCTAssertTrue(row.enclosingScrollView === scroll, "\(id): no scroll box of its own")
             let across = row.convert(row.bounds, to: frame.bodyView)
             XCTAssertGreaterThanOrEqual(across.minX, 0, id)
-            XCTAssertLessThanOrEqual(across.maxX, 432 + 8.5, id)
+            XCTAssertLessThanOrEqual(across.maxX, 432 + 20.5, id)
             let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton)
             XCTAssertTrue(name.toolTip?.contains(name.title) == true, id)
             for part in ["name", "visible", "drag", "details", "cap.quota", "cap.history", "cap.session"] {
@@ -602,9 +641,19 @@ extension SettingsFrameWindowServerTests {
         }
         // A row with wide keys keeps its text readable: the keys go under it, so no word is broken in two.
         let permissions = try XCTUnwrap(find("scope.row.permissions", in: frame.bodyView))
+        let access = try XCTUnwrap(heading.superview as? NSStackView)
+        let permissionIndex = try XCTUnwrap(access.arrangedSubviews.firstIndex(of: permissions))
+        XCTAssertEqual((access.arrangedSubviews.dropFirst(permissionIndex + 1).first as? NSBox)?.boxType, .separator)
         func fields(_ view: NSView) -> [NSTextField] { ((view as? NSTextField).map { [$0] } ?? []) + view.subviews.flatMap(fields) }
         XCTAssertFalse(fields(permissions).isEmpty)
         for field in fields(permissions) { XCTAssertGreaterThanOrEqual(field.bounds.width, 200, field.stringValue) }
+        // The card starts seven points under its heading. Its first line and its end keep clear of the border.
+        let name = try XCTUnwrap(fields(permissions).first)
+        let cardTop = heading.convert(heading.bounds, to: page).maxY + 7
+        XCTAssertEqual(name.convert(name.bounds, to: page).minY - cardTop, 6, accuracy: 1)
+        let lowest = try XCTUnwrap(access.arrangedSubviews.last)
+        XCTAssertNotEqual((lowest as? NSBox)?.boxType, .separator, "no divider ends the card")
+        XCTAssertGreaterThanOrEqual(permissionPane.frame.maxY - lowest.convert(lowest.bounds, to: page).maxY, 5.5)
         let reset = try XCTUnwrap(find("subscriptions.resetOrder", in: frame.bodyView) as? NSButton)
         XCTAssertFalse(reset.isEnabled)
         let first = try XCTUnwrap(find("subscriptions.visible." + ids[0], in: frame.bodyView) as? NSSwitch)
@@ -621,6 +670,18 @@ extension SettingsFrameWindowServerTests {
         last.scrollToVisible(last.bounds)
         XCTAssertNotEqual(clip.bounds.origin, before)
         XCTAssertTrue(inSight(last, frame))
+        let details = try XCTUnwrap(find("subscriptions.details." + ids[8], in: last) as? NSButton)
+        let collapsedHeight = last.bounds.height
+        details.performClick(nil)
+        try await wait("the last row expands") {
+            frame.layoutSubtreeIfNeeded()
+            return (self.find("subscriptions.row." + ids[8], in: frame.bodyView)?.bounds.height ?? 0) > collapsedHeight
+        }
+        let expanded = try XCTUnwrap(find("subscriptions.row." + ids[8], in: frame.bodyView))
+        let opened = try XCTUnwrap(find("subscriptions.details." + ids[8], in: expanded) as? NSButton)
+        XCTAssertNotEqual(opened.image?.tiffRepresentation, details.image?.tiffRepresentation)
+        expanded.scrollToVisible(expanded.bounds)
+        XCTAssertTrue(inSight(expanded, frame))
     }
 
     func testSubscriptionLinkExpandsTheAccountAndRepeatSelectionKeepsDraftAndScroll() async throws {
@@ -642,10 +703,13 @@ extension SettingsFrameWindowServerTests {
         field.stringValue = "Draft"
         let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
         let origin = scroll.contentView.bounds.origin
-        try XCTUnwrap(frame.navigationKeys.first { $0.identifier?.rawValue == "section-subs" }).performClick(nil)
+        frame.navigationTable?.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false)
         XCTAssertTrue(frame.bodyView.subviews.first === page)
         XCTAssertEqual(field.stringValue, "Draft")
         XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        preview.show(paneID: "subscriptions")
+        XCTAssertEqual(scroll.contentView.bounds.origin, origin)
+        XCTAssertEqual(field.stringValue, "Draft")
         preview.reveal("missing")
         XCTAssertEqual(frame.selectedSection, "section-subs")
         XCTAssertTrue(window.isVisible)
@@ -718,7 +782,7 @@ extension SettingsFrameWindowServerTests {
             frame.layoutSubtreeIfNeeded()
             let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
             let context = "\(language.rawValue) \(bytes)"
-            XCTAssertEqual(frame.bounds.height, max(preview.hostWindow.contentMinSize.height, page.contentHeight), accuracy: 0.5, context)
+            XCTAssertEqual(preview.hostWindow.frame.height, 580, accuracy: 0.5, context)
             XCTAssertEqual(preview.hostWindow.contentRect(forFrameRect: preview.hostWindow.frame).height, frame.bounds.height,
                            accuracy: 0.5, context)
             XCTAssertEqual(frame.bodyView.superview?.bounds.minY ?? -1, 0, accuracy: 0.5, context)
@@ -763,13 +827,46 @@ extension SettingsFrameWindowServerTests {
         XCTAssertTrue(window.isOpaque)
         XCTAssertEqual(window.title, "General", "the title names the page shown")
         XCTAssertEqual(frame.bounds.width, 640)
-        XCTAssertEqual(frame.navigationKeys.count, 9)
-        XCTAssertTrue(frame.navigationKeys.allSatisfy { type(of: $0) == NSButton.self }, "standard buttons")
-        XCTAssertEqual(frame.navigationKeys.first?.state, .on)
-        frame.navigationKeys.first?.performClick(nil)
-        XCTAssertEqual(frame.navigationKeys.first?.state, .on, "the selected page stays marked")
-        frame.navigationKeys[1].performClick(nil)
+        let table = try XCTUnwrap(frame.navigationTable)
+        XCTAssertEqual(table.numberOfRows, 8)
+        XCTAssertEqual(table.selectedRow, 0)
+        XCTAssertEqual(table.accessibilityRole(), .table)
+        XCTAssertFalse(table.allowsMultipleSelection)
+        XCTAssertFalse(table.allowsEmptySelection)
+        table.selectRowIndexes(IndexSet(integer: 0), byExtendingSelection: false)
+        XCTAssertEqual(table.selectedRow, 0, "the selected page stays marked")
+        table.selectRowIndexes(IndexSet(integer: 1), byExtendingSelection: false)
         XCTAssertEqual(window.title, "Appearance")
+    }
+
+    func testTheDeckFollowsSystemAppearanceOnlyWhenSelected() async throws {
+        let app = try application()
+        await app.reload()
+        let editor = app.editor
+        try await editor.commit(TESurfaceEdit.appearance(.system))
+        var environment = editor.environment
+        environment.darkAppearance = false
+        editor.update(environment: environment)
+        let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
+        let preview = try SettingsFramePreview(editor: editor, presence: presence)
+        defer { preview.hide() }
+        preview.show(paneID: "appearance")
+        let window = preview.hostWindow
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .silver)
+        environment.darkAppearance = true
+        environment.increaseContrast = true
+        environment.reduceMotion = true
+        editor.update(environment: environment)
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .black)
+        XCTAssertEqual(preview.selectedSection, "section-appearance")
+        try await editor.commit(TESurfaceEdit.appearance(.day))
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .silver)
+        try await editor.commit(TESurfaceEdit.appearance(.night))
+        environment.darkAppearance = false
+        editor.update(environment: environment)
+        XCTAssertEqual((window.contentView as? TEWindowFrame)?.finish, .black)
+        XCTAssertNil(window.appearance)
+        XCTAssertEqual(window.frame.size, NSSize(width: 640, height: 580))
     }
 
     func testEveryPageOffersTheSameControlsAndWordsInLightAndDark() async throws {
@@ -779,7 +876,7 @@ extension SettingsFrameWindowServerTests {
         let ids = nineSubscriptions(app)
         let presence = PulseDockPresence(currentPolicy: { .accessory }, setPolicy: { _ in }, activate: {})
         let plugin = try XCTUnwrap(CockpitPluginCatalogue.listed().first?.id)
-        let panes = ["general", "appearance", "dock", "notifications", "subscriptions", "models", "privacy", "diagnostics", "about"]
+        let panes = ["general", "appearance", "dock", "notifications", "subscriptions", "privacy", "diagnostics", "about"]
         var offers: [TEWindowFrame.Finish: [String: Offer]] = [:]
         for finish in TEWindowFrame.Finish.allCases {
             try await app.editor.commit(TESurfaceEdit.appearance(finish == .black ? .night : .day))
@@ -788,9 +885,11 @@ extension SettingsFrameWindowServerTests {
             defer { preview.hide() }
             let frame = try XCTUnwrap(preview.hostWindow.contentView as? TEWindowFrame)
             XCTAssertEqual(frame.finish, finish)
-            XCTAssertEqual(preview.hostWindow.appearance?.name, finish == .black ? .darkAqua : .aqua)
+            XCTAssertNil(preview.hostWindow.appearance)
             for pane in panes {
                 preview.show(paneID: pane)
+                XCTAssertEqual(preview.hostWindow.frame.size, NSSize(width: 640, height: 580), pane)
+                XCTAssertEqual(frame.navigationTable?.selectedRow, panes.firstIndex(of: pane), pane)
                 if pane == "subscriptions" {
                     try await wait("the rows are on the page") {
                         self.find("subscriptions.row." + ids[8], in: frame.bodyView) != nil
@@ -820,7 +919,7 @@ extension SettingsFrameWindowServerTests {
                             let box = view.convert(view.bounds, to: row)
                             XCTAssertTrue(row.bounds.insetBy(dx: -1, dy: -1).contains(box), "\(id) \(part): \(box) in \(row.bounds)")
                         }
-                        XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 8.5, id)
+                        XCTAssertLessThanOrEqual(row.convert(row.bounds, to: frame.bodyView).maxX, 432 + 20.5, id)
                         // A name that is pressed to edit it has a row name's ink, also once it reads differently.
                         let name = try XCTUnwrap(find("subscriptions.name." + id, in: row) as? NSButton, id)
                         for title in [name.title, "Renamed"] {

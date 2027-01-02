@@ -27,7 +27,7 @@ import Sparkle
     func apply(automaticChecks: Bool, channel: UpdateChannel)
     /// Retire the scheduler and any pending requests when the app quits.
     func stop()
-    /// Settings > About > "Check for updates": a user-initiated check that shows Sparkle's own window.
+    /// Settings > General > "Check for Updates": a user-initiated check that shows Sparkle's own window.
     func checkNow()
 }
 
@@ -112,7 +112,7 @@ public struct AppUpdateOffer: Equatable, Sendable {
     }
 }
 
-/// Maps updater outcomes to the About row. Pure so the rules can be pinned without Sparkle.
+/// Maps updater outcomes to the General update row. Pure so the rules can be pinned without Sparkle.
 public enum AppUpdateOutcome: Equatable, Sendable {
     case found(AppUpdateOffer), skipped(AppUpdateOffer), noUpdate, unreachable, dismissed
     public var settingsState: (SettingsUpdateState, AppUpdateOffer?)? {
@@ -621,7 +621,7 @@ private final class SparkleUpdaterRelay: NSObject, SPUUpdaterDelegate, SPUStanda
     }
 
     // Gentle reminders (Sparkle 2, background apps): a scheduled find never pops a window over the user's work.
-    // The app's Alerts row opens the same update window as About.
+    // The app's Alerts row opens the same update window as "Check for Updates" in General.
     nonisolated var supportsGentleScheduledUpdateReminders: Bool { true }
 
     /// R1393-7: a scheduled find never shows Sparkle's window, in either focus state.

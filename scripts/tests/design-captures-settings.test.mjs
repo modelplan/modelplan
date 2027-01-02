@@ -45,7 +45,7 @@ test("the 2404 Settings pages run from the head's harness and require their pict
   for (const needle of ["TEGeneralSectionTests/testCaptureGeneralWhenRequested", 'writingTo: "TEGENERAL_OUTPUT"']) {
     assert.ok(harness.includes(needle), needle);
   }
-  const states = ["general", "appearance", "quotabar", "models", "privacy", "general-en", "pressed-language", "pressed-rocker",
+  const states = ["general", "appearance", "quotabar", "privacy", "general-en", "pressed-language", "pressed-rocker",
     "other-detent", "pressed-key", "focus-language", "focus-rocker", "focus-key", "disabled"];
   const connectionPictures = ["add", "connect"].flatMap(state =>
     ["en", "zh"].flatMap(language => ["silver", "black"].map(finish => `subscriptions-${state}-${language}-${finish}.png`)));
@@ -79,6 +79,12 @@ test("the Settings window scenario runs the pull request's capture from its harn
   assert.ok(source.includes("settings-subs-deepseek-removed-"));
   assert.ok(source.includes("settings-subs-zai-removed-"));
   assert.ok(source.includes("settings-subs-sign-in-"));
+  const additionalStates = ["widget-active", "appearance-scroll-hint", "diag-exported", "widget-collapse-on"];
+  // The Chinese Appearance page fits its clip, so its picture is named for having no scroll hint.
+  assert.ok(source.includes('settings-appearance-\\(english ? "scroll-hint" : "no-scroll-hint")-'));
+  for (const state of additionalStates.filter((name) => name !== "appearance-scroll-hint")) {
+    assert.ok(source.includes(`settings-${state}-`));
+  }
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
   // One picture for each section, finish and language; the notifications section once per engine scene.
@@ -86,15 +92,23 @@ test("the Settings window scenario runs the pull request's capture from its harn
   // Compare the notice states to the published scenes when present.
   const scenes = loadScenes();
   if (scenes.noticeScenes) assert.deepEqual(scenes.noticeScenes.map((s) => s.name), notices);
-  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "models", "privacy", "diag", "diag-unconfirmed", "about", "about-older-cli",
+  // #4058 removes the standalone Models page. Its old entry opens Appearance.
+  const names = ["general", "appearance", "widget", "subs", "subs-sign-in", "subs-wallet", "subs-wallet-kept", "subs-codex-installed", "subs-causes", "privacy", "diag", "diag-unconfirmed", "about", "about-older-cli",
     "about-older-cli-folder",
+    ...additionalStates,
     "general-login-steps", "general-firstrun-unavailable", "privacy-cancel-failed", "privacy-remove-failed",
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
+    "subs-read-access-end", "sidebar-keyboard-focus",
     ...notices.map((name) => `notify-${name}`)];
+  assert.ok(source.includes("settings-subs-read-access-end-"));
+  assert.ok(source.includes("settings-sidebar-keyboard-focus-"));
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
-    ["en-US", "zh-CN"].map((locale) => `settings-${name}-${finish}-${locale}.png`)));
+    ["en-US", "zh-CN"].map((locale) => {
+      const shown = name === "appearance-scroll-hint" && locale === "zh-CN" ? "appearance-no-scroll-hint" : name;
+      return `settings-${shown}-${finish}-${locale}.png`;
+    })));
   pictures.push("settings-subs-nine-silver-en-US.png");
   assert.ok(source.includes("TEWindowFrame.Finish.allCases"));
   assert.ok(source.includes("finish == .black ? .darkAqua : .aqua"));

@@ -45,10 +45,16 @@ import ModelPlanWire
     private static let hostedColumn: CGFloat = 424
     /// The least width a row's text keeps beside its buttons there.
     private static let hostedRowText: CGFloat = 200
+    /// The room between the card's border and what stands first or last inside it.
+    static let cardPadding: CGFloat = 6
+    /// The page starts the card this far under the group's heading.
+    private static let cardTop: CGFloat = 7
     /// D87 slice 6/7: the Subscriptions rows. Nil context keeps the plain per-tool list (first run, direct drives).
     private var rowsContext: SubscriptionRowsContext?
     private var rowsSignature: String?
     private var rowsView: SubscriptionRowsView?
+    weak var listPane: SettingsHostedPane?
+    weak var permissionsHeading: NSTextField?
     private var notInstalledExpanded = false
     /// b8-owner-56: rows whose reading details (diagnosis, Copy diagnostics, Report issue) are open.
     private var expandedDetails: Set<String> = []
@@ -223,12 +229,22 @@ import ModelPlanWire
             (button as? ScopeConsentButton)?.retire(); (button as? ConnectionButton)?.retire()
         }
         buttons = []
-        rowsView?.retire(); rowsView = nil
+        retireRows()
         keySection?.dismiss()
         wrappingLabels.removeAll();
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
     }
     public func suspend() { retirePresentation();controller.clearAcceptedPrivateState() }
+
+    private func retireRows() {
+        guard let rowsView else { return }
+        rowsView.retire()
+        if let stack = listPane?.stack, stack.arrangedSubviews.contains(rowsView) {
+            stack.removeArrangedSubview(rowsView)
+        }
+        rowsView.removeFromSuperview()
+        self.rowsView = nil
+    }
     public override func layout() {
         super.layout()
         guard !wrappingWidthUpdateScheduled, !wrappingLabels.isEmpty else { return }
@@ -321,6 +337,17 @@ import ModelPlanWire
         addArrangedSubview(field)
         field.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
     }
+    /// The hosted page draws the card around what follows the heading. The first view stands inside it, whatever it is,
+    /// and a row's divider does not end the card.
+    private func padCard() {
+        guard let heading = permissionsHeading, let index = arrangedSubviews.firstIndex(of: heading),
+              arrangedSubviews.indices.contains(index + 1) else { return }
+        let own = (arrangedSubviews[index + 1] as? NSStackView)?.edgeInsets.top ?? 0
+        setCustomSpacing(Self.cardTop + Self.cardPadding - own, after: heading)
+        if let last = arrangedSubviews.last as? NSBox, last.boxType == .separator {
+            removeArrangedSubview(last); last.removeFromSuperview()
+        }
+    }
     /// One horizontal line of related buttons, in reading order.
     private func line(_ views: [NSView]) {
         let row = NSStackView(views: views); row.orientation = .horizontal; row.alignment = .centerY; row.spacing = 8
@@ -377,9 +404,19 @@ import ModelPlanWire
         }
         addArrangedSubview(row); row.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
         if stacked { copy.widthAnchor.constraint(equalTo: row.widthAnchor).isActive = true }
-        guard look == nil else { return }
+        else if look != nil {
+            // A centred horizontal stack does not keep its own vertical insets around the taller side.
+            NSLayoutConstraint.activate([
+                copy.topAnchor.constraint(greaterThanOrEqualTo: row.topAnchor, constant: row.edgeInsets.top),
+                copy.bottomAnchor.constraint(lessThanOrEqualTo: row.bottomAnchor, constant: -row.edgeInsets.bottom),
+            ])
+        }
         let line = SettingsGrid.divider()
         addArrangedSubview(line); line.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if look != nil {
+            setCustomSpacing(0, after: row)
+            setCustomSpacing(0, after: line)
+        }
     }
     private func button(_ text: SettingsText, id: String, enabled: Bool = true,
                         action: @escaping @MainActor () async -> Void) -> ScopeConsentButton {
@@ -688,21 +725,27 @@ import ModelPlanWire
             (button as? ScopeConsentButton)?.retire(); (button as? ConnectionButton)?.retire()
         }
         buttons = []
-        rowsView?.retire(); rowsView = nil
+        retireRows()
         for view in arrangedSubviews { removeArrangedSubview(view); view.removeFromSuperview() }
         wrappingLabels = []
         if let keySection, controller.rowsRevision != keyStatusRowsRevision {
             keyStatusRowsRevision = controller.rowsRevision; keySection.refreshStatus()
         }
         let rowsMode = compactTools && rowsContext != nil
-        if rowsMode, let context = rowsContext { renderSubscriptionRows(context); gap() }
+        if rowsMode, let context = rowsContext {
+            renderSubscriptionRows(context)
+            if listPane == nil { gap() }
+        }
         // D371: in Settings the reading permission, the two tool plugins and the read paths are rows (name and note on the
         // left, the button on the right, a thin line between), under one heading. The first-run page keeps its own layout.
-        if rowsMode { label(.init("Read access and tool plugins", "读取和工具插件"), heading: true) }
-        else {
+        if rowsMode {
+            label(.init("Read access and tool plugins", "读取和工具插件"), heading: true)
+            permissionsHeading = arrangedSubviews.last as? NSTextField
+        } else {
             label(.init("Reading permissions", "读取权限"), heading: true)
             label(Self.activityDisclosure, secondary: true)
         }
+        defer { if look != nil, rowsMode { padCard() } }
         if controller.needsKeychainAccess && !rowsMode {
             label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")
@@ -731,17 +774,22 @@ import ModelPlanWire
         case .cleanupPending: label(Self.cleanupPendingLine)
         }
         let inspect = button(.init("Check current permissions", "检查当前权限"), id: "scope.inspect", enabled: controller.canInspect) { [weak self] in await self?.controller.inspectConsent() }
-        let diagnostics = button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics", enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() }
+        var actions = [inspect]
+        if look == nil {
+            actions.append(button(.init("Request sanitized diagnostics", "获取脱敏诊断"), id: "scope.diagnostics",
+                                  enabled: controller.canRequestDiagnostics) { [weak self] in await self?.controller.requestDiagnostics() })
+        }
         if rowsMode {
-            settingsRow(.init("Reading permissions", "读取权限"), note: Self.activityDisclosure, buttons: [inspect, diagnostics], id: "scope.row.permissions")
+            settingsRow(.init("Reading permissions", "读取权限"), note: Self.activityDisclosure, buttons: actions, id: "scope.row.permissions")
             if controller.needsKeychainAccess {
                 label(.init("Keychain access needed to read Claude Code", "需要允许读取钥匙串"))
                 arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.needed")
                 line([keychainAllowButton()])
             }
-        } else { line([inspect, diagnostics]) }
-        if let report = controller.diagnosticsPresentation { label(report, secondary: true) }
-        // SET-9-20: Copy diagnostics belongs to About, not this consent surface.
+        } else {
+            line(actions)
+        }
+        if look == nil, let report = controller.diagnosticsPresentation { label(report, secondary: true) }
         let installTitle: SettingsText = SettingsText("Install…", "安装…")
         let codexTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Codex plugin…", "安装 Codex 插件…")
         let claudeTitle: SettingsText = rowsMode ? installTitle : SettingsText("Install Claude Code plugin…", "安装 Claude Code 插件…")
@@ -1069,8 +1117,13 @@ import ModelPlanWire
                     (controller.facts == nil && controller.heldRetryTools.contains(tool))
             }))
         rowsView = view
-        addArrangedSubview(view)
-        view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        if let listPane {
+            listPane.add(view)
+            listPane.scheduleKeyViews()
+        } else {
+            addArrangedSubview(view)
+            view.widthAnchor.constraint(equalTo: widthAnchor).isActive = true
+        }
         if let keyboardRowID, Date().timeIntervalSince(keyboardMoveAt) < 3 { view.restoreKeyboardFocus(keyboardRowID) }
     }
     private func canPerformFix(_ row: SubscriptionRow) -> Bool {

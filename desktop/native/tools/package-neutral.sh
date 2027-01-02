@@ -214,6 +214,9 @@ if [ -z "$mark_path" ] || [ "$(printf '%s\n' "$mark_path" | wc -l | tr -d ' ')" 
     echo 'Expected exactly one beta-only Z.ai mark in the Dock resources bundle' >&2; exit 1
 fi
 rm -- "$mark_path"
+# Let AppKit resolve the app accent, including the user's system override.
+xcrun actool "$native_root/SettingsColors.xcassets" --compile "$app/Contents/Resources" \
+    --platform macosx --minimum-deployment-target 15.0 --target-device mac
 # Only the official edition carries the official app icon; a neutral build shows the system's generic app icon.
 icon_plist=''
 if [ "$edition" = official ]; then
@@ -258,6 +261,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 <key>CFBundleDevelopmentRegion</key><string>en</string>
 <key>CFBundleLocalizations</key><array><string>en</string><string>zh-Hans</string></array>
 <key>CFBundleName</key><string>ModelPlan</string>
+<key>NSAccentColorName</key><string>AccentColor</string>
 <key>CFBundleDisplayName</key><string>$display_en</string>
 <key>CFBundleIdentifier</key><string>ai.modelplan.app</string>
 <key>CFBundleExecutable</key><string>ModelPlan</string>

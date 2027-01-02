@@ -405,6 +405,7 @@ struct StatusNoticePresentation {
     /// Injection point for global shortcuts; the normal entry supplies the system registrar.
     var shortcutRegistrar: (any EngineShortcutRegistering)?
     let notificationConsumer = SettingsNotificationConsumer()
+    var notificationObservation = 0
     /// The default is the one-page first run in its native window. Synthetic composition tests
     /// may supply an in-memory surface before preparation; no system service runs.
     public var makeFirstRunSurface: (@MainActor (SettingsEditor) -> any SettingsWindowSurface)?
@@ -707,7 +708,7 @@ struct StatusNoticePresentation {
             .filter { hidden.contains($0.id) && !presentIDs.contains($0.id) }
             .map { .init(name: $0.name, source: nil, lastRead: nil, nextRefresh: nil, state: .hiddenReadingPaused) }
         let allReaders = readers + hiddenReaders
-        // G3-67: About's copied diagnostics come from the running engine: the server version of the accepted hello, the
+        // G3-67: Diagnostics uses the running engine: the server version of the accepted hello, the
         // tools whose consent is allowed, and the coarse classes of the accepted row reasons.
         let snapshot = composition.store.snapshot
         var about = settings.editor.context.about
@@ -1017,19 +1018,17 @@ struct StatusNoticePresentation {
         }
         let observedAuthorization = await notificationAuthorizationService?.authorization() ?? .unavailable
         guard !terminating else { return }
-        notificationConsumer.observeAuthorization(observedAuthorization)
         var context = settings.editor.context
         context.capabilities.login = loginServiceAdapter?.observedState ?? .unavailable
         settings.editor.observeLogin = { [weak self] in self?.loginServiceAdapter?.observedState ?? .unavailable }
         context.capabilities.loginNotInApplications = loginServiceAdapter?.observedNotInApplications ?? false
         context.capabilities.loginTranslocated = loginServiceAdapter?.observedTranslocated ?? false
-        context.notificationAuthorization = observedAuthorization
+        observeNotificationAuthorization(observedAuthorization, in: &context)
         context.observeWidgetConsumers(StaticDockPreviewHost.consumedSettingKeys)
         installRetryNotices()
         // D87 slice 6: a row's "Retry" asks the engine for one foreground refresh, the same request as the menu's.
         scopeConsentEntry.view.rowActions.retry = { [weak self] tool in self?.retryReading(tool) }
         context.loginServiceObserved = true
-        context.notificationServiceObserved = true
         context.capabilities.diagnosticsExportAvailable = exportDiagnostics != nil
         if context.refreshHistory == nil { context.refreshHistory = [] }
         context.capabilities.updateServiceAvailable = updateService != nil

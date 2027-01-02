@@ -37,6 +37,8 @@ public struct TESettingsGroup {
   public var title: String
   public var rows: [TESettingsRow]
   let content: NSView?
+  /// A hosted block can supply its own heading. The card starts below it.
+  let heading: (() -> NSView?)?
   /// The focusable views of a content block that has its own: they join the key loop after the page's rows.
   let keyViews: (() -> [NSView])?
   let compact: Bool
@@ -50,17 +52,20 @@ public struct TESettingsGroup {
     self.compact = compact
     self.accessory = accessory
     content = nil
+    heading = nil
     keyViews = nil
   }
 
   /// A full-width block such as the About identity or a diagnostics display.
-  public init(id: String, title: String = "", content: NSView, keyViews: (() -> [NSView])? = nil) {
+  public init(id: String, title: String = "", content: NSView, accessory: NSControl? = nil,
+              heading: (() -> NSView?)? = nil, keyViews: (() -> [NSView])? = nil) {
     self.id = id
     self.title = title
     self.content = content
+    self.heading = heading
     self.keyViews = keyViews
     compact = false
-    accessory = nil
+    self.accessory = accessory
     rows = []
   }
 }
@@ -73,7 +78,9 @@ public struct TESettingsGroup {
   private var groups: [TESettingsGroup] = []
   private var labels: [NSTextField] = []
   private var controlViews: [NSView] = []
-  private var lineYs: [CGFloat] = []
+  private(set) var separators: [NSRect] = []
+  private var cards: [NSRect] = []
+  private var groupFrames: [String: NSRect] = [:]
   private var laidOutWidth: CGFloat = 0
   private var dirty = true
   /// The controls in reading order; the window frame links them into its key view loop.
@@ -116,7 +123,7 @@ public struct TESettingsGroup {
         for control in row.controls {
           addSubview(control)
           controlViews.append(control)
-          let focus = (control as? TEWindowRocker)?.focusView ?? control
+          let focus = (control as? TEWindowRocker)?.focusView ?? (control as? SettingsPictures)?.focusView ?? control
           if focus.acceptsFirstResponder || focus is NSControl { controls.append(focus) }
         }
         if let command = row.commandLine?.command {
@@ -131,12 +138,16 @@ public struct TESettingsGroup {
   }
 
   /// Changes the enabled state and note of one row without rebuilding its controls, so keyboard focus stays put.
-  public func update(row id: String, enabled: Bool, note: String? = nil) {
+  public func update(row id: String, enabled: Bool, note: String? = nil, noteStyle: TESettingsRow.NoteStyle? = nil) {
     var changed = false
     for g in groups.indices {
       for r in groups[g].rows.indices where groups[g].rows[r].id == id {
         if groups[g].rows[r].enabled != enabled { groups[g].rows[r].enabled = enabled; changed = true }
         if let note, groups[g].rows[r].note != note { groups[g].rows[r].note = note; changed = true }
+        if let noteStyle, groups[g].rows[r].noteStyle != noteStyle {
+          groups[g].rows[r].noteStyle = noteStyle
+          changed = true
+        }
       }
     }
     if changed {
@@ -180,7 +191,7 @@ public struct TESettingsGroup {
     field.cell?.wraps = true
     field.cell?.isScrollable = false
     field.frame = field.frame(forAlignmentRect: frame)
-    field.setAccessibilityElement(false) // The control carries the accessible name.
+    field.setAccessibilityElement(true)
     addSubview(field)
     labels.append(field)
     return field
@@ -193,24 +204,24 @@ public struct TESettingsGroup {
     laidOutWidth = bounds.width
     for label in labels { label.removeFromSuperview() }
     labels = []
-    lineYs = []
+    separators = []
+    cards = []
+    groupFrames = [:]
     let left = CGFloat(P.padLeft)
     let width = max(0, bounds.width - P.padLeft - P.padRight)
     var y: CGFloat = 0
     for (groupIndex, group) in groups.enumerated() {
+      let start = y
+      let plain = group.id == "identity" || group.id == "credits"
+      if groupIndex > 0 { y += group.title.isEmpty ? 16 : P.groupMarginTop }
+      else if group.title.isEmpty { y += plain ? 9 : 14 }
       if !group.title.isEmpty {
-        let first = groupIndex == 0
-        if first {
-          y += P.groupFirstPadTop
-        } else {
-          y += P.groupMarginTop
-          lineYs.append(y)
-          y += 1 + P.groupPadTop
-        }
+        if groupIndex == 0 { y += P.groupFirstPadTop }
         let title = attributed(group.title, size: P.groupSize, weight: P.groupWeight, lineHeight: P.groupHeight,
-                               color: palette.ink2)
+                               color: palette.ink)
         let key = group.accessory?.intrinsicContentSize ?? .zero
-        let line = max(P.groupHeight, key.height)
+        let line = group.accessory == nil ? P.groupHeight : 22
+        if groupIndex == 0 && group.accessory != nil { y += 4 }
         let titleWidth = width - (key.width > 0 ? key.width + P.rowGap : 0)
         _ = makeLabel(title, frame: NSRect(x: left, y: y + (line - P.groupHeight) / 2, width: titleWidth, height: P.groupHeight))
         if let accessory = group.accessory {
@@ -219,17 +230,24 @@ public struct TESettingsGroup {
         }
         y += line + P.groupPadBottom
       }
+      var cardTop = y
       if let block = group.content {
         // A hosted block's height depends on the column's width, so it takes the width before it is asked.
         block.setFrameSize(NSSize(width: width, height: block.frame.height))
         block.layoutSubtreeIfNeeded()
         let height = block.intrinsicContentSize.height
         block.frame = NSRect(x: left, y: y, width: width, height: height)
+        if let heading = group.heading?(), heading.isDescendant(of: block) {
+          cardTop = heading.convert(heading.bounds, to: self).maxY + P.groupPadBottom
+        }
         y += height
       }
-      for row in group.rows {
-        y += layout(row, left: left, width: width, top: y, compact: group.compact)
+      for (index, row) in group.rows.enumerated() {
+        if index > 0 { separators.append(NSRect(x: left, y: y, width: width, height: 1)) }
+        y += layout(row, left: left, width: width, top: y)
       }
+      if !plain && y > cardTop { cards.append(NSRect(x: left - 10, y: cardTop, width: width + 20, height: y - cardTop)) }
+      groupFrames[group.id] = NSRect(x: left, y: start, width: width, height: y - start)
     }
     let height = ceil(y + P.padBottom)
     if abs(height - contentHeight) > 0.5 {
@@ -239,18 +257,28 @@ public struct TESettingsGroup {
     setNeedsDisplay(bounds)
   }
 
+  public func revealGroup(_ id: String) {
+    layoutSubtreeIfNeeded()
+    if let box = groupFrames[id] { scrollToVisible(box.insetBy(dx: 0, dy: -16)) }
+  }
+
   /// Place the control by its alignment rect, allowing for the system bezel.
   private func place(_ control: NSView, in box: NSRect) {
     control.frame = control.frame(forAlignmentRect: box)
   }
 
   /// Places one row and returns its height.
-  private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat, compact: Bool) -> CGFloat {
-    let sizes: [NSSize] = row.controls.map { $0.intrinsicContentSize }
+  private func layout(_ row: TESettingsRow, left: CGFloat, width: CGFloat, top: CGFloat) -> CGFloat {
+    let sizes: [NSSize] = row.controls.map { control in
+      if let value = control as? TEWindowValueText { return value.size(fitting: width * 0.6) }
+      let size = control.intrinsicContentSize
+      return NSSize(width: min(width, size.width), height: size.height)
+    }
     let controlsWidth = sizes.map(\.width).reduce(0, +) + P.controlGap * CGFloat(max(0, sizes.count - 1))
     let controlsHeight = sizes.map(\.height).max() ?? 0
-    let indent = row.indented ? P.indent : 0
-    let labelWidth = max(40, width - indent - (controlsWidth > 0 ? controlsWidth + P.rowGap : 0))
+    let indent: CGFloat = 0
+    let below = controlsWidth > width - 100 || row.id == "teAppearance" || row.id == "historyImportRun"
+    let labelWidth = below ? width : width - (controlsWidth > 0 ? controlsWidth + P.rowGap : 0)
     let name = attributed(row.title, size: P.nameSize, weight: WindowDesign.Typography.controlWeight,
                           lineHeight: P.nameHeight, color: (row.enabled || row.noteStyle == .checking) ? palette.ink : palette.ink3)
     let note = attributed(row.note, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
@@ -258,17 +286,23 @@ public struct TESettingsGroup {
     let nameHeight = height(of: name, width: labelWidth)
     let noteHeight = height(of: note, width: labelWidth)
     let textHeight = nameHeight + (noteHeight > 0 ? P.noteTop + noteHeight : 0)
-    let rowHeight = max(compact ? WindowDesign.Details.linkRow : P.rowMinHeight, P.rowPadY * 2 + max(textHeight, controlsHeight))
-    let textTop = top + (rowHeight - textHeight) / 2
-    _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
+    let textRoom = row.title.isEmpty && below ? textHeight : max(P.rowMinHeight, P.rowPadY * 2 + textHeight)
+    let controlPadding = row.id == "historyImportRun" ? P.rowPadY : 0
+    let rowHeight = below ? textRoom + controlsHeight + controlPadding + P.rowPadY : max(textRoom, controlsHeight + 2 * P.rowPadY)
+    let textTop = top + ((below ? textRoom : rowHeight) - textHeight) / 2
+    if !row.title.isEmpty {
+      _ = makeLabel(name, frame: NSRect(x: left + indent, y: textTop, width: labelWidth, height: nameHeight))
+    }
     if noteHeight > 0 {
       let y = textTop + nameHeight + P.noteTop
-      let lift = row.noteStyle == .path ? WindowDesign.Key.textLift : 0
-      _ = makeLabel(note, frame: NSRect(x: left + indent, y: y - lift, width: labelWidth, height: noteHeight))
+      _ = makeLabel(note, frame: NSRect(x: left + indent, y: y, width: labelWidth, height: noteHeight))
     }
     var x = left + width - controlsWidth
     for (control, size) in zip(row.controls, sizes) {
-      place(control, in: NSRect(x: x, y: top + (rowHeight - size.height) / 2, width: size.width, height: size.height))
+      let controlTop = below
+        ? top + textRoom + controlPadding + (controlsHeight - size.height) / 2
+        : top + (rowHeight - size.height) / 2
+      place(control, in: NSRect(x: x, y: controlTop, width: size.width, height: size.height))
       x += size.width + P.controlGap
       let enabled = row.enabled || row.alwaysEnabled.contains { $0 === control }
       if !enabled || !row.hostEnabled.contains(where: { $0 === control }) { (control as? NSControl)?.isEnabled = enabled }
@@ -278,7 +312,7 @@ public struct TESettingsGroup {
     guard let line = row.commandLine else { return rowHeight }
     let message = attributed(line.notice, size: P.noteSize, weight: WindowDesign.Typography.controlWeight,
                              lineHeight: P.noteHeight, color: palette.ink2)
-    let size = line.command.size(fittingWidth: width)
+    let size = line.command.size(fitting: width)
     let messageWidth = min(ceil(message.size().width), width)
     let fits = messageWidth + P.controlGap + size.width <= width
     let messageHeight = height(of: message, width: messageWidth)
@@ -293,12 +327,31 @@ public struct TESettingsGroup {
   }
 
   public override func draw(_ dirtyRect: NSRect) {
-    let left = CGFloat(P.padLeft)
-    let width = max(0, bounds.width - P.padLeft - P.padRight)
-    for y in lineYs {
-      NSColor.separatorColor.setFill()
-      NSRect(x: left, y: y, width: width, height: 1).fill()
+    NSColor.windowBackgroundColor.setFill()
+    dirtyRect.fill()
+    let pixel = 1 / (window?.backingScaleFactor ?? 2)
+    let dark = effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+    for card in cards {
+      let path = NSBezierPath(roundedRect: card.insetBy(dx: pixel / 2, dy: pixel / 2), xRadius: 10, yRadius: 10)
+      NSColor.controlBackgroundColor.setFill()
+      path.fill()
+      if dark {
+        NSColor.labelColor.withAlphaComponent(0.04).setFill()
+        path.fill()
+      }
+      NSColor.separatorColor.setStroke()
+      path.lineWidth = pixel
+      path.stroke()
     }
+    NSColor.separatorColor.setFill()
+    for line in separators {
+      NSRect(x: line.minX, y: line.minY, width: line.width, height: pixel).fill()
+    }
+  }
+
+  public override func viewDidChangeEffectiveAppearance() {
+    super.viewDidChangeEffectiveAppearance()
+    needsDisplay = true
   }
 
   /// Links the controls into one key view loop that starts after `entry` and ends before `exit`.
@@ -315,6 +368,9 @@ public struct TESettingsGroup {
   }
 
   /// Links again between the same neighbours, after a block redrew its controls.
-  public func relinkKeyViews() { linkKeyViews(after: entryView, before: exitView) }
+  public func relinkKeyViews() {
+    controls = controls.map { ($0.superview as? SettingsPictures)?.focusView ?? $0 }
+    linkKeyViews(after: entryView, before: exitView)
+  }
 }
 #endif

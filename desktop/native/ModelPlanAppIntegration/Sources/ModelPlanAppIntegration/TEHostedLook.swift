@@ -11,9 +11,9 @@ import ModelPlanTEShell
 
     func font(_ role: SettingsHostedText) -> NSFont {
         switch role {
-        case .name: return .systemFont(ofSize: NSFont.systemFontSize)
-        case .note, .muted: return .systemFont(ofSize: NSFont.smallSystemFontSize)
-        case .heading: return .systemFont(ofSize: NSFont.smallSystemFontSize, weight: .semibold)
+        case .name: return .systemFont(ofSize: 12)
+        case .note, .muted: return .systemFont(ofSize: 11)
+        case .heading: return .systemFont(ofSize: 13, weight: .semibold)
         }
     }
 

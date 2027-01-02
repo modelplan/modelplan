@@ -21,14 +21,13 @@ import AppKit
 
   public init(_ text: String, finish: TEWindowFrame.Finish, selectable: Bool = false) {
     self.text = text
-    systemField = systemLabel(text, color: .secondaryLabelColor)
+    systemField = systemLabel(text, size: 12, color: .secondaryLabelColor)
     systemField.isSelectable = selectable
-    if selectable {
-      systemField.maximumNumberOfLines = 0
-      systemField.cell?.isScrollable = false
-      systemField.cell?.wraps = true
-      systemField.lineBreakMode = .byCharWrapping
-    }
+    systemField.maximumNumberOfLines = 0
+    systemField.cell?.isScrollable = false
+    systemField.cell?.wraps = true
+    systemField.lineBreakMode = selectable ? .byCharWrapping : .byWordWrapping
+    systemField.alignment = selectable ? .left : .right
     super.init(frame: .zero)
     setAccessibilityRole(.staticText)
     setAccessibilityLabel(text)
@@ -58,17 +57,18 @@ import AppKit
     super.setFrameSize(newSize)
     needsLayout = true
   }
-  func size(fittingWidth width: CGFloat) -> NSSize {
-    let natural = intrinsicContentSize
-    guard natural.width > width, let cell = systemField.cell else { return natural }
-    let bounds = NSRect(x: 0, y: 0, width: width, height: .greatestFiniteMagnitude)
-    return NSSize(width: width, height: max(natural.height, ceil(cell.cellSize(forBounds: bounds).height)))
+  func size(fitting width: CGFloat) -> NSSize {
+    let size = intrinsicContentSize
+    guard size.width > width, let cell = systemField.cell else { return size }
+    let wrapped = cell.cellSize(forBounds: NSRect(x: 0, y: 0, width: width, height: 10_000))
+    return NSSize(width: width, height: max(size.height, ceil(wrapped.height)))
   }
 
   public override var intrinsicContentSize: NSSize {
-    // The label's intrinsic size leaves out the inset it draws its words with.
-    let size = systemField.cell?.cellSize ?? systemField.intrinsicContentSize
-    return NSSize(width: text.isEmpty ? 0 : ceil(size.width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
+    // The field stays inside the row. Include its drawing inset in the width request.
+    let size = systemField.intrinsicContentSize
+    let width = max(size.width, systemField.cell?.cellSize.width ?? 0)
+    return NSSize(width: text.isEmpty ? 0 : ceil(width), height: max(CGFloat(P.nameHeight), ceil(size.height)))
   }
 }
 
@@ -78,15 +78,21 @@ import AppKit
     super.init(frame: .zero)
     self.title = title
     isBordered = false
-    attributedTitle = NSAttributedString(string: title, attributes: [
-      .font: NSFont.systemFont(ofSize: NSFont.systemFontSize), .foregroundColor: NSColor.linkColor,
-      .underlineStyle: NSUnderlineStyle.single.rawValue,
-    ])
+    font = .systemFont(ofSize: 12)
+    contentTintColor = .secondaryLabelColor
     setAccessibilityRole(.link)
   }
 
   @available(*, unavailable) required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
   public override var acceptsFirstResponder: Bool { isEnabled }
   public override var canBecomeKeyView: Bool { isEnabled && !isHiddenOrHasHiddenAncestor }
+  public override func updateTrackingAreas() {
+    super.updateTrackingAreas()
+    for area in trackingAreas where area.owner === self { removeTrackingArea(area) }
+    addTrackingArea(NSTrackingArea(rect: bounds, options: [.activeInKeyWindow, .mouseEnteredAndExited, .inVisibleRect],
+                                   owner: self, userInfo: nil))
+  }
+  public override func mouseEntered(with event: NSEvent) { contentTintColor = .linkColor }
+  public override func mouseExited(with event: NSEvent) { contentTintColor = .secondaryLabelColor }
 }
 #endif
