@@ -30,6 +30,9 @@ const noProject = () => whereData(ref => [session('a', 3_600_000, { ref, state: 
 const hiddenNames = () => whereData(ref => [session('a', 3_600_000, { ref, state: 'hidden' })]);
 const unknownAccount = () => whereData(ref => [session('a', 16_400_000, { ref }),
   session('b', 3_600_000, { ref: null, project: 'Atlas', last: '2026-12-30T12:00:00Z' })], { unbound: true });
+const twoUnknownAccounts = () => whereData(ref => [session('a', 16_400_000, { ref }),
+  session('b', 3_600_000, { ref: null, project: 'Atlas', last: '2026-12-30T12:00:00Z' }),
+  session('c', 900_000, { ref: null, project: 'Atlas', last: '2026-12-30T11:00:00Z' })], { unbound: true });
 const nothing = () => whereData(() => []);
 const notAllowed = () => whereData(() => [], { waiting: ['codex'] });
 
@@ -55,6 +58,32 @@ function detailShare(id, subscription, spoken) {
       await d.says(text);
     }
   }, both(CHANGE));
+}
+
+/** The checks of a note on unknown accounts: under All (`options` empty) or a chosen account. `other` is the row of the
+ * other case, whose words must not stand here. */
+function unknownNote(id, other, options = {}) {
+  const row = ROW.get(id);
+  return [
+    check('the note', async d => {
+      await open(d, unknownAccount(), options);
+      await d.says(words(id, d.locale)[0]);
+      await d.never(words(other, d.locale)[0]);
+    }, both(CHANGE)),
+    check('the note for several sessions', async d => {
+      await open(d, twoUnknownAccounts(), options);
+      await d.says(words(id, d.locale)[0].replace('1', '2'));
+      await d.never(words(other, d.locale)[0].replace('1', '2'));
+    }, both(CHANGE)),
+    check('the whole sentence on hover', async d => {
+      await open(d, unknownAccount(), options);
+      await d.count(`[data-role=te-screen] [title="${d.locale === 'en' ? row.tooltip_en : row.tooltip_zh}"]`, 1);
+    }, both(CHANGE)),
+    check('not the old words', async d => {
+      await open(d, unknownAccount(), options);
+      await d.never(d.locale === 'en' ? 'without an account' : '没对上账号');
+    }, both(CHANGE)),
+  ];
 }
 
 function spokenTitle(id, name) {
@@ -171,19 +200,14 @@ const STATES = {
       await expect(d.session('16.4')).toHaveCount(1);
       await expect(d.session('3.6')).toHaveCount(1);
     }),
-    check('the note', async d => {
-      await open(d, unknownAccount());
-      await d.says(words('where-unknown-account-note', d.locale)[0]);
-    }, both(CHANGE)),
-    check('the whole sentence on hover', async d => {
-      await open(d, unknownAccount());
-      const row = ROW.get('where-unknown-account-note');
-      await d.count(`[data-role=te-screen] [title="${d.locale === 'en' ? row.tooltip_en : row.tooltip_zh}"]`, 1);
-    }, both(CHANGE)),
-    check('not the old words', async d => {
-      await open(d, unknownAccount());
-      await d.never(d.locale === 'en' ? 'without an account' : '没对上账号');
-    }, both(CHANGE)),
+    ...unknownNote('where-unknown-account-note', 'where-unknown-account-note-chosen'),
+  ],
+  'where-unknown-account-note-chosen': [
+    check('the chosen account lists its session', async d => {
+      await open(d, unknownAccount(), { subscription: 1 });
+      await expect(d.session('16.4')).toHaveCount(1);
+    }),
+    ...unknownNote('where-unknown-account-note-chosen', 'where-unknown-account-note', { subscription: 1 }),
   ],
   'where-account-unknown': [
     check('tokens, no share and no way to a subscription', async d => {
