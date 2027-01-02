@@ -835,7 +835,7 @@ func expiredNotice(list []member) (heading, detail rows.Text) {
 }
 
 // conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the earliest return of
-// something used up, then the expiry notice, then whether the readings last (calm), then nothing usable. A fact each time,
+// something used up, then the expiry notice, then whether the readings last (calm), then the remaining verdict. A fact each time,
 // never advice (D757). Its words are the Glance state table's (#3050). A sentence about one subscription says which one.
 func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, updates rows.Text) (sentence, note rows.Text, subject *wire.SurfaceSubject) {
 	about := func(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
@@ -949,6 +949,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case !slices.ContainsFunc(list, member.current):
 		sentence, note = b.calm(list)
 		return sentence, note, nil
+	case !slices.ContainsFunc(list, member.spentForGood) && slices.ContainsFunc(list, member.currentUsageOnly):
+		return catalogueText(catalogue.Message{Key: "quota.noLimit"}), rows.Text{}, nil
 	}
 	return text("现在都用不了", "Nothing usable right now"), rows.Text{}, nil
 }
@@ -984,6 +986,14 @@ func (m member) current() bool {
 	return !m.reading && m.known() && !m.old() && m.account.ValueState == rows.ValueStateCurrent
 }
 
+// Only the windows in the current verdict count. A saved amount may outlive its display period.
+func (m member) currentUsageOnly() bool {
+	return m.current() && !m.api() && m.AvailabilityNotice == nil && len(m.Windows) == 1 &&
+		slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+			return w.UsedCredits != nil && m.display(&w) != nil
+		})
+}
+
 // lasts: the engine judged every quota of the plan to last to its reset. No judgement is no evidence.
 func (m member) lasts() bool {
 	plan := m.plan()
@@ -999,9 +1009,9 @@ func (m member) limited() bool {
 }
 
 // calm is the line when nothing runs out and nothing is on its way back within the range. It says that quotas last only
-// for those the engine judged; a wallet, or ZCode's count alone, has no quota of a plan to judge.
+// for those the engine judged. A wallet, an uncapped amount or ZCode's count alone has no quota of a plan to judge.
 func (b *builder) calm(list []member) (sentence, note rows.Text) {
-	plans := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.api() || m.countOnly })
+	plans := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.api() || m.countOnly || m.currentUsageOnly() })
 	current := slices.DeleteFunc(slices.Clone(plans), func(m member) bool { return !m.current() })
 	quiet := text("7天内没有已知变化", "No known changes in the next 7 days")
 	if b.monthly {

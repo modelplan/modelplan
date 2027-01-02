@@ -285,6 +285,7 @@ func scenes() []scene {
 	}
 	out = append(out,
 		scene{Name: "monthly-credits-only", input: []sub{monthlyCredits(12.5, 0)}},
+		scene{Name: "monthly-credits-mixed", input: []sub{monthlyCredits(12.5, 0), plan("kimi", noReset(week(0, hour)))}},
 		scene{Name: "monthly-credits-old", input: []sub{monthlyCredits(12.5, hour)}},
 		scene{Name: "monthly-credits-large", input: []sub{monthlyCredits(19614.375, 0)}},
 		scene{Name: "monthly-credits-one", input: []sub{monthlyCredits(1, 0)}},

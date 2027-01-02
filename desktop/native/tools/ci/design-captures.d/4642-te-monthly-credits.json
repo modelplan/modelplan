@@ -23,6 +23,7 @@
   "outputs": [
     "manifest.json",
     "glance-only-silver-en-US.png", "glance-only-silver-zh-CN.png", "glance-only-black-en-US.png", "glance-only-black-zh-CN.png",
+    "glance-mixed-silver-en-US.png", "glance-mixed-silver-zh-CN.png", "glance-mixed-black-en-US.png", "glance-mixed-black-zh-CN.png",
     "glance-old-silver-en-US.png", "glance-old-silver-zh-CN.png", "glance-old-black-en-US.png", "glance-old-black-zh-CN.png",
     "glance-large-silver-en-US.png", "glance-large-silver-zh-CN.png", "glance-large-black-en-US.png", "glance-large-black-zh-CN.png",
     "glance-one-silver-en-US.png", "glance-one-silver-zh-CN.png", "glance-one-black-en-US.png", "glance-one-black-zh-CN.png",

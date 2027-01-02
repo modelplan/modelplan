@@ -16,7 +16,7 @@ extension G1SettingsJourneys {
                 ("old", try WP15Rows.monthly(12.5, at: now, old: true), "12.5"),
                 ("expired", try WP15Rows.monthly(12.5, at: now, expired: true), "12.5"),
                 ("network", try WP15Rows.monthly(12.5, at: now, failure: "network"), "12.5"),
-                ("sign-in", try WP15Rows.monthly(12.5, at: now, failure: "not_signed_in"), "12.5"),
+                ("sign-in", try WP15Rows.monthly(12.5, at: now, failure: "login_expired"), "12.5"),
                 ("reset", try WP15Rows.monthly(12.5, at: now, mixed: true, reset: true), ""),
                 ("large", try WP15Rows.monthly(19614.375, at: now), "19,614"),
                 ("one", try WP15Rows.monthly(1, at: now), "1")
@@ -26,7 +26,8 @@ extension G1SettingsJourneys {
                 let name = state + "-" + suffix
                 try await self.monthlyWidget(rows, amount: amount, now: now, name: name,
                                              locale: locale, dark: dark, output: capture.output)
-                if ["only", "old", "large", "one"].contains(state) {
+                // The mixed Glance has two subscriptions. The mixed widget and Deck keep their single account.
+                if ["only", "mixed", "old", "large", "one"].contains(state) {
                     let png = try TEGlanceFaceTests.capturePNG("monthly-credits-" + state, chinese: locale == "zh-CN",
                                                                dark: dark, countsUsed: false)
                     try png.write(to: capture.output.appendingPathComponent("glance-" + name + ".png"))
@@ -121,7 +122,7 @@ extension G1SettingsJourneys {
         }
         let ref = WP15Rows.Member.tight.ref
         let account = try XCTUnwrap(rows.projection.rows.first?.accounts.first)
-        let failed = account.lastFailure?.code.rawValue == "not_signed_in"
+        let failed = account.lastFailure?.class == .userMustAct
         let kept = account.valueState == .retained
         let tile: WireSurfaceRow
         if account.windows.contains(where: { $0.remainingPercent != nil }) {
@@ -170,6 +171,21 @@ extension G1SettingsJourneys {
             if amount.isEmpty { XCTAssertFalse(text.contains("12.5")) }
             else { XCTAssertTrue(text.contains(amount), name) }
             XCTAssertFalse(content.rows.contains { $0.id == "quota:monthly" })
+            if failed {
+                let view = host.card
+                XCTAssertEqual(view.teLinesForChecks("sign").map(\.text), ["?"], name)
+                let cause = locale == "en-US" ? card.cause.en : card.cause.zh
+                let title = view.teLinesForChecks("te.conclusion").map(\.text).joined()
+                XCTAssertFalse(cause.isEmpty, name)
+                XCTAssertTrue(title.hasPrefix(cause), name)
+                let value = view.teLinesForChecks("row.monthly-credits.value").map(\.text).joined()
+                XCTAssertTrue(value.contains(amount), name)
+                let headline = try XCTUnwrap(view.subviews.first {
+                    $0.accessibilityIdentifier() == "dock.card.text.te.conclusion"
+                })
+                let credits = try XCTUnwrap(view.rowFrameForChecks("monthly-credits"))
+                XCTAssertLessThan(headline.frame.maxY, credits.minY, name)
+            }
             try DesignCapture3051.writePNG(DesignCapture3051.cardImage(host.card),
                                            to: output.appendingPathComponent("card-" + name + ".png"))
             try DesignCapture3051.writePNG(harness.draw(host.dockView),

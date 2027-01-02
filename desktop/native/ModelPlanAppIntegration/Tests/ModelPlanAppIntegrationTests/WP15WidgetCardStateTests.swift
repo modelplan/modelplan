@@ -75,7 +75,8 @@ enum WP15Rows {
         let formatter = ISO8601DateFormatter()
         let observed = formatter.string(from: now.addingTimeInterval(kept ? -3600 : -60))
         let until = formatter.string(from: now.addingTimeInterval(reset ? -1 : 3600))
-        let state = failure == "not_signed_in" ? "failed" : kept ? "stale" : "normal"
+        let cause = try failure.map { code in try XCTUnwrap(CauseWords.of("codex").first { $0.code == code }) }
+        let state = cause?.class == "user_must_act" ? "failed" : kept ? "stale" : "normal"
         let monthly: [String: Any] = [
             "id": "monthly", "role": "monthly", "limitKey": "credits", "poolKey": "main",
             "label": ["en": "Monthly", "zh": "每月"], "resetMode": "fixed", "observedAt": observed,
@@ -102,10 +103,9 @@ enum WP15Rows {
             ] as [String: Any]
         }
         account["quotaDisplay"] = [verdict]
-        if let failure {
-            let cause = try XCTUnwrap(CauseWords.of("codex").first { $0.code == failure })
+        if let cause {
             account["lastFailure"] = [
-                "code": failure, "at": formatter.string(from: now), "class": cause.class,
+                "code": cause.code, "at": formatter.string(from: now), "class": cause.class,
                 "text": ["en": cause.text.en, "zh": cause.text.zh],
                 "nextStep": ["en": cause.nextStep.en, "zh": cause.nextStep.zh]
             ] as [String: Any]
@@ -538,7 +538,7 @@ actor WP15Engine: EngineClient {
                 XCTAssertFalse(content.rows.contains { $0.kind == .quota || $0.kind == .extraQuota || $0.id == "monthly-credits" })
                 XCTAssertNil(content.teLegend)
             }
-            for failure in ["network", "not_signed_in"] {
+            for failure in ["network", "not_signed_in", "login_expired"] {
                 let rows = try WP15Rows.monthly(12.5, at: base, failure: failure)
                 let (app, _) = try await launch([], language: language, snapshot: rows,
                     given: [teCardRow(WP15Rows.monthlyCard(failure: failure), id: WP15Rows.Member.tight.ref, tool: "codex")])
@@ -546,8 +546,12 @@ actor WP15Engine: EngineClient {
                 XCTAssertNotNil(kept.teLastOK)
                 XCTAssertTrue(kept.rows.contains { $0.value.contains("12.5") })
                 XCTAssertTrue(kept.teDimmed)
-                if failure == "not_signed_in" {
-                    XCTAssertTrue(kept.rows.first { $0.id == "te.conclusion" }?.value.hasPrefix("? ") == true)
+                let title = try XCTUnwrap(kept.rows.first { $0.id == "te.conclusion" }?.value)
+                if failure == "login_expired" {
+                    XCTAssertTrue(title.hasPrefix("? "))
+                    XCTAssertTrue(kept.rows.contains { $0.id == "monthly-credits" && $0.value.contains("12.5") })
+                } else {
+                    XCTAssertFalse(title.hasPrefix("? "))
                 }
                 let reset = try XCTUnwrap(app.composition.dock.cardContent(for: WP15Rows.Member.tight.ref, at: base.addingTimeInterval(3600)))
                 XCTAssertFalse(reset.rows.contains { $0.value.contains("12.5") })
