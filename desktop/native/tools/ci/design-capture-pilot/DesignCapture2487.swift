@@ -111,6 +111,9 @@ extension G1SettingsJourneys {
             .appendingPathComponent("desktop/native/tools/ci/design-captures.d/\(scene).json")
         let list = try JSONDecoder().decode(EdgeStateList.self, from: Data(contentsOf: file))
         XCTAssertFalse(list.states.isEmpty, "\(scene) names no Deck state")
+        if list.states.contains("alerts") {
+            NSApplication.shared.finishLaunching()
+        }
         try await edgeCaptures(scene, locales: list.locales ?? ["en-US", "zh-CN"]) { capture, suffix, locale, dark in
             var images: [[String: Any]] = []
             for state in list.states {
@@ -2130,28 +2133,60 @@ extension G1SettingsJourneys {
 
     // AppKit draws the tooltip in a separate window. Capture that window alone.
     func captureAlertsKeyHover() async throws -> [String: Any] {
+        // As in the wallet tooltip capture, XCTest leaves the AppKit event queue to the test.
+        let application = NSApplication.shared
+        func deliverEvents() {
+            while let event = application.nextEvent(matching: .any, until: .distantPast, inMode: .default, dequeue: true) {
+                application.sendEvent(event)
+            }
+        }
+        func movePointer(to point: CGPoint) throws {
+            try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
+                                  mouseCursorPosition: point, mouseButton: .left)).post(tap: .cgSessionEventTap)
+        }
+
         let button = try XCTUnwrap(mount.input.parts["key-alert"])
         let title = try XCTUnwrap(WireCatalogue.sentence("alerts.none", locale: locale))
-        XCTAssertEqual(button.toolTip, title)
         let screen = try XCTUnwrap(NSScreen.screens.first)
-        let frame = window.convertToScreen(button.convert(button.bounds, to: nil))
+        var frame = CGRect.null
+        var since = ContinuousClock.now
+        try await g1Wait("the closed Alerts key to settle on screen") {
+            deliverEvents()
+            let current = window.convertToScreen(button.convert(button.bounds, to: nil))
+            if current != frame { frame = current; since = .now }
+            return window.isKeyWindow && window.isVisible && button.window === window &&
+                !button.isHiddenOrHasHiddenAncestor && screen.frame.contains(frame) &&
+                ContinuousClock.now - since >= .milliseconds(500)
+        }
+        XCTAssertEqual(button.toolTip, title)
         let point = CGPoint(x: frame.midX, y: screen.frame.maxY - frame.midY)
         let previous = try XCTUnwrap(CGEvent(source: nil)).location
-        defer { CGWarpMouseCursorPosition(previous) }
+        defer {
+            try? movePointer(to: previous)
+            deliverEvents()
+        }
+        // Start outside the key even when the previous picture left the pointer on it.
+        let outside = CGPoint(x: frame.maxX + 8, y: point.y)
+        try movePointer(to: outside)
+        try await g1Wait("the pointer to leave the Alerts key") {
+            deliverEvents()
+            return !frame.contains(NSEvent.mouseLocation)
+        }
         let before = try await SCShareableContent.current
         let existing = Set(before.windows.filter(\.isOnScreen).map(\.windowID))
-        let move = try XCTUnwrap(CGEvent(mouseEventSource: nil, mouseType: .mouseMoved,
-                                         mouseCursorPosition: point, mouseButton: .left))
-        move.post(tap: .cgSessionEventTap)
+        try movePointer(to: point)
         let deadline = ContinuousClock.now + .seconds(10)
         while ContinuousClock.now < deadline {
             try await Task.sleep(for: .milliseconds(100))
+            deliverEvents()
             let content = try await SCShareableContent.current
             guard let tip = content.windows.first(where: {
                 $0.owningApplication?.processID == ProcessInfo.processInfo.processIdentifier &&
                     $0.isOnScreen && !existing.contains($0.windowID) &&
                     $0.frame.insetBy(dx: -32, dy: -48).contains(point) && $0.frame.width > button.bounds.width
             }) else { continue }
+            XCTAssertEqual(button.toolTip, title)
+            XCTAssertTrue(frame.contains(NSEvent.mouseLocation))
             let filter = SCContentFilter(desktopIndependentWindow: tip)
             let config = SCStreamConfiguration()
             config.width = Int(filter.contentRect.width)
