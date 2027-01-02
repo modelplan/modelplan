@@ -46,8 +46,11 @@ test('#2967: the two quota columns of the native Glance hold the windows and tit
   const drawn=glance.rows.filter(row=>row.short||row.long);
   if(!drawn.length)continue;
   const rows=drawn.map(native=>web.find(row=>row.account?.subscriptionRef===native.memberId));
+  // The Deck's long column also draws a month's amount without a limit (quota.json all-monthly-amount-no-limit).
+  // Glance draws no amount, so its title names only the windows it does draw.
+  const bounded=rows.map(row=>({...row,windows:row.windows.filter(window=>window.wire.usedCredits==null)}));
   for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
-   const long=drawn.some(row=>row.long)?teLongColumn[locale][longColumn(rows)]:'';
+   const long=drawn.some(row=>row.long)?teLongColumn[locale][longColumn(bounded)]:'';
    assert.equal(glance.columns.long[language],long,scene.name);
    assert.equal(glance.columns.short[language],drawn.some(row=>row.short)?teShortWindow(locale,18_000):'',scene.name);
   }

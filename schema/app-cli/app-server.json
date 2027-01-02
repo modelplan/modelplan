@@ -8603,6 +8603,9 @@
         "nextStep": {
           "$ref": "#/$defs/Text"
         },
+        "oldMonthly": {
+          "$ref": "#/$defs/SurfaceOldAmount"
+        },
         "peakUntil": {
           "format": "date-time",
           "type": "string"
@@ -8853,6 +8856,22 @@
       "required": [
         "memberId",
         "at"
+      ],
+      "type": "object"
+    },
+    "SurfaceOldAmount": {
+      "additionalProperties": false,
+      "properties": {
+        "read": {
+          "$ref": "#/$defs/Text"
+        },
+        "text": {
+          "$ref": "#/$defs/Text"
+        }
+      },
+      "required": [
+        "text",
+        "read"
       ],
       "type": "object"
     },

@@ -4576,6 +4576,14 @@
           "nullPolicy": "forbidden"
         },
         {
+          "field": "oldMonthly",
+          "omission": true,
+          "null": false,
+          "wrongType": false,
+          "strict": true,
+          "nullPolicy": "forbidden"
+        },
+        {
           "field": "cooldownGuidance",
           "omission": true,
           "null": false,
@@ -4757,6 +4765,15 @@
       "required": [
         "memberId",
         "at"
+      ]
+    },
+    {
+      "file": "WireSurfaceOldAmount.json",
+      "type": "WireSurfaceOldAmount",
+      "optional": [],
+      "required": [
+        "text",
+        "read"
       ]
     },
     {

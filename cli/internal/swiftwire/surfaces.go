@@ -44,6 +44,7 @@ func surfaceSeed(t reflect.Type, now time.Time) (reflect.Value, bool) {
 	card.HeldNote = text
 	card.CooldownGuidance = &text
 	card.HoverReserve = &reserve
+	card.OldMonthly = &wire.SurfaceOldAmount{Text: text, Read: text}
 	card.Reason, card.Guidance, card.ActionLabel, card.KeptReason = text, text, text, text
 	row.Reason = &text
 	card.Windows[0].Second = &wire.SurfaceSecondLine{Kind: "usedUp", Text: text}

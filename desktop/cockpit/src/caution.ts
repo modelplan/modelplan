@@ -164,7 +164,8 @@ export function cautionItems(data:WireCockpitData,now:number,redBelow:number,yel
    // Above the warning threshold only the earlier forecast could have raised this warning.
    const keptForecast=retained&&record?.severity==='warning'&&!unreadBacked(record.severity,w.remainingPercent,false);
    const quota={window:w.label,remaining:w.remainingPercent,runOutMinutes:out,resetMinutes,...(keptForecast?{keptForecast:true as const}:{})};
-   const at=Date.parse(account.observedAt??'');
+   // #4635: the time of this window's own reading. A partial refresh moves the account's time on past a window it left out.
+   const at=Date.parse(w.observedAt??account.observedAt??'');
    const s=alertSentence({kind:'quota',subscription:subscription(row),...quota});
    const unreadID=record?{unreadID:record.id}:{};
    // P2-28: Go's record only counts while the reading shown still backs its severity; a run-out the display no longer trusts drops it.

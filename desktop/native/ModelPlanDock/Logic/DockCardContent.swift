@@ -40,6 +40,8 @@ public struct DockCardRow:Equatable,Sendable {
     public var teNotice: String?
     /// Place the public status ahead of this account's own arrival.
     public var teResetArrived = false
+    /// The read time that ends `value`. It takes the next line when both do not fit on one, so neither is cut.
+    public var teReadTime: String?
     public init(id:String,kind:Kind,label:String,value:String,detail:String="",remainingFraction:Double?=nil,fillFraction:Double?? = nil,tone:DockQuotaStatus = .unknown,emphasised:Bool=false,pill:String="",hint:String=""){
         self.hint=hint;self.id=id;self.kind=kind;self.label=label;self.value=value;self.detail=detail;self.remainingFraction=remainingFraction;self.fillFraction=fillFraction ?? remainingFraction;self.tone=tone;self.emphasised=emphasised;self.pill=pill
     }

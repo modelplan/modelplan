@@ -219,7 +219,8 @@ import CryptoKit
 /// actual runs on the grid instead of letting NSTextFieldCell position them again.
 @MainActor private final class TECardTextField: NSTextField {
     private var baseline: CGFloat = 0
-    private var lines: [(line: CTLine, offset: CGFloat)] = []
+    // `part` is the string a line of `detailLines` was made from; nil, the line is a run of the field's whole string.
+    private var lines: [(line: CTLine, offset: CGFloat, part: String?)] = []
     private var signFill: NSColor?
     private(set) var firstIndent: CGFloat = 0
     override var isFlipped: Bool { true }
@@ -228,9 +229,10 @@ import CryptoKit
 
     // Inspect the runs passed to CTLineDraw, including fallback fonts and any truncation.
     var drawnLines: [(text: String, width: CGFloat)] {
-        let source = stringValue as NSString
         return lines.compactMap { run in
             let line = run.line
+            // A line's range counts in the string it was made from.
+            let source = (run.part ?? stringValue) as NSString
             let range = CTLineGetStringRange(line)
             guard range.location >= 0, range.length <= source.length - range.location else { return nil }
             let visible = Self.advance(line) - CGFloat(CTLineGetTrailingWhitespaceWidth(line))
@@ -257,7 +259,7 @@ import CryptoKit
             // Keep the complete string and its identifier on the one accessible row.
             for (index, text) in detailLines.enumerated() where !text.isEmpty {
                 let part = NSAttributedString(string: text, attributes: attributes)
-                lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18))
+                lines.append((CTLineCreateWithAttributedString(part), CGFloat(index) * 18, text))
             }
         } else if badgeIndent > 0 && string.length > 0 {
             // Only the first line shares the column with the sign.
@@ -269,7 +271,7 @@ import CryptoKit
                 let count = CTTypesetterSuggestLineBreak(setter, start, Double(limit))
                 guard count > 0 else { break }
                 let line = CTTypesetterCreateLine(setter, CFRangeMake(start, count))
-                lines.append((line, CGFloat(lines.count) * 18))
+                lines.append((line, CGFloat(lines.count) * 18, nil))
                 start += count
             }
         } else if wraps && string.length > 0 {
@@ -284,15 +286,15 @@ import CryptoKit
             // Core Text's origins are bottom-up. Anchor the first line to the card's
             // baseline and keep the distance to each subsequent line in flipped points.
             for (index, run) in runs.enumerated() {
-                lines.append((run, origins[0].y - origins[index].y))
+                lines.append((run, origins[0].y - origins[index].y, nil))
             }
         } else if Self.advance(full) > width {
             let token = CTLineCreateWithAttributedString(NSAttributedString(string: "…", attributes: attributes))
             if let clipped = CTLineCreateTruncatedLine(full, Double(width), .end, token) {
-                lines.append((clipped, 0))
+                lines.append((clipped, 0, nil))
             }
         } else {
-            lines.append((full, 0))
+            lines.append((full, 0, nil))
         }
         let measured = string.boundingRect(with: CGSize(width: wraps ? width + firstIndent : 10000, height: 10000),
                                            options: [.usesLineFragmentOrigin, .usesFontLeading])
@@ -974,25 +976,41 @@ import CryptoKit
                 group.setAccessibilityElement(true)
                 group.setAccessibilityRole(.group)
                 group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-                let titleWidth = min(56, width(row.label, small))
-                _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
-                let start = left + titleWidth + 4
-                let firstWidth = min(116, right - start - width(row.value, small) - 12)
-                let details = reserveLines(row.detail, firstWidth: firstWidth)
-                let firstDetail = details.first ?? ""
-                let valueEnd = firstDetail.isEmpty ? right : right - width(firstDetail, small) - 12
-                _ = field(rowID + ".value", row.value, x: start, baseline: y, width: valueEnd - start,
-                          colour: style.muted, align: .right)
-                if !firstDetail.isEmpty {
-                    _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
-                }
-                if !details.isEmpty {
-                    let detailWidth = details.map { width($0, small) }.max() ?? 0
-                    _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
-                              width: detailWidth, colour: style.muted, align: .right, detailLines: details)
-                    let extra = CGFloat(details.count - 1) * 18
+                let valueID = rowID + ".value"
+                if let read = row.teReadTime {
+                    // #4697: neither the amount nor its read time is ever cut: when both do not fit on one line, the
+                    // time takes the next.
+                    var lines = [row.value]
+                    if width(row.value, small) > right - left, row.value.hasSuffix(read) {
+                        let amount = String(row.value.dropLast(read.count)).trimmingCharacters(in: .whitespaces)
+                        lines = (reserveLines(amount, firstWidth: right - left) + [read]).filter { !$0.isEmpty }
+                    }
+                    _ = field(valueID, row.value, x: left, baseline: y, width: right - left,
+                              colour: style.muted, align: .right, detailLines: lines)
+                    let extra = CGFloat(lines.count - 1) * 18
                     group.frame.size.height += extra
                     y += extra
+                } else {
+                    let titleWidth = min(56, width(row.label, small))
+                    _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
+                    let start = left + titleWidth + 4
+                    let firstWidth = min(116, right - start - width(row.value, small) - 12)
+                    let details = reserveLines(row.detail, firstWidth: firstWidth)
+                    let firstDetail = details.first ?? ""
+                    let valueEnd = firstDetail.isEmpty ? right : right - width(firstDetail, small) - 12
+                    _ = field(valueID, row.value, x: start, baseline: y, width: valueEnd - start,
+                              colour: style.muted, align: .right)
+                    if !firstDetail.isEmpty {
+                        _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
+                    }
+                    if !details.isEmpty {
+                        let detailWidth = details.map { width($0, small) }.max() ?? 0
+                        _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
+                                  width: detailWidth, colour: style.muted, align: .right, detailLines: details)
+                        let extra = CGFloat(details.count - 1) * 18
+                        group.frame.size.height += extra
+                        y += extra
+                    }
                 }
                 for (key, label) in labels where key.hasPrefix(rowID + ".") {
                     label.frame = group.convert(label.frame, from: self)

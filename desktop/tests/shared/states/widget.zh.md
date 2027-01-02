@@ -960,7 +960,7 @@
 - 不能出现：The current wording "credits used this month" / "本月已用", "!" and "?" for the month, and any grey bar, old age or state word on the week
 - 放不下时：Card 240 pt; line 212 pt. The amount and the read time are never cut; when they do not fit on one line, the read time takes the next line.
 - 出处：#4697
-- 代码与设计不同处：no scene yet; the card shows the old amount as the current one, without a read time. [differs: engine, native]
+- 引擎场景：monthly_credits_old_week
 
 ## 动效（movements）
 

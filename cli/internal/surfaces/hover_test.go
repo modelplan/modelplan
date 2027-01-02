@@ -705,3 +705,57 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 		})
 	}
 }
+
+// #4697: an old month keeps its own reading time also where no quota is left above it. A card that is old as a whole
+// greys and dates the amount in its headline instead.
+func TestOldMonthlyAmountWithoutAQuotaAboveIt(t *testing.T) {
+	month := rows.WindowInput{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(12 * day), ObservedAt: in(-25 * time.Minute)}
+	card := func(s sub) wire.SurfaceCard {
+		t.Helper()
+		return *cardOf(t, at(project(s), now))
+	}
+	// The account is read now, and its week has reset since: nothing dates the month but its own line.
+	read := card(sub{tool: "codex", windows: []rows.WindowInput{week(70, -10*time.Minute), month}})
+	if len(read.Windows) != 0 || read.Dimmed || read.OldMonthly == nil || read.OldMonthly.Text.EN != "Monthly use was 12.5 credits; read 25 min ago" {
+		t.Fatalf("a month below no quota: %+v %+v", read, read.OldMonthly)
+	}
+	old := card(sub{tool: "codex", age: 25 * time.Minute, windows: []rows.WindowInput{week(70, -10*time.Minute), month}})
+	if !old.Dimmed || old.OldMonthly != nil {
+		t.Fatalf("a card old as a whole: %+v %+v", old, old.OldMonthly)
+	}
+}
+
+// #4697: a card that is old as a whole is dated by the account's last reading. An amount read before that reading keeps
+// its own line and time, so the card never dates it by the later one.
+func TestOldMonthlyAmountReadBeforeTheAccount(t *testing.T) {
+	month := rows.WindowInput{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(12 * day), ObservedAt: in(-40 * time.Minute)}
+	// A reply 15 minutes ago carried the week only, and the week has reset since. The plan may have no other window at all.
+	for _, windows := range [][]rows.WindowInput{{week(70, -10*time.Minute), month}, {month}} {
+		for _, failed := range []string{"", "network"} {
+			got := *cardOf(t, at(project(sub{tool: "codex", age: 15 * time.Minute, failed: failed, windows: windows}), now))
+			if len(got.Windows) != 0 || !got.Dimmed {
+				t.Fatalf("%d windows, %q: not an old card without a quota: %+v", len(windows), failed, got)
+			}
+			if got.OldMonthly == nil || got.OldMonthly.Text != text("本月上次已用 12.5 点数；40 分钟前读到", "Monthly use was 12.5 credits; read 40 min ago") ||
+				got.OldMonthly.Read != text("40 分钟前读到", "read 40 min ago") {
+				t.Fatalf("%d windows, %q: %+v %+v", len(windows), failed, got.Conclusion, got.OldMonthly)
+			}
+			for _, said := range []rows.Text{got.Conclusion, got.Basis} {
+				if strings.Contains(said.EN, "12.5") || strings.Contains(said.ZH, "12.5") {
+					t.Fatalf("%d windows, %q: the amount under the account's time: %+v %+v", len(windows), failed, got.Conclusion, got.Basis)
+				}
+			}
+		}
+	}
+}
+
+func cardOf(t *testing.T, s wire.Surfaces) *wire.SurfaceCard {
+	t.Helper()
+	for _, row := range s.Widget.Rows {
+		if row.Card != nil {
+			return row.Card
+		}
+	}
+	t.Fatalf("no card: %+v", s.Widget.Rows)
+	return nil
+}

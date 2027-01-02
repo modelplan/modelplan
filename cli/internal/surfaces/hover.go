@@ -737,15 +737,8 @@ func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
 		}
 		return message(catalogue.Message{Key: "hover.unknownReadTime"})
 	}
-	age := b.in.Now.Sub(*at)
-	if age < time.Hour {
-		minutes := int(age / time.Minute)
-		b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
-		value := same(strconv.Itoa(max(1, minutes)))
-		return localized(
-			catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": value.ZH}},
-			catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": value.EN}},
-		)
+	if b.in.Now.Sub(*at) < time.Hour {
+		return b.minutesAgo(*at)
 	}
 	clock := b.hoverClock(*at)
 	if m.api() {
@@ -755,6 +748,14 @@ func (b *builder) hoverAge(m member, w *rows.Window) rows.Text {
 		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": clock.ZH}},
 		catalogue.Message{Key: "hover.lastAt", Params: map[string]any{"value": clock.EN}},
 	)
+}
+
+// minutesAgo is the age of a reading taken within the hour.
+func (b *builder) minutesAgo(at time.Time) rows.Text {
+	minutes := int(b.in.Now.Sub(at) / time.Minute)
+	b.wake(at.Add(time.Duration(minutes+1) * time.Minute))
+	value := strconv.Itoa(max(1, minutes))
+	return message(catalogue.Message{Key: "hover.readMinutes", Params: map[string]any{"value": value}})
 }
 
 // A kept balance gives one reading time: how long ago within the hour, then when it was read.
@@ -838,4 +839,59 @@ func hoverName(m member, w *rows.Window) rows.Text {
 		return message(catalogue.Message{Key: "hover.dailyName"})
 	}
 	return m.windowName(*w)
+}
+
+// oldMonthly is the month's amount of credits with its own reading time, once the verdict holds that window as old,
+// whatever the week of the same account says (#4697). It is a line below the quotas, also where the card has none of
+// them. A card that is old as a whole keeps the amount in its headline, which it greys and dates by the account's
+// reading: only an amount read with it, not one read before it. The account's own verdict is asked, as provable leaves
+// an old window out of the member.
+func (b *builder) oldMonthly(m member, c *wire.SurfaceCard) *wire.SurfaceOldAmount {
+	headline := len(c.Windows) == 0 && !strings.HasPrefix(c.Conclusion.EN, "? ")
+	if c.ReadingState == "loading" || c.ReadingState == "error" {
+		return nil
+	}
+	live := b.readingClock()
+	verdict := live.verdict(m.account.QuotaDisplay)
+	for _, w := range m.account.Windows {
+		if w.Role != rows.RoleMonthly || w.LimitKey != "credits" || w.RemainingPercent != nil || w.UsedCredits == nil {
+			continue
+		}
+		end := w.DisplayUntil
+		if end == nil {
+			end = w.ResetsAt
+		}
+		old := slices.ContainsFunc(verdict.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID && kept(&d) })
+		before := w.ObservedAt != nil && m.account.ObservedAt != nil && w.ObservedAt.Before(*m.account.ObservedAt)
+		if !old || end != nil && !end.After(b.in.Now) || headline && c.Dimmed && !before {
+			return nil
+		}
+		read := message(catalogue.Message{Key: "hover.unknownReadTime"})
+		if at := w.ObservedAt; at != nil && live.in.Now.Sub(*at) < time.Hour {
+			read = live.minutesAgo(*at)
+		} else if at != nil {
+			clock := live.hoverClock(*at)
+			read = localized(
+				catalogue.Message{Key: "hover.walletAge", Params: map[string]any{"value": clock.ZH}},
+				catalogue.Message{Key: "hover.walletAge", Params: map[string]any{"value": clock.EN}},
+			)
+		}
+		amount := creditAmount(*w.UsedCredits)
+		return &wire.SurfaceOldAmount{Read: read, Text: monthlyWas(amount, read)}
+	}
+	return nil
+}
+
+// monthlyWas is the sentence of an old month's amount; English counts one credit in the singular.
+func monthlyWas(amount string, read rows.Text) rows.Text {
+	if amount == "1" {
+		return localized(
+			catalogue.Message{Key: "hover.monthlyWasOne", Params: map[string]any{"amount": amount, "read": read.ZH}},
+			catalogue.Message{Key: "hover.monthlyWasOne", Params: map[string]any{"amount": amount, "read": read.EN}},
+		)
+	}
+	return localized(
+		catalogue.Message{Key: "hover.monthlyWas", Params: map[string]any{"amount": amount, "read": read.ZH}},
+		catalogue.Message{Key: "hover.monthlyWas", Params: map[string]any{"amount": amount, "read": read.EN}},
+	)
 }

@@ -72,6 +72,16 @@
               "zh": "周"
             }
           },
+          "oldMonthly": {
+            "text": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "read": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
           "heldNote": {
             "en": "Weekly",
             "zh": "周"
@@ -655,6 +665,16 @@
               "zh": "周"
             },
             "expiry": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
+          "oldMonthly": {
+            "text": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "read": {
               "en": "Weekly",
               "zh": "周"
             }
@@ -1246,6 +1266,16 @@
                   "zh": "周"
                 },
                 "expiry": {
+                  "en": "Weekly",
+                  "zh": "周"
+                }
+              },
+              "oldMonthly": {
+                "text": {
+                  "en": "Weekly",
+                  "zh": "周"
+                },
+                "read": {
                   "en": "Weekly",
                   "zh": "周"
                 }
