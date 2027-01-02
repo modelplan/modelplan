@@ -6,10 +6,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { onHostedMac } from "../merge-gates/hosted.mjs";
 import { main as busy } from "./busy.mjs";
-import { buildCheck, fullProof, gitTools, owedKeys, readGreen, verify } from "./train.mjs";
+import { buildCheck, fullProof, gitTools, latestPerSha, owedKeys, readGreen, verify } from "./train.mjs";
 import { commitRoutes, REGISTRY } from "./candidate-routes.mjs";
-import { reserveCandidate } from "./requeue.mjs";
-import { checkOpenWork, checkReleaseStop, releaseStopOn } from "./release-stop.mjs";
+import { reserveCandidate, WORKFLOW_API } from "./requeue.mjs";
+import { checkOpenWork, releaseStopOn } from "./release-stop.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^1\.0\.0-beta\.8$/;
@@ -133,8 +133,10 @@ export async function candidate(gh, deliveries, { checkTree = treeProblems, git 
     if (!passed(run) || !proofPattern.test(proof) || checkTree(sha, version, notes).length) continue;
     const jobs = await gh.runJobs(run);
     if (!jobPassed(run, jobs, "sign", "Deliver the signed release candidate to a private draft (owner only)")) continue;
+    // A delivered draft stays delivered when a newer train runs at its commit.
+    // Only a complete candidate must still match the current proof.
     const [, , , walk] = proofPattern.exec(proof);
-    if (await proofFor(gh, sha, walk, git, privateDraft) !== proof) continue;
+    if (!privateDraft && await proofFor(gh, sha, walk, git) !== proof) continue;
     const current = await gh.get(runPath(run.id));
     if (passed(current) && current.head_sha === run.head_sha && current.display_title === run.display_title && attempt(current) === attempt(run)) return { sha, version, proof, delivery: attempt(run), notes };
   }
@@ -165,7 +167,7 @@ async function snapshot(gh, env) {
   const newer = deliveries.filter(d => !ready || history.indexOf(d.sha) < history.indexOf(ready.sha));
   const packaged = await candidate(gh, newer, { privateDraft: true }) ?? ready;
   const pending = changes(packaged?.sha ?? base, tip);
-  const state = { sha, ready, packaged, oldest, deliveries, base, pending };
+  const state = { sha, history, ready, packaged, oldest, deliveries, base, pending };
   if (!sha) {
     return { ...state, missing: ["green commit on main"] };
   }
@@ -177,40 +179,57 @@ async function snapshot(gh, env) {
 export async function trainEvidence(gh, sha, env, git = gitTools()) {
   const train = await verify({ gh, git, sha, allowOwed: true });
   const verdict = train.train.train;
-  const perf = verdict.legs.find(leg => leg.key === "perf");
-  // Only the successful ordinary plan can defer performance without a job.
-  // A failed or incomplete measurement must stay visible in the record.
   const performanceOnly = train.ok && privateTrain(verdict);
-  const ordinary = performanceOnly && perf?.deferred && perf.id === null && train.green === sha;
-  const missing = [];
-  if (releaseStopOn(env.RELEASE_STOP)) {
-    const options = { gh, git, sha, version: env.VERSION, proof: async () => train };
-    const stop = performanceOnly ? await checkOpenWork(options) : await checkReleaseStop(options);
-    missing.push(...stop.problems);
-  }
-  const request = ordinary && !missing.length ? trainAttempt(train) : undefined;
+  // Open release work bars every commit. A train problem bars only this one.
+  const open = releaseStopOn(env.RELEASE_STOP) ? (await checkOpenWork({ gh, version: env.VERSION })).problems : [];
+  const missing = [...open];
   if (!train.ok || (!performanceOnly && !fullProof(verdict))) {
     missing.push("full train", ...verdict.reasons, ...verdict.failed.map(f => f.key + ": " + f.why), ...train.owed);
   }
-  return { train, missing, publicationOwed: performanceOnly ? train.owed : [], ordinary: request };
+  return { train, missing, open, publicationOwed: performanceOnly ? train.owed : [] };
+}
+
+// The newest commit from the private draft to green whose train passed completely,
+// or else whether a train on that line is still queued or running.
+async function trainsSince(gh, git, from, to, history) {
+  const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 1000));
+  const line = history.slice(history.indexOf(to), history.indexOf(from) + 1);
+  for (const sha of line) {
+    if (runs.get(sha)?.status === "completed" && (await verify({ gh, git, sha })).ok) return { proven: sha };
+  }
+  return { active: line.some(sha => runs.has(sha) && runs.get(sha).status !== "completed") };
 }
 
 export async function planCandidate(gh, state, { git = gitTools(), changed = changes } = {}) {
-  const { sha, packaged, ready, missing, deliveries, base, ordinary } = state;
+  const { sha, history, packaged, ready, missing, open, train, deliveries, base } = state;
   const previous = packaged?.sha ?? ready?.sha ?? base;
-  if (!sha || missing.length) return {};
+  if (!sha) return {};
   if (previous && !git.isAncestor(previous, sha)) {
-    missing.push("green train at or after the last package");
+    if (!missing.length) missing.push("green train at or after the last package");
     return {};
   }
-  const needsPackage = changed(previous, sha).length > 0;
-  // A private draft can cover all app changes while still owing performance.
-  // Carry that work forward to green even after a process-only merge.
-  if (!needsPackage) {
+  let target = sha, expectedTrain;
+  if (changed(previous, sha).length > 0) {
+    if (missing.length) return {};
+  } else {
+    // The private draft holds the app at green. Only full proof is left, and any
+    // commit from the draft to green can give it, also after process-only merges.
     if (!packaged || (ready && !changed(ready.sha, sha).length)) return {};
-    if (!ordinary && !fullProof(state.train?.train.train)) return {};
+    // There is no train evidence while release inputs are missing.
+    if (!train || open.length) return {};
+    const { proven, active } = await trainsSince(gh, git, packaged.sha, sha, history);
+    if (proven) {
+      target = proven;
+    } else if (active) {
+      missing.push("main train queued or running");
+      return {};
+    } else {
+      const { run, attempt } = train.train.train;
+      if (!run) return {};
+      expectedTrain = run + "-" + attempt;
+    }
   }
-  if (deliveries.some(d => d.sha === sha && d.run.status !== "completed")) {
+  if (deliveries.some(d => d.sha === target && d.run.status !== "completed")) {
     missing.push("private delivery already in progress");
     return {};
   }
@@ -220,9 +239,9 @@ export async function planCandidate(gh, state, { git = gitTools(), changed = cha
   }
   // A new train supersedes the accepted attempt. Request it only after a
   // private draft exists, never while it is being prepared or signed.
-  if (!needsPackage && ordinary) return { request: sha, ordinary };
-  const checks = await reusableChecks(gh, sha, git);
-  return { sha, walk: checks.walk ?? "" };
+  if (expectedTrain) return { request: sha, ordinary: expectedTrain };
+  const checks = await reusableChecks(gh, target, git);
+  return { sha: target, walk: checks.walk ?? "" };
 }
 
 export async function requestProof(gh, sha, expectedTrain, git = gitTools()) {

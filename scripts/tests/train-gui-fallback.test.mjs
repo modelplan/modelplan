@@ -21,7 +21,7 @@ import { buildCheck, deferredEvidence, describe, gitTools, GREEN_RULES, hostedLe
 import { parseWorkflowYaml } from "../workflow-policy.mjs";
 
 const NOW = Date.parse("2026-12-21T12:00:00Z");
-const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), G = "0".repeat(40);
+const A = "a".repeat(40), B = "b".repeat(40), C = "c".repeat(40), D = "d".repeat(40), G = "0".repeat(40);
 const read = (p) => fs.readFileSync(new URL("../../" + p, import.meta.url), "utf8");
 
 // --- selection ---------------------------------------------------------------------------------------------------------
@@ -1305,7 +1305,7 @@ test("daily prepares the private draft before requesting performance and still r
     path.startsWith("/actions/workflows/test-build-walkthrough.yml/runs?") ? { workflow_runs: [] } : get(path);
   const day = async (packaged = null) => {
     const evidence = await trainEvidence(gh, A, {}, git);
-    const state = { ...evidence, sha: A, ready: null, packaged, base: G, deliveries: [] };
+    const state = { ...evidence, sha: A, history: [A, G], ready: null, packaged, base: G, deliveries: [] };
     const plan = await planCandidate(gh, state, { git, changed: base => base === A ? [] : [A] });
     return { plan, state };
   };
@@ -1368,23 +1368,30 @@ test("daily prepares the private draft before requesting performance and still r
   assert.equal(gh.writes.length, 1);
 });
 
-test("#4378: a process-only merge after private delivery reaches full readiness and then stays idle", async () => {
-  const git = line(B, A, G);
+// First-parent history D, C, B, A, G with app changes up to A only. An ordinary train moves green and the head of main.
+function dailyWorld() {
+  const history = [D, C, B, A, G], git = line(...history);
   const trains = [], jobs = {}, deliveries = [], runs = new Map();
   const version = "1.0.0-beta.8";
   const marker = { name: POLICY.legs.find(l => l.key === "perf").ordinaryPlanStep, conclusion: "success" };
-  const ordinary = sha => {
-    const run = trainRun(sha, { event: "workflow_dispatch", created_at: new Date(NOW - 2 * WINDOW_MS).toISOString() });
+  let green;
+  const train = (sha, over = {}, legs = { proven: true }) => {
+    const run = trainRun(sha, { event: "workflow_dispatch", created_at: new Date(NOW - 2 * WINDOW_MS).toISOString(), ...over });
     trains.unshift(run);
-    jobs[run.id] = jobsOf(run, "hosted", { proven: true, plan: { steps: [marker] } })
-      .filter(job => !job.name.startsWith("train-perf"));
+    jobs[run.id] = jobsOf(run, "hosted", legs);
+    return run;
+  };
+  const ordinary = sha => {
+    const run = train(sha, {}, { proven: true, plan: { steps: [marker] } });
+    jobs[run.id] = jobs[run.id].filter(job => !job.name.startsWith("train-perf"));
+    green = sha;
     return run;
   };
   ordinary(A);
   const gh = github({ trains, jobs });
   const get = gh.get;
   gh.get = path => {
-    if (path.startsWith("/git/ref/heads/")) return { object: { sha: trains[0].head_sha } };
+    if (path.startsWith("/git/ref/heads/")) return { object: { sha: green } };
     if (path.startsWith("/actions/workflows/test-build-walkthrough.yml/")) return { workflow_runs: [] };
     return runs.get(path) ?? get(path);
   };
@@ -1404,38 +1411,129 @@ test("#4378: a process-only merge after private delivery reaches full readiness 
     ] }];
     deliveries.unshift({ run, sha, version, proof });
   };
-  const day = async () => {
-    const sha = trains[0].head_sha;
+  const day = async (env = {}) => {
     const options = { git, checkTree: () => [] };
     const ready = await candidate(gh, deliveries, options);
     const packaged = await candidate(gh, deliveries, { ...options, privateDraft: true });
-    const state = { ...await trainEvidence(gh, sha, {}, git), sha, ready, packaged, base: G, deliveries };
+    const state = { ...await trainEvidence(gh, green, env, git), sha: green, history, ready, packaged, base: G, deliveries };
     const plan = await planCandidate(gh, state, { git, changed: base => base === G ? [A] : [] });
     return { plan, ready, packaged };
   };
-  const first = await day();
-  assert.deepEqual(first.plan, { sha: A, walk: "" });
-  await deliver(first.plan, true);
-  const next = ordinary(B);
+  const privateDraft = async () => {
+    const first = await day();
+    assert.deepEqual(first.plan, { sha: A, walk: "" });
+    await deliver(first.plan, true);
+  };
+  const request = plan => requestProof(gh, plan.request, plan.ordinary, git);
+  return { gh, git, train, ordinary, deliver, day, privateDraft, request };
+}
+const requested = sha => ["/actions/workflows/train.yml/dispatches", { ref: "main", inputs: { expected_sha: sha, owner_gui: "true" } }];
+
+test("#4378: a process-only merge after private delivery reaches full readiness and then stays idle", async () => {
+  const world = dailyWorld(), { gh, day } = world;
+  await world.privateDraft();
+  const next = world.ordinary(B);
   const recovery = await day();
   assert.equal(recovery.packaged.sha, A);
   assert.equal(recovery.ready, null);
   assert.deepEqual(recovery.plan, { request: B, ordinary: next.id + "-1" });
-  assert.equal((await requestProof(gh, recovery.plan.request, recovery.plan.ordinary, git)).dispatch, true);
-  assert.deepEqual(gh.writes, [["/actions/workflows/train.yml/dispatches",
-    { ref: "main", inputs: { expected_sha: B, owner_gui: "true" } }]]);
-  const full = trainRun(B, { event: "workflow_dispatch", status: "in_progress", conclusion: null });
-  trains.unshift(full);
-  jobs[full.id] = jobsOf(full, "hosted", { proven: true });
+  assert.equal((await world.request(recovery.plan)).dispatch, true);
+  assert.deepEqual(gh.writes, [requested(B)]);
+  const full = world.train(B, { status: "in_progress", conclusion: null });
   assert.deepEqual((await day()).plan, {});
   Object.assign(full, { status: "completed", conclusion: "success" });
   const proven = await day();
   assert.deepEqual(proven.plan, { sha: B, walk: "" });
-  await deliver(proven.plan, false);
+  await world.deliver(proven.plan, false);
   assert.equal((await day()).ready.sha, B);
   assert.deepEqual((await day()).plan, {});
-  ordinary(C);
+  world.ordinary(C);
   assert.deepEqual((await day()).plan, {});
+});
+
+test("#4378: a complete train is prepared at its own commit after green moved on by process-only merges", async () => {
+  for (const later of [[C], [C, D]]) {
+    const world = dailyWorld(), { gh, day } = world;
+    await world.privateDraft();
+    world.ordinary(B);
+    await world.request((await day()).plan);
+    world.train(B);
+    later.forEach(world.ordinary);
+    assert.deepEqual((await day({ RELEASE_STOP: "on" })).plan, {}, "open release work still holds the candidate");
+    const proven = await day();
+    assert.deepEqual(proven.plan, { sha: B, walk: "" }, later.length + " later commits");
+    await world.deliver(proven.plan, false);
+    const done = await day();
+    assert.deepEqual([done.ready.sha, done.packaged.sha, done.plan], [B, B, {}]);
+    assert.deepEqual((await day()).plan, {});
+    assert.deepEqual(gh.writes, [requested(B)]);
+  }
+});
+
+test("#4378: the newest complete train from the private draft to green is the one prepared", async () => {
+  const world = dailyWorld();
+  await world.privateDraft();
+  world.ordinary(B);
+  world.train(B);
+  world.ordinary(C);
+  world.train(C);
+  world.ordinary(D);
+  assert.deepEqual((await world.day()).plan, { sha: C, walk: "" });
+});
+
+test("#4378: a complete train at the packaged commit itself is prepared after green moved on", async () => {
+  const world = dailyWorld(), { gh, day } = world;
+  await world.privateDraft();
+  const after = await day();
+  assert.equal(after.plan.request, A);
+  await world.request(after.plan);
+  const full = world.train(A, { status: "in_progress", conclusion: null });
+  assert.deepEqual((await day()).plan, {});
+  Object.assign(full, { status: "completed", conclusion: "success" });
+  world.ordinary(C);
+  const proven = await day();
+  assert.equal(proven.packaged.sha, A, "the newer train does not undo the delivery");
+  assert.deepEqual(proven.plan, { sha: A, walk: "" });
+  await world.deliver(proven.plan, false);
+  const done = await day();
+  assert.deepEqual([done.ready.sha, done.plan], [A, {}]);
+  assert.deepEqual(gh.writes, [requested(A)]);
+});
+
+test("#4378: a running train before green holds the request, also when the train status cannot be read", async () => {
+  const world = dailyWorld(), { gh, day } = world;
+  await world.privateDraft();
+  world.ordinary(B);
+  world.train(B, { status: "in_progress", conclusion: null });
+  world.ordinary(C);
+  assert.deepEqual((await day()).plan, {});
+  const all = gh.all;
+  gh.all = async (path, ...rest) => {
+    if (path.includes("&status=")) throw new Error("HTTP 500");
+    return all(path, ...rest);
+  };
+  assert.deepEqual((await day()).plan, {});
+  assert.deepEqual(gh.writes, []);
+});
+
+test("#4378: a failed full train allows one new request", async () => {
+  const failures = { leg: job => job.name === U11, measurement: job => job.name.startsWith("train-perf /") };
+  for (const [name, fail] of Object.entries(failures)) {
+    for (const head of [B, C]) {
+      const world = dailyWorld(), { gh, day } = world;
+      await world.privateDraft();
+      world.ordinary(B);
+      const failed = world.train(B, { conclusion: "failure" });
+      Object.assign((await gh.runJobs(failed)).find(fail), FAILED_TEST);
+      const latest = head === B ? failed : world.ordinary(C);
+      const retry = await day();
+      assert.deepEqual(retry.plan, { request: head, ordinary: latest.id + "-1" }, name + " at " + head[0]);
+      assert.equal((await world.request(retry.plan)).dispatch, true);
+      world.train(head, { status: "in_progress", conclusion: null });
+      assert.deepEqual((await day()).plan, {});
+      assert.deepEqual(gh.writes, [requested(head)]);
+    }
+  }
 });
 
 test("#3757: only the ordinary plan excuses the absent report and the release still needs the measurement", async () => {

@@ -578,11 +578,13 @@ and verifies the bundled helper against that commit before signing.
 When performance is the only evidence owed, a deferred or failed measurement allows private delivery
 after the walkthrough passes. The record lists the outstanding proof. Full readiness and publication
 require a passing measurement at the candidate commit.
-After private delivery, if the ordinary train skipped performance, the planner requests a full train
-with `owner_gui=true` at green when it is the main head. The usual three-hour admission rule applies.
-Even after a process-only merge, a later daily run can use the full train and walkthrough at the new
-commit to deliver a complete candidate. Once a complete candidate covers the app changes, the planner
-stays idle. A failed delivery can retry with the same proven walkthrough. A red job is reported as soon as polling sees it.
+After private delivery, while the app is unchanged, the planner takes the newest first-parent commit
+from the packaged one to green whose train passed completely, and prepares exactly that commit, also
+after process-only merges. Only when there is none, and no train on that line is queued or running,
+does it request a full train with `owner_gui=true` at green when it is the main head. The usual
+three-hour admission rule applies. A failed train allows a new request on a later run. Once a complete
+candidate covers the app changes, the planner stays idle. A failed delivery can retry with the same
+proven walkthrough. A red job is reported as soon as polling sees it.
 
 The candidate dispatch names the SHA, version and train and walkthrough run attempts.
 The release job checks the evidence again before signing. Existing environment approvals apply.
