@@ -1219,6 +1219,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, ReadScope: a.readScope, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
+		v.UsedCredits = w.UsedCredits
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds

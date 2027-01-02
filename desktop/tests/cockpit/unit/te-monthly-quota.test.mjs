@@ -6,10 +6,13 @@ import { quotaTimeline } from '../quota-display-fixture.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
-const { quotaRowsHTML, value, windowRow } = await import('../quota-page-fixture.mjs');
+const { quotaRowsHTML, value, windowRow, conclusions } = await import('../quota-page-fixture.mjs');
 const { quotaEvents } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota-events.js');
 const { tapeConclusion } = await import('../../../cockpit/.tmp/compiled/src/display/events.js');
 const { teLongColumn } = await import('../../../cockpit/.tmp/compiled/src/strings/te/quota.js');
+const { projectWindow } = await import('../../../cockpit/.tmp/compiled/src/display/quota-rows.js');
+const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
+const { gapCoverage } = await import('../../../cockpit/.tmp/compiled/src/display/quota-preview.js');
 
 const now = Date.parse('2026-11-04T12:00:00Z'), HOUR = 3_600_000, DAY = 24 * HOUR;
 const at = ms => new Date(now + ms).toISOString();
@@ -38,6 +41,135 @@ const deck = (rows, locale) => ({
   ...surface(rows), appearance: { locale }, local: text => locale === 'en' ? text.en : text.zh, text: key => key, since: String,
   tapeOffset: 0, page: 0, shortTime: clock,
 });
+function monthlyMember(usedCredits, windows = [], state = 'normal', failure) {
+  const monthly = win('monthly', null, HOUR, { limitKey: 'credits', usedCredits });
+  const source = member('workspace', [...windows, monthly], {}, failure ? { valueState: 'retained', lastFailure: {
+    code: failure, at: at(-30_000),
+  } } : {});
+  const account = source.accounts[0];
+  account.plan.name = { en: 'Pro 200', zh: 'Pro 200' };
+  const verdict = account.quotaDisplay[0];
+  verdict.state = state;
+  verdict.windows.push({ id: 'monthly', state });
+  return rowsOf(source)[0];
+}
+
+test('monthly usage keeps the plan and banked resets beside the five hours and week', () => {
+  const row = monthlyMember(12.5, [win('session', 65, HOUR), win('weekly', 75, DAY)]);
+  row.reserve = { count: 1, expiries: [] };
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { ...deck([row], locale), model: undefined, range: '7d' };
+    const html = quotaRowsHTML(c, undefined, [row], now, true);
+    assert.match(html, /Pro 200 · (1 spare reset|可重置 1 次)/);
+    assert.match(html, /65<sup>%/);
+    assert.match(html, /75<sup>%/);
+    assert.match(html, /12\.5 credits this month|本月 12\.5 点数/);
+    assert.doesNotMatch(html, /Pro 200 · 12\.5/);
+  }
+});
+
+test('a reused capture field on a percentage window cannot displace its plan, pace or reading', () => {
+  const source = member('workspace', [
+    win('session', 10, HOUR, { usedCredits: 42.5 }),
+    win('weekly', 79, DAY, { usedCredits: 42.5 }),
+    win('monthly', 30, DAY, { limitKey: 'credits', usedCredits: 42.5 }),
+  ]);
+  const [row] = rowsOf(source);
+  const c = { ...deck([row], 'en'), model: undefined, range: '7d' };
+  assert.match(quotaRowsHTML(c, undefined, [row], now, true), /Pro/);
+  assert.doesNotMatch(quotaRowsHTML(c, undefined, [row], now, true), /credits this month/);
+  for (const window of row.windows) {
+    assert.equal(window.wire.usedCredits, undefined);
+    assert.match(windowRow(c, window, row, now), /<sup>%/);
+  }
+});
+
+test('monthly usage keeps the muted amount, last good read and sign-in question in All', () => {
+  for (const [state, code] of [['stale', undefined], ['stale', 'network'], ['failed', 'http_401']]) {
+    const row = monthlyMember(1, [], state, code);
+    for (const locale of ['en', 'zh-CN']) {
+      const c = { ...deck([row], locale), model: undefined, range: '7d' };
+      const html = quotaRowsHTML(c, undefined, [row], now, true);
+      assert.match(html, /te-monthly-credits te-muted/);
+      assert.match(html, /1 credit this month|本月 1 点数/);
+      assert.match(html, /No limit reported|未报告上限/);
+      assert.equal(html.includes('?'), state === 'failed');
+      if (code) assert.match(html, /11:59/);
+      assert.doesNotMatch(html, /te-bar|<sup>%/);
+    }
+  }
+});
+
+test('the single page and All use the card credit amounts until reset in both languages', () => {
+  for (const [number, amount] of [[0, '0'], [1, '1'], [19614.375, '19,614']]) {
+    const row = monthlyMember(number);
+    for (const locale of ['en', 'zh-CN']) {
+      const c = { ...deck([row], locale), model: undefined, range: '7d', readingOffset: 0 };
+      const unit = number === 1 ? 'credit' : 'credits';
+      const overview = locale === 'en' ? `${amount} ${unit} this month` : `本月 ${amount} 点数`;
+      assert.ok(quotaRowsHTML(c, undefined, [row], now, true).includes(overview));
+      const current = projectWindow(c, row.windows[0], row, now, false);
+      assert.equal(current.note, locale === 'en' ? `${amount} ${unit} used` : `已用 ${amount} 点数`);
+      assert.equal(current.reading, undefined);
+      c.readingOffset = HOUR;
+      assert.doesNotMatch(projectWindow(c, row.windows[0], row, now, false).note, /credits? used|点数/);
+    }
+  }
+});
+
+test('monthly usage alone is neutral for the availability heading and the time strip', () => {
+  const row = monthlyMember(1);
+  const blocked = rowsOf(member('blocked', [win('weekly', 0, DAY)]))[0];
+  assert.equal(quotaEvents(surface([row]), [row], now).allBlocked, false);
+  assert.equal(quotaEvents(surface([row, blocked]), [row, blocked], now).allBlocked, true);
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { ...deck([row], locale), models: [], model: undefined, range: '7d', scope: 'all' };
+    assert.match(conclusions(c, undefined, [row], now, false), /No limit reported|未报告上限/);
+  }
+});
+
+test('current and retained monthly amounts leave the lane empty on All and on one subscription', () => {
+  for (const [state, failure] of [['normal'], ['stale'], ['stale', 'network'], ['failed', 'http_401']]) {
+    const row = monthlyMember(12.5, [], state, failure);
+    for (const locale of ['en', 'zh-CN']) {
+      const c = { ...deck([row], locale), model: undefined, range: '30d' };
+      for (const selected of [undefined, row]) {
+        const strip = tapeHTML(surface([row]).model.data, [row], selected, now, '30d', locale, c.local);
+        assert.match(strip, /class="te-tape-track"/);
+        assert.doesNotMatch(strip, /te-tape-retained|<rect |te-tape-unread/, state);
+      }
+      if (state === 'stale' && !failure) {
+        assert.match(quotaRowsHTML(c, undefined, [row], now, true), /1 ago|1.*前/);
+      }
+    }
+  }
+});
+
+test('expired allowances leave the monthly amount and the expiry notice on both Deck views', () => {
+  const row = monthlyMember(12.5, [], 'stale');
+  row.display.availabilityNotice = {
+    priority: 3, showWithAvailable: true, heading: { en: 'Readings are out of date', zh: '读数已过期' },
+  };
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { ...deck([row], locale), models: [], model: undefined, range: '7d', scope: 'all' };
+    for (const selected of [undefined, row]) {
+      const html = quotaRowsHTML(c, selected, [row], now, true) + conclusions(c, selected, [row], now, false);
+      assert.match(html, /12\.5/);
+      assert.match(html, locale === 'en' ? /out of date/ : /读数已?过期/);
+      assert.doesNotMatch(html, /No limit reported|未报告上限/);
+    }
+  }
+});
+
+test('an uncapped amount does not hide that the week beside it covers a gap', () => {
+  const covering = monthlyMember(12.5, [win('weekly', 80, 3 * DAY)]);
+  covering.windows.find(window => window.wire.id === 'weekly').pace = 'on_track';
+  const [blocked] = rowsOf(member('blocked', [win('weekly', 0, DAY)]));
+  const coverage = gapCoverage([blocked, covering], blocked, blocked.windows[0], now, now, null);
+  assert.deepEqual(coverage.ordered, [covering]);
+  assert.equal(coverage.unknown, false);
+});
+
 test('a monthly quota and the MCP call count are told apart by role and limitKey', () => {
   assert.equal(monthlyQuota(win('monthly', 50, DAY)), true);
   assert.equal(monthlyQuota(win('mcp', 50, DAY)), false);

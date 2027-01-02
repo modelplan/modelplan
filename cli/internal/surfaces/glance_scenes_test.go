@@ -123,6 +123,10 @@ func tableScenes() []scene {
 		// A saved key that is refused, beside kept numbers and without any: the sentence must fit both places (#3313).
 		{Name: "saved_key_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeSavedKeyRefused, read0920), lasting("claude")}},
 		{Name: "saved_key_lost", input: []sub{lost("zai", rows.CodeSavedKeyRefused), lasting("claude")}},
+		{Name: "key_removal_kept", input: []sub{failed(sub{tool: "zai", plan: "pro", key: true, windows: []rows.WindowInput{week(40, 4*day)}}, rows.CodeKeyRemovalUnfinished, 26*hour)}},
+		{Name: "key_removal_lost", input: []sub{{tool: "zai", never: true, key: true, failed: string(rows.CodeKeyRemovalUnfinished)}}},
+		// An older saved key that waits for permission, on a subscription that was read before (#4291).
+		{Name: "saved_key_waits", input: []sub{lost("opencodego", rows.CodeSavedKeyWaits), lasting("claude")}},
 		{Name: "never_read", input: []sub{unreadable("codex", rows.CodeNetwork), lasting("claude")}},
 		{Name: "no_information", input: []sub{gone("codex", rows.CodeTimeout), lasting("claude")}},
 		{Name: "nothing_to_show", input: []sub{gone("codex", rows.CodeTimeout)}},
@@ -130,8 +134,37 @@ func tableScenes() []scene {
 		{Name: "used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(five(0, hour)), week(40, 4*day)}}, lasting("claude")}},
 		{Name: "all_used_up_unknown", input: []sub{{tool: "codex", windows: []rows.WindowInput{noReturn(week(0, hour))}}, {tool: "claude", windows: []rows.WindowInput{noReturn(week(0, hour))}}}},
 		{Name: "overage", input: []sub{{tool: "cursor", windows: []rows.WindowInput{paid}}, lasting("claude")}},
-		{Name: "tight_announced", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}, lasting("claude")},
+		{Name: "tight_announced", input: []sub{{tool: "codex", windows: []rows.WindowInput{tightNoRunOut(week(47, 6*day))}}, lasting("claude")},
 			ResetEvents: []rows.ResetEvent{tightAnnouncement()}},
+		// #4668: a projected run-out beside an announced reset, named by its time, by the latest moment of its range or by
+		// its day alone; and after the announced time passed without a reset.
+		{Name: "run_out_announced", input: runOutBeside, ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},
+		{Name: "run_out_announced_window", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedRange("codex", friday1600-day, friday1600)}},
+		{Name: "run_out_announced_date", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedDate("codex", announcedFriday)}},
+		{Name: "run_out_announced_passed", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedPassed("codex")}},
+		// Used up with an announced reset within a day: the sentence names Codex with the announced time and its condition,
+		// and its lane ends there. Claude's five hours reset later by themselves, so its lane waits for those.
+		{Name: "used_up_announced", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(0, 6*day)}},
+			{tool: "claude", windows: []rows.WindowInput{five(0, 2*hour), week(0, 6*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", hour), toldOf("claude", hour)}},
+		// The announced time is more than a day ahead: the sentence, the rows and the lanes keep the regular returns, and the
+		// announcement is its mark on the strip. Once with a used-up subscription as the subject of the sentence, once beside
+		// another's run-out.
+		{Name: "used_up_announced_later", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{five(62, 3*hour), week(0, friday1530+2*day)}},
+			{tool: "claude", windows: []rows.WindowInput{five(80, 3*hour), week(0, friday1530+3*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600), toldOf("claude", friday1600)}},
+		{Name: "used_up_announced_later_beside", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{five(62, 3*hour), week(0, friday1530+2*day)}},
+			{tool: "claude", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(71, 4*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},
+		// A wait from a near run-out to an announced time, wide enough for the lane to write it.
+		{Name: "run_out_announced_gap", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, friday1530+2*day), 5*hour)}},
+			lasting("claude")}, ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},
+		// An announcement that names today alone, on the day this clock stands on.
+		{Name: "tight_announced_today", input: []sub{{tool: "codex", windows: []rows.WindowInput{tightNoRunOut(week(47, 6*day))}}, lasting("claude")},
+			ResetEvents: []rows.ResetEvent{announcedDate("codex", time.Date(2026, 12, 15, 0, 0, 0, 0, time.FixedZone("local", 8*3600)).UTC())}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))

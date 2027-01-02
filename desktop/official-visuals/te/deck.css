@@ -445,6 +445,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion { display:flex; gap:0; white-space:nowrap; overflow:hidden }
 .te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted) }
 .te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
+/* A flex row drops the space after the linked name: it takes the 3 pt that stand before "›". */
+.te-deck .te-run-out-conclusion .te-lead-name { margin-right:3px }
 .te-deck .te-run-out-conclusion :is([data-role=deck-run-out],[data-snapshot-role=deck-run-out]) { flex:none; color:var(--te-muted) }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
@@ -560,7 +562,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-event-mark::before { content:attr(data-mark) }
 .te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
 .te-deck .te-quota-conclusion .te-tape-event-name {
-  min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
+  display:inline-block; min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
   font:inherit; vertical-align:bottom; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .te-deck .te-quota-conclusion .te-lead-name { display:inline-flex; vertical-align:bottom; max-width:45% }
@@ -677,6 +679,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar { width:3px }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-track { background:transparent }
 .te-deck .te-lower:has([data-role=te-reminder-list])::-webkit-scrollbar-thumb { background:#959592; border-radius:2px }
+.te-deck .te-alert-note { text-align:right; color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
+.te-deck [data-role=te-reminder-list] h2 small { text-align:right }
 .te-deck .te-reminders { list-style:none; padding:0; margin:9px 0 }
 .te-deck .te-reminders li { display:grid; grid-template-columns:14px minmax(0,1fr) auto; align-items:baseline; gap:5px;
   min-height:22px; color:var(--te-muted); font:500 12px/1.35 var(--te-font) }
@@ -685,6 +689,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-reminders li i { position:relative; display:block; height:11px; font-style:normal; text-align:center }
 .te-deck .te-reminders li[data-unread=true]:not([data-forecast=true]) i::before {
   content:''; position:absolute; top:5px; left:4px; width:5px; height:5px; border-radius:50%; background:var(--te-ink) }
+.te-deck .te-reminders li[data-update-offer][data-unread=true] i::before { background:var(--te-accent) }
+.te-deck .te-reminders li[data-update-offer]:has(button) { cursor:pointer }
 .te-deck .te-reminders li[data-forecast=true] i { color:var(--te-glass); background:var(--te-ink); font:700 11px/1 var(--te-font) }
 .te-deck .te-reminders li[data-forecast=true][data-unread=false] i { background:var(--te-muted) }
 .te-deck .te-reminders time, .te-deck .te-unread-count { color:var(--te-muted); font:500 11px/1.2 var(--te-font) }
@@ -1032,6 +1038,14 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-quota-home-row > strong { grid-column:1; grid-row:1; padding-right:8px }
 .te-deck .te-quota-home-row > .te-home-quota-cell { grid-column:2; grid-row:1; min-width:0 }
 .te-deck .te-quota-home-row > .te-home-quota-cell + .te-home-quota-cell { grid-column:3 }
+.te-deck .te-home-quota-cell:has(> .te-monthly-credits) { position:relative }
+.te-deck .te-monthly-credits {
+  display:block; margin-top:8px; font:500 11px/14px var(--te-font); white-space:normal; text-wrap:balance;
+}
+/* Keep both lines above the week's bar at +25, beside its reading. */
+.te-deck .te-home-quota-cell > .te-value + .te-monthly-credits {
+  position:absolute; top:1px; left:36px; right:0; margin:0; font-size:9px; line-height:12px;
+}
 .te-deck .te-quota-home-row > .te-home-usage-value { grid-column:4; grid-row:1; height:var(--te-quota-row-height) }
 .te-deck[data-form=deck] :is(.te-top,.te-snapshot-top) > [data-lcd-key] {
   position:relative; margin-inline:-30px -5px; padding-inline:30px 6px;
@@ -1068,6 +1082,21 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-single-usage > .te-home-usage-value:last-child:has(> b.te-muted) { grid-column:2 / 4 }
 /* #2501: an overage reset or a kept window has no note beside it, so its small line runs on, as on All. */
 .te-deck .te-home-window-row > span:has(+ .te-home-window-note > small:empty) .te-value > small { right:auto; width:184px }
+.te-deck .te-quota-history { grid-column:2 / 5 }
+.te-deck .te-quota-history b { font-size:14px; font-weight:600 }
+/* #4205: a cell too narrow for one line runs on to the row's second line, on the row's two baselines. */
+.te-deck .te-quota-history.te-two-lines { font:500 11px/22px var(--te-font); padding-top:5px }
+.te-deck .te-quota-history.te-two-lines > :is(b,small) { position:static; display:inline; white-space:normal; overflow:visible }
+.te-deck .te-quota-history.te-two-lines > b { font-size:14px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines > small { font-size:11px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines :is(span[title], .te-time-words) { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small::before { content:'· ' }
+.te-deck .te-quota-history.te-two-lines:has(> b) { font-size:14px; padding-top:4px }
+.te-deck .te-quota-history.te-three-lines { line-height:14px; padding-top:3px }
+.te-deck .te-quota-history.te-three-lines > small { line-height:14px }
+.te-deck .te-quota-history.te-three-lines > small + small { display:block }
+.te-deck .te-quota-history.te-three-lines > small + small::before { content:none }
 .te-deck .te-home-window-label b { font-size:14px; font-weight:700 }
 .te-deck .te-home-window-label small { font:500 11px/14px var(--te-font) }
 .te-deck .te-home-line-one, .te-deck .te-home-line-two {
@@ -1090,6 +1119,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-line-one sup { color:var(--te-muted); vertical-align:baseline }
 .te-deck .te-home-line-one sup { font-size:11px; font-weight:500 }
 .te-deck .te-home-line-two, .te-deck .te-home-usage-value small { color:var(--te-muted) }
+.te-deck .te-home-usage-value small.te-home-fact { color:var(--te-ink) }
 .te-deck .te-home-usage-detail { color:var(--te-ink) }
 .te-deck .te-home-usage-detail i { color:var(--te-accent); font-style:normal }
 .te-deck .te-home-usage-detail button {
@@ -1173,6 +1203,15 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
 .te-first-foot h2 { margin-bottom:12px }
+/* #3761: the plugin offer, one line per tool; a question's two keys take their own row. The main key shares the
+   heading's row and the lines stand close, so that the list above keeps four tools and the add key whole. */
+.te-first-foot:has(.te-first-offer) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  column-gap:10px; padding-top:6px }
+.te-first-foot:has(.te-first-offer) > :is(h2, button) { margin:0 0 6px }
+.te-first-offer { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 6px }
+.te-first-offer:last-child { margin-bottom:0 }
+.te-first-offer p { flex:1 1 220px; min-width:0; margin:0; white-space:normal }
+.te-first-offer[data-keys="2"] p { flex-basis:100% }
 .te-first-consent { overflow:auto }
 .te-first-consent h2 { padding:16px 14px 0 }
 .te-first-detail { padding:4px 14px 10px; border-bottom:1px solid var(--te-empty) }

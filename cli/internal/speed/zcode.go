@@ -3,6 +3,7 @@ package speed
 import (
 	"database/sql"
 	"net/url"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -34,11 +35,27 @@ func ZCodeDB(home string) string {
 	if p := envPath("MODELPLAN_ZCODE_DB"); p != "" {
 		return p
 	}
-	return zcodeInstallationDB(home)
+	return zcodeInstallationDB(zcodepath.BaseDir(home))
 }
 
-func zcodeInstallationDB(home string) string {
-	return filepath.Join(zcodepath.BaseDir(home), ".zcode", "cli", "db", "db.sqlite")
+func zcodeInstallationDB(base string) string {
+	return filepath.Join(base, ".zcode", "cli", "db", "db.sqlite")
+}
+
+// The installation may sit under a linked home. Below that base, a link
+// can redirect the database to another installation with its own account.
+func zcodeOwnDatabase(home, path string) bool {
+	base := filepath.Clean(zcodepath.BaseDir(home))
+	if path != zcodeInstallationDB(base) {
+		return false
+	}
+	for p := path; p != base; p = filepath.Dir(p) {
+		info, err := os.Lstat(p)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // zcodeFields: what a read of model_usage takes from the request's session. Each level adds to the one
@@ -245,8 +262,8 @@ func zcodeKinds(input, read, write *int64) TokenKinds {
 // ObserveZCode reads what is new in ZCode's database into the performance ledger.
 func ObserveZCode(cache, home string, in Ingest, now time.Time) error {
 	path := ZCodeDB(home)
-	if in.ZCodeAllows != nil && path != zcodeInstallationDB(home) {
-		// A database override identifies usage but cannot prove the selected account.
+	if in.Subscription != "" && !zcodeOwnDatabase(home, path) {
+		// An override or link identifies usage but cannot prove the selected account.
 		in.Subscription = ""
 		in.ZCodeAllows = func(time.Time, string) bool { return false }
 	}

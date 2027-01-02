@@ -4,6 +4,7 @@ package surfaces
 import (
 	"encoding/json"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
@@ -137,6 +138,37 @@ func TestGlanceTableUsedUp(t *testing.T) {
 	back := tableFacts(t, "used-up", "", "{t}", "3天")[1]
 	back.EN = strings.Replace(back.EN, "3天", "3d", 1)
 	row.holds(dense.Value == want[0] && dense.Detail == back, "dense used up: %+v, %+v; want %+v", dense.Value, dense.Detail, back)
+
+	// #4716: an announced reset at most 24 hours ahead is the return, and stands with its condition. It is a week that is
+	// used up: no announcement concerns five hours.
+	weekly := sub{tool: "codex", windows: []rows.WindowInput{week(0, thursday1242)}}
+	near := at(project(weekly, lasting("claude")), now, told(codexAnnouncement(20*hour))).Glance
+	nearRow := drawnRow(t, near, "codex")
+	soon := tableFacts(t, "used-up", "", "{t}后恢复", "20时后恢复", "resets in {t}", "resets in 20h", "{名称}", "Codex", "{name}", "Codex")
+	row.holds(line(near) == soon[3], "announced within a day, the line: %+v, want %+v", line(near), soon[3])
+	row.holds(nearRow.Long != nil && nearRow.Long.Detail == soon[1], "announced within a day, the cell: %+v, want %+v", nearRow.Long, soon[1])
+	says := func(got rows.Text) bool {
+		return strings.Contains(got.ZH, soon[3].ZH) && strings.Contains(got.EN, soon[3].EN)
+	}
+	row.holds(nearRow.Tooltip != nil && says(*nearRow.Tooltip), "announced within a day, the hover: %+v, want %+v", nearRow.Tooltip, soon[3])
+	row.holds(says(nearRow.Spoken), "announced within a day, the speech: %+v, want %+v", nearRow.Spoken, soon[3])
+
+	// Further ahead the line and the row read as without the announcement. This holds today, whatever the mark says.
+	plain := at(project(weekly, lasting("claude")), now).Glance
+	far := at(project(weekly, lasting("claude")), now, told(codexAnnouncement(30*hour))).Glance
+	farRow, plainRow := drawnRow(t, far, "codex"), drawnRow(t, plain, "codex")
+	farRow.Lane, plainRow.Lane = nil, nil
+	if line(far) != line(plain) || !reflect.DeepEqual(farRow, plainRow) {
+		t.Errorf("announced further than a day ahead: %+v and %+v, want %+v and %+v", line(far), farRow, line(plain), plainRow)
+	}
+}
+
+// codexAnnouncement is a reset of Codex announced for an exact time, not yet arrived on its account.
+func codexAnnouncement(after time.Duration) rows.ResetEvent {
+	e := announcedReset("codex", after)
+	e.Provider = "openai"
+	e.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "not_arrived"}}
+	return e
 }
 
 func TestGlanceTableUsedUpUnknownReturn(t *testing.T) {
@@ -470,6 +502,28 @@ func TestGlanceTableFailedReading(t *testing.T) {
 
 // failed-cause-texts: each "?" row names its cause in the table's words, which are the engine's sentence, and the day
 // its own account was last read stands under it. Without a recorded time there is no second line.
+func TestUnfinishedRemovalShowsTheSameActionOnGlanceAndWidget(t *testing.T) {
+	for _, name := range []string{"key_removal_kept", "key_removal_lost"} {
+		scene := sceneNamed(t, name)
+		glance, widget := scene.Surfaces.Glance.Rows[0], scene.Surfaces.Widget.Rows[0]
+		cause := text("密钥移除未完成", "Key removal did not finish")
+		step := text("重新粘贴或移除", "Paste it again, or remove it")
+		if glance.Mark != wire.SurfaceMarkQuestion || glance.Recovery == nil || *glance.Recovery != step ||
+			glance.RunningUntil != nil || widget.RunningUntil != nil || widget.Mark != wire.SurfaceMarkQuestion ||
+			widget.Card == nil || widget.Card.Cause != cause || widget.Card.NextStep != step {
+			t.Fatalf("%s: glance %+v, widget %+v", name, glance, widget)
+		}
+		if name == "key_removal_kept" {
+			if glance.Plan != cause || glance.Emphasis != wire.SurfaceEmphasisNone || widget.Emphasis != wire.SurfaceEmphasisNone ||
+				widget.Card.LastOK == (rows.Text{}) || widget.Tile != wire.SurfaceTileKept {
+				t.Fatal("the kept reading needs its date and grey numbers")
+			}
+		} else if glance.Value != cause || widget.Tile != wire.SurfaceTileUnreadable {
+			t.Fatal("the unreadable key needs its cause without a number")
+		}
+	}
+}
+
 func TestGlanceTableCauses(t *testing.T) {
 	s := sceneNamed(t, "causes")
 	for tool, want := range map[string][2]rows.Text{
@@ -490,8 +544,10 @@ func TestGlanceTableCauses(t *testing.T) {
 		rows.CodeHTTP403: permission, rows.CodeFileUnreadable: permission, rows.CodeFileLinked: permission,
 		rows.CodeKeychainUnset: keychain, rows.CodeKeychainDenied: keychain, rows.CodeKeychainCanceled: keychain,
 		rows.CodeKeychainNotFound: keychain, rows.CodeKeychainUnavailable: keychain, rows.CodeKeychainConfirmationNeeded: keychain,
+		rows.CodeSavedKeyWaits:      text("保存的密钥需要授权", "Saved key needs permission"),
 		rows.CodeSavedKeyRefused:    text("密钥已失效", "Key no longer works"),
 		rows.CodeKeySaveUnconfirmed: text("密钥保存未确认", "Key save not confirmed"),
+		rows.CodeKeyRemovalUnfinished: text("密钥移除未完成", "Key removal did not finish"),
 	} {
 		if got := cause(failedMember("claude", code)); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
 			t.Errorf("%s: %+v, want %+v", code, got, want)

@@ -77,7 +77,7 @@ func TestD943KiroFollowsTheCauseAfterAGoodRead(t *testing.T) {
 	}
 	row := func(b *SharedBackend) rows.Row {
 		t.Helper()
-		for _, r := range b.buildView(consent.Capture(), logindex.Ticket{}, false).Projection.Rows {
+		for _, r := range b.buildView(consent.Capture(), logindex.Ticket{}, false, nil).Projection.Rows {
 			if r.ID == "kiro" {
 				return r
 			}

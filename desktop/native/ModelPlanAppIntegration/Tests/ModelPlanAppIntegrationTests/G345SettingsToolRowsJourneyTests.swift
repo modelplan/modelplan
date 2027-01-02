@@ -134,7 +134,10 @@ private actor G345Engine: EngineClient {
             settingsStore: store, createsNativePanels: false, dockEnvironment: normalEntryTestEnvironment,
             makeClient: { _, target in let value = G345Engine(store: target, facts: consent, rows: snapshot, rowsAfterAllow: after); holder.engine = value; return value }, activateSettings: {})
         if formerWindow { app.settingsHost.opensNewWindow = false } // #3151: these journeys read the former window
-        tearDownOnMain { await app.prepareForTermination() }
+        tearDownOnMain {
+            app.settingsHost.window?.close()
+            await app.prepareForTermination()
+        }
         await app.prepare(); await app.composition.start()
         let controller = app.scopeConsentEntry.controller
         for _ in 0..<500 where controller.facts == nil || controller.rowsSummary == nil { try await Task.sleep(for: .milliseconds(10)) }

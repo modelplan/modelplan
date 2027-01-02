@@ -21,11 +21,10 @@ import XCTest
     override func setUp() async throws {
         routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
-    }
-
-    override func tearDown() async throws {
-        for glance in opened { glance.handOffToDeck() }
-        opened = []
+        tearDownOnMain { [self] in
+            for glance in opened { glance.handOffToDeck() }
+            opened = []
+        }
     }
 
     private static func scene(_ name: String) throws -> WireSurface {
@@ -37,13 +36,21 @@ import XCTest
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, update: UUID? = nil, read: Bool = false,
+                         viewUpdate: @escaping @MainActor (UUID) -> Void = { _ in },
+                         onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
             display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
             alerts: { [unowned self] _, _, chinese, used in
                 onAlerts(used)
-                return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
+                if let update {
+                    let version = chinese ? "1.0 测试版 9" : "1.0 Beta 9"
+                    return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: read, version: version), inputs: [],
+                                          runOuts: [:], names: [:], now: Date(), chinese: chinese)
+                }
+                let limit = unread.count > TEGlanceAlerts.most ? TEGlanceAlerts.most - 1 : TEGlanceAlerts.most
+                return TEGlanceAlerts(rows: unread.prefix(limit).map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
                                       ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
@@ -51,12 +58,12 @@ import XCTest
             retiredReset: { [unowned self] _, _ in resetRetired },
             addSubscription: { [unowned self] in settings += 1 },
             manageSubscriptions: { [unowned self] in managed += 1 },
-            reviewConsent: { [unowned self] in reviewed.append($0) }))
+            reviewConsent: { [unowned self] in reviewed.append($0) }, viewUpdate: viewUpdate))
         content.enabled = true
         return content
     }
 
-    private func open(_ content: TEGlanceNativeContent) throws -> (TEGlanceWindow, TEGlancePanel) {
+    private func open(_ content: TEGlanceNativeContent) async throws -> (TEGlanceWindow, TEGlancePanel) {
         var environment = TEGlanceWindow.Environment()
         environment.visibleFrame = { _ in CGRect(x: 0, y: 0, width: 1512, height: 958) }
         environment.route = { [unowned self] in routed.append($0) }
@@ -65,13 +72,15 @@ import XCTest
         content.route = { [weak glance] in glance?.environment.route($0) }
         glance.show(origin: .mark, offersDeck: false, display: nil)
         opened.append(glance)
-        waitFor(.open, glance)
+        try await waitFor(.open, glance)
         return (glance, try XCTUnwrap(glance.panel))
     }
 
-    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) {
-        let deadline = Date().addingTimeInterval(2)
-        while glance.phase != phase, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.02)) }
+    /// Yield the main actor so Glance's queued animation completion can enable input. A nested run loop
+    /// inside a main-actor job cannot drain that queue. Same allowance as TEGlanceWindowTests.
+    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(15)
+        while glance.phase != phase, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
@@ -96,9 +105,41 @@ import XCTest
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
 
-    func testFullPanelOpensOnReleaseAndSlidingOffCancels() throws {
+    func testPressingTheUpdateAlertOpensItsOfferInBothLanguages() async throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, viewUpdate: { opened.append($0) })
+            let (glance, panel) = try await open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.action, .viewUpdate(id))
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
+            withExtendedLifetime(glance) {}
+        }
+    }
+
+    func testReadUpdateStillOpensInBothLanguages() async throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, read: true, viewUpdate: { opened.append($0) })
+            let (_, panel) = try await open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.spoken, chinese ? "ModelPlan｜有新版本 1.0 测试版 9 ›" : "ModelPlan｜update available 1.0 Beta 9 ›")
+            XCTAssertEqual(view.face?.alerts?.count, 0)
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
+        }
+    }
+
+    func testFullPanelOpensOnReleaseAndSlidingOffCancels() async throws {
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         var presses: [Bool] = []
         content.panelPress = { presses.append($0) }
         panel.sendEvent(try mouse(.mouseMoved, panelKey, panel))
@@ -115,10 +156,10 @@ import XCTest
         XCTAssertEqual(routed, [.glanceToDeck])
     }
 
-    func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() throws {
+    func testNineSubscriptionsOpenThePageOfTheFirstOmittedRowByClickAndReturn() async throws {
         surface = try Self.scene("nine")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
         let last = try XCTUnwrap(view.face?.elements.first { $0.target == .row("#7") })
         try click(CGPoint(x: last.frame.midX, y: last.frame.midY), panel)
@@ -152,29 +193,30 @@ import XCTest
         XCTAssertEqual(alertModes.last, true)
     }
 
-    func testAnAlertArrivingInAnEmptyOpenListStaysUnread() throws {
+    func testAnAlertArrivingInAnEmptyOpenListStaysUnread() async throws {
         for chinese in [false, true] {
             unread = []
             acknowledged = []
             let content = content(chinese: chinese)
-            let (_, panel) = try open(content)
+            let (_, panel) = try await open(content)
             let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
             try click(alertsKey, panel)
             unread = ["new"]
             content.refresh()
             let face = try XCTUnwrap(view.face)
-            let hint = chinese ? "再按一次收起" : "Press again to close"
+            let hint = chinese ? "再按收起，本次提醒标为已读" : "Press again to close and mark these as read"
             XCTAssertEqual(face.alerts?.hint, hint)
-            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint)
+            let note = chinese ? "之后新到的仍算未读" : "New alerts stay unread"
+            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint + " " + note)
             try click(alertsKey, panel)
             XCTAssertEqual(acknowledged, [[]])
             XCTAssertEqual(view.face?.unread, true)
         }
     }
 
-    func testAClickOnARowOpensItAndAKeyDoesItsOwnThing() throws {
+    func testAClickOnARowOpensItAndAKeyDoesItsOwnThing() async throws {
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         try click(secondRow, panel)
         XCTAssertEqual(routed, [.glanceOpenMember(surface.rows[1].memberId)])
         try click(panelKey, panel)
@@ -187,9 +229,9 @@ import XCTest
     }
 
     /// The pull takes the pointer from the row under it, whether it hands over or springs back.
-    func testAPullThatBeganOnARowOpensNoRow() throws {
+    func testAPullThatBeganOnARowOpensNoRow() async throws {
         let content = content()
-        let (glance, panel) = try open(content)
+        let (glance, panel) = try await open(content)
         for (distance, entries) in [(CGFloat(40), [TEEntry]()), (80, [.glanceTearOff])] {
             let end = CGPoint(x: secondRow.x, y: secondRow.y + distance)
             panel.sendEvent(try mouse(.leftMouseDown, secondRow, panel))
@@ -209,9 +251,9 @@ import XCTest
         XCTAssertEqual(routed, [])
     }
 
-    func testAPanelThatLosesTheKeyboardForgetsItsPressAndItsPull() throws {
+    func testAPanelThatLosesTheKeyboardForgetsItsPressAndItsPull() async throws {
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         for distance in [CGFloat(0), 90] {
             let end = CGPoint(x: secondRow.x, y: secondRow.y + distance)
             panel.sendEvent(try mouse(.leftMouseDown, secondRow, panel))
@@ -222,9 +264,9 @@ import XCTest
         }
     }
 
-    func testTabEnterAndSpace() throws {
+    func testTabEnterAndSpace() async throws {
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         try press(panel, 36, "\r")
         XCTAssertEqual(routed, [.glanceToDeck], "Enter alone is the panel key")
         try press(panel, 48, "\t")
@@ -237,10 +279,10 @@ import XCTest
         XCTAssertEqual(content.interaction.focused, .row(surface.rows[0].memberId))
     }
 
-    func testRetiringAConclusionClearsFocusAndRemovesItsTabStop() throws {
+    func testRetiringAConclusionClearsFocusAndRemovesItsTabStop() async throws {
         surface = try Self.scene("announced")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         for _ in 0...surface.rows.count { try press(panel, 48, "\t") }
         XCTAssertEqual(content.interaction.focused, .conclusion)
 
@@ -254,13 +296,13 @@ import XCTest
         XCTAssertEqual(content.interaction.focused, .alertsKey)
     }
 
-    func testAClickOnTheNameInTheConclusionAndTabReachItsSubscription() throws {
+    func testAClickOnTheNameInTheConclusionAndTabReachItsSubscription() async throws {
         for name in ["normal", "announced"] {
             routed = []
             surface = try Self.scene(name)
             let subject = try XCTUnwrap(surface.subject)
             let content = content()
-            let (_, panel) = try open(content)
+            let (_, panel) = try await open(content)
             try click(CGPoint(x: 80, y: 52 + 232 + 15), panel)
             XCTAssertEqual(routed, [.glanceOpenMember(subject.memberId)], name)
             for _ in 0...surface.rows.count { try press(panel, 48, "\t") }
@@ -270,10 +312,10 @@ import XCTest
         }
     }
 
-    func testEachRowHasItsTooltipWhileAnotherAppIsActive() throws {
+    func testEachRowHasItsTooltipWhileAnotherAppIsActive() async throws {
         surface = try Self.scene("all_kept")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
         XCTAssertTrue(panel.allowsToolTipsWhenApplicationIsInactive)
         XCTAssertNil(surface.subject)
@@ -324,10 +366,10 @@ import XCTest
     }
 
     /// With nothing unread the alerts add no element, so only the summary says that the tooltips are others now.
-    func testAlertsWithNothingUnreadTakeTheTooltipOfTheConclusionAway() throws {
+    func testAlertsWithNothingUnreadTakeTheTooltipOfTheConclusionAway() async throws {
         surface = try Self.scene("all_kept")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         let face = try XCTUnwrap(content.view as? TEGlanceFaceView)
         let words = "Nothing can be read now", rowTips = surface.rows.compactMap(\.tooltip?.en)
         XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
@@ -338,10 +380,21 @@ import XCTest
         XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
     }
 
-    func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() throws {
+    func testClosingAcknowledgesOnlyRowsWithTheirOwnLine() async throws {
+        unread = ["a", "b", "c", "d", "e"]
+        let content = content()
+        let (_, panel) = try await open(content)
+        try click(alertsKey, panel)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertEqual(view.face?.alerts?.more, "+2 more")
+        try click(alertsKey, panel)
+        XCTAssertEqual(acknowledged, [["a", "b", "c"]])
+    }
+
+    func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() async throws {
         unread = ["a", "b"]
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         try click(alertsKey, panel)
         XCTAssertTrue(content.takesEscape)
         XCTAssertEqual(acknowledged, [])
@@ -349,7 +402,7 @@ import XCTest
         unread = ["a", "b", "c"]
         content.refresh()
         let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
-        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close")
+        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close and mark these as read")
         try click(alertsKey, panel)
         XCTAssertEqual(acknowledged, [["a", "b"]])
         XCTAssertFalse(content.takesEscape)
@@ -368,20 +421,20 @@ import XCTest
         XCTAssertEqual(routed, [.glanceOpenMember("a")])
     }
 
-    func testSubscriptionsRowBypassesTheAddFlow() throws {
+    func testSubscriptionsRowBypassesTheAddFlow() async throws {
         surface = try Self.scene("nothing_to_show")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         try click(CGPoint(x: 100, y: 52 + 40 + 20), panel)
         XCTAssertEqual(routed, [.glanceDismiss])
         XCTAssertEqual(settings, 0, "never enter the add flow")
         XCTAssertEqual(managed, 1)
     }
 
-    func testAddOpensSettingsAndConsentOpensTheDeckOnTheTool() throws {
+    func testAddOpensSettingsAndConsentOpensTheDeckOnTheTool() async throws {
         surface = try Self.scene("empty")
         let content = content()
-        let (_, panel) = try open(content)
+        let (_, panel) = try await open(content)
         let firstRow = CGPoint(x: 100, y: 52 + 40 + 20)
         try click(firstRow, panel)
         XCTAssertEqual(settings, 1)

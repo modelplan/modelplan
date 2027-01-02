@@ -15,7 +15,9 @@ test("the first-run scenario runs the pull request's capture from its harness an
   assert.deepEqual(scenario.harnessFiles, [file]);
   const harness = fs.readFileSync(new URL(`../../${file}`, import.meta.url), "utf8");
   assert.ok(harness.includes(`func ${scenario.filter.split("/")[1]}()`));
-  const pictures = ["list", "consent", "none", "failed", "list-sign-in", "consent-sign-in", "consent-grok-sign-in", "consent-kimi-sign-in", "looking", "keychain", "default", "not-saved", "allowed", "sources"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
+  const pictures = ["list", "consent", "none", "failed", "list-sign-in", "consent-sign-in", "consent-grok-sign-in", "consent-kimi-sign-in", "looking", "keychain", "default", "not-saved", "allowed", "sources",
+    "end", "end-nothing-allowed", "end-offer", "offer-claude-code-installed", "offer-codex-installed", "offer-confirm", "offer-not-installed",
+    "offer-sending", "offer-instructions", "offer-planned", "offer-unverified", "offer-unknown", "offer-full-list", "offer-confirm-full-list"].flatMap((state) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `first-run-${state}-${finish}-${locale}.png`)));
   assert.deepEqual([...scenario.outputs].sort(), [...pictures, "manifest.json"].sort());
 });

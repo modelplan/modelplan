@@ -23,6 +23,7 @@ import ModelPlanWire
         var addSubscription: @MainActor () -> Void
         var manageSubscriptions: @MainActor () -> Void
         var reviewConsent: @MainActor (String) -> Void
+        var viewUpdate: @MainActor (UUID) -> Void = { _ in }
         var deckPlace: @MainActor () -> CGPoint? = { nil }
     }
 
@@ -103,11 +104,7 @@ import ModelPlanWire
         let chinese = environment.chinese(), now = environment.now()
         var names: [String: String] = [:]
         for row in surface.rows where !row.memberId.isEmpty { names[row.memberId] = chinese ? row.name.zh : row.name.en }
-        var alerts = environment.alerts(names, now, chinese, display.countsUsed)
-        if let opened {
-            alerts.hasNewerAlerts = !Set(alerts.ids).isSubset(of: opened.ids)
-                || (alerts.update != nil && alerts.update != opened.update)
-        }
+        let alerts = environment.alerts(names, now, chinese, display.countsUsed)
         var next = TEGlanceFace(surface: surface, now: now, chinese: chinese, dark: environment.dark(),
                                 zaiMarkEnabled: environment.zaiMarkEnabled, panelWord: Self.panelWord(chinese: chinese),
                                 countsUsed: display.countsUsed, unread: alerts.count > 0, alerts: opened == nil ? nil : alerts)
@@ -178,13 +175,16 @@ import ModelPlanWire
     func perform(_ action: TEGlanceAction) {
         switch action {
         case .route(let entry): route?(entry)
+        case .viewUpdate(let id): environment.viewUpdate(id)
         case .toggleAlerts:
             if let read = opened {
                 opened = nil
                 environment.acknowledge(read.ids, read.update)
             } else {
-                let unread = environment.alerts([:], environment.now(), environment.chinese(), environment.display().countsUsed)
-                opened = (unread.ids, unread.update)
+                opened = ([], nil)
+                redraw()
+                if let shown = face.face?.alerts { opened = (shown.shownIDs, shown.update) }
+                return
             }
             redraw()
         case .addSubscription, .manageSubscriptions:
@@ -204,6 +204,7 @@ import ModelPlanWire
     fileprivate weak var content: TEGlanceNativeContent?
     private(set) var face: TEGlanceFace?
     private let plate = TECompactPlate()
+    var isWaitingForTEPlate: Bool { plate.hasPendingPicture }
     private var spoken: [TEGlanceSpokenElement] = []
     private(set) var tips: [NSView.ToolTipTag: String] = [:]
     private var tracking: NSTrackingArea?
@@ -229,7 +230,9 @@ import ModelPlanWire
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        face?.draw(plate: plate, scale: window?.backingScaleFactor ?? 2)
+        plate.draw(in: self) {
+            face?.draw(plate: plate, scale: window?.backingScaleFactor ?? 2)
+        }
     }
 
     /// Named as NSViewToolTipOwner asks for it.

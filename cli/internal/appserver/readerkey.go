@@ -79,8 +79,9 @@ func ReaderKeyHandlers(c ReaderKeyConfig) map[string]Handler {
 			// First, because it waits for a save in progress; the facts after it then belong to the same record.
 			record := quota.ReadManualKeyRecord(c.Dir, provider)
 			result := wire.ReaderKeyResult{SchemaVersion: 1, Provider: p.Provider, Outcome: outcome,
-				Present: quota.ManualKeyPresent(c.Dir, provider), InKeychain: record.InKeychain, Region: wireRegion(record.Region), SavedGeneration: record.Generation,
-				OtherKeyFound: quota.ManualKeyOtherKeyFound(c.Dir, provider), Refused: quota.ManualKeyRefusedNow(c.Dir, provider)}
+				Present: quota.ManualKeyHeld(c.Dir, provider), InKeychain: record.InKeychain, Region: wireRegion(record.Region), SavedGeneration: record.Generation,
+				OtherKeyFound: quota.ManualKeyOtherKeyFound(c.Dir, provider), Refused: quota.ManualKeyRefusedNow(c.Dir, provider),
+				Unusable: quota.ManualKeyUnusable(c.Dir, provider)}
 			return Reply{Stamp: stamp, Data: result, Receipt: true}, nil
 		}}
 	}

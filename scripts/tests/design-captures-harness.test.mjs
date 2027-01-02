@@ -2,8 +2,24 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import test from "node:test";
-import { plan } from "../design-captures-plan.mjs";
+import { plan, readCaptures } from "../design-captures-plan.mjs";
 import { sharedHarness } from "./design-captures-helpers.mjs";
+
+test("the Alerts hover delivers AppKit events and captures the real tooltip in both finishes and languages", () => {
+  const [scene] = plan("Design-captures: 2487-te-alerts", readCaptures()).scenarios;
+  assert.ok(scene.states.includes("alerts"));
+  for (const finish of ["silver", "black"]) for (const locale of ["en-US", "zh-CN"]) {
+    assert.ok(scene.outputs.includes(`alerts-key-hover-${finish}-${locale}.png`));
+  }
+  const source = fs.readFileSync(new URL("../../" + sharedHarness, import.meta.url), "utf8");
+  assert.match(source, /images\.append\(try await captureAlertsKeyHover\(\)\)/);
+  const hover = source.slice(source.indexOf("func captureAlertsKeyHover()"));
+  assert.match(hover, /application\.nextEvent\([\s\S]*?application\.sendEvent\(event\)/);
+  assert.match(hover, /try movePointer\(to: point\)[\s\S]*?while ContinuousClock\.now < deadline \{[\s\S]*?deliverEvents\(\)[\s\S]*?SCShareableContent\.current/);
+  assert.match(hover, /XCTAssertEqual\(button\.toolTip, title\)/);
+  assert.match(hover, /SCContentFilter\(desktopIndependentWindow: tip\)/);
+  assert.match(hover, /XCTFail\("The Alerts tooltip did not appear"\)/);
+});
 
 // What the shared capture file branches on: the names in its `case` labels and its comparisons of an area, and its tests.
 function sharedBranches(text) {

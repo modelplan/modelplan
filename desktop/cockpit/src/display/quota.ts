@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireDisplayEventCandidate, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
-import { teMonth } from '../strings/te/quota.js';
+import { quotaHistoryFacts } from './quota-history.js';
+import { teMonth, teWindowPeriod } from '../strings/te/quota.js';
+import { quotaFive } from '../../generated/catalogue.js';
 import { cockpitMembers, isHiddenTool, memberOrder, unavailableMember } from '../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
 import { accountWorkingUntil } from '../session-activity.js';
@@ -25,7 +27,7 @@ type DisplayTool = Pick<WireRow, 'id' | 'state' | 'name' | 'vendorKey'> & {
 };
 
 type DisplayWindow = Pick<WireWindow, 'id' | 'role' | 'durationSeconds' | 'label' | 'limitKey' | 'modelScope' |
-  'poolKey' | 'resetMode' | 'resetsAt' | 'expiresAt' | 'displayUntil' | 'observedAt' | 'remainingPercent' | 'mcpRemaining'>;
+  'poolKey' | 'resetMode' | 'resetsAt' | 'expiresAt' | 'displayUntil' | 'observedAt' | 'remainingPercent' | 'mcpRemaining' | 'usedCredits'>;
 
 export interface QuotaWindow {
   wire: DisplayWindow;
@@ -48,6 +50,9 @@ type DisplayEvent = Pick<WireDisplayEventCandidate, 'kind' | 'status' | 'priorit
 
 export interface QuotaRow {
   id: string;
+  readonly history?: ReturnType<typeof quotaHistoryFacts>;
+  readonly preview?: WireAccount['quotaConclusionPreview'];
+  readonly initialConclusion?: WireQuotaDisplay['conclusion'];
   unstable: boolean;
   reserve: ReturnType<typeof cardFacts>;
   row: DisplayTool;
@@ -74,9 +79,13 @@ const mcpCount = (window: DisplayWindow): boolean => window.role === 'monthly' &
 
 /** Only visible values count, including a reported MCP count of zero. */
 export function onlyMcpCount(row: QuotaRow): boolean {
-  const valued = row.windows.filter(window => window.remaining != null || window.wire.mcpRemaining != null);
+  const valued = row.windows.filter(window => window.remaining != null || window.wire.mcpRemaining != null || window.wire.usedCredits != null);
   return valued.length > 0 && valued.every(window => mcpCount(window.wire));
 }
+
+export const usageOnly = (row: QuotaRow) => !row.display.availabilityNotice?.showWithAvailable &&
+  row.windows.some(window => window.wire.usedCredits != null) &&
+  row.windows.every(window => window.remaining === null && window.wire.mcpRemaining == null);
 
 /** A missing verdict carries no quota data. */
 export function quotaDisplay(row: WireRow, account: WireAccount | undefined, now: number): WireQuotaDisplay {
@@ -133,8 +142,11 @@ function displayAccount(account: WireAccount): DisplayAccount {
 function displayWindow(window: WireWindow, shown: boolean): DisplayWindow {
   const { id, label, role, durationSeconds, limitKey, modelScope, poolKey, resetMode, resetsAt, expiresAt,
     displayUntil, observedAt, remainingPercent, mcpRemaining } = window;
+  const usedCredits = role === 'monthly' && limitKey === 'credits' && remainingPercent == null &&
+    typeof window.usedCredits === 'number' && Number.isFinite(window.usedCredits) && window.usedCredits >= 0 ? window.usedCredits : null;
   return { id, label, role, durationSeconds, limitKey, modelScope, poolKey, resetMode, resetsAt, expiresAt,
-    displayUntil, observedAt, remainingPercent: shown ? remainingPercent : null, mcpRemaining: shown ? mcpRemaining : null };
+    displayUntil, observedAt, remainingPercent: shown ? remainingPercent : null, mcpRemaining: shown ? mcpRemaining : null,
+    ...(shown && usedCredits != null ? { usedCredits } : {}) };
 }
 
 function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: WireAccount | undefined, now: number, unstable = false): QuotaRow {
@@ -151,13 +163,13 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     const unknownReset = !wire.resetsAt;
     // Go claims no early run-out without a known reset, so no surface writes one then. Only the gap list still reads the
     // engine's own forecast for a window with no reset (rulings 12-16); it is read here, never judged.
-    const minutes = !unknownReset || !shown || stale || kept ? null : runOutMinutes(data, row.id, account, wire, now, true);
+    const projected = displayWindow(wire, !!shown);
+    const minutes = !unknownReset || !shown || stale || kept || projected.usedCredits != null ? null : runOutMinutes(data, row.id, account, wire, now, true);
     const forecastAt = minutes === null ? null : now + minutes * 60_000;
     const runOut = shown?.state === 'runs_out' && shown.runsOutAt ? time(shown.runsOutAt) : null;
-    const projected = displayWindow(wire, !!shown);
     return { wire: projected, remaining: projected.remainingPercent, stale: kept, reset: time(wire.resetsAt), runOut,
       forecastAt: unknownReset ? forecastAt : runOut, full: !!shown && wire.full === true,
-      pace: stale || kept || !shown ? null : forecastPace(data, row.id, account, wire, now) };
+      pace: stale || kept || !shown || projected.usedCredits != null ? null : forecastPace(data, row.id, account, wire, now) };
   });
   const { events, ...withoutEvents } = verdict;
   const display = events ? withoutEvents : verdict;
@@ -181,7 +193,9 @@ function quotaRow(data: WireCockpitData, id: string, row: WireRow, account: Wire
     reason: { code: row.reason.code, class: row.reason.class, text: row.reason.text },
     nextStep: row.nextStep && { action: row.nextStep.action, text: row.nextStep.text } };
   const toolDeadlines = admitted ? [] : (row.quotaDisplay ?? []).map(entry => time(entry.from));
-  return { id, row: tool, unstable, reserve, account: admitted && displayAccount(admitted), toolDeadlines,
+  return { id, row: tool, unstable, reserve,
+    history: admitted && quotaHistoryFacts(data, admitted.subscriptionRef, now),
+    preview: admitted?.quotaConclusionPreview, initialConclusion: admitted?.quotaDisplay?.[0]?.conclusion, account: admitted && displayAccount(admitted), toolDeadlines,
     walletUntil: time(account?.credits?.displayUntil),
     workingUntil: workingUntil === null ? null : Math.min(workingUntil, signalDeadline),
     display, eventCandidates, consent, failed, stale, observed, windows };
@@ -198,9 +212,17 @@ export const headlineOf = (scope: readonly QuotaRow[]) => scope.length === 1 ? s
 /** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
 
+/** The row and its lane share the short name of the standard five-hour window. */
+export function quotaWindowName(window: QuotaWindow, locale: 'en' | 'zh-CN') {
+  const { label, role, durationSeconds } = window.wire;
+  const name = locale === 'en' ? label.en : label.zh;
+  return durationSeconds === 18000 && role === 'session' && planWide(window) && !teWindowPeriod(locale, durationSeconds, name)
+    ? quotaFive(locale) : name;
+}
+
 /** The plan has monthly quotas and no other: seven days show nothing of it, so its page stands on 30 days (#2607). */
 export function monthlyOnly(row: QuotaRow): boolean {
-  const plan = row.windows.filter(window => planWide(window) && window.remaining !== null);
+  const plan = row.windows.filter(window => planWide(window) && (window.remaining !== null || window.wire.usedCredits != null));
   return !row.consent && !row.failed && plan.length > 0 && plan.every(window => monthlyQuota(window.wire));
 }
 
@@ -210,8 +232,8 @@ const displayCells: CellsOf = row => quotaCells(row).fields;
 /** What the second column holds on this page: the week, the month, or both. */
 export function longColumn(rows: readonly QuotaRow[], cells = displayCells): 'week' | 'month' | 'both' {
   const long = rows.flatMap(row => { const window = cells(row)[1]; return window && planWide(window) && window.remaining !== null ? [window] : []; });
-  const months = long.filter(window => monthlyQuota(window.wire)).length;
-  return !months ? 'week' : months === long.length ? 'month' : 'both';
+  const months = long.some(window => monthlyQuota(window.wire)) || rows.some(row => row.windows.some(window => window.wire.usedCredits != null));
+  return !months ? 'week' : long.some(window => !monthlyQuota(window.wire)) ? 'both' : 'month';
 }
 
 /** When the subscription is back within quota: the last reset among its exhausted plan windows, and only when each of them

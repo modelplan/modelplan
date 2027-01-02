@@ -17,7 +17,7 @@ import (
 // accidental identity implementation of ReaderErrorCode must not weaken tests.
 func ReaderReasonCode(value string) bool {
 	switch value {
-	case "policy_pending", "file_missing", "file_unreadable", "file_linked", "parse_error", "schema_changed", "http_401", "saved_key_refused", "key_save_unconfirmed", "http_403", "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login", "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused", "codex_custom_provider", "team_unsupported", "no_plan", "no_limits", "unsupported_client", "option_rejected", "login_expired", "consent_required", "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable", "other":
+	case "policy_pending", "file_missing", "file_unreadable", "file_linked", "parse_error", "schema_changed", "http_401", "saved_key_refused", "saved_key_waits", "key_save_unconfirmed", "key_removal_unfinished", "http_403", "http_429", "http_5xx", "network", "timeout", "runtime_missing", "unsupported_login", "not_signed_in", "not_found", "rpc_error", "closed", "no_key", "region_refused", "codex_custom_provider", "team_unsupported", "no_plan", "no_limits", "unsupported_client", "option_rejected", "login_expired", "consent_required", "keychain_unset", "keychain_denied", "keychain_canceled", "keychain_confirmation_needed", "keychain_unavailable", "keychain_temporarily_unavailable", "other":
 		return true
 	default:
 		return false
@@ -187,7 +187,7 @@ func checkRouteReasonFact(fact map[string]any) error {
 		return errors.New("invalid route admission")
 	}
 	switch fact["reason"] {
-	case "ready", "not_detected", "not_selected", "last_login_expired", "consent_required", "consent_denied", "consent_outdated", "keychain_required", "native_off", "privacy_off", "privacy_passive", "history_off", "cleanup_pending", "file_unreadable", "no_key", "not_admitted":
+	case "ready", "not_detected", "not_selected", "last_login_expired", "consent_required", "consent_denied", "consent_outdated", "keychain_required", "native_off", "privacy_off", "privacy_passive", "history_off", "cleanup_pending", "file_unreadable", "no_key", "not_admitted", "not_verified":
 		return nil
 	default:
 		return errors.New("route admission reason is not a fixed code")

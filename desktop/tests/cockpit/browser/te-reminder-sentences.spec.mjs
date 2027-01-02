@@ -182,7 +182,7 @@ const expected = {
     // 17:42 is rounded down as a forecast; the announced 20:42 is quoted as announced.
     lines: ['At this pace, Codex weekly runs out ~Fri 17:30', 'Codex: 1 spare reset · expires in 23h',
       'Claude signed out, quota unreadable', 'Antigravity announced reset Fri 20:42'],
-    low: 'Codex 5-hour quota down to 8% · back in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
+    low: 'Codex 5-hour quota down to 8% · resets in 2h', hide: 'Press Alerts again to close', banked: 'banked reset',
   },
   'zh-CN': {
     lines: ['按当前速度，Codex 每周额度约 周五 17:30 用完', 'Codex 可重置 1 次 · 23时后到期',
@@ -199,6 +199,7 @@ for (const [locale, want] of Object.entries(expected)) {
     const got = await sentences(list);
     expect.soft([...got].sort()).toEqual([...want.lines, want.low].sort());
     await expect.soft(list.getByRole('heading').locator('small')).toHaveText(want.hide);
+    await expect(list.locator('.te-alert-note')).toHaveCount(0);
     await expect.soft(list).not.toContainText(locale === 'en' ? 'reading from' : '前的读数');
     // The reserve has its own row, so no quota row repeats it under another name.
     await expect.soft(list).not.toContainText(want.banked);
@@ -302,9 +303,13 @@ for (const theme of ['day', 'night']) for (const locale of ['en', 'zh-CN']) {
       if (variant === 'today-quiet') {
         const heading = page.locator('.te-quota-conclusion');
         await expect(heading).toContainText('Codex');
+        // #4288: the capture day is a Wednesday, which the strip's seventh day is too.
+        await expect(tape.locator('.te-tape-days > *').last()).toHaveText(locale === 'en' ? 'Wed' : '三');
         await expect(heading.locator('[data-announced]')).toHaveText(locale === 'en' ?
-          'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+          'announced reset today (unconfirmed)' : '官方公告 今天 重置（待确认）');
         expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
+        await page.locator('[data-role=te-deck]').screenshot({ path: test.info().outputPath(
+          `date-reset-today-${theme === 'day' ? 'silver' : 'black'}-${locale}.png`) });
         await page.locator('[data-act=tape-next]').click();
         await expect(page.locator('.te-tape-preview .te-tape-plate')).toContainText('10:00');
       } else {
@@ -401,12 +406,14 @@ test.describe('#4122 Shanghai date announcements', () => {
       await page.locator('[data-role=te-alert]').press('Enter');
       await expect(page.locator('[data-role=quota-tape]')).toBeAttached();
       if (!date) return expect(mark).toHaveCount(0);
-      await expect(mark).toHaveAttribute('data-tip', until ? / · Tue · / : / · Wed · /);
+      // #4288: a date of today is named today; its weekday would read as next week.
+      const today = ['today', 'last minute', 'past midpoint'].includes(label);
+      await expect(mark).toHaveAttribute('data-tip', today ? / · today · / : until ? / · Tue · / : / · Wed · /);
       await expect(mark).not.toHaveAttribute('data-tip', /\d:\d\d/);
       if (label === 'today') {
         await expect(mark).toHaveAttribute('data-tape-event', String(+time));
         await expect(page.locator('[data-act=tape-next]')).toBeDisabled();
-        await expect(page.locator('[data-announced]')).toContainText('Wed');
+        await expect(page.locator('[data-announced]')).toContainText('announced reset today');
       }
     });
   }
@@ -523,8 +530,8 @@ for (const [locale, cases] of Object.entries({
 
 // Nothing left is "used up" with the time it returns; a little left never reads as 0%.
 for (const [locale, want] of Object.entries({
-  en: { today: 'Codex 5-hour used up · back 14:30', dated: 'Codex weekly used up · back Thu 12:42',
-    unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · back in 2h' },
+  en: { today: 'Codex 5-hour used up · resets 14:30', dated: 'Codex weekly used up · resets Thu 12:42',
+    unknown: 'Codex weekly used up', little: 'Codex 5-hour quota down to <1% · resets in 2h' },
   'zh-CN': { today: 'Codex 5时额已用完 · 14:30 恢复', dated: 'Codex 周额已用完 · 周四 12:42 恢复',
     unknown: 'Codex 周额已用完', little: 'Codex 5时额只剩 <1% · 2时后恢复' },
 })) {
@@ -554,7 +561,7 @@ test('#2068: a list of nothing but old readings is empty', async ({ page }) => {
   data.subscriptions = [];
   Object.assign(data.details, { forecasts: [], subscriptions: [], resetEvents: [] });
   const { list } = await openList(page, data, 'en');
-  await expect(list.getByRole('heading')).toContainText('No reminders');
+  await expect(list.getByRole('heading')).toContainText('No alerts');
   await expect(list.locator('li')).toHaveCount(0);
 });
 
@@ -574,7 +581,7 @@ for (const locale of ['en', 'zh-CN']) {
     await expect(heading).toContainText('Codex');
     expect(await heading.evaluate(line => line.scrollWidth <= line.clientWidth)).toBe(true);
     await expect(page.locator('.te-quota-conclusion [data-announced]')).toHaveText(locale === 'en' ?
-      'announced reset Wed (unconfirmed)' : '官方公告 周三 重置（待确认）');
+      'announced reset today (unconfirmed)' : '官方公告 今天 重置（待确认）');
     await page.locator('[data-role=te-alert]').press('Enter');
     await expect(page.locator('[data-role=te-reminder-list]')).toContainText(locale === 'en' ? '~Dec 30' : '约 12月30日');
   });

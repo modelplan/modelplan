@@ -88,8 +88,15 @@ func surfacesParams(raw json.RawMessage) (p wire.SurfacesQueryParams, zone *time
 	}
 	var presence map[string]json.RawMessage
 	null := func(key string) bool { return bytes.Equal(bytes.TrimSpace(presence[key]), []byte("null")) }
-	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("glanceOpened") || null("at") {
+	if json.Unmarshal(raw, &presence) != nil || null("seen") || null("lastReads") || len(p.LastReads) > 256 || null("glanceOpened") || null("at") {
 		return p, nil, invalid
+	}
+	dates := make(map[string]bool)
+	for _, read := range p.LastReads {
+		if read.MemberID == "" || len(read.MemberID) > 256 || dates[read.MemberID] || read.At.IsZero() {
+			return p, nil, invalid
+		}
+		dates[read.MemberID] = true
 	}
 	lists := [][]string{p.Order, p.Hidden}
 	if p.Seen != nil {

@@ -5,13 +5,16 @@
 // Same inputs as the gate: citations are resolved through the GitHub contents API (GITHUB_TOKEN or GH_TOKEN optional), labels
 // come from --label, PR_LABELS (comma list) or, failing both, the open PR of this branch (gh). Only
 // trusted same-repository PRs are checked here; the gate's data-sync exception (bot PRs) has no local equivalent.
+// Generated files come from origin/main's .gitattributes (else --base's), never the branch's; the size rule takes a branch
+// without an open PR as new.
 // Pin approvals come from the branch PR's live comments. Offline or unreadable approvals leave changed pins pending.
 // Exit 0: the gate would admit the body. Exit 1: problems printed. Exit 2: usage. Exit 3: the gate would hold the PR pending.
 import { readFileSync } from "node:fs";
 import { execFileSync, spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { resolve } from "node:path";
-import { releaseNotesFix, bodyVerdict, feed, portCitations, portTouch, prPaths } from "./merge-gates/rules.mjs";
+import { releaseNotesFix, bodyVerdict, feed, portCitations, portTouch, prPaths, sizeProblem } from "./merge-gates/rules.mjs";
+import { generatedFiles } from "./merge-gates/generated.mjs";
 import { touchesWorkflows } from "./merge-gates/hosted.mjs";
 import { isTestFile } from "./merge-gates/decision-tests.mjs";
 import { resolveCitations } from "./merge-gates/port-refs.mjs";
@@ -24,6 +27,8 @@ const ISSUE_FORM = "'Supersedes: D<n> by #<issue>' is the whole line. '#<issue>'
 // [pattern on the gate's message, exact fix]. First match wins; the gate's message stays the headline.
 export const FIXES = [
   [/^Release notes declaration/, releaseNotesFix],
+  [/handwritten files.*label large-ok/, "Split the pull request, or add the line 'Why together: <reason, at least 30 characters>' to the body and ask the coordinator to apply the large-ok label. Files that main's .gitattributes marks linguist-generated=true are not counted."],
+  [/handwritten files/, "Split the pull request, or add the line 'Why together: <reason, at least 30 characters>' to the body. Files that main's .gitattributes marks linguist-generated=true are not counted."],
   [/no Reference: line/, `Add one line to the body: ${REF_FORM}. Or, if no reference app covers it: Reference: none (<reason of 20+ characters>); in a reader PR that also needs the coordinator's reference-none-ok label.`],
   [/Reference: line malformed entry/, `One entry per app, separated by ';': no parenthesised notes, no trailing words, a path that contains '.' or '/'. Form: ${REF_FORM}. Move prose to its own line.`],
   [/Reference: line none needs a reason in brackets/, "Write Reference: none (<reason>) with the reason inside one pair of brackets."],
@@ -64,10 +69,25 @@ export function changedFiles(base, git = (args) => execFileSync("git", args, { e
   return files;
 }
 
+// The .gitattributes the gate will read: origin/main's, or --base's in a clone without that ref; "" when it has none.
+export function trustedAttributes(base, git = (args) => execFileSync("git", args, { encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] })) {
+  const has = (ref) => { try { git(["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]); return true; } catch { return false; } };
+  try { return git(["show", `${has("origin/main") ? "origin/main" : base}:.gitattributes`]); } catch { return ""; }
+}
+
+// When the open PR of this branch was created, or of this commit: a checkout of a head without its branch has no PR for gh.
+// undefined without one, which the size rule takes as new.
+function prCreatedAt() {
+  const gh = (...args) => { const r = spawnSync("gh", args, { encoding: "utf8", timeout: 15000 }); return r.status === 0 ? r.stdout.trim() : ""; };
+  const sha = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  return gh("pr", "view", "--json", "createdAt,state", "-q", 'select(.state == "OPEN").createdAt') ||
+    (sha && gh("api", `repos/{owner}/{repo}/commits/${sha}/pulls`, "-q", `[.[] | select(.state == "open" and .head.sha == "${sha}")][0].created_at // empty`)) || undefined;
+}
+
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
 // null leaves every citation unverified (pending), as in the gate.
-export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [], notesMode } = {}) {
-  const v = bodyVerdict({ body, labels }, files, { portRefs, dataSync, items, notesMode });
+export function checkBody(body, files, { labels = [], portRefs = null, dataSync = false, items = [], notesMode, isGenerated, createdAt } = {}) {
+  const v = bodyVerdict({ body, labels, created_at: createdAt }, files, { portRefs, dataSync, items, notesMode, isGenerated });
   const item = (problem) => ({ problem, fix: fixFor(problem) });
   return { errors: v.fails.map(item), pending: v.pending ? [item(v.pending)] : [], advisory: v.advisory.map(item), paths: prPaths(files) };
 }
@@ -111,7 +131,9 @@ async function main(argv) {
     };
     portRefs = await resolveCitations(portCitations(body), get, process.env.MODELPLAN_CHECK_API ? { api: process.env.MODELPLAN_CHECK_API } : {});
   }
-  const options = { labels, portRefs, notesMode: process.env.RELEASE_NOTES_MODE };
+  const options = { labels, portRefs, notesMode: process.env.RELEASE_NOTES_MODE, isGenerated: generatedFiles(trustedAttributes(base)) };
+  // The creation time is read only when the size can matter.
+  if (sizeProblem({ body, labels }, files, options)) options.createdAt = prCreatedAt();
   let r = checkBody(body, files, options);
   if (!argv.includes("--offline") && labels.includes("mac-pin-allowed") && r.pending.some(({ problem }) => /mac-pin-allowed/.test(problem))) {
     r = checkBody(body, files, { ...options, items: pinApprovalItems() });

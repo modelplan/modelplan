@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（76 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（79 个状态）
 
 ## 1. tile-current-s-m
 
@@ -926,6 +926,41 @@
 - 不能出现：Running lamp, run-out badge
 - 出处：#4633; #4640; #4645
 - 代码与设计不同处：no scene yet; the card lacks the unfinished removal cause and step. [differs: engine, native]
+
+## 77. menu-find-quota-bar
+
+- 中文字样：找到额度条
+- 英文字样：Find Quota Bar
+- 情形：The menu bar icon's menu is open and the Quota Bar is switched on
+- 要看到：One line directly below "Show Quota Bar" / "显示额度条"
+- 操作：The existing Find (findQuotaWidget() and its spotlight): the Quota Bar is brought to view (a collapsed bar slides out, a floating bar stays where it is) and the rest of its display dims for a moment. Any click or key ends the dimming. Nothing is moved or saved.
+- 不能出现：The line while the Quota Bar is off; this line in the Deck, in Glance and in the Quota Bar's own menu
+- 出处：#4671; #3303
+- 代码与设计不同处：no scene yet; the menu bar icon's menu has no such line. [differs: native]
+
+## 78. card-run-out-announced-reset
+
+- 中文字样：! 周额度预计提前约 2 天用完；4天7时后重置；官方预告 周五 16:00 前重置
+- 英文字样：! May run out ~2d early; resets in 4d 7h; Announced reset by Fri 16:00
+- 情形：Fresh window runs out before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" and the headline of card-run-out with the time to the regular reset; after windows and reserve the announced line of card-announced-reset in its short form, links below. The line has no room for "(if it covers your account)", which the spoken label carries
+- 操作：Hover card P12
+- 不能出现："lasts to its reset", the announcement in place of the warning
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge). The announced time and the links are never cut.
+- 出处：#4668
+- 代码与设计不同处：no scene yet; the card has the old headline and the old announcement words. [differs: engine, native]
+
+## 79. card-monthly-amount-old
+
+- 中文字样：本月上次已用 12.5 点数；25 分钟前读到
+- 英文字样：Monthly use was 12.5 credits; read 25 min ago
+- 情形：The month's credit use without a reported limit is past its own freshness deadline and before its reset; the weekly quota of the same account is read now
+- 要看到：The week stays as it is read now: headline, bar, legend and reset. The month's line stays below the windows, grey, with the amount last read and when it was read. Under an hour use read 25 min ago / 25 分钟前读到. From an hour on use Last read 18:35 / 上次读数 18:35, Last read yesterday / 上次读数 昨天 or Last read 12/18 / 上次读数 12/18. Use 1 credit in English for 1.
+- 操作：none
+- 不能出现：The current wording "credits used this month" / "本月已用", "!" and "?" for the month, and any grey bar, old age or state word on the week
+- 放不下时：Card 240 pt; line 212 pt. The amount and the read time are never cut; when they do not fit on one line, the read time takes the next line.
+- 出处：#4697
+- 代码与设计不同处：no scene yet; the card shows the old amount as the current one, without a read time. [differs: engine, native]
 
 ## 动效（movements）
 

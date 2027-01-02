@@ -265,3 +265,45 @@ test("both languages or one explicit claim, with the same fix as the gate", () =
   assert.deepEqual(R.releaseNotes({ body: "" }, { generated: true }), { exempt: true });
   assert.ok(R.releaseNotes({ body: "", head: { ref: "train-revert/pr-7-abcdef123456" } }).problem);
 });
+
+test("CLI: the size rule reads main's generated files, takes a branch without a pull request as new, and tells an older one only", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "prsize-"));
+  const g = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...a], { cwd: dir, encoding: "utf8" });
+  const add = (path, text = path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); };
+  // A stand-in gh: the branch's open pull request was created at GH_CREATED, or there is none.
+  const bin = mkdtempSync(join(tmpdir(), "prsize-gh-"));
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$1" = api ] && { [ -n "$GH_COMMIT" ] && case "$2" in */commits/$GH_COMMIT/pulls) echo 2027-01-01T00:00:00Z; exit 0;; esac; exit 1; }\n[ -n "$GH_CREATED" ] && echo "$GH_CREATED" || exit 1\n', { mode: 0o755 });
+  const body = join(bin, "body.md");
+  const go = (text, env = {}) => {
+    writeFileSync(body, text);
+    return run(dir, ["--body-file", body, "--base", "main", "--offline"], { PATH: `${bin}:${process.env.PATH}`, GH_CREATED: "", ...env });
+  };
+  try {
+    g("init", "-q", "-b", "main");
+    add(".gitattributes", "gen/** linguist-generated=true\n");
+    g("add", "."); g("commit", "-qm", "base");
+    g("checkout", "-qb", "feature");
+    for (let i = 0; i < 10; i++) add(`src/${i}.txt`);
+    for (let i = 0; i < 20; i++) add(`gen/${i}.txt`);
+    g("add", "."); g("commit", "-qm", "ten and generated");
+    const small = await go("Docs.");
+    assert.equal(small.status, 0, small.out + small.err);
+    // The branch's own .gitattributes would exempt everything; main's is read.
+    add(".gitattributes", "* linguist-generated=true\n");
+    g("add", "."); g("commit", "-qm", "exempt myself");
+    const bad = await go("Docs.");
+    assert.equal(bad.status, 1, bad.out + bad.err);
+    assert.match(bad.err, /11 handwritten files, over 10/);
+    assert.match(bad.err, /Fix: Split the pull request, or add the line 'Why together:/);
+    assert.equal((await go("Why together: these files only work as one single change.")).status, 0);
+    assert.equal((await go("Docs.", { GH_CREATED: "2027-01-03T00:00:00Z" })).status, 1);
+    const older = await go("Docs.", { GH_CREATED: "2027-01-01T00:00:00Z" });
+    assert.equal(older.status, 0, older.out + older.err);
+    assert.match(older.out, /note \(the gate only reports it\): 11 handwritten files/);
+    // A checkout of the head without its branch: the pull request is found by the commit.
+    g("checkout", "-q", "--detach");
+    const commit = await go("Docs.", { GH_COMMIT: g("rev-parse", "HEAD").trim() });
+    assert.equal(commit.status, 0, commit.out + commit.err);
+    assert.equal((await go("Docs.", { GH_COMMIT: "0".repeat(40) })).status, 1);
+  } finally { rmSync(dir, { recursive: true, force: true }); rmSync(bin, { recursive: true, force: true }); }
+});

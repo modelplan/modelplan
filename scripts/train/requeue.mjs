@@ -93,7 +93,7 @@ export async function reserveCandidate({ gh, git = gitTools(), sha, expectedTrai
     const carried = page.items.filter((job) => job.run_attempt < candidate.run_attempt);
     verdict = await judgeTrain(gh, { run: candidate, jobs, sha, git, carried });
   }
-  // The daily request must still refer to the ordinary attempt it inspected.
+  // The daily request must still refer to the attempt it inspected.
   if (expectedTrain && (!verdict || expectedTrain !== candidate.id + "-" + candidate.run_attempt))
     return { run: null, why: "train window changed" };
   const head = (await gh.get("/git/ref/heads/main"))?.object?.sha;

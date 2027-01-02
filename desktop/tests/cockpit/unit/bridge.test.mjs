@@ -12,6 +12,7 @@ import { appearance,capture,rawCommands as commands,pageId,sessionId,source,shel
 // The TE modules import the plain-JS shared runtime, which tsc does not emit: link it before loading them.
 linkCompiledStudy();
 const { quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
+const { remindersHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/overlays/reminders.js');
 const { tapeHTML } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape.js');
 const { endFailedPreview } = await import('../../../cockpit/.tmp/compiled/src/skins/te/tape-input.js');
 function fixture() {
@@ -670,12 +671,36 @@ test('D667: one update offer is included once in the shared unread report and ac
   assert.deepEqual(reminderUnreadIDs([ordinary]), [ordinary]);
 });
 
+test('Deck Alerts switches the whole unread update row with the live appearance', () => {
+  const f = fixture();
+  const offer = '00000000-0000-4000-8000-000000000123';
+  const english = ['en', 'ModelPlan update available', '1.0 Beta 9', 'One change', 'View update'];
+  const chinese = ['zh-CN', 'ModelPlan 有新版本', '1.0 测试版 9', '一项改动', '查看更新'];
+  let html;
+  f.bridge.view.updateAppearance = value => {
+    html = remindersHTML({appearance: value, text: key => key},
+      {reminders: [], unreadCount: 1, unreadLabel: '1'}, 0, []);
+  };
+  for (const [locale, title, version, summary, button] of [english, chinese, english]) {
+    const update = {...appearance, locale, teCanUpdate: true, teUpdateReminder: offer, teUpdateRead: false,
+      teUpdateVersion: version, teUpdateSummary: summary};
+    assert.equal(f.bridge.receive(f.send('appearance', update), source), true);
+    assert.ok(html.includes('data-unread="true"'));
+    assert.ok(html.includes(`>${title}<small>${version} · ${summary}</small>`));
+    assert.ok(html.includes(`>${button}</button>`));
+  }
+});
+
 test('D831: the read flag of an offered update is a boolean on the appearance message', () => {
   const offer = '00000000-0000-4000-8000-000000000123';
   const f = fixture();
   assert.equal(f.bridge.receive(f.send('display', {data:capture()}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: true}), source), true);
   assert.equal(f.bridge.receive(f.send('appearance', {...appearance, teUpdateReminder: offer, teUpdateRead: 'yes'}), source), false);
+  const update = {...appearance, teUpdateReminder: offer, teUpdateVersion: '1.0 Beta 9', teUpdateSummary: 'One change'};
+  assert.equal(f.bridge.receive(f.send('appearance', update), source), true);
+  assert.equal(f.bridge.receive(f.send('appearance', {...update, teUpdateVersion: 9}), source), false);
+  assert.equal(f.bridge.receive(f.send('appearance', {...update, teUpdateSummary: 'two\nlines'}), source), false);
 });
 
 // #2589: use the generated engine replay of a pasted-key subscription, including its actual row ID,

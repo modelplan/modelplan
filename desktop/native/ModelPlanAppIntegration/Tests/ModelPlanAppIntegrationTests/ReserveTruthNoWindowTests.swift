@@ -38,7 +38,7 @@ private actor ReserveJourneyClient: EngineClient {
 @MainActor final class ReserveTruthNoWindowTests: XCTestCase {
     private enum FixtureState { case fresh, retained, retainedExpired, unknownDeadline, malformedDeadline, currentUnknownDeadline, currentMalformedDeadline, currentAccountMissing, currentAccountMalformed, currentWindowMissing, currentWindowMalformed, currentWindowMissingObservation, atExpiry, expired, refreshed, revoked, revokedWithValues, revokedFreshWithValues, retiredWithValues }
     private enum ProofMutation { case fallbackMember, unknownBound, unrecognizedBound, unknownUnbound, duplicateFallback, duplicateRef, missingLatch, nonStaleLatch, missingReset, absentReset, malformedReset, missingWeeklyReset, absentWeeklyReset, malformedWeeklyReset, mismatchReset, laterReset, missingValidUntil, malformedValidUntil, futureAccountObservation, malformedAccountObservation, futureWindowObservation, malformedWindowObservation, duplicateWindowID }
-    private func projection(balance: Any?, unit: String, english: Bool, state: FixtureState = .fresh, clearAfter: Bool = false, mixedTransition: Bool = false, deadlineOnlyMixed: Bool = false, mixedOneRetained: Bool = false, multiWindowTransition: Bool = false, proofTwoWindows: Bool = false, proofMutation: ProofMutation? = nil, overrideNow: Date? = nil, resetEvents: [EngineResetEvent] = [], replacementEvents: [EngineResetEvent]? = nil, currency: String? = nil, usageNotReported: Bool = false, balanceOnlyNoWindows: Bool = false, walletDeadline: Date? = nil, nextAccountChange: Date? = nil, providerProbe: ((EngineDockContentProvider, DockContent, Date) -> Void)? = nil, deadlineProbe: (([RowsRow], Date) -> Void)? = nil) async throws -> (DockInstrumentInput?, DockCardRow?) {
+    private func projection(balance: Any?, unit: String, english: Bool, state: FixtureState = .fresh, answered: Bool = true, clearAfter: Bool = false, mixedTransition: Bool = false, deadlineOnlyMixed: Bool = false, mixedOneRetained: Bool = false, multiWindowTransition: Bool = false, proofTwoWindows: Bool = false, proofMutation: ProofMutation? = nil, overrideNow: Date? = nil, resetEvents: [EngineResetEvent] = [], replacementEvents: [EngineResetEvent]? = nil, currency: String? = nil, usageNotReported: Bool = false, balanceOnlyNoWindows: Bool = false, walletDeadline: Date? = nil, nextAccountChange: Date? = nil, providerProbe: ((EngineDockContentProvider, DockContent, Date) -> Void)? = nil, deadlineProbe: (([RowsRow], Date) -> Void)? = nil) async throws -> (DockInstrumentInput?, DockCardRow?) {
         let captures = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("../../../../../schema/app-cli/captures")
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: captures.appendingPathComponent("WireRowsSnapshot.json"))) as? [String: Any])
         var projection = root["projection"] as! [String: Any], row = (projection["rows"] as! [[String: Any]])[0]
@@ -202,6 +202,14 @@ private actor ReserveJourneyClient: EngineClient {
         }
         let store = EngineStore(), source = EngineDockMenuProvider(store: store), provider = EngineDockContentProvider(source: source)
         provider.language = english ? "en" : "zh-CN"
+        if usageNotReported, balanceOnlyNoWindows, let tool = rows.projection.rows.first?.id {
+            let answer = try teCardRow(teHoverCard("spent_today"), id: "aaaaaaaaaaaaaaaa", tool: tool)
+            provider.surfaceRows = { [answer] }
+        }
+        if answered, isRetained || state == .expired || state == .atExpiry {
+            let answer = try teCardRow(teHoverCard("keptCredits"), id: "aaaaaaaaaaaaaaaa", tool: "codex")
+            provider.surfaceRows = { [answer] }
+        }
         var currentResetEvents = resetEvents
         provider.resetEventState = { .available(currentResetEvents) }
         let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
@@ -263,6 +271,9 @@ private actor ReserveJourneyClient: EngineClient {
             XCTAssertEqual(input?.windows.first { $0.period == .fiveHour }?.remainingPercent, 42.5)
             XCTAssertEqual(input?.windows.first { $0.period == .week }?.remainingPercent, 75.0)
             XCTAssertEqual(EngineDeadlineFacts.evaluate(rows: rows.projection.rows, now: now), .scheduled(firstDeadline, hasUnknownDeadline: false))
+            // The next surfaces/query answer has only the weekly window and the held credits.
+            let answer = try teCardRow(teHoverCard("weeklyAfterSession"), id: "aaaaaaaaaaaaaaaa", tool: "codex")
+            provider.surfaceRows = { [answer] }
             let heldPair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: firstDeadline))
             let held = heldPair.content
             XCTAssertEqual(held.snapshot.inputs.count, 1)
@@ -283,7 +294,19 @@ private actor ReserveJourneyClient: EngineClient {
             XCTAssertEqual(heldInput.windows.first { $0.period == .week }?.remainingPercent, 75.0)
             XCTAssertEqual(heldPair.retainedWindows.isEmpty, true, "the weekly window still has its current proof")
             XCTAssertEqual(try DockInstrumentProjection.evaluate(heldInput, now: firstDeadline).readout, "75%")
-            XCTAssertEqual(held.snapshot.presentationRows["aaaaaaaaaaaaaaaa"]?.reason, "A retained reading is shown")
+            let checked = try HostVerifiedWindowAdapter.apply(held, proofs: heldPair.verifiedWindows.map {
+                HostVerifiedWindowFact(memberID: $0.memberID, windowID: $0.windowID, remainingPercent: $0.remainingPercent,
+                    resetsAt: $0.resetsAt, issuedAt: $0.issuedAt, until: $0.until)
+            }, now: firstDeadline, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
+            let presentation = try XCTUnwrap(checked.snapshot.presentationRows["aaaaaaaaaaaaaaaa"])
+            XCTAssertEqual(presentation.reason, "Showing the last reading")
+            let projected = try XCTUnwrap(presentation.surfaceCard)
+            XCTAssertEqual(projected.conclusion.en, "Weekly was 75%")
+            XCTAssertEqual(projected.windows.compactMap(\.windowId), ["weekly:604800:main:main"])
+            XCTAssertEqual(projected.hoverReserve?.value.en, "Credits 13")
+            XCTAssertEqual(projected.hoverReserve?.expiry.en, "Last known reading")
+            XCTAssertEqual(checked.menuStatusLines, ["Codex · Remaining 75% · Showing the last reading"])
+            provider.surfaceRows = { [] }
             XCTAssertEqual(held.snapshot.subscriptions.first?.source, .stale)
             let heldReserve = held.snapshot.presentationRows["aaaaaaaaaaaaaaaa"]?.additionalRows.first { $0.id == "credits" && $0.kind == .reserve }
             XCTAssertEqual(heldReserve?.value, "13 credits"); XCTAssertEqual(heldReserve?.detail, "Last known reading")
@@ -475,7 +498,7 @@ private actor ReserveJourneyClient: EngineClient {
                 XCTAssertEqual(rows.filter { $0.kind == .event || $0.kind == .notice }.count, 0, "no fix line")
                 // A successful read: no failure badge, no action button, and the quota stays unknown.
                 XCTAssertEqual(presented?.cardReadingState, .ok)
-                XCTAssertEqual(presented?.cardBadge(at: now, english: false), "")
+                XCTAssertEqual(presented?.surfaceCard?.cause.en, "")
                 XCTAssertEqual(presented?.actionLabel, "")
                 let input = content.snapshot.inputs.first { $0.id == "aaaaaaaaaaaaaaaa" }
                 XCTAssertEqual(input?.dataState, .fresh)
@@ -500,6 +523,11 @@ private actor ReserveJourneyClient: EngineClient {
             let expired = try await projection(balance: 12.5, unit: unit, english: true, state: .expired)
             XCTAssertNotNil(expired.1)
             XCTAssertTrue(expired.1?.detail.contains("Last known reading") == true)
+            // A snapshot stands without its card until the engine has answered; the kept balance is marked then too.
+            for (kept, english) in [(FixtureState.expired, true), (.expired, false), (.retained, true), (.retained, false)] {
+                let early = try await projection(balance: 12.5, unit: unit, english: english, state: kept, answered: false)
+                XCTAssertEqual(early.1?.detail.contains(english ? "Last known reading" : "上次读数"), true, unit)
+            }
             let revoked = try await projection(balance: 12.5, unit: unit, english: true, state: .revoked)
             XCTAssertNil(revoked.1)
             // Deliberately contradictory wire: denied consent must not expose retained values.
@@ -566,6 +594,8 @@ private actor ReserveJourneyClient: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/never-launched"),
             applicationVersion: "reserve-synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: settings, createsNativePanels: false, makeClient: { _, store in ReserveJourneyClient(store: store, rows: rows) }, activateSettings: {})
+        let answer = try teCardRow(teHoverCard("keptCredits"), id: "aaaaaaaaaaaaaaaa", tool: "codex")
+        app.composition.contentProvider.surfaceRows = { [answer] }
         await app.prepare(); await app.composition.start()
         let content = app.composition.presentedContent
         let retained = try XCTUnwrap(content.snapshot.presentationRows["aaaaaaaaaaaaaaaa"]?.additionalRows.first { $0.id == "credits" && $0.kind == .reserve })

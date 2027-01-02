@@ -131,6 +131,7 @@ import ModelPlanWire
     private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    public var onReaderKeyStatusChanged: (() -> Void)?
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
     /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
     var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
@@ -255,6 +256,7 @@ import ModelPlanWire
     /// engine is actually reading the path; a compiled default the engine does not admit says so and how to turn it on.
     static func pathStatus(_ controller: ScopeConsentController, id: String, denied: Bool) -> SettingsText {
         if controller.isAllowed(id) { return .init("On", "已开启") }
+        if controller.savedKeyWaits(forPath: id) { return savedKeyPathLine }
         if controller.isOnByDefault(id) {
             return controller.isReading(id)
                 ? .init("On by default. Turn it off to stop reading this path.", "默认开启；关闭后不再读取此路径。")
@@ -263,6 +265,9 @@ import ModelPlanWire
         if denied { return .init("Off. Turn it on to read this path.", "已关闭；打开后才会读取此路径。") }
         return .init("Not granted. Select this path and confirm to allow it.", "尚未授权；选择该读取路径并确认后才会授权。")
     }
+    /// #4291: beside a box that can be ticked. The engine may already have looked whether the file holds a key of this tool,
+    /// so the line says what is withheld: the quota.
+    public static let savedKeyPathLine = SettingsText(catalogue: { WireCatalogue.sentence("settings.savedKeyPath", locale: $0)! })
     public static func routeDiagnosticLine(_ fact: WireReaderRouteFact) -> SettingsText {
         let title: SettingsText
         switch fact.route {
@@ -296,6 +301,7 @@ import ModelPlanWire
         case "privacy_off", "privacy_passive": reason = .init("Privacy mode blocks this path", "隐私模式禁用此路径")
         case "history_off": reason = .init("History reading off", "历史读取已关闭")
         case "cleanup_pending": reason = .init("Cleanup pending", "等待清理")
+        case "not_verified": reason = .init(catalogue: { WireCatalogue.sentence("settings.notVerified", locale: $0)! })
         default: reason = .init("Unavailable", "不可用")
         }
         return .init("\(title.english) · \(presence.english) · \(grant.english) · \(admission.english) · \(reason.english)",
@@ -489,7 +495,7 @@ import ModelPlanWire
                 // D90 / SET-9-41: a detected key-only tool that is not being read says why and offers the one
                 // optional key entry right here; an entered key wins over a detected one (owner 2026-11-14).
                 // A saved key with reading off is not "no key found" (GLMREV Q2): say reading is off instead.
-                if !controller.isToolReading(id) {
+                if !controller.isToolReading(id), !controller.savedKeyWaits(forTool: id) {
                     if keyEntry.entry.status.foundInKeychain {
                         // The entry's own line says that a key was found and offers it.
                     } else if keyEntry.entry.status.present {
@@ -505,10 +511,13 @@ import ModelPlanWire
            let note = keySection?.removalNote(for: provider) {
             column.addArrangedSubview(note)
         }
-        if tool.detected, controller.openCodeAPIKeyOffer(forTool: id) != nil {
+        if tool.detected, controller.apiKeyOffer(forTool: id) != nil {
+            if controller.savedKeyWaits(forTool: id), let cause = controller.toolRowFacts[id]?.cause {
+                line(cause.settingsLine(tool: id), id: prefix + "savedKey." + id, color: UIToken.hintNotice)
+            }
             let allow = synchronousButton(.init("Allow API key reading…", "允许读取 API 密钥…"),
                 id: prefix + "apiKey.allow." + id, enabled: controller.canMutate) { [weak self] in
-                    self?.controller.requestOpenCodeAPIKey(forTool: id)
+                    self?.controller.requestAPIKey(forTool: id)
                 }
             column.addArrangedSubview(allow)
         }
@@ -667,12 +676,11 @@ import ModelPlanWire
     public static let cleanupPendingLine = SettingsText(
         "Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。")
     private func keychainAllowButton() -> ScopeConsentButton {
-        button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
+        button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
     private var codexInstalled: SettingsText? {
         guard case .result(.codex, .installed) = controller.pluginPhase else { return nil }
-        return .init("Installed. Open Codex and allow the ModelPlan hook to get quota hints.",
-                     "已安装。打开 Codex，允许 ModelPlan 的钩子，就会有额度提醒。")
+        return PluginWords.result(.codex, .installed)
     }
     private func render() {
         for button in buttons {
@@ -703,7 +711,7 @@ import ModelPlanWire
             // D380: one sentence with the engine row (rows.ZCodeKeychainText), including the "Always Allow" hint.
             label(Self.zcodeKeychainLine)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
-            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
+            line([button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
         }
         if controller.codexSavedLoginNoticePending {
             // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
@@ -739,15 +747,13 @@ import ModelPlanWire
         let installCodex = synchronousButton(codexTitle, id: "scope.plugin.codex", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.codex) }
         let installClaude = synchronousButton(claudeTitle, id: "scope.plugin.claude", enabled: controller.canRequestPlugin) { [weak self] in self?.controller.requestPluginInstall(.claudeCode) }
         if rowsMode {
-            installCodex.setAccessibilityLabel(language == .english ? "Install Codex plugin" : "安装 Codex 插件")
-            installClaude.setAccessibilityLabel(language == .english ? "Install Claude Code plugin" : "安装 Claude Code 插件")
+            installCodex.setAccessibilityLabel(PluginWords.installName(.codex).value(language))
+            installClaude.setAccessibilityLabel(PluginWords.installName(.claudeCode).value(language))
             settingsRow(.init("Codex plugin", "Codex 插件"),
-                        note: .init("Codex can warn you before your quota runs out, and suggest a stronger model when there is room.",
-                                    "让 Codex 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
+                        note: PluginWords.note(.codex),
                         result: codexInstalled, buttons: [installCodex], id: "scope.row.plugin.codex")
             settingsRow(.init("Claude Code plugin", "Claude Code 插件"),
-                        note: .init("Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.",
-                                    "让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。"),
+                        note: PluginWords.note(.claudeCode),
                         buttons: [installClaude], id: "scope.row.plugin.claude")
         } else {
             gap()
@@ -757,24 +763,16 @@ import ModelPlanWire
         switch controller.pluginPhase {
         case .idle: break
         case .confirmation(let id, let tool):
-            let name = GeneratedProviders.catalogue.provider(idOrAlias: tool.rawValue)?.en ?? "Claude Code"
-            label(.init("Confirm installing the plugin for " + name + "? This does not grant reading permissions.", "确认安装 " + name + " 插件？这不会授予读取权限。"))
-            line([button(.init("Confirm plugin installation", "确认安装插件"), id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
-                  synchronousButton(.init("Cancel", "取消"), id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
-        case .sending: label(.init("Sending the plugin request…", "正在提交插件请求…"))
-        case .unverified: label(.init("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"))
+            label(PluginWords.question(tool))
+            line([button(PluginWords.confirm, id: "scope.plugin.confirm") { [weak self] in await self?.controller.confirmPluginInstall(id) },
+                  synchronousButton(PluginWords.cancel, id: "scope.plugin.cancel") { [weak self] in self?.controller.cancelPluginConfirmation() }])
+        case .sending: label(PluginWords.sending)
+        case .unverified: label(PluginWords.unverified)
         case .result(let tool, let status):
-            switch status {
-            case .installed:
-                if tool == .codex {
-                    if !rowsMode, let codexInstalled { label(codexInstalled) }
-                } else {
-                    label(.init("The plugin is installed. Check it in that tool.", "插件装好了，请在那个工具里看一下。"))
-                }
-            case .planned: label(.init("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"))
-            case .instructions: label(.init("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"))
-            case .failed: label(.init("The plugin installation did not finish. Check the target tool and try again.", "插件安装未完成，请检查目标工具后重试。"))
-            case .unknown: label(.init("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"))
+            if tool == .codex, status == .installed {
+                if !rowsMode, let codexInstalled { label(codexInstalled) }
+            } else {
+                label(PluginWords.result(tool, status))
             }
         }
         if !compactTools, let backend = readerKeys {
@@ -917,7 +915,10 @@ import ModelPlanWire
         guard let backend = readerKeys else { return nil }
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
         section.look = look
-        section.onPresenceChange = { [weak self] in self?.render() }
+        section.onPresenceChange = { [weak self] in
+            self?.onReaderKeyStatusChanged?()
+            self?.render()
+        }
         // #3404: keep the field open where allowed and follow the row if it moves.
         section.onKeyRemoved = { [weak self] provider in
             self?.keyEntryOpen.insert(provider.rawValue); self?.removedKeyTools.insert(provider.rawValue)
@@ -945,7 +946,11 @@ import ModelPlanWire
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
             keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
-            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools, name: { Self.toolName($0) })
+            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools,
+            unfinishedRemoval: { tool in
+                guard let provider = ReaderKeyProvider(rawValue: tool) else { return false }
+                return self.readerKeys?.leavesRemovalUnfinished(provider) == true
+            }, name: { Self.toolName($0) })
             .includingManagement(management)
         for (id, item) in management where item.pending || item.needsInspection {
             if item.pending { expandedDetails.insert(id) }
@@ -1061,6 +1066,7 @@ import ModelPlanWire
         guard let fix = row.fix else { return false }
         switch fix.target {
         case .allowKeychain: return controller.canAllowKeychain(tool: row.tool)
+        case .allowKey: return controller.apiKeyOffer(forTool: row.tool) != nil
         case .retry: return rowActions.retry != nil
         case .checkUpdate: return rowActions.checkUpdate != nil
         case .addKey: return readerKeys != nil && ReaderKeyProvider(rawValue: row.tool) != nil
@@ -1085,6 +1091,10 @@ import ModelPlanWire
         fixNotices[row.id] = nil
         switch fix.target {
         case .allowKeychain: Task { await controller.allowKeychain(tool: row.tool) }
+        case .allowKey:
+            // The window's row asks its own question under the name; without it the page asks above the rows.
+            if let item = management[row.id], item.actions.contains("key-consent"), let window { item.perform("key-consent", window) }
+            else { controller.requestAPIKey(forTool: row.tool) }
         case .retry: rowActions.retry?(row.tool)
         case .checkUpdate: rowActions.checkUpdate?()
         case .addKey: openKeyEntry(row)

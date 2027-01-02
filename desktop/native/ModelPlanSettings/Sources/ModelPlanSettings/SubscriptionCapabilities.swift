@@ -26,9 +26,10 @@ public struct CapabilityCell: Equatable, Sendable {
     public let word: SettingsText
     /// The table names an unsupported reading separately from the usage page's missing store.
     var tableWord: SettingsText {
-        if capability == .quota && word == .init("Reading is old", "读数过期") { return .init("Stale", "读数过期") }
         if word == SubscriptionCapabilities.notProvided { return .init("Not offered", "不提供") }
         if word == .init("Unavailable for now", "暂时读不到") { return .init("Unavailable", "暂时读不到") }
+        // #4291: the column cuts "Needs permission". The hover text and the line below the name have the whole words.
+        if word == .init(catalogue: { WireCatalogue.sentence("settings.needsPermission", locale: $0)! }) { return .init(catalogue: { WireCatalogue.sentence("settings.needsOk", locale: $0)! }) }
         if capability == .quota, word == .init("Reading is old", "读数过期") { return .init("Old reading", "读数过期") }
         return word
     }
@@ -65,7 +66,7 @@ public struct CapabilityStatus: Equatable, Sendable {
 
 public enum SubscriptionCapabilities {
     public static let retryQuota = SettingsText("Retry quota", "重新读取额度")
-    public static let allowReading = SettingsText("Allow reading", "允许读取")
+    public static let allowReading = SettingsText(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! })
     public static let allowKeychain = SettingsText("Allow Keychain reading", "允许读取钥匙串")
     public static let checkUpdate = SettingsText("Check for updates", "检查更新")
     public static let opensAutomatically = SettingsText("It is read automatically once it is open", "打开后会自动读取")
@@ -74,7 +75,7 @@ public enum SubscriptionCapabilities {
     /// Codes that heal by themselves: the provider, the network or the tool's own service.
     static let transient: Set<String> = ["timeout", "rpc_error", "http_5xx", "http_429", "closed", "network", "other", "reader_busy", "keychain_temporarily_unavailable"]
     static let permission: Set<String> = ["consent_required", "consent_denied", "consent_outdated", "consent_changed", "no_consent",
-                                          "browser_session_consent_required", "privacy_blocked"]
+                                          "browser_session_consent_required", "privacy_blocked", "saved_key_waits"]
     static let keychain: Set<String> = ["keychain_unset", "keychain_unavailable", "keychain_not_found"]
     static let unparsable: Set<String> = ["schema_changed", "unknown_store_format", "parse_error", "update_required"]
 
@@ -132,7 +133,7 @@ public enum SubscriptionCapabilities {
         case .waiting: return .init(capability: capability, mark: .hollow, word: .init("Waiting", "等待读取"), isProblem: false)
         case .transient: return .init(capability: capability, mark: .hollow, word: .init("Unavailable for now", "暂时读不到"), isProblem: true)
         case .cannotRead: return .init(capability: capability, mark: .hollow, word: .init("Can't read", "读不到"), isProblem: true)
-        case .permission: return .init(capability: capability, mark: .hollow, word: .init("Needs permission", "需要授权"), isProblem: true)
+        case .permission: return .init(capability: capability, mark: .hollow, word: .init(catalogue: { WireCatalogue.sentence("settings.needsPermission", locale: $0)! }), isProblem: true)
         case .stale: return .init(capability: capability, mark: .half, word: .init("Reading is old", "读数过期"), isProblem: true)
         case .unprovided: return .init(capability: capability, mark: .none, word: notProvided, isProblem: false)
         case .unknown: return .init(capability: capability, mark: .none, word: .init("—", "—"), isProblem: false)
@@ -209,6 +210,11 @@ public enum SubscriptionCapabilities {
             line = cause?.settingsLine(tool: id)
             fix = existingFix
             diagnosis = [id, canon, cause?.lastCause.map { ReaderRowFix.canonical($0) }].compactMap { $0 }.joined(separator: " · ")
+        } else if canon == "saved_key_waits", !quotaStale {
+            // #4291: the sentence says what waits, which "Quota: needs permission" would not.
+            line = cause?.settingsLine(tool: id)
+            fix = existingFix
+            diagnosis = id + " · saved_key_waits"
         } else if quotaCode != nil || quotaStale {
             let words = cause?.settingsLine(tool: id)
             switch quotaKind {

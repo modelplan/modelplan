@@ -134,6 +134,7 @@ extension CommunityCockpitEntryTests {
                 continue
             }
             let page = try owner.makePage(context: context, executable: helper)
+            defer { page.discard() }
             page.open()
             var state = "none"
             let deadline = ContinuousClock.now + .seconds(30)
@@ -147,7 +148,6 @@ extension CommunityCockpitEntryTests {
                 try await Task.sleep(for: .milliseconds(50))
             }
             XCTAssertNotEqual(state, "none", "the official page must load from Resources/Cockpit and mount the cockpit")
-            page.discard()
         }
     }
 
@@ -206,6 +206,9 @@ extension CommunityCockpitEntryTests {
             let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "synthetic-owner-test", generation: 1)
             let click = ContinuousClock.now
             let page = try owner.makePage(context: context, executable: helper)
+            // Close each run's page before the next one opens. The shared observer
+            // checks for lingering WindowServer entries after the last run.
+            defer { page.discard() }
             let factory = ms(click)
             var ready: Int?
             page.onReady = { if ready == nil { ready = ms(click) } }
@@ -216,7 +219,6 @@ extension CommunityCockpitEntryTests {
             let resources = (try? await page.verificationWebView?.evaluateJavaScript("performance.getEntriesByType('resource').length")) as? Int
             print("G3-42-TIMING run=\(run) factoryMs=\(factory) openMs=\(opened) pageReadyMs=\(ready.map(String.init) ?? "timeout") resources=\(resources ?? -1)")
             XCTAssertNotNil(ready)
-            page.discard()
         }
     }
 
@@ -283,6 +285,7 @@ extension CommunityCockpitEntryTests {
         }
         coordinator.bind(client: client); owner.coordinator = coordinator
         let surface = SharedEngineCockpitConsole(owner: owner, composition: composition, isForeground: { true }, activate: {})
+        // Shutdown discards any remaining page before the observer checks for leaks.
         tearDownOnMain { surface.hide(); await coordinator.shutdown(); await composition.stop() }
         surface.applySettings(try XCTUnwrap(applied.last))
         let sessionID = UUID()

@@ -1,0 +1,4 @@
+{
+  "en": "Used {used}% of the {quota} since {time}",
+  "zh-CN": "{time} 起用了{quota}的 {used}%"
+}

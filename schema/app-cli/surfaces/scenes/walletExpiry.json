@@ -30,6 +30,10 @@
     },
     "rows": [
       {
+        "reason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+        },
         "kind": "subscription",
         "memberId": "0000000000000001",
         "rowId": "deepseek",
@@ -148,14 +152,82 @@
     },
     "rows": [
       {
+        "reason": {
+          "en": "Showing the last reading",
+          "zh": "显示的是上次读到的数"
+        },
         "card": {
+          "headerAge": {
+            "en": "",
+            "zh": ""
+          },
+          "heldNote": {
+            "en": "Last known reading",
+            "zh": "上次读数"
+          },
+          "readingState": "stale",
+          "reason": {
+            "en": "Showing the last reading",
+            "zh": "显示的是上次读到的数"
+          },
+          "guidance": {
+            "en": "",
+            "zh": ""
+          },
+          "actionLabel": {
+            "en": "",
+            "zh": ""
+          },
+          "keptReason": {
+            "en": "Showing the last reading",
+            "zh": "显示的是上次读到的数"
+          },
+          "legendQuota": {
+            "en": "",
+            "zh": ""
+          },
+          "legendTime": {
+            "en": "",
+            "zh": ""
+          },
+          "stateLabel": {
+            "en": "",
+            "zh": ""
+          },
+          "dimmed": true,
+          "dimmedHeadline": true,
+          "wrapBasis": false,
+          "heldMenuLine": {
+            "en": "DeepSeek API · Last reading",
+            "zh": "DeepSeek API · 上次读数"
+          },
+          "usedMenuLine": {
+            "en": "DeepSeek API · $18.46 · Showing the last reading",
+            "zh": "DeepSeek API · $18.46 · 显示的是上次读到的数"
+          },
+          "heldUsedMenuLine": {
+            "en": "DeepSeek API · Last reading",
+            "zh": "DeepSeek API · 上次读数"
+          },
+          "conclusion": {
+            "en": "$18.46 Wallet balance",
+            "zh": "$18.46 钱包余额"
+          },
+          "basis": {
+            "en": "Last read yesterday",
+            "zh": "上次读数 昨天"
+          },
+          "menuLine": {
+            "en": "DeepSeek API · $18.46 · Showing the last reading",
+            "zh": "DeepSeek API · $18.46 · 显示的是上次读到的数"
+          },
           "name": {
             "en": "DeepSeek API",
             "zh": "DeepSeek API"
           },
           "plan": {
-            "en": "Pay as you go",
-            "zh": "按量付费"
+            "en": "API",
+            "zh": "API"
           },
           "windows": [],
           "lastOk": {
@@ -309,6 +381,10 @@
         },
         "rows": [
           {
+            "reason": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            },
             "kind": "subscription",
             "memberId": "0000000000000001",
             "rowId": "deepseek",
@@ -441,6 +517,10 @@
         },
         "rows": [
           {
+            "reason": {
+              "en": "Showing the last reading",
+              "zh": "显示的是上次读到的数"
+            },
             "kind": "subscription",
             "memberId": "0000000000000001",
             "rowId": "deepseek",

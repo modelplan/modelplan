@@ -21,11 +21,11 @@ export function alarm(records, start, now) {
   return { reasons, escalate: Math.max(silence, stale) >= 72 };
 }
 
-async function runs(gh, name) {
-  const path = "/actions/workflows/" + name + ".yml/runs?branch=main&event=schedule";
+async function runs(gh, name, event = "schedule") {
+  const path = "/actions/workflows/" + name + ".yml/runs?branch=main&event=" + event;
   const list = await gh.get(path + "&per_page=100");
   if (!Array.isArray(list.workflow_runs)) throw Error("Unreadable schedule");
-  return list.workflow_runs.filter(run => run.head_branch === "main" && run.event === "schedule" &&
+  return list.workflow_runs.filter(run => run.head_branch === "main" && run.event === event &&
     run.path?.split("@")[0] === ".github/workflows/" + name + ".yml" && run.run_attempt === 1);
 }
 
@@ -40,8 +40,26 @@ function enabledRuns(runs, title) {
   return enabled;
 }
 
+// Allow one hour for GitHub to start the 10:17 UTC run. A manual recovery
+// can supply readiness evidence but cannot prove the schedule fired.
+export function scheduleProblem(daily, since, now) {
+  const day = 24 * hour;
+  const slot = 10 * hour + 17 * 60000;
+  const due = Math.floor((now - slot - hour) / day) * day + slot;
+  if (due < since) return null;
+  const started = daily.filter(run => run.display_title === "Daily tested candidate enabled" &&
+    run.event === "schedule" && run.conclusion !== "skipped")
+    .map(run => Date.parse(run.run_started_at)).filter(at => at >= due && at < due + day && at <= now);
+  const first = Math.min(...started);
+  if (first <= due + hour) return null;
+  return "Daily candidate due " + new Date(due).toISOString() +
+    (started.length ? " started late at " + new Date(first).toISOString() : " has not started");
+}
+
 export async function watchdog(gh, now) {
-  const [alarms, checks] = await Promise.all([runs(gh, "candidate-alarm"), runs(gh, "candidate-watchdog")]);
+  const [alarms, checks, daily] = await Promise.all([
+    runs(gh, "candidate-alarm"), runs(gh, "candidate-watchdog"), runs(gh, "daily-candidate"),
+  ]);
   const active = enabledRuns(checks, "Candidate alarm watchdog");
   const since = Date.parse(active.at(-1)?.created_at);
   if (!Number.isFinite(since)) throw Error("Cannot establish the watchdog start");
@@ -49,10 +67,12 @@ export async function watchdog(gh, now) {
   if (latest && latest.conclusion !== "success") throw Error("Candidate alarm failed. Check its API reads and issue writes.");
   const last = latest ? Date.parse(latest.created_at) : since;
   if (!Number.isFinite(last) || now - last >= 6 * hour) throw Error("No successful candidate alarm in six hours.");
+  const problem = scheduleProblem(daily, since, now);
+  if (problem) throw Error(problem);
 }
 
 export async function recordsFor(gh, now) {
-  const daily = await runs(gh, "daily-candidate");
+  const daily = [...await runs(gh, "daily-candidate"), ...await runs(gh, "daily-candidate", "workflow_dispatch")];
   const records = [];
   for (const run of daily) {
     if (Date.parse(run.created_at) < now - 7 * 24 * hour || run.status !== "completed") continue;
@@ -98,7 +118,8 @@ if (import.meta.url === "file://" + process.argv[1]) {
   const gh = client({ repo, token: process.env.GITHUB_TOKEN });
   const watching = process.argv[2] === "watchdog";
   const task = watching ? watchdog(gh, Date.now()) : monitor(gh, Date.now(), repo);
-  task.catch(() => {
+  task.catch(error => {
+    if (watching && error.message.startsWith("Daily candidate due ")) console.error("::error::" + error.message);
     console.error(watching ? "::error::Candidate alarm unavailable or failed. Review the alarm workflow." :
       "::error::Candidate alarm could not verify or update readiness");
     process.exitCode = 1;

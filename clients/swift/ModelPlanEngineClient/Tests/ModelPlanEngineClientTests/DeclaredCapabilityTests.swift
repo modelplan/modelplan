@@ -27,6 +27,16 @@ final class DeclaredCapabilityTests: XCTestCase {
         }
     }
 
+    /// #4205: the Quota page needs the engine's statements, daily readings and past weeks in either login mode.
+    func testHandshakeDeclaresQuotaStatementsAndHistory() {
+        for withCredentials in [false, true] {
+            let declared = ProcessEngineClient.declaredCapabilities(withCredentials: withCredentials)
+            for capability in ["quotaDisplayV1", "quotaConclusionV1", "cockpitHistoryV1", "cockpitQuotaDaysV1"] {
+                XCTAssertTrue(declared.contains(capability), capability)
+            }
+        }
+    }
+
     func testCredentialsAreDeclaredOnlyWithACredentialAgent() {
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: false).contains("credentials"))
         XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains("credentials"))
@@ -101,6 +111,15 @@ final class DeclaredCapabilityTests: XCTestCase {
     }
 
     /// Issue #4292: only a client with pasted keys declares the outcome, and an engine that does not know it gets the old one.
+    func testAnUnfinishedRemovalIsSentOnlyWhereTheEngineTakesIt() throws {
+        let name = ProcessEngineClient.keyRemovalUnfinished
+        XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(name))
+        XCTAssertTrue(ProcessEngineClient.declaredCapabilities(withCredentials: true, withReaderKeys: true).contains(name))
+        let result = try WireCredentialResult(operationId: "done", outcome: .removalUnfinished)
+        XCTAssertEqual(ProcessEngineClient.supported(result, by: [name]).outcome, .removalUnfinished)
+        XCTAssertEqual(ProcessEngineClient.supported(result, by: [ProcessEngineClient.keySaveUnconfirmed]).outcome, .interactionRequired)
+    }
+
     func testAnUnconfirmedSaveIsSentOnlyWhereTheEngineTakesIt() throws {
         let name = ProcessEngineClient.keySaveUnconfirmed
         XCTAssertFalse(ProcessEngineClient.declaredCapabilities(withCredentials: true).contains(name))

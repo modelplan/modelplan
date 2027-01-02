@@ -1,0 +1,4 @@
+{
+  "en": "Used {used}% of the {quota} since today's first reading at {time}. Earlier use today isn't known.",
+  "zh-CN": "今天第一次读到额度是在 {time}，从那时起用了{quota}的 {used}%。此前用了多少还不清楚。"
+}

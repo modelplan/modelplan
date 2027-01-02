@@ -24,33 +24,39 @@ struct TEGlanceAlerts: Equatable {
     /// The unread records behind the list, also those that `more` counts.
     let ids: [String]
     let update: UUID?
+    let listedUpdate: UUID?
     let chinese: Bool
-    var hasNewerAlerts = false
+    /// A count in the last line does not identify the records behind it.
+    var shownIDs: [String] { rows.filter { !$0.memberID.isEmpty }.map(\.id) }
+    private var locale: String { chinese ? "zh-CN" : "en" }
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
     /// The alerts without a line of their own; with the rows they add up to the heading.
     var more: String? {
-        let left = count - rows.count
+        let left = count - rows.count + (listedUpdate != nil && update == nil ? 1 : 0)
         return left <= 0 ? nil : chinese ? "另外 \(left) 条" : "+\(left) more"
     }
     var heading: String {
-        if count == 0 { return chinese ? "没有未读提醒" : "No unread alerts" }
+        if count == 0 { return WireCatalogue.sentence("alerts.none", locale: locale)! }
         return chinese ? "\(count) 条未读提醒" : count == 1 ? "1 unread alert" : "\(count) unread alerts"
     }
     /// What the Alerts key does while the list is open.
     var hint: String {
-        if hasNewerAlerts { return chinese ? "再按一次收起" : "Press again to close" }
-        if count == 0 { return chinese ? "再按「提醒」收起" : "press Alerts again to close" }
-        return chinese ? "再按「提醒」= 全部已读" : "press Alerts again = all read"
+        if count == 0 { return WireCatalogue.sentence("alerts.closeEmpty", locale: locale)! }
+        return WireCatalogue.sentence("alerts.close", locale: locale)!
+    }
+    var note: String {
+        count == 0 ? "" : WireCatalogue.sentence("alerts.newUnread", locale: locale)!
     }
 
     /// What a row says of a window without a current reading: no old number.
     static func unreadable(chinese: Bool) -> String { chinese ? "现在读不到" : "can't read now" }
 
-    init(rows: [Row], ids: [String], update: UUID?, chinese: Bool) {
+    init(rows: [Row], ids: [String], update: UUID?, listedUpdate: UUID? = nil, chinese: Bool) {
         self.rows = rows
         self.ids = ids
         self.update = update
+        self.listedUpdate = listedUpdate ?? update
         self.chinese = chinese
     }
 
@@ -63,9 +69,13 @@ struct TEGlanceAlerts: Equatable {
         let unread = records.filter { !hidden.contains($0.subscriptionRef) }
         let sorted = unread.filter { $0.severity == .critical } + unread.filter { $0.severity != .critical }
         let offer = update.flatMap { $0.read ? nil : $0.id }
-        var rows: [Row] = offer.map {
-            [Row(id: $0.uuidString, memberID: "", name: "ModelPlan", message: chinese ? "有可用的应用更新" : "App update available", time: "")]
-        } ?? []
+        var rows: [Row] = []
+        if let update {
+            let language: SettingsLanguage = chinese ? .chinese : .english
+            let line = WireCatalogue.sentence("glance.updateAvailable", locale: language.rawValue,
+                                              params: ["version": update.version]) ?? update.version
+            rows.append(Row(id: update.id.uuidString, memberID: "", name: "", message: line, time: ""))
+        }
         for record in sorted {
             let input = inputs.first { $0.id == record.subscriptionRef }
             guard let name = names[record.subscriptionRef] ?? input?.duplicateDisplayName, !name.isEmpty else { continue }
@@ -74,9 +84,10 @@ struct TEGlanceAlerts: Equatable {
             rows.append(Row(id: record.id, memberID: record.subscriptionRef, name: name, message: said.message, time: said.time))
         }
         // One that nobody can name is among the rest.
-        let all = unread.count + (offer == nil ? 0 : 1)
+        let all = unread.count + (update == nil ? 0 : 1)
         let fits = rows.count == all && all <= Self.most
-        self.init(rows: Array(rows.prefix(fits ? Self.most : Self.most - 1)), ids: unread.map(\.id), update: offer, chinese: chinese)
+        self.init(rows: Array(rows.prefix(fits ? Self.most : Self.most - 1)), ids: unread.map(\.id),
+                  update: offer, listedUpdate: update?.id, chinese: chinese)
     }
 
     private static func say(_ record: WireUnreadRecord, input: DockInstrumentInput?, runOut: Date?, now: Date,

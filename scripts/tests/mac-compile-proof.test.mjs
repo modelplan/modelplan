@@ -17,7 +17,7 @@ const conf = R.parseDesignConf(readFileSync(new URL("../merge-gates/design-paths
 const H = "a".repeat(40), OLD = "b".repeat(40), REPO = "modelplan/modelplan";
 const ME = { login: "guanbear", id: 11829005 };
 const APP = { login: R.REVIEWER_APP.login, id: R.REVIEWER_APP.id, type: "Bot" };
-const pr = (over = {}) => ({ number: 7, state: "open", draft: false, user: ME, body: "",
+const pr = (over = {}) => ({ number: 7, state: "open", draft: false, user: ME, body: "", created_at: "2026-12-24T00:00:00Z",   // before the size rule
   head: { sha: H, ref: "feature/x", repo: { full_name: REPO } }, base: { ref: "main", repo: { full_name: REPO } }, ...over });
 const macRun = (id, over = {}) => ({ id, workflow_id: R.MAC_PR_WORKFLOW, path: R.MAC_PR_WORKFLOW, name: "mac pr", status: "completed", conclusion: "success",
   head_sha: H, head_repository: { full_name: REPO }, head_branch: "feature/x", event: "pull_request", pull_requests: [{ number: 7 }],

@@ -3,6 +3,7 @@
 // in the app's own views with the engine's words. The card is drawn off screen at 2x; the menu is opened and taken from
 // the screen, because AppKit draws a menu only there. Silver and black, English and Chinese.
 import AppKit
+import ModelPlanTEShell
 import ScreenCaptureKit
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -103,7 +104,7 @@ import ModelPlanWire
     private static func withFailedKiro(_ theme: SettingsTheme, _ language: SettingsLanguage,
                                        _ body: @MainActor (EngineDockMenuApplication, RetryNotice) async throws -> Void) async throws {
         let now = try XCTUnwrap(ISO8601DateFormatter().date(from: "2026-11-16T01:00:00Z"))
-        try await withApp(failedKiro(), now: now, theme, language) { app in
+        try await withApp(failedKiro(), now: now, theme, language, card: "cause:timeout:Can't reach the service") { app in
             for _ in 0..<500 where app.composition.dock.dockView.presentedReadingsForChecks.isEmpty {
                 try await Task.sleep(for: .milliseconds(10))
             }
@@ -116,7 +117,7 @@ import ModelPlanWire
 
     /// The app through its normal entry with these rows; `te` gives it the TE menu.
     private static func withApp(_ rows: WireRowsSnapshot, now: Date, _ theme: SettingsTheme, _ language: SettingsLanguage,
-                                te: Bool = false, _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
+                                te: Bool = false, card: String? = nil, _ body: @MainActor (EngineDockMenuApplication) async throws -> Void) async throws {
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("retry-pictures-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
         let settings = try await expandedWidgetSettingsStore(applicationSupport: profile, preferredLanguages: ["en"])
@@ -130,6 +131,7 @@ import ModelPlanWire
             dockEnvironment: normalEntryTestEnvironment, edition: te ? .official : .current, deadlineNow: { now },
             makeClient: { _, store in WP15Engine(store: store, rows: rows) }, activateSettings: {})
         app.usesPackagedTEDeck = te
+        if let card { try teAnswerCards(app.composition, [card]) }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -154,7 +156,7 @@ import ModelPlanWire
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         bitmap.size = size
-        card.cacheDisplay(in: card.bounds, to: bitmap)
+        TECompactPlate.withFinishedPictures { card.cacheDisplay(in: card.bounds, to: bitmap) }
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(bitmapImageRep: bitmap)

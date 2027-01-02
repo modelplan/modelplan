@@ -690,6 +690,22 @@ func readAccountSnapshot(cache string) *accountSnap {
 	if json.Unmarshal(b, &s) != nil || s.SchemaVersion != 1 {
 		return nil
 	}
+	// Before usedCredits, the Codex cache stored uncapped credits under usedUsd.
+	for _, snap := range []*accountSnap{&s, s.Good} {
+		if snap == nil {
+			continue
+		}
+		for i := range snap.Windows {
+			w := &snap.Windows[i]
+			if w.Kind == "monthly" && w.Limit == "credits" && w.UsedPercent == nil && w.LimitUSD == nil && w.UsedCredits == nil {
+				// With no recorded reset the amount may be last month's: it waits for a new read.
+				if w.ResetsAt == nil {
+					w.UsedUSD = nil
+				}
+				w.UsedCredits, w.UsedUSD = finite(w.UsedUSD, 0, 1e9), nil
+			}
+		}
+	}
 	return &s
 }
 
@@ -707,7 +723,7 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 		return false
 	}
 	for _, window := range s.Windows {
-		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || now.Sub(window.ObservedAt) >= staleAfter || finite(window.UsedPercent, 0, 1000) == nil {
+		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || now.Sub(window.ObservedAt) >= staleAfter || !window.hasCodexUsage() {
 			continue
 		}
 		if window.ResetsAt == nil || now.Before(*window.ResetsAt) {
@@ -717,10 +733,14 @@ func CodexRuntimeAvailable(cache string, admission consent.Admission, now time.T
 	return false
 }
 
+func (w Window) hasCodexUsage() bool {
+	return finite(w.UsedPercent, 0, 1000) != nil || finite(w.UsedCredits, 0, 1e9) != nil
+}
+
 // runtimeWindowCurrent: a runtime window carries a usable value whose cycle has not ended.
 func runtimeWindowCurrent(windows []Window, now time.Time) bool {
 	for _, window := range windows {
-		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || finite(window.UsedPercent, 0, 1000) == nil {
+		if window.ObservedAt.IsZero() || window.ObservedAt.After(now) || !window.hasCodexUsage() {
 			continue
 		}
 		if window.ResetsAt == nil || now.Before(*window.ResetsAt) {
@@ -967,6 +987,30 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 	var loginFileSeen bool
 	var lease *readingLease
 	published := false
+	// Keep the last accepted quota, but make its session evidence unusable even
+	// across a sign-in rewrite. A zero start also blocks legacy renewal.
+	clearBinding := func() error {
+		previous.SessionBindingSince = &time.Time{}
+		previous.FailedReadBinding = nil
+		return save(cache, previous)
+	}
+	// Called under the account lock and consent fence. A busy ledger must not
+	// let a later verification settle holds from the interrupted period.
+	accountChanged := func() error {
+		bb.Discard("route_moved")
+		if previous.binding().evidence.Ref == "" {
+			return errCodexAccountChanged
+		}
+		attempted := false
+		err := speed.PublishCodexBinding(cache, speed.CodexVerification{}, func() error {
+			attempted = true
+			return clearBinding()
+		})
+		if !attempted {
+			err = errors.Join(err, clearBinding())
+		}
+		return errors.Join(errCodexAccountChanged, err)
+	}
 	commit := func(s *accountSnap) error {
 		s.CLI = codexCLIInfo(ctx, cache, codex)
 		s.LoginGeneration, s.LoginFileSeen = loginGeneration, loginFileSeen
@@ -996,7 +1040,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 			lease.hold()
 			return consent.PublishContext(context.Background(), state.Fence(), func() error {
 				if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
-					return errCodexAccountChanged
+					return accountChanged()
 				}
 				if err := save(cache, s); err != nil {
 					return err
@@ -1091,8 +1135,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 
 		return consent.PublishContext(context.Background(), state.Fence(), func() error {
 			if CodexLoginGeneration(loginHome) != loginGeneration || s.loginCurrent != nil && !s.loginCurrent() {
-				bb.Discard("route_moved")
-				return errCodexAccountChanged
+				return accountChanged()
 			}
 			publish := func() error {
 				if err := save(cache, s); err != nil {
@@ -1111,9 +1154,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 					// account must never bridge a break we already observed.
 					prior := previous.binding().evidence
 					if !published && prior.Ref != "" && (e.Ref != prior.Ref || e.Since.After(prior.Observed)) {
-						previous.SessionBindingSince = &time.Time{}
-						previous.FailedReadBinding = nil
-						return errors.Join(err, save(cache, previous))
+						return errors.Join(err, clearBinding())
 					}
 					return err
 				}
@@ -1239,7 +1280,9 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		ctx = actx
 		resp, err = askCodex(ctx, codex)
 		if err != nil && errors.As(err, new(codexProtocolError)) {
-			if alt, altResp := codexFallbackRead(ctx, cache, codex); altResp != nil {
+			if alt, altResp, altErr := codexFallbackRead(ctx, cache, codex); errors.Is(altErr, errCodexAccountChanged) {
+				err = altErr
+			} else if altResp != nil {
 				codex, resp, err = alt, altResp, nil
 			}
 		}
@@ -1258,8 +1301,7 @@ func refreshCodexAccount(ctx context.Context, paths Paths, resolve func(context.
 		return errCodexLaunchRevoked
 	}
 	if errors.Is(err, errCodexAccountChanged) {
-		bb.Discard("route_moved")
-		return err
+		return consent.PublishContext(context.Background(), state.Fence(), accountChanged)
 	}
 	if err != nil {
 		// Runtime and process errors may contain credentials, paths or identities.
@@ -1458,6 +1500,16 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 		return finite(&n, 0, math.MaxFloat64)
 	}
 	limit := number(fields.Limit)
+	w := Window{Kind: "monthly", Limit: "credits", ObservedAt: now.UTC(), ResetMode: "unknown", DurationUnreported: true}
+	reset := number(fields.Reset)
+	if reset == nil {
+		reset = number(fields.ResetSnake)
+	}
+	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
+		at := time.Unix(int64(*reset), 0).UTC()
+		w.ResetsAt = &at
+		w.ResetMode = "fixed"
+	}
 	mode := fields.Enforcement
 	if mode == nil {
 		mode = fields.EnforcementSnake
@@ -1494,8 +1546,8 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 				return Window{}, false
 			}
 		}
-		return Window{Kind: "monthly", Limit: "credits", UsedUSD: amount, ObservedAt: now.UTC(),
-			ResetMode: "unknown", DurationUnreported: true}, true
+		w.UsedCredits = amount
+		return w, true
 	}
 	left := number(fields.Remaining)
 	if left == nil {
@@ -1509,15 +1561,8 @@ func codexMonthlyWindow(raw json.RawMessage, now time.Time) (Window, bool) {
 	} else {
 		return Window{}, false
 	}
-	w := Window{Kind: "monthly", Limit: "credits", UsedPercent: &used, ObservedAt: now.UTC(), ResetMode: "fixed", DurationUnreported: true}
-	reset := number(fields.Reset)
-	if reset == nil {
-		reset = number(fields.ResetSnake)
-	}
-	if reset != nil && *reset >= 1 && *reset <= 253402300799 {
-		at := time.Unix(int64(*reset), 0).UTC()
-		w.ResetsAt = &at
-	}
+	w.UsedPercent = &used
+	w.ResetMode = "fixed"
 	return w, true
 }
 

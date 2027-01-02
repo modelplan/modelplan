@@ -163,8 +163,9 @@ func (b *builder) pace(m member, w *rows.Window) (note, basis rows.Text) {
 
 // windowRow is one window of the only subscription.
 func (b *builder) windowRow(m member, w *rows.Window) wire.SurfaceWindow {
-	out := wire.SurfaceWindow{Name: m.windowName(*w), Period: period(*w), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(w)}
-	out.Value, out.Unit, out.Detail = b.reading(w)
+	drawn, by := b.endingAtWait(m, w)
+	out := wire.SurfaceWindow{Name: m.windowName(*w), Period: period(*w), Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisNone, Bar: b.bar(drawn)}
+	out.Value, out.Unit, out.Detail = b.reading(drawn)
 	out.Pace, out.PaceBasis = b.pace(m, w)
 	// When the header still shows the plan, put the kept window's age in its idle pace field.
 	if !m.old() && m.display(w).State == rows.QuotaStateStale {
@@ -173,6 +174,14 @@ func (b *builder) windowRow(m member, w *rows.Window) wire.SurfaceWindow {
 	}
 	if _, read := b.lastOK(m); read != (rows.Text{}) {
 		out.Tooltip = &read
+	}
+	if by != nil {
+		// The row has no room for the condition; its hover, which VoiceOver reads as help, says it (#4668).
+		said := announcedByLine(m.name, b.latestTime(*drawn.ResetsAt, by))
+		if out.Tooltip != nil {
+			said = joined(" · ", said, *out.Tooltip)
+		}
+		out.Tooltip = &said
 	}
 	switch {
 	case w.OneTime:
@@ -207,11 +216,11 @@ func (b *builder) windowLane(m member, w *rows.Window) *wire.SurfaceLane {
 	case *w.RemainingPercent <= 0 && !w.Full:
 		back := outage{}
 		if ahead {
-			back.until = w.ResetsAt
+			back.until, back.by = b.wait(m, w)
 		}
 		outages = append(outages, back)
 	case shown.State == rows.QuotaStateRunsOut && shown.RunsOutAt != nil:
-		outages = append(outages, outage{from: shown.RunsOutAt, until: w.ResetsAt})
+		outages = append(outages, b.runOutOutage(m, w, shown.RunsOutAt))
 	}
 	out := b.bands(m, outages)
 	if !w.OneTime && b.inRange(w.ResetsAt) {

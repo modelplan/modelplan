@@ -172,8 +172,20 @@ public struct CockpitVisibility: Equatable, Sendable {
 public struct TEUpdateAlert: Equatable, Sendable {
   public let id: UUID
   public let read: Bool
-  public init(id: UUID, read: Bool) { self.id = id; self.read = read }
-  var fields: [String: Any] { ["teUpdateReminder": id.uuidString.lowercased(), "teUpdateRead": read] }
+  public let version: String
+  public let summary: String?
+  public init(id: UUID, read: Bool, version: String = "", summary: String? = nil) {
+    self.id = id
+    self.read = read
+    self.version = version
+    self.summary = summary
+  }
+  var fields: [String: Any] {
+    var result: [String: Any] = ["teUpdateReminder": id.uuidString.lowercased(), "teUpdateRead": read]
+    if !version.isEmpty { result["teUpdateVersion"] = version }
+    if let summary { result["teUpdateSummary"] = summary }
+    return result
+  }
 }
 
 public enum CockpitIntent: Equatable, Sendable {

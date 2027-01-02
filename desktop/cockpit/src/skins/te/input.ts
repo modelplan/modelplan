@@ -130,7 +130,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'member' || action === 'read-update' ||
+    (action === 'member' || action === 'update' && !!c.appearance.teCanUpdate && (!!c.appearance.teUpdateReminder || !c.updateAvailable) ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model[0-3]|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
@@ -168,6 +168,7 @@ export function applyShellSelection(c: TE, value: ShellState, resetDial: () => v
     if (chosen) pickRange(c, nextRange);
     c.scope = nextScope;
   }
+  c.updateAvailable = value.updateAvailable;
   c.hostScope = value.scope;
   c.hostScopeRevision = revision;
 }
@@ -195,7 +196,6 @@ export function openHostDisclosure(c: TE, tool: string, resetDial: () => void) {
 
 /** A row has one action for the whole hit area. Its accessible name also gives the page. */
 export function rowDestination(c: TE, row: HTMLElement) {
-  if (row.dataset.role === 'quota-home-single-usage') return { action: 'page1', page: 1 };
   if (row.dataset.model) return { action: 'page3', page: 3 };
   const quota = row.dataset.lead === 'conclusion' || c.lower.contains(row);
   return { action: 'member', page: quota ? 0 : c.screenPage };
@@ -290,13 +290,6 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     else c.pages.models.onLeave();
     c.screenPage = Number(action.slice(-1));
     resetTape(c); c.preview = null; c.more = false; closeAlerts(c);
-    if (action === 'page1' && button?.dataset.role === 'quota-home-single-usage') {
-      const range = button.dataset.range;
-      if (range === 'today' || range === '7d') {
-        pickRange(c, range);
-        c.actions.action('rangeSelect', range);
-      }
-    }
   } else if (action === 'alerts') {
     if (c.alerts) closeAlerts(c);
     else {
@@ -307,11 +300,6 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     // return to the current tier when the overlay locks its controls.
     if (!c.hardware || c.screenPage !== 0) c.preview = null;
     c.more = false;
-  }
-  else if (action === 'read-update' && c.alerts && c.appearance.teUpdateReminder && !c.appearance.teUpdateRead) {
-    c.actions.action('teAcknowledgeUpdate', c.appearance.teUpdateReminder);
-    c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== c.appearance.teUpdateReminder) ?? null;
-    return;
   }
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
@@ -379,7 +367,14 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     c.gap = c.gap?.row === row.id && c.gap.window === window.wire.id ? null : { row: row.id, window: window.wire.id };
     closeAlerts(c); c.preview = null; c.more = false;
   }
-  else if (action === 'update' && c.appearance.teCanUpdate) c.actions.action('teCheckUpdates');
+  else if (action === 'update' && c.appearance.teCanUpdate) {
+    const offer = c.appearance.teUpdateReminder;
+    if (c.alerts && offer && !c.appearance.teUpdateRead) {
+      c.actions.action('teAcknowledgeUpdate', offer);
+      c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== offer) ?? null;
+    }
+    c.actions.action('teCheckUpdates');
+  }
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'chart-more' && c.screenPage === 3) {
     c.more = c.more === 'chart' ? false : 'chart';
@@ -509,7 +504,7 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
     else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
-      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action');
+      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminders li:not([data-update-offer][data-unread=false]) .te-reminder-action');
       if (primary?.dataset.act) c.act(primary.dataset.act);
     } else return; // The focused reminder button handles its own activation.
     event.preventDefault();
@@ -834,6 +829,10 @@ export function wireInput(c: TE) {
   }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (event.target.closest('[data-update-offer]') && !event.target.closest('button')) {
+      if (allowsAction(c, 'update')) c.act('update');
+      return;
+    }
     const button = event.target.closest<HTMLButtonElement>('[data-act]:not([data-lead])') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act || !allowsAction(c, button.dataset.act, button)) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.
@@ -1206,7 +1205,7 @@ function wireKnobHint(c: TE, dial: HTMLButtonElement, canTurn: () => boolean) {
   const place = (heading: HTMLElement) => {
     // Keep right-aligned totals and notes in place, even if the hint must truncate.
     if (hint.parentElement !== heading) heading.append(hint);
-    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([hidden], [data-role=pace-lead])');
+    const right = heading.classList.contains('te-run-out-conclusion') ? null : heading.querySelector('small:not([hidden], [data-role=pace-basis])');
     hint.style.right = right ? (heading.offsetWidth - (right as HTMLElement).offsetLeft + 5) + 'px' : '0';
     hint.style.top = (7 - heading.offsetTop) + 'px';
   };

@@ -68,7 +68,7 @@ export function monthlyScope(c: QuotaContext) {
 }
 
 export const canPreview = (c: QuotaContext) => c.rows.some(row => !row.failed && !row.consent &&
-  (row.windows.some(window => window.remaining !== null) || typeof row.account?.credits?.balance === 'number'));
+  (row.windows.some(window => window.remaining !== null || window.wire.usedCredits != null) || typeof row.account?.credits?.balance === 'number'));
 
 export const keyExhausted = (row: QuotaRow | undefined) => !!row && (row.failed || row.display.state === 'used_up');
 
