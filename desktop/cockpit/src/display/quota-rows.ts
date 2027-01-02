@@ -13,7 +13,7 @@ import { expiredStatus, sharedKeySuffix } from './quota-events.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
 import { previewConclusion, detailWindows, gapStart, overviewSlots } from './quota-preview.js';
 import { quotaCreditUsed, quotaCreditsUsed, quotaLessThanOne, quotaMonthlyUsage, quotaMonthlyUsageOne, quotaNoLimit } from '../../generated/catalogue.js';
-import { usageOnly } from './quota.js';
+import { quotaWindowName, usageOnly } from './quota.js';
 import { readEmpty, tapeEventTime } from './tape.js';
 import type { QuotaDisplayContext } from './quota-context.js';
 import { projectQuotaHistory } from './quota-history.js';
@@ -190,7 +190,7 @@ export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: 
   const verdict = quotaVerdict(c, row, now, window.wire.id);
   const pace = credits || (verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now)));
   const [note, basis = ''] = pace.split(/ ?[（(]/);
-  return { name: count ?? (window.wire.durationSeconds === 18000 && planWide(window) && window.wire.role === 'session' && !teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label) ? words.quotaFive(c.appearance.locale) : label),
+  return { name: count ?? quotaWindowName(window, c.appearance.locale),
     verdict, muted: !!(count || credits) && (row.stale || window.stale),
     period: window.wire.durationSeconds === 2592000 ? words.quotaMonthPeriod(c.appearance.locale) :
       teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, verdict ? undefined : label), pace, note, basis: basis.replace(/[）)]$/, ''),

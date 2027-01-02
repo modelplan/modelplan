@@ -7,7 +7,7 @@ import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
 import { calendarToday } from '../../generated/catalogue.js';
 import { providerCatalogue } from '../../generated/providers.js';
-import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, lastReadFailed, planWide, quotaWindowName, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export { HOUR, nextUnblockedReset, projectedRemaining, tapeSpan } from './events.js';
 const DAY = 24 * HOUR;
@@ -238,7 +238,8 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
-  const laneNames = lanes.map(lane => local(lane.name));
+  const laneNames = lanes.map(lane => selected && selectedWindows && lane.windows.length
+    ? quotaWindowName(lane.windows[0], locale) : local(lane.name));
   const hatchedStatus = new Set<boolean>();
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();

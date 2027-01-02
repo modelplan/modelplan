@@ -5,6 +5,7 @@ import test from 'node:test';
 import { definitions } from '../../desktop/cockpit/generated/wire.ts';
 import { conforms } from '../../desktop/cockpit/src/schema.ts';
 import { teEdgeFixture } from '../../desktop/tests/cockpit/te-edge-fixture.mjs';
+import { quotaPictureLabels } from '../../desktop/tests/cockpit/te-quota-capture-fixture.mjs';
 import { plan, readCaptures } from '../design-captures-plan.mjs';
 
 test('#4205 pictures both Quota views in both finishes and languages', () => {
@@ -22,7 +23,48 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
   assert.match(deck, /DateComponents\(year: 2026, month: 12, day: 30, hour: 10\)/);
   assert.match(deck, /page\.verificationNoWindowClock = \{ milliseconds \}/);
   const pictures = [...harness.matchAll(/page\.image\("([\w-]+)"\)/g)].map(match => match[1]);
-  assert.deepEqual(pictures, ['deck-quota-all', 'deck-quota-one']);
+  assert.deepEqual(pictures, [
+    'deck-quota-all', 'deck-quota-one', 'deck-quota-all-used-up', 'deck-quota-one-used-up',
+    'deck-quota-all-used-up-models', 'deck-quota-one-used-up-paid', 'deck-quota-all-forecast-line',
+    'deck-quota-all-forecast-line-claude', 'deck-quota-all-monthly', 'deck-quota-all-monthly-one',
+    'deck-quota-one-incomplete', 'deck-quota-one-incomplete-nothing', 'deck-quota-one-incomplete-no-reading',
+    'deck-quota-one-incomplete-past', 'deck-quota-one-show-used', 'deck-quota-one-reserve',
+    'deck-quota-one-reserve-end', 'deck-quota-one-api-spend', 'deck-quota-preview-left', 'deck-quota-preview',
+  ]);
+  const clock = new Date(2026, 11, 30, 10).toISOString();
+  const states = [...harness.matchAll(/draw\("([\w-]+)"\)/g)].map(match => match[1]);
+  assert.deepEqual(states, ['used-up', 'models', 'paid', 'forecast', 'forecast-claude', 'monthly',
+    'history', 'show-used', 'reserve', 'api-spend', 'preview']);
+  for (const locale of ['en-US', 'zh-CN']) {
+    const labels = quotaPictureLabels(locale);
+    for (const [, key] of harness.matchAll(/labels\.(\w+)/g)) assert.ok(labels[key], key);
+    assert.equal(labels.shortName, teEdgeFixture('quota-4205-forecast', clock).projection.rows[0].name.en);
+    assert.equal(labels.longName, teEdgeFixture('quota-4205-forecast-claude', clock).projection.rows[0].name.en);
+  }
+  for (const state of states) {
+    const data = teEdgeFixture('quota-4205-' + state, clock);
+    assert.ok(conforms(JSON.parse(JSON.stringify(data)), { $ref: '#/$defs/CockpitData' }, definitions), state);
+    assert.ok(data.history.usage, state);
+    for (const [index, row] of data.projection.rows.entries()) {
+      const account = row.accounts[0];
+      assert.deepEqual(data.subscriptions[index].accounts[0].account, account, state);
+      assert.ok(Date.parse(account.observedAt) <= Date.parse(clock), state);
+      const current = account.quotaDisplay.findLast(entry => !entry.from || Date.parse(entry.from) <= Date.parse(clock));
+      if (row.id === 'gemini' && account.lastFailure) {
+        assert.equal(current.state, 'failed', state);
+        assert.equal(current.windows.length, 0, state);
+        assert.equal(current.conclusion, undefined, state);
+      } else if (state === 'api-spend') {
+        assert.equal(account.kind, 'api');
+        assert.equal(account.credits, null);
+        assert.equal(current.balance, undefined);
+      } else {
+        assert.equal(current, account.quotaDisplay[0], state);
+        assert.ok(current.conclusion, state);
+        assert.ok(Date.parse(clock) < Date.parse(account.quotaDisplay[1].from), state);
+      }
+    }
+  }
   assert.deepEqual(scene.outputs, ['manifest.json', ...pictures.flatMap(name =>
     ['silver', 'black'].flatMap(finish => ['en-US', 'zh-CN'].map(locale => `${name}-${finish}-${locale}.png`)))]);
 });

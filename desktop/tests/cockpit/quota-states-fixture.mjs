@@ -198,8 +198,7 @@ export async function screenText(page) {
 
 /** The engine's daily readings and verdict for the selected subscription, independently of its token history. */
 export function quotaHistoryScene({ id = 'codex', kind = 'week', today = { state: 'complete', usedPercent: 12 },
-  first = false, incomplete = false, weeks, resetCards, showUsed = false } = {}) {
-  const now = '2026-12-29T10:40:00Z';
+  first = false, incomplete = false, weeks, resetCards, showUsed = false, now = '2026-12-29T10:40:00Z' } = {}) {
   const reset = after((first ? 7 : kind === 'month' ? 27 : 4) * 1440 - 60, now);
   const subscription = sub(id, { observed: after(-1, now), windows: [win('five', { reset: after(120, now) }),
     ...(kind ? [win(kind, { left: 52, reset })] : [])] });
@@ -208,9 +207,9 @@ export function quotaHistoryScene({ id = 'codex', kind = 'week', today = { state
   data.calculatedOn = now.slice(0, 10);
   if (kind) {
     const days = first || id === 'cursor' ? [] : [
-      { day: '2026-12-26', state: 'complete', usedPercent: 4 },
-      { day: '2026-12-27', state: 'complete', usedPercent: 6 },
-      { day: '2026-12-28', ...(incomplete ? { state: 'not_enough_readings' } : { state: 'complete', usedPercent: 21 }) },
+      { day: after(-3 * 1440, now).slice(0, 10), state: 'complete', usedPercent: 6 },
+      { day: after(-2 * 1440, now).slice(0, 10), state: 'complete', usedPercent: 21 },
+      { day: after(-1440, now).slice(0, 10), ...(incomplete ? { state: 'not_enough_readings' } : { state: 'complete', usedPercent: 9 }) },
     ];
     if (id !== 'cursor') days.push({ day: data.calculatedOn, today: true, ...today });
     data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: kind, kind: KINDS[kind].role,

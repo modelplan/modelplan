@@ -204,7 +204,7 @@ async function standsAt(d, id) {
 }
 const someWeeks = { state: 'some_ran_out', counted: 8, ranOut: 3, lasted: 5, averageLeft: 35 };
 const late = { state: 'since', usedPercent: 12, since: '2026-12-29T09:10:00Z' };
-const recent = { state: 'complete', usedPercent: 9 };
+const recent = { state: 'complete', usedPercent: 12 };
 const historyRow = kind => `[data-role=quota-${kind}]`;
 
 /* ---------- the states ---------- */
@@ -282,7 +282,15 @@ const STATES = {
     windows: [win('five', { left: 0, reset: HOURS_2 }), win('week')] })]), used))],
   'all-model-used-up': [column('all-model-used-up', () => withVerdict(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })]),
-    { state: 'model_used_up', modelCount: 1, windowId: 'week:opus', returnsAt: HOURS_2 }))],
+    { state: 'model_used_up', modelCount: 1, windowId: 'week:opus', returnsAt: HOURS_2 })),
+    check('two exhausted models use the delivered count', async d => {
+      const what = scene([sub('claude', { windows: [win('five'), win('week'),
+        win('week', { left: 0, reset: HOURS_2, model: 'opus' }), win('week', { left: 0, reset: HOURS_2, model: 'sonnet' })] })]);
+      await d.open(withVerdict(what, { state: 'model_used_up', modelCount: 2, windowId: 'week:opus', returnsAt: HOURS_2 }));
+      await d.says(d.locale === 'en' ? '2 models used up' : words('all-model-used-up', d.locale)[0], VERDICT);
+      await d.says(words('all-model-used-up', d.locale)[1], VERDICT);
+    }),
+  ],
   'all-paid-use': [column('all-paid-use', () => withVerdict(scene([overage()]), { ...used, payAsYouGo: true }))],
   'all-just-reset': justReset('all-just-reset', overview),
   'all-cannot-tell': [column('all-cannot-tell', () => withVerdict(scene([sub('codex')]), unknown))],
@@ -371,11 +379,15 @@ const STATES = {
   'today-no-reading': [shows('today-no-reading', { today: { state: 'no_reading' } })],
   'today-incomplete': [shows('today-incomplete', { today: { state: 'not_enough_readings' } })],
   'days-used': [
-    shows('days-used', { today: recent, id: 'claude' }),
+    shows('days-used', { today: recent, id: 'claude', now: '2026-12-30T10:00:00Z' }),
     check('only the newest three dates', async d => {
-      await d.open(quotaHistoryScene({ today: recent }));
+      const what = quotaHistoryScene({ today: recent, now: '2026-12-30T10:00:00Z' });
+      what.data.history.quotaDays[0].days.unshift({ day: '2026-12-26', state: 'nothing_used', usedPercent: 0 });
+      await d.open(what);
       const row = d.page.locator(historyRow('days'));
+      await statement(d, 'days-used', historyRow('days'));
       await expect(row).not.toContainText(/Dec 26|12\/26/);
+      await expect(row).not.toContainText(/Dec 30|12\/30|12%/);
       await expect(row.locator('.te-bar')).toHaveCount(0);
     }),
   ],
@@ -392,6 +404,18 @@ const STATES = {
       await d.open(quotaHistoryScene({ first: true }));
       await d.count(historyRow('today'), 1);
       await d.count(historyRow('days'), 0);
+    }),
+    check('the second day shows just yesterday, even without a reading today', async d => {
+      const what = quotaHistoryScene({ today: { state: 'no_reading' } });
+      const facts = what.data.history.quotaDays[0];
+      facts.days = facts.days.slice(-2);
+      facts.usedPercent = 9;
+      await d.open(what);
+      await statement(d, 'today-no-reading', historyRow('today'));
+      const row = d.page.locator(historyRow('days'));
+      await expect(row.locator('span[title]')).toHaveCount(1);
+      await expect(row).toContainText(d.locale === 'en' ? 'Dec 28 9%' : '12/28 9%');
+      await expect(row).not.toContainText(words('days-incomplete', d.locale)[0]);
     }),
   ],
   'daily-none': [
@@ -840,6 +864,11 @@ const STATES = {
     check('wait for the reset', async d => {
       await d.open(opened(usedUp()));
       await d.says(words('used-up', d.locale)[2]);
+    }),
+    check('a used-up verdict still says to wait for the reset', async d => {
+      await d.open(withVerdict(opened(usedUp()), used));
+      const note = d.page.locator('.te-window-row:has([data-reading$=":five"]) .te-home-window-note');
+      await expect(note).toHaveText(d.locale === 'en' ? 'Wait for the reset' : '等它恢复');
     }),
     check('the line gives the return time', async d => {
       await d.open(scene([usedUp()]));
@@ -1470,7 +1499,7 @@ test('rule: a total agrees with the parts under it, or says what is missing', as
 
 for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (const locale of LOCALES) {
   test(`#4205 verdicts and history fit the Deck (${finish}, ${locale})`, async ({ page }) => {
-    const now = '2026-12-29T10:40:00Z';
+    const now = '2026-12-30T10:00:00Z';
     const d = deck(page, locale);
     await page.setViewportSize({ width: 580, height: 528 });
     await d.open({ data: quotaCapture(now), now, theme, range: '7d', scope: 'all', hiddenMembers: [] });
@@ -1482,6 +1511,10 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
       await statement(d, id, `${ROWS}:has-text("${name}") ${VERDICT}`);
     }
     await d.openRow();
+    const names = d.locale === 'en' ? ['5 hours', 'Week'] : ['5时', '周'];
+    await expect(page.locator('.te-window-row [role=rowheader] b')).toHaveText(names);
+    await expect(page.locator(`${LANES} > span`)).toHaveText(names);
+    await statement(d, 'days-used', historyRow('days'));
     await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
     await d.says(words('current-one', locale)[4], WINDOW_VERDICT);
     await noTokenRows(d);
@@ -1494,6 +1527,109 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
     for (const row of await page.locator(`${WINDOW_VERDICT}, ${historyRow('today')}, ${historyRow('days')}, ${historyRow('weeks')}`).all()) {
       expect(await row.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
     }
+  });
+}
+
+// #4205: the Mac opens the same deliveries from All. Check the state reached by each picture.
+for (const locale of LOCALES) {
+  const now = '2026-12-30T10:00:00Z';
+  async function picture(page, state) {
+    const d = deck(page, locale);
+    await page.setViewportSize({ width: 580, height: 528 });
+    await d.open({ now, data: teEdgeFixture('quota-4205-' + state, now), range: '7d', scope: 'all',
+      hiddenMembers: [], showUsed: state === 'show-used' });
+    return d;
+  }
+
+  test(`#4205 capture used-up and billed (${locale})`, async ({ page }) => {
+    const d = await picture(page, 'used-up');
+    await d.count(VERDICT, 4);
+    await statement(d, 'all-used-up', `${ROWS}:has-text("Codex") ${VERDICT}`);
+    await statement(d, 'all-model-used-up', `${ROWS}:has-text("Claude Code") ${VERDICT}`);
+    await d.says(words('all-just-reset', locale)[0].split(' / ')[0], `${ROWS}:has-text("Cursor") ${VERDICT}`);
+    await expect(page.locator(`${ROWS}:has-text("Gemini CLI") ${VERDICT}`)).toBeEmpty();
+    await d.count(`${ROWS}:has-text("Gemini CLI") [data-role=never-read]`, 1);
+    await d.openRow();
+    await d.says(words('used-up', locale)[2], WINDOW_VERDICT);
+    await d.says('12:00', LINE);
+    await picture(page, 'paid');
+    await d.openRow('Claude Code');
+    await d.says(words('all-paid-use', locale)[0], WINDOW_VERDICT);
+    await d.says(words('all-paid-use', locale)[1], '.te-window-row [data-role=quota-value]');
+    await d.says(words('line-paid-use', locale)[0].replace('07:29', '12:00'), LINE);
+    await picture(page, 'models');
+    await d.says(locale === 'en' ? '2 models used up' : words('all-model-used-up', locale)[0], `${ROWS}:has-text("Claude Code") ${VERDICT}`);
+  });
+
+  test(`#4205 capture forecasts and monthly quota (${locale})`, async ({ page }) => {
+    const d = await picture(page, 'forecast');
+    await d.says(fill(words('conclusion-run-out', locale)[0], 'Codex'), LINE);
+    const basis = page.locator(`${LINE} [data-role=pace-basis]`);
+    await expect(basis).toBeVisible();
+    await picture(page, 'forecast-claude');
+    await d.says(words('run-out-long-name', locale)[0], LINE);
+    await expect(basis).toBeHidden();
+    await expect(page.locator(LINE)).toHaveAttribute('title', locale === 'en' ? /at this pace/ : /按当前速度/);
+    await picture(page, 'monthly');
+    await d.reads(COLUMNS, words('monthly-only', locale)[0]);
+    await d.openRow();
+    await d.reads('.te-home-window-label small', words('monthly-only', locale)[1]);
+  });
+
+  test(`#4205 capture daily and weekly states (${locale})`, async ({ page }) => {
+    const d = await picture(page, 'history');
+    for (const [name, today, weeks] of [
+      ['Codex', 'today-incomplete', 'weeks-all-lasted'], ['Claude Code', 'today-nothing', null],
+      ['Cursor', 'today-no-reading', 'weeks-all-out'], ['Gemini CLI', 'today-used', 'weeks-some'],
+    ]) {
+      await d.openRow(name);
+      await statement(d, today, historyRow('today'));
+      if (weeks) await statement(d, weeks, historyRow('weeks'));
+      else await d.says(locale === 'en' ? 'Lasted 7 of 8 weeks' : '8 周中 1 周用完', historyRow('weeks'));
+      await d.count(`${historyRow('days')} span[title]`, 3);
+      const missing = page.locator(historyRow('days')).getByText(words('days-incomplete', locale)[0]);
+      await expect(missing).toHaveCount(name === 'Gemini CLI' ? 1 : 0);
+      await page.locator('[data-role=te-all]').click();
+      await d.count(ROWS, 4);
+    }
+  });
+
+  test(`#4205 capture used figures, reserve and API spend (${locale})`, async ({ page }) => {
+    const d = await picture(page, 'show-used');
+    await d.openRow();
+    await d.says(words('show-used', locale)[0], '.te-window-row [data-reading$=":week"]');
+    await expect(page.locator('[data-reading$=":week"]')).toHaveAttribute('data-remaining', '52');
+    await picture(page, 'reserve');
+    await d.openRow();
+    const list = page.locator('[data-role=quota-home-window-scroll]');
+    await expect(list.getByRole('row')).toHaveCount(5);
+    await d.count('.te-home-reserve', 1);
+    await d.count(historyRow('today'), 1);
+    await d.count(historyRow('days'), 1);
+    await list.focus();
+    await page.keyboard.press('End');
+    await expect(page.locator('[data-role=quota-home-position]')).toHaveText('2–5 / 5');
+    await expect(page.locator(historyRow('days'))).toBeInViewport({ ratio: 1 });
+    await picture(page, 'api-spend');
+    await d.openRow('Gemini CLI');
+    await noTokenRows(d);
+    await expect(page.locator('[data-role=quota-spend] b').filter({ hasText: /\$/ })).toHaveText(['$1.50', '$3.25']);
+  });
+
+  test(`#4205 capture preview before and after the forecast (${locale})`, async ({ page }) => {
+    const d = await picture(page, 'preview');
+    await page.locator('[data-role=te-subscription]').first().click();
+    await d.count(WINDOW_VERDICT, 1);
+    await page.locator('[data-role=quota-tape]').focus();
+    await page.keyboard.press('Shift+ArrowRight');
+    await d.says(locale === 'en' ? 'quota left' : '有额度', LINE);
+    await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
+    for (let step = 0; step < 4; ++step) await page.keyboard.press('Shift+ArrowRight');
+    await d.says(locale === 'en' ? 'likely used up until' : '预计已用完', LINE);
+    await d.says(words('all-used-up', locale)[0], WINDOW_VERDICT);
+    await d.reads('[data-role=reading-number]', '12%');
+    await page.keyboard.press('Escape');
+    await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
   });
 }
 

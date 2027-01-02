@@ -1,12 +1,26 @@
 // SPDX-License-Identifier: MIT
-// #4205: the same engine response on the Deck's overview and on Codex's own Quota page.
+// #4205: synthetic deliveries shared with the bilingual Deck state checks.
+import AppKit
+import WebKit
 import XCTest
 @testable import ModelPlanAppIntegration
+
+private struct QuotaPictureLabels: Decodable {
+    let shortName, longName: String
+    let five, day, used, model, models, reset, wait, paid, returnLine, basis: String
+    let month, period, incomplete, nothing, missing, today, past, none, one, all, some: String
+    let showUsed, available, early, likely: String
+}
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture4205() async throws {
         try await edgeCaptures("quota-verdict") { capture, suffix, locale, dark in
-            try await edgeDeck(capture, area: "quota-verdict", suffix: suffix, locale: locale, dark: dark,
+            let labels = try JSONDecoder().decode(QuotaPictureLabels.self, from: edgeOutput(["quota-4205-labels", locale]))
+            func draw(_ state: String, _ steps: @escaping EdgeDeckSteps) async throws -> [[String: Any]] {
+                try await edgeDeck(capture, area: "quota-4205-" + state, suffix: suffix, locale: locale, dark: dark,
+                                   freezeClock: true, steps: steps)
+            }
+            var images = try await edgeDeck(capture, area: "quota-verdict", suffix: suffix, locale: locale, dark: dark,
                                freezeClock: true) { page in
                 try await page.waitDOM("[...document.querySelectorAll('[data-role=quota-verdict]')].filter(cell => cell.textContent.trim()).length === 4")
                 let all = try await page.image("deck-quota-all")
@@ -15,9 +29,163 @@ extension G1SettingsJourneys {
                     ['quota-today', 'quota-days', 'quota-weeks'].every(role =>
                       document.querySelector('[data-role=' + role + ']')?.textContent.trim())
                     && document.querySelector('[data-role=quota-today]')?.textContent.includes('09:10')
+                    && document.querySelector('[data-role=quota-days]')?.textContent.includes('\(labels.day)')
+                    && !document.querySelector('[data-role=quota-days]')?.textContent.includes('12%')
+                    && document.querySelector('[data-role=tape-lane] > span')?.textContent === '\(labels.five)'
+                    && document.querySelector('.te-window-row [role=rowheader] b')?.textContent === '\(labels.five)'
                     """)
                 return [all, try await page.image("deck-quota-one")]
             }
+            images += try await draw("used-up") { page in
+                try await page.waitDOM("""
+                    (() => {
+                      const cells = [...document.querySelectorAll('[data-role=quota-verdict]')];
+                      return cells.length === 4 && cells[0].textContent.includes('\(labels.used)')
+                        && cells[1].textContent.includes('\(labels.model)')
+                        && cells[2].textContent.includes('\(labels.reset)')
+                        && !cells[3].textContent.trim() && !!cells[3].closest('[role=row]').querySelector('[data-role=never-read]');
+                    })()
+                    """)
+                let all = try await page.image("deck-quota-all-used-up")
+                try await page.press("key-sub-1")
+                try await page.waitDOM("""
+                    document.querySelector('.te-home-window-note')?.textContent.toLowerCase().includes('\(labels.wait)')
+                    && document.querySelector('.te-quota-conclusion')?.textContent.includes('12:00')
+                    """)
+                return [all, try await page.image("deck-quota-one-used-up")]
+            }
+            images += try await draw("models") { page in
+                try await page.waitDOM("[...document.querySelectorAll('[data-role=quota-verdict]')].some(cell => cell.textContent.includes('\(labels.models)'))")
+                return [try await page.image("deck-quota-all-used-up-models")]
+            }
+            images += try await draw("paid") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("""
+                    document.querySelector('.te-home-window-note')?.textContent.includes('\(labels.paid)')
+                    && document.querySelector('.te-quota-conclusion')?.textContent.toLowerCase().includes('\(labels.returnLine)')
+                    """)
+                return [try await page.image("deck-quota-one-used-up-paid")]
+            }
+            images += try await draw("forecast") { page in
+                try await page.waitDOM("""
+                    document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.shortName)')
+                    && document.querySelector('[data-role=pace-basis]')?.hidden === false
+                    && document.querySelector('.te-quota-conclusion')?.textContent.includes('15:30')
+                    """)
+                return [try await page.image("deck-quota-all-forecast-line")]
+            }
+            images += try await draw("forecast-claude") { page in
+                try await page.waitDOM("""
+                    document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.longName)')
+                    && document.querySelector('[data-role=pace-basis]')?.hidden === true
+                    && document.querySelector('.te-quota-conclusion')?.title.includes('\(labels.basis)')
+                    && document.querySelector('.te-quota-conclusion')?.textContent.includes('21:00')
+                    """)
+                return [try await page.image("deck-quota-all-forecast-line-claude")]
+            }
+            images += try await draw("monthly") { page in
+                try await page.waitDOM("[...document.querySelectorAll('.te-quota-home-labels small')].some(label => label.textContent === '\(labels.month)')")
+                let all = try await page.image("deck-quota-all-monthly")
+                try await page.press("key-sub-1")
+                try await page.waitDOM("document.querySelector('.te-home-window-label small')?.textContent === '\(labels.period)'")
+                return [all, try await page.image("deck-quota-all-monthly-one")]
+            }
+            images += try await draw("history") { page in
+                func open(_ key: Int, today: String, weeks: String) async throws {
+                    if key > 1 {
+                        try await page.press("key-all")
+                        try await page.waitDOM("document.querySelectorAll('[data-role=quota-verdict]').length === 4")
+                    }
+                    try await page.press("key-sub-\(key)")
+                    try await page.waitDOM("""
+                        document.querySelector('[data-role=quota-today]')?.textContent.includes('\(today)')
+                        && document.querySelector('[data-role=quota-weeks]')?.textContent.includes('\(weeks)')
+                        && document.querySelectorAll('[data-role=quota-days] span[title]').length === 3
+                        """)
+                }
+                try await open(1, today: labels.incomplete, weeks: labels.none)
+                let incomplete = try await page.image("deck-quota-one-incomplete")
+                try await open(2, today: labels.nothing, weeks: labels.one)
+                let nothing = try await page.image("deck-quota-one-incomplete-nothing")
+                try await open(3, today: labels.missing, weeks: labels.all)
+                let missing = try await page.image("deck-quota-one-incomplete-no-reading")
+                try await open(4, today: labels.today, weeks: labels.some)
+                try await page.waitDOM("document.querySelector('[data-role=quota-days]')?.textContent.includes('\(labels.past)')")
+                return [incomplete, nothing, missing, try await page.image("deck-quota-one-incomplete-past")]
+            }
+            images += try await draw("show-used") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("""
+                    (() => {
+                      const week = document.querySelector('[data-reading$=":week"]');
+                      const clip = week?.querySelector('.te-reading-clip');
+                      const figure = [...(clip?.children ?? [])].filter(node => !node.matches('.te-warning'))
+                        .map(node => node.textContent).join('').trim();
+                      return week?.dataset.remaining === '52'
+                        && clip.querySelector('.te-warning')?.textContent === '!'
+                        && figure === '\(labels.showUsed)';
+                    })()
+                    """)
+                return [try await page.image("deck-quota-one-show-used")]
+            }
+            images += try await draw("reserve") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("""
+                    document.querySelector('[data-role=quota-home-position]')?.textContent === '1–4 / 5'
+                    && !!document.querySelector('.te-home-reserve')
+                    && !!document.querySelector('[data-role=quota-today]')
+                    && !!document.querySelector('[data-role=quota-days]')
+                    """)
+                let first = try await page.image("deck-quota-one-reserve")
+                _ = try await page.web.evaluateJavaScript("""
+                    const list = document.querySelector('[data-role=quota-home-window-scroll]');
+                    list.scrollTop = list.scrollHeight;
+                    """)
+                try await page.waitDOM("document.querySelector('[data-role=quota-home-position]')?.textContent === '2–5 / 5'")
+                return [first, try await page.image("deck-quota-one-reserve-end")]
+            }
+            images += try await draw("api-spend") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("""
+                    document.querySelector('[data-role=quota-spend][data-range=today]')?.textContent.includes('$1.50')
+                    && document.querySelector('[data-role=quota-spend][data-range="7d"]')?.textContent.includes('$3.25')
+                    && !document.querySelector('[data-role=quota-home-balance], [data-role=quota-home-single-usage]')
+                    """)
+                return [try await page.image("deck-quota-one-api-spend")]
+            }
+            images += try await draw("preview") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("!!document.querySelector('.te-window-row [data-reading$=\":week\"]')")
+                XCTAssertTrue(page.window.makeFirstResponder(page.web))
+                _ = try await page.web.evaluateJavaScript("document.querySelector('[data-role=quota-tape]').focus()")
+                try await stepQuotaTape(page, count: 1)
+                try await page.waitDOM("""
+                    document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.available)')
+                    && document.querySelector('.te-home-window-note')?.textContent.includes('\(labels.early)')
+                    """)
+                let left = try await page.image("deck-quota-preview-left")
+                try await stepQuotaTape(page, count: 4)
+                try await page.waitDOM("""
+                    document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.likely)')
+                    && document.querySelector('.te-home-window-note')?.textContent.includes('\(labels.used)')
+                    && document.querySelector('[data-role=reading-number]')?.textContent === '12%'
+                    """)
+                return [left, try await page.image("deck-quota-preview")]
+            }
+            return images
+        }
+    }
+
+    private func stepQuotaTape(_ page: EdgeDeckPage, count: Int) async throws {
+        for _ in 0..<count {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                let event = try XCTUnwrap(NSEvent.keyEvent(with: type, location: .zero, modifierFlags: .shift,
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: page.window.windowNumber,
+                    context: nil, characters: "\u{F703}", charactersIgnoringModifiers: "\u{F703}",
+                    isARepeat: false, keyCode: 124))
+                if type == .keyDown { page.web.keyDown(with: event) } else { page.web.keyUp(with: event) }
+            }
+            try await Task.sleep(for: .milliseconds(50))
         }
     }
 }

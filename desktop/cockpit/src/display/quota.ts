@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: MIT
 import type { WireAccount, WireCockpitData, WireDisplayEventCandidate, WireQuotaDisplay, WireRow, WireWindow } from '../../generated/wire.js';
 import { quotaHistoryFacts } from './quota-history.js';
-import { teMonth } from '../strings/te/quota.js';
+import { teMonth, teWindowPeriod } from '../strings/te/quota.js';
+import { quotaFive } from '../../generated/catalogue.js';
 import { cockpitMembers, isHiddenTool, memberOrder, unavailableMember } from '../members.js';
 import { forecastPace, runOutMinutes, scopedWindow, withoutExpiredCredits } from '../prototype-data-adapter.js';
 import { accountWorkingUntil } from '../session-activity.js';
@@ -210,6 +211,14 @@ export const lapsesAt = (window: QuotaWindow): number =>
 export const headlineOf = (scope: readonly QuotaRow[]) => scope.length === 1 ? scope[0]!.display.headline : undefined;
 /** A quota of the whole plan: not one of a model or a pool, and not ZCode's MCP call count. */
 export const planWide = (window: QuotaWindow): boolean => !scopedWindow(window.wire) && !mcpCount(window.wire);
+
+/** The row and its lane share the short name of the standard five-hour window. */
+export function quotaWindowName(window: QuotaWindow, locale: 'en' | 'zh-CN') {
+  const { label, role, durationSeconds } = window.wire;
+  const name = locale === 'en' ? label.en : label.zh;
+  return durationSeconds === 18000 && role === 'session' && planWide(window) && !teWindowPeriod(locale, durationSeconds, name)
+    ? quotaFive(locale) : name;
+}
 
 /** The plan has monthly quotas and no other: seven days show nothing of it, so its page stands on 30 days (#2607). */
 export function monthlyOnly(row: QuotaRow): boolean {

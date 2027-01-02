@@ -38,8 +38,9 @@ function todayLine(locale: Locale, quota: string, day: WireCockpitQuotaDay) {
 }
 
 function recentDays(locale: Locale, quota: string, facts: WireCockpitQuotaDays) {
-  if (facts.days.length < 2) return undefined;
-  const items = facts.days.slice(-3).map(day => {
+  const previous = facts.days.filter(day => !day.today).slice(-3);
+  if (!previous.length) return undefined;
+  const items = previous.map(day => {
     const at = Date.parse(day.day + 'T12:00:00');
     const date = locale === 'zh-CN' ? monthDay(at) : new Date(at).toLocaleDateString(locale, { month: 'short', day: 'numeric' });
     if (day.usedPercent == null) {

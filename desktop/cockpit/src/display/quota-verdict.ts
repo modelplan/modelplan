@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: MIT
 import * as words from '../../generated/catalogue.js';
 import type { WireQuotaConclusion } from '../../generated/wire.js';
-import { teSpelledDuration } from '../strings/te/quota.js';
+import { teQuotaWords, teSpelledDuration } from '../strings/te/quota.js';
 import type { QuotaDisplayContext } from './quota-context.js';
-import type { QuotaRow } from './quota.js';
+import { planWide, type QuotaRow } from './quota.js';
 import { previewConclusion } from './quota-preview.js';
 
 export function quotaVerdict(c: QuotaDisplayContext, row: QuotaRow, now: number, id?: string) {
@@ -44,8 +44,13 @@ export function quotaVerdict(c: QuotaDisplayContext, row: QuotaRow, now: number,
     }
     case 'used_up':
     case 'model_used_up': {
+      if (single && !c.tapeOffset && answer.state === 'used_up' && !answer.payAsYouGo) {
+        const reading = row.windows.find(w => w.wire.id === id);
+        if (reading && planWide(reading) && !reading.full) return line(teQuotaWords[locale].waitForReset);
+      }
       const text = answer.payAsYouGo ? words.quotaPaid(locale) :
-        answer.state === 'model_used_up' ? words.quotaModelUsed(locale) : words.quotaUsedUp(locale);
+        answer.state !== 'model_used_up' ? words.quotaUsedUp(locale) :
+        answer.modelCount ? words.quotaModelsUsed(locale, { count: answer.modelCount }) : words.quotaModelUsed(locale);
       const left = Date.parse(answer.returnsAt ?? '') - now - c.countdownOffset;
       const time = left > 0 ? teSpelledDuration(c.since(left / 60000)) : '';
       return line(text, !single && time ? words.quotaReturn(locale, { time }) : '');
