@@ -379,7 +379,7 @@ test('GLM five-hour period has the compact duration label', async () => {
   const c = { appearance: { locale: 'zh-CN' }, local: value => value.zh, tapeOffset: 0, since: () => '', text: () => '', glance: false };
   const rendered = windowRow(c, row.windows[0], row, now);
   const scenario = 'provider-zcode-production-quota-only';
-  const violations = rendered.includes('>5 小时<') ? [] : [{ invariant: 'provider-field-regression', scenario, detail: 'GLM five-hour window label', view: { kind: 'deck', page: 0, scope: 0 } }];
+  const violations = rendered.includes('>5时<') ? [] : [{ invariant: 'provider-field-regression', scenario, detail: 'GLM five-hour window label', view: { kind: 'deck', page: 0, scope: 0 } }];
   const result = classify(violations, new Set([scenario]), { full: true });
   assert.deepEqual(result.unexpected, []);
   assert.deepEqual(result.flipped, [], 'remove the retired GLM duration-label defect');

@@ -12,7 +12,6 @@
 - 操作：Subscription › P10
 - 不能出现：Usage column, token figures, the caption of a tool without usage data
 - 出处：design v5; #4205
-- 代码与设计不同处：The fourth column is still usage over 7 days (#4205).
 
 ## 2. all-lasts
 
@@ -23,7 +22,6 @@
 - 操作：Subscription › P10
 - 不能出现："!" beside a window
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 3. all-early
 
@@ -34,7 +32,6 @@
 - 操作：Subscription › P10
 - 不能出现：a second statement
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 4. all-early-hours
 
@@ -45,7 +42,6 @@
 - 操作：Subscription › P10
 - 不能出现：a second statement
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 5. all-used-up
 
@@ -56,7 +52,6 @@
 - 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 6. all-model-used-up
 
@@ -67,7 +62,6 @@
 - 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 7. all-models-used-up
 
@@ -78,7 +72,6 @@
 - 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205, #4674
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 8. all-paid-use
 
@@ -89,7 +82,6 @@
 - 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 9. all-just-reset
 
@@ -100,7 +92,6 @@
 - 操作：Subscription › P10
 - 不能出现："!", lamp, any statement about whether the quota lasts
 - 出处：Maintainer 2027-01-01; #4578; #4205
-- 代码与设计不同处：The fourth column shows usage over 7 days (#4205).
 
 ## 10. all-cannot-tell
 
@@ -111,7 +102,6 @@
 - 操作：Subscription › P10
 - 不能出现："!", the statement that it lasts
 - 出处：#4205
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 11. all-unreadable
 
@@ -122,7 +112,6 @@
 - 操作：Subscription › P10
 - 不能出现：every statement of column 4
 - 出处：#4205
-- 代码与设计不同处：The fourth column shows usage for such a row (#4205).
 
 ## 12. current-one
 
@@ -133,7 +122,6 @@
 - 操作：Window row shows the gap
 - 不能出现：other subscriptions; the token rows (today and 7-day usage with their model and effort) and the link to Usage
 - 出处：design v5; #4205
-- 代码与设计不同处：Chinese writes "5 小时" for the window; the figure has no "剩" / "left" and the time no "重置" / "Resets"; no statement stands beside a window; the token rows are still shown (#4205).
 
 ## 13. one-early
 
@@ -144,7 +132,6 @@
 - 操作：none
 - 不能出现：the statement that it lasts
 - 出处：#4205
-- 代码与设计不同处：The page writes no statement beside a window (#4205).
 
 ## 14. one-early-hours
 
@@ -155,7 +142,6 @@
 - 操作：none
 - 不能出现：the statement that it lasts
 - 出处：#4205
-- 代码与设计不同处：The page writes no statement beside a window (#4205).
 
 ## 15. one-just-reset
 
@@ -166,7 +152,6 @@
 - 操作：none
 - 不能出现："!", lamp, any statement about whether the quota lasts
 - 出处：Maintainer 2027-01-01; #4578; #4205
-- 代码与设计不同处：The page writes no statement beside a window (#4205).
 
 ## 16. one-cannot-tell
 
@@ -177,7 +162,6 @@
 - 操作：none
 - 不能出现："!", the statement that it lasts
 - 出处：#4205
-- 代码与设计不同处：The page writes no statement beside a window (#4205).
 
 ## 17. show-used
 
@@ -188,7 +172,6 @@
 - 操作：none
 - 不能出现：what is left as a figure
 - 出处：#4205
-- 代码与设计不同处：Chinese writes "48% 已用" (#4205).
 
 ## 18. today-used
 
@@ -199,7 +182,6 @@
 - 操作：none
 - 不能出现：token counts
 - 出处：#4205
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 19. today-late
 
@@ -210,7 +192,6 @@
 - 操作：none
 - 不能出现：a figure for the whole day
 - 出处：#4205
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 20. today-failed
 
@@ -221,7 +202,6 @@
 - 操作：none
 - 不能出现：a figure that reads as current
 - 出处：#4205, #4674
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 21. today-late-failed
 
@@ -232,7 +212,6 @@
 - 操作：none
 - 不能出现：a figure for the whole day; a figure that reads as current
 - 出处：#4205, #4703
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 22. today-nothing
 
@@ -243,7 +222,6 @@
 - 操作：none
 - 不能出现：an empty row
 - 出处：#4205
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 23. today-no-reading
 
@@ -254,7 +232,6 @@
 - 操作：none
 - 不能出现：a percentage for today
 - 出处：#4205
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 24. today-incomplete
 
@@ -265,7 +242,6 @@
 - 操作：none
 - 不能出现：a percentage for today
 - 出处：#4205
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 25. days-used
 
@@ -276,7 +252,6 @@
 - 操作：none
 - 不能出现：weekdays, bars, older days
 - 出处：#4205
-- 代码与设计不同处：The page has no row of days (#4205).
 
 ## 26. days-late
 
@@ -287,7 +262,6 @@
 - 操作：none
 - 不能出现：a bare share for that day
 - 出处：#4205, #4674
-- 代码与设计不同处：The page has no row of days (#4205).
 
 ## 27. days-incomplete
 
@@ -298,7 +272,6 @@
 - 操作：none
 - 不能出现：a percentage for that day
 - 出处：#4205
-- 代码与设计不同处：The page has no row of days (#4205).
 
 ## 28. days-first
 
@@ -319,7 +292,6 @@
 - 操作：none
 - 不能出现：Today row, row of days, token rows
 - 出处：#4205
-- 代码与设计不同处：The page shows the token rows of today and 7 days for such a tool (#4205).
 
 ## 30. weeks-some
 
@@ -330,7 +302,6 @@
 - 操作：none
 - 不能出现：a chart of weeks
 - 出处：#4205
-- 代码与设计不同处：The page says nothing about past weeks (#4205).
 
 ## 31. weeks-all-lasted
 
@@ -341,7 +312,6 @@
 - 操作：none
 - 不能出现：a chart of weeks
 - 出处：#4205
-- 代码与设计不同处：The page says nothing about past weeks (#4205).
 
 ## 32. weeks-all-out
 
@@ -352,7 +322,6 @@
 - 操作：none
 - 不能出现：an average of what was left
 - 出处：#4205
-- 代码与设计不同处：The page says nothing about past weeks (#4205).
 
 ## 33. weeks-too-few
 
@@ -384,7 +353,6 @@
 - 操作：Subscription › P10
 - 不能出现：calm sentence
 - 出处：design v5; #4205
-- 代码与设计不同处：The line reads "At this pace, {name} weekly runs out ~Fri 15:30" (#4205).
 
 ## 36. run-out-one
 
@@ -395,7 +363,6 @@
 - 操作：none
 - 不能出现：the subscription name, the calm sentence
 - 出处：#4205
-- 代码与设计不同处：The line opens with "At this pace" (#4205).
 
 ## 37. run-out-long-name
 
@@ -406,7 +373,6 @@
 - 操作：Hover shows the basis
 - 不能出现："（按当前速度）" / "(at this pace)" on the line
 - 出处：#4205
-- 代码与设计不同处：The line reads "At this pace, Claude Code weekly runs out ~Fri 21:00" (#4205).
 
 ## 38. preview-used-up
 
@@ -417,7 +383,6 @@
 - 操作：none
 - 不能出现：the calm sentence
 - 出处：#4205
-- 代码与设计不同处：The preview line does not say this (#4205).
 
 ## 39. preview-quota-left
 
@@ -428,7 +393,6 @@
 - 操作：none
 - 不能出现：a used-up sentence
 - 出处：#4205
-- 代码与设计不同处：The preview line does not say this (#4205).
 
 ## 40. line-paid-use
 
@@ -439,7 +403,6 @@
 - 操作：none
 - 不能出现：PAYG
 - 出处：#4205
-- 代码与设计不同处：English writes "back within quota" and "(pay-as-you-go now)" (#4205).
 
 ## 41. old
 
@@ -644,7 +607,6 @@
 - 操作：Subscription › P10
 - 不能出现：percentage, run-out warning
 - 出处：design v5; #4205
-- 代码与设计不同处：Code on main differs: under the bar it writes "Resets in 2h" for the time alone; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday) (#4205).
 
 ## 61. used-up-unknown-return
 
@@ -687,7 +649,6 @@
 - 操作：Subscription › P10
 - 不能出现：bars, reset times, spend
 - 出处：owner 2026-12-24
-- 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
 ## 65. monthly-only
 
@@ -698,7 +659,6 @@
 - 操作：Subscription › P10
 - 不能出现：5h and week columns
 - 出处：design v5; #4205
-- 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
 
 ## 66. monthly-mixed
 

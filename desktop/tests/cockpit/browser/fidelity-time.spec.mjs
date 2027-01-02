@@ -16,16 +16,18 @@ test('subscription reset uses the last supplied clock for future and past',async
  expect(await receive(send('visibility',{visible:true,occluded:false,key:true}))).toBe(true);
  expect(await receive(send('display',{data}))).toBe(true);
  expect(await receive(send('tick',{nowUnixMs:String(now),reason:'clockChange'}))).toBe(true);
- const first=page.locator('.te-quota-home-row').first();await expect(first).toContainText('In 2h 18m');
+ const first=page.locator('.te-quota-home-row').first();
+ const countdown=first.locator('[data-role=quota-value] small');
+ await expect(countdown.first()).toHaveText('in 2h 18m');
  expect(await receive(send('tick',{nowUnixMs:String(now+136*60000),reason:'clockChange'}))).toBe(true);
- await expect(first).toContainText('In 2m');
+ await expect(countdown.first()).toHaveText('in 2m');
  expect(await receive(send('tick',{nowUnixMs:String(now+140*60000),reason:'clockChange'}))).toBe(true);
  // TE drops an elapsed reset instead of projecting a fresh countdown.
- await expect(first).not.toContainText('In ');
+ await expect(first).not.toContainText(/\bin /i);
  await expect(first).toContainText('75%');
  // Page interactions must keep the supplied tick time, not consult the host clock.
  await page.getByRole('button',{name:'Today',exact:true}).click();
  await expect(page.locator('[data-role=quota-tape]')).toHaveAttribute('data-range','today');
- await expect(first).not.toContainText('In ');
+ await expect(first).not.toContainText(/\bin /i);
  await expect(first).toContainText('75%');
 });

@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: MIT
+import { quotaTapeBasis, quotaTapeForecast, quotaTapeForecastPreview, quotaTapeLikelyUsed, quotaTapePaid, quotaTapePaidNow, quotaTapePaidUntil,
+  quotaTapePaidWindow, quotaTapeRestore } from '../../../generated/catalogue.js';
 import { teCopy } from './common.js';
 import type { WireText } from '../../../generated/wire.js';
 
@@ -145,12 +147,11 @@ export const teGlanceConclusion = {
     // A sentence writes the days out; the bare "30d" is the label of a key (D516 #6).
     none: (range: string, today: boolean) => today ? 'No known changes today' : `No known changes in the next ${range === '30d' ? '30 days' : range}`,
     // An empty time is the preview's form: the plate before the text already says when (spec section 5).
-    restore: (time: string) => ['back', time].filter(Boolean).join(' '),
-    overage: (time: string) => ['back within quota', time, '(pay-as-you-go now)'].filter(Boolean).join(' '),
-    overageShort: (time: string) => ['back within quota', time, '(PAYG now)'].filter(Boolean).join(' '),
-    overageTight: (time: string) => time ? `PAYG until ${time}` : 'PAYG now',
-    // teForecastLead opens the line; it stands apart so that a full line can give it up first (D759).
-    forecast: (window: string, time: string) => [window, 'runs out', time && `~${time}`].filter(Boolean).join(' '),
+    restore: (time: string) => time ? quotaTapeRestore('en', { time }) : 'resets',
+    overage: (time: string) => time ? quotaTapePaid('en', { time }) : quotaTapePaidNow('en'),
+    overageShort: (time: string) => quotaTapePaidUntil('en', { time }),
+    forecast: (window: string, time: string) => time ? quotaTapeForecast('en', { window, time }) :
+      quotaTapeForecastPreview('en', { window }),
     reset: (window: string, time: string) => [window, 'resets', time].filter(Boolean).join(' '),
     announced: (time: string) => ['announced reset', time, '(unconfirmed)'].filter(Boolean).join(' '),
     // The compact form of an overflowing line: the event's mark says it is only announced, the title keeps the full text.
@@ -166,11 +167,12 @@ export const teGlanceConclusion = {
   'zh-CN': {
     unavailable: '现在都用不了 · 恢复时间未知',
     none: (range: string) => `${range}内没有已知变化`,
-    restore: (time: string) => [time, '恢复'].filter(Boolean).join(' '),
-    overage: (time: string) => [time, '恢复额度（现在按量付费）'].filter(Boolean).join(' '),
-    overageShort: (time: string) => `${[time, '恢复额度'].filter(Boolean).join(' ')}（现在按量付费）`,
-    overageTight: (time: string) => time ? `按量中，${time} 恢复` : '现在按量',
-    forecast: (window: string, time: string) => `${teZhQuota(window, '额度')}${time ? `${/\d$/.test(window) ? ' ' : ''}约 ${time} ` : ''}用完`,
+    restore: (time: string) => time ? quotaTapeRestore('zh-CN', { time }) : '恢复',
+    overage: (time: string) => time ? quotaTapePaid('zh-CN', { time }) : quotaTapePaidNow('zh-CN'),
+    overageShort: (time: string) => quotaTapePaidUntil('zh-CN', { time }),
+    forecast: (window: string, time: string) => !time ? quotaTapeForecastPreview('zh-CN', { window: teZhQuota(window, '额度') }) : quotaTapeForecast('zh-CN', {
+      window: teZhQuota(window, '额度') + (/\d$/.test(window) ? ' ' : ''), time,
+    }),
     reset: (window: string, time: string) => `${teZhQuota(window, '额度')}${time ? `${window ? ' ' : ''}${time} ` : ''}重置`,
     announced: (time: string) => time ? `官方公告 ${time} 重置（待确认）` : '官方公告重置（待确认）',
     announcedShort: (time: string) => time ? `官方公告 ${time} 重置` : '公告重置',
@@ -182,36 +184,28 @@ export const teGlanceConclusion = {
   },
 } as const;
 
-/** #4237: what holds at a chosen moment. An overflowing line leaves out a plan-wide `window` first, then takes the `Short`
- *  form, which still gives the reset time; an expected run-out reads "likely out" there, and "likely used up" in the hover
- *  title and in speech. English writes "resets" for every return of quota, so the events of the chosen moment that
- *  otherwise say "back" have their words here too, with the `window` that returns (#4311). */
+/** #4237: what holds at a chosen moment. A model keeps its own name in every form. */
 export const teMomentWords = {
   en: {
     used: (window: string, reset: string) => [[window, 'used up'].filter(Boolean).join(' '), reset && 'resets ' + reset].filter(Boolean).join(', '),
     usedShort: (reset: string) => ['used up', reset && 'until ' + reset].filter(Boolean).join(' '),
-    expected: (window: string, reset: string) => [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
+    expected: (window: string, reset: string) => !window && reset ? quotaTapeLikelyUsed('en', { time: reset }) : [window, 'likely used up', reset && 'until ' + reset].filter(Boolean).join(' '),
     expectedShort: (reset: string) => ['likely out', reset && 'until ' + reset].filter(Boolean).join(' '),
     peak: (hours: string) => hours ? 'peak hours ' + hours : 'peak hours',
     peakShort: (hours: string) => hours ? 'peak ' + hours : 'peak',
     restore: (window: string) => [window, 'resets'].filter(Boolean).join(' '),
-    overage: (window: string) => [window, 'resets within quota (pay-as-you-go now)'].filter(Boolean).join(' '),
-    overageShort: (window: string) => [window, 'resets within quota (PAYG now)'].filter(Boolean).join(' '),
-    // The last step of a billed line: the verb stays, where the line at rest says "PAYG until {time}".
-    overageTight: () => 'resets (PAYG now)',
+    overage: (window: string) => window ? quotaTapePaidWindow('en', { window }) : quotaTapePaidNow('en'),
   },
   'zh-CN': {
     used: (window: string, reset: string) => [teZhQuota(window, '额度') + '已用完', reset && reset + ' 恢复'].filter(Boolean).join('，'),
     usedShort: (reset: string) => reset ? reset + ' 才恢复' : '已用完',
-    expected: (window: string, reset: string) =>
+    expected: (window: string, reset: string) => !window && reset ? quotaTapeLikelyUsed('zh-CN', { time: reset }) :
       [`预计${/^[\dA-Za-z]/.test(window) ? ' ' : ''}${teZhQuota(window, '额度')}已用完`, reset && reset + ' 恢复'].filter(Boolean).join('，'),
     expectedShort: (reset: string) => reset ? '预计' + reset + ' 才恢复' : '预计已用完',
     peak: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
     peakShort: (hours: string) => hours ? '高峰时段 ' + hours : '高峰时段',
     restore: (window: string) => teZhQuota(window, '额度') + '恢复',
-    overage: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
-    overageShort: (window: string) => window ? teZhQuota(window, '额度') + '恢复（现在按量付费）' : '恢复额度（现在按量付费）',
-    overageTight: () => '恢复（按量中）',
+    overage: (window: string) => window ? quotaTapePaidWindow('zh-CN', { window: teZhQuota(window, '额度') }) : quotaTapePaidNow('zh-CN'),
   },
 } as const;
 
@@ -224,12 +218,7 @@ export function teReturnWindow(locale: 'en' | 'zh-CN', window: Parameters<typeof
   return inside && /^(Week|Month)\b/.test(word) ? word.charAt(0).toLowerCase() + word.slice(1) : word;
 }
 
-/** How a forecast line opens: what it assumes comes first (#3192). */
-export const teForecastLead = { en: 'At this pace, ', 'zh-CN': '按当前速度，' } as const;
-
-/** The window a forecast names: in Chinese a week is 每周, so it reads 每周额度 and never 周额 (#3192). */
-export const teForecastWindow = (locale: 'en' | 'zh-CN', window: Parameters<typeof teWindowWord>[1]) =>
-  locale !== 'zh-CN' ? teWindowWord(locale, window) : window.role === 'weekly' && window.label.zh === '周' ? '每周' : window.label.zh;
+export const teForecastBasis = (locale: keyof typeof teCopy) => (locale === 'en' ? ' ' : '') + quotaTapeBasis(locale);
 
 /** What a screen reader hears when the previewed moment or the range changes (D875). */
 export const teTapeSpoken = (locale: 'en' | 'zh-CN', range: string, time: string, fact = '') =>

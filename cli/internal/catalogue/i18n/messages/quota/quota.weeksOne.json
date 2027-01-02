@@ -1,0 +1,4 @@
+{
+  "en": "Lasted {count} of {counted} weeks · ~{left}% left",
+  "zh-CN": "{counted} 周中 {count} 周用完，剩下那周剩约 {left}%"
+}

@@ -17,7 +17,6 @@
   const name = element => {
     const { act, lcdKey, member, gapRow, gapWindow, role, lead } = element.dataset;
     if (element.hasAttribute('data-back')) return 'back';
-    if (role === 'quota-home-single-usage') return 'page1';
     if (act === 'quota-gap') return act + ':' + gapRow + ':' + gapWindow;
     if (act) return act + (member ? ':' + member : '');
     if (lcdKey !== undefined) return 'row-' + (Number(lcdKey) + 1);

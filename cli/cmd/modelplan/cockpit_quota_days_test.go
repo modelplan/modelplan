@@ -118,7 +118,50 @@ func TestCockpitQuotaDays(t *testing.T) {
 	if third := got[2]; third.SubscriptionRef != cursor || third.Kind != wire.CockpitQuotaMonthly || third.UsedPercent != 60 || third.Days == nil || len(third.Days) != 0 {
 		t.Fatalf("monthly only, other tool: %+v", third)
 	}
+	// A failed read keeps today's figure only for the same observed window and with local history.
+	account := &view.Projection.Rows[0].Accounts[0]
+	account.ValueState = rows.ValueStateRetained
+	account.LastFailure = &rows.Failure{Code: rows.CodeHTTP401, At: now}
+	account.QuotaDisplay[0].State = rows.QuotaStateFailed
+	account.QuotaDisplay[0].Cells = []rows.QuotaCell{{WindowID: "s"}, {WindowID: "w"}}
+	account.QuotaDisplay[0].Windows[1].State = rows.QuotaStateFailed
+	observed := now.Add(-time.Hour)
+	account.ObservedAt = &observed
+	account.Windows[1].ObservedAt = &observed
+	groups[codex][0].Account = *account
+	if got := read(ctx); len(got) != 3 || !reflect.DeepEqual(got[0].Days, wantDays[len(wantDays)-1:]) {
+		t.Fatalf("today's last reading: %+v", got)
+	}
+	account.QuotaDisplay[0].Cells[1] = rows.QuotaCell{WindowID: "spark", Scoped: true, PlanWindowID: "w"}
+	if got := read(ctx); len(got) != 3 || got[0].WindowID != "w" || !reflect.DeepEqual(got[0].Days, wantDays[len(wantDays)-1:]) {
+		t.Fatalf("the retained plan behind a scoped cell: %+v", got)
+	}
+	account.QuotaDisplay[0].Windows[1].State = rows.QuotaStateStale
+	account.QuotaDisplay[0].State = rows.QuotaStateStale
+	if got := read(ctx); len(got) != 3 || !reflect.DeepEqual(got[0].Days, wantDays[len(wantDays)-1:]) {
+		t.Fatalf("a kept reading after a quiet failure: %+v", got)
+	}
+	account.QuotaDisplay[0].Windows[1].State = rows.QuotaStateFailed
+	account.QuotaDisplay[0].State = rows.QuotaStateFailed
+	account.QuotaDisplay[0].Cells[1] = rows.QuotaCell{}
+	if got := read(ctx); len(got) != 2 {
+		t.Fatalf("no figure after the long window leaves the display: %+v", got)
+	}
+	account.QuotaDisplay[0].Cells[1] = rows.QuotaCell{WindowID: "w"}
+	observed = now.Add(-2 * time.Hour)
+	if got := read(ctx); len(got) != 2 {
+		t.Fatalf("the ledger ends at a different reading: %+v", got)
+	}
+	observed = now.Add(-time.Hour)
 	t.Setenv("MODELPLAN_HISTORY", "off")
+	if got := read(ctx); len(got) != 2 {
+		t.Fatalf("no retained figure with recording off: %+v", got)
+	}
+	account.ValueState = rows.ValueStateCurrent
+	account.LastFailure = nil
+	account.QuotaDisplay[0].State = rows.QuotaStateNormal
+	account.QuotaDisplay[0].Windows[1].State = rows.QuotaStateNormal
+	groups[codex][0].Account = *account
 	if got := read(ctx); len(got) != 3 || len(got[0].Days) != 0 {
 		t.Fatalf("recording off: %+v", got)
 	}

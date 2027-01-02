@@ -21,9 +21,15 @@ async function open(page,data){
 async function check(page,expired){
  const first=page.locator('.te-quota-home-row').first();
  await expect(first).toContainText('80%');
- // TE keeps the last recorded value but withdraws the countdown at the expiry tick.
- if(expired)await expect(first).not.toContainText(/Resets in|后恢复/);
- else await expect(first).toContainText(/Resets in|后恢复/);
+ // All gives the time alone. Only the session's countdown expires at this tick.
+ const session=first.locator('[data-reading$=":session:18000:main:main"]');
+ const weekly=first.locator('[data-reading$=":weekly:604800:main:main"]');
+ const countdown=/\bin \d|\d.*后/;
+ await expect(session).toHaveCount(1);
+ await expect(weekly).toContainText('80%');
+ await expect(weekly).toContainText(countdown);
+ if(expired)await expect(session).not.toContainText(countdown);
+ else await expect(session).toContainText(countdown);
 }
 async function reports(page){return page.evaluate(()=>window.__messages.filter(m=>m.type==='nextDeadline'));}
 for(const details of [false,true])test(`native tick withdraws elapsed reset countdown (${details?'details':'no details'})`,async({page})=>{
@@ -47,7 +53,7 @@ test('replacement, stale context, hidden and show tick preserve current data',as
  expect((await reports(page)).at(-1).deadlineUnixMs).toBe(String(Date.parse(week)));
  await check(page,false);
  expect(await tick(week,'show')).toBe(true);
- await expect(page.locator('.te-quota-home-row').first()).not.toContainText('Resets in');
+ await expect(page.locator('.te-quota-home-row').first()).not.toContainText(/\bin \d|\d.*后/);
  // The Deck also schedules the tape's next time boundary.
  expect(Number((await reports(page)).at(-1).deadlineUnixMs)).toBeGreaterThan(Date.parse(week));
 });

@@ -1,0 +1,4 @@
+{
+  "en": "{count, plural, one {# model used up} other {# models used up}}",
+  "zh-CN": "{count, plural, other {专项额度用完}}"
+}
