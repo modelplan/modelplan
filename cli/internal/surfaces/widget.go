@@ -142,6 +142,22 @@ func (b *builder) limitedBy(m member, first *rows.Window) member {
 	return m
 }
 
+// Match the credits formatter on the card, including a positive fraction below one.
+func creditAmount(used float64) string {
+	const minimum = 1
+	if used > 0 && used < minimum {
+		return catalogueText(catalogue.Message{Key: "quota.lessThanOne", Params: map[string]any{"amount": strconv.Itoa(minimum)}}).EN
+	}
+	if used < 1000 {
+		return strconv.FormatFloat(math.Round(used*100)/100, 'f', -1, 64)
+	}
+	digits := strconv.FormatFloat(math.Round(used), 'f', 0, 64)
+	for i := len(digits) - 3; i > 0; i -= 3 {
+		digits = digits[:i] + "," + digits[i:]
+	}
+	return digits
+}
+
 // provable is the member with the windows that the native host can prove, the only ones a card lists. The host withholds
 // a card whole, with its menu line, when it cannot prove one window of it (HostVerifiedWindowAdapter).
 func (b *builder) provable(m member) member {
@@ -201,11 +217,18 @@ func (b *builder) proven(m member, w rows.Window) bool {
 func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wire.SurfaceRow {
 	failed := m.State == rows.QuotaStateFailed
 	balance := m.api() && m.account.Credits != nil && m.account.Credits.Balance != nil && *m.account.Credits.Balance >= 0
-	unreadable := failed && m.left == nil && !(balance && b.balanceKept(m))
+	var credits *float64
+	for _, w := range m.account.Windows {
+		if w.UsedCredits != nil && m.display(&w) != nil && (w.DisplayUntil == nil || b.in.Now.Before(*w.DisplayUntil)) {
+			credits = w.UsedCredits
+			break
+		}
+	}
+	unreadable := failed && m.left == nil && credits == nil && !(balance && b.balanceKept(m))
 	showBalance := m.api() && (m.balance() || failed && balance)
 	var speech *wire.SurfaceSpeech
 	if !m.reading {
-		speech = b.speech(m, twin, card)
+		speech = b.speech(m, twin, card, credits)
 	}
 	row := b.base(m, showBalance && !unreadable, speech)
 	row.Plan = twin
@@ -253,6 +276,16 @@ func (b *builder) widgetRow(m member, card *wire.SurfaceCard, twin rows.Text) wi
 	if showBalance {
 		row.Tile, row.Value = wire.SurfaceTileAmount, same(rows.Money(*m.account.Credits, true))
 		row.Detail = text("余额", "Balance") // a real Credits.Balance only; a kept amount keeps the word (#3744)
+		if m.old() {
+			return old(wire.SurfaceTileKept)
+		}
+		caption(row.Detail)
+		return row
+	}
+	if m.left == nil && credits != nil {
+		amount := creditAmount(*credits)
+		row.Tile, row.Value = wire.SurfaceTileAmount, same(amount)
+		row.Detail = catalogueText(catalogue.Message{Key: "widget.monthlyUsed"})
 		if m.old() {
 			return old(wire.SurfaceTileKept)
 		}
@@ -469,7 +502,8 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	if len(c.Windows) != 0 && m.account.ValueState == rows.ValueStateCurrent && m.row.State == rows.StateFresh {
 		for i := range m.account.Windows {
 			w := &m.account.Windows[i]
-			if w.RemainingPercent != nil || w.MCPRemaining != nil || !planWindow(*w) ||
+			// Usage without a cap has a figure of its own, not a missing share.
+			if w.RemainingPercent != nil || w.MCPRemaining != nil || w.UsedCredits != nil || !planWindow(*w) ||
 				w.ObservedAt == nil || w.ObservedAt.After(b.in.Now) || w.ValidUntil == nil || !w.ValidUntil.After(b.in.Now) ||
 				w.ResetsAt != nil && !w.ResetsAt.After(b.in.Now) {
 				continue
@@ -498,7 +532,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 	return c
 }
 
-func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.SurfaceSpeech {
+func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard, credits *float64) *wire.SurfaceSpeech {
 	s := &wire.SurfaceSpeech{Name: m.name, Tag: tag, Running: runningWords(m), NextStep: c.NextStep}
 	// #3206: without a plan-wide window the reading is the engine's headline, one model's or pool's quota. Its parts are
 	// given apart, so that a hidden percentage can be left out here too.
@@ -515,6 +549,16 @@ func (b *builder) speech(m member, tag rows.Text, c *wire.SurfaceCard) *wire.Sur
 		}
 	}
 	switch {
+	case m.left == nil && !m.api() && credits != nil:
+		amount := creditAmount(*credits)
+		s.Value = catalogueText(catalogue.Message{Key: "widget.monthlyCredits", Params: map[string]any{"amount": amount}})
+		if amount == "1" {
+			s.Value = catalogueText(catalogue.Message{Key: "widget.monthlyCredit", Params: map[string]any{"amount": amount}})
+		}
+		s.State = catalogueText(catalogue.Message{Key: "quota.monthlyCredits"})
+		if c.Cause != (rows.Text{}) {
+			s.State = c.Cause
+		}
 	case m.left == nil && c.Cause != (rows.Text{}):
 		s.State = text("读不到额度", "quota can't be read")
 	case m.api() && said == nil:

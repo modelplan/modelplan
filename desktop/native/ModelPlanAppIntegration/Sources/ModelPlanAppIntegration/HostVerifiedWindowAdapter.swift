@@ -177,6 +177,7 @@ enum HostVerifiedWindowError: Error, Equatable {
                 // A forecast is about a current reading only.
                 runOutTimes: row.runOutTimes.filter { provenIDs.contains($0.key) },
                 fullWindowIDs: row.fullWindowIDs.intersection(provenIDs))
+            rows[input.id]?.monthlyCreditsUntil = admitted ? row.monthlyCreditsUntil : nil
             rows[input.id]?.resetNoticeUntil = row.resetNoticeUntil
             // A finished line is indivisible. Reject the whole card if any value in it has
             // lost its proof. Matching the member alone would allow a previous account's text.

@@ -2925,7 +2925,7 @@ struct DockHelpInteraction: Equatable {
         if usesTEWidget || purpose == .production || snapshot != nil || model?.presentationRows[id] != nil {
             return try teCardContent(for: model?.presentationRows[id], previewing: teTapePreview != nil,
                                      now: now, language: preferences.language, revision: application?.snapshot.revision ?? 0,
-                                     links: { currentCardSourceLinks(for: id, at: now) })
+                                     links: { currentCardSourceLinks(for: id, at: now) }, tape: teTapePreview)
         }
         var projected = memberSafePreferences.applying(to: input)
         projected.name = projected.duplicateDisplayName

@@ -13,7 +13,7 @@ extension EngineDockMenuApplication {
 
 extension StaticDockPreviewHost {
     func teCardContent(for row: DockContentRow?, previewing: Bool, now: Date, language: SettingsLanguage,
-                       revision: UInt64, links: () -> [DockCardLink]) throws -> DockCardContent? {
+                       revision: UInt64, links: () -> [DockCardLink], tape: Date? = nil) throws -> DockCardContent? {
         guard let row else { return nil }
         // A late timer must never redraw a finished line past its own window's proof.
         if let card = previewing ? row.previewCard : row.surfaceCard, card.windows.allSatisfy({ window in
@@ -23,7 +23,8 @@ extension StaticDockPreviewHost {
             }
             return DockInstrumentProjection.admittedRemaining(fact, in: row.input, now: now) != nil
         }) {
-            return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links())
+            return try teCardContent(card, row: row, now: now, language: language, revision: revision, links: links(),
+                                     at: previewing ? tape ?? now : now)
         }
         // The public notice has its own member, plan and lifetime. A missing
         // private answer must not take the notice or its sources with it.
@@ -42,7 +43,7 @@ extension StaticDockPreviewHost {
     }
 
     func teCardContent(_ card: WireSurfaceCard, row: DockContentRow, now: Date, language: SettingsLanguage,
-                       revision: UInt64, links: [DockCardLink]) throws -> DockCardContent {
+                       revision: UInt64, links: [DockCardLink], at: Date? = nil) throws -> DockCardContent {
         func words(_ text: RowsText) -> String { language == .english ? text.en : text.zh }
         let id = row.input.id
         let state = DockCardReadingState(rawValue: card.readingState)
@@ -51,7 +52,17 @@ extension StaticDockPreviewHost {
         let pinnedAge = card.windows.first { $0.windowId == pinned }?.hover?.age
         let basis = state == .stale ? pinnedAge ?? card.basis : card.basis
         let lastOK = words(card.lastOk)
-        var lines = teCardLines(conclusion: words(card.conclusion), reason: words(basis),
+        // Usage without a cap is not a quota, so the engine's card carries no figure for it. The amount is the
+        // admitted row's, and it ends at the window's own reset.
+        let monthly = state != .loading && state != .error && (at ?? now) < (row.monthlyCreditsUntil ?? .distantFuture)
+            ? row.additionalRows.first { $0.id == "monthly-credits" } : nil
+        var conclusion = words(card.conclusion), reason = words(basis)
+        // A "?" line asks the user to act and keeps its place; the amount then stands below it.
+        if let monthly, card.windows.isEmpty, !conclusion.hasPrefix("? ") {
+            if state == .errorLastGood { reason = conclusion }
+            conclusion = monthly.value
+        }
+        var lines = teCardLines(conclusion: conclusion, reason: reason,
                                 step: words(card.guidance), cooldownStep: card.cooldownGuidance.map(words),
                                 failureID: failureID, language: language)
         for window in card.windows {
@@ -70,6 +81,7 @@ extension StaticDockPreviewHost {
             lines.append(.init(id: "reserve", kind: .reserve, label: words(reserve.name),
                                value: words(reserve.value), detail: words(reserve.expiry)))
         }
+        if let monthly, conclusion != monthly.value { lines.append(monthly) }
         lines += row.resetNotices(at: now)
         // A kept reading of a failed read still has a hatched bar, so its card names the peak too.
         if state != .loading, state != .error, let peak = row.peaks.first(where: {
@@ -91,7 +103,7 @@ extension StaticDockPreviewHost {
             content.teLastOK = lastOK
         }
         content.teDimmed = card.dimmed
-        content.teDimmedHeadline = card.dimmedHeadline
+        content.teDimmedHeadline = card.dimmedHeadline || card.dimmed && conclusion == monthly?.value
         content.teWrapBasis = card.wrapBasis
         content.teMainRowID = card.mainWindowId.map { "quota:" + $0 }
         let quota = words(card.legendQuota), time = words(card.legendTime)

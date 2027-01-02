@@ -12,6 +12,8 @@ import { observation } from './observation.js';
 import { expiredStatus, sharedKeySuffix } from './quota-events.js';
 import { columnCells, columnRead, displayedWindow, lapsesAt, longColumn, monthlyQuota, PAGE_SIZE, planWide, type QuotaRow, type QuotaWindow } from './quota.js';
 import { previewConclusion, detailWindows, gapStart, overviewSlots } from './quota-preview.js';
+import { quotaCreditUsed, quotaCreditsUsed, quotaLessThanOne, quotaMonthlyUsage, quotaMonthlyUsageOne, quotaNoLimit } from '../../generated/catalogue.js';
+import { usageOnly } from './quota.js';
 import { readEmpty, tapeEventTime } from './tape.js';
 import type { QuotaDisplayContext } from './quota-context.js';
 import { projectQuotaHistory } from './quota-history.js';
@@ -162,21 +164,34 @@ const windowNote = (c: QuotaDisplayContext, window: QuotaWindow, row: QuotaRow, 
 type Reserve = QuotaRow['reserve'];
 
 /** Q2, D943: a subscription that lost its last valid reading. The number place holds one inverted "?"; no "!", no bar, no time. */
-const lostReading = (row: QuotaRow) => row.failed && !row.display.balance && row.windows.every(window => window.remaining === null);
+const lostReading = (row: QuotaRow) => row.failed && !row.display.balance &&
+  row.windows.every(window => window.remaining === null && window.wire.usedCredits == null);
 export function quotaPlan(c: QuotaDisplayContext, row: QuotaRow, now: number) {
   const plan = row.account?.plan.name ? c.local(row.account.plan.name) : '';
   const billing = row.account?.kind === 'api' && !row.display.balance ? c.text('payAsYouGo') : '';
   return observe(c, row, now) || billing || plan;
 }
 
+function monthlyCredits(c: QuotaDisplayContext, window: QuotaWindow, now: number, overview = false) {
+  const { usedCredits } = window.wire;
+  if (usedCredits == null || window.reset <= now + c.readingOffset || Date.parse(window.wire.displayUntil ?? '') <= now) return '';
+  const locale = c.appearance.locale;
+  const minimum = 1;
+  const amount = usedCredits > 0 && usedCredits < minimum ? quotaLessThanOne(locale, { amount: String(minimum) }) :
+    new Intl.NumberFormat(locale, { maximumFractionDigits: usedCredits < 1000 ? 2 : 0 }).format(usedCredits);
+  if (overview) return amount === '1' ? quotaMonthlyUsageOne(locale, { amount }) : quotaMonthlyUsage(locale, { amount });
+  return amount === '1' ? quotaCreditUsed(locale, { amount }) : quotaCreditsUsed(locale, { amount });
+}
+
 export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: QuotaRow, now: number, emphasized: boolean) {
   const count = callsLeft(c, window, row, now);
   const label = c.local(window.wire.label);
+  const credits = monthlyCredits(c, window, now);
   const verdict = quotaVerdict(c, row, now, window.wire.id);
-  const pace = verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now));
+  const pace = credits || (verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now)));
   const [note, basis = ''] = pace.split(/ ?[（(]/);
   return { name: count ?? (window.wire.durationSeconds === 18000 && planWide(window) && window.wire.role === 'session' && !teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, label) ? words.quotaFive(c.appearance.locale) : label),
-    verdict, muted: !!count && (row.stale || window.stale),
+    verdict, muted: !!(count || credits) && (row.stale || window.stale),
     period: window.wire.durationSeconds === 2592000 ? words.quotaMonthPeriod(c.appearance.locale) :
       teWindowPeriod(c.appearance.locale, window.wire.durationSeconds, verdict ? undefined : label), pace, note, basis: basis.replace(/[）)]$/, ''),
     reading: projectValue(c, window, row, now, false, emphasized) };
@@ -254,7 +269,11 @@ export function projectQuotaRows(c: QuotaDisplayContext, selected: QuotaRow | un
     }
     const verdict = quotaVerdict(c, row, now);
     const { slots, extra, tightest } = overviewSlots(row, now, now + c.readingOffset, !row.display.conclusion && !row.stale && !row.failed);
-    return { ...summary, kind: 'overview', lost: lostReading(row),
+    const creditWindow = row.windows.find(window => window.wire.usedCredits != null);
+    const amount = creditWindow && monthlyCredits(c, creditWindow, now, true);
+    const credits = amount && creditWindow ? { amount, muted: row.stale || creditWindow.stale,
+      noLimit: usageOnly(row) ? quotaNoLimit(c.appearance.locale) : '' } : undefined;
+    return { ...summary, kind: 'overview', lost: lostReading(row) || !!creditWindow && row.failed, credits,
       cells: slots.map((window, index) => projectValue(c, window, row, now, cellLabel(window, index), window === tightest,
         '', index === 1 || (!!slots[1] && slots[1].remaining !== null))),
       extra: extra ? projectValue(c, extra, row, now, true, !tightest || !slots.includes(tightest), '', true) : undefined,

@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: MIT
-import { quotaTapePreview, quotaTapeQuotaLeft, summaryReadersOff } from '../../generated/catalogue.js';
+import { quotaNoLimit, quotaTapePreview, quotaTapeQuotaLeft, summaryReadersOff } from '../../generated/catalogue.js';
 import { teCommonWords, teRangeNames } from '../strings/te/common.js';
 import { teEdgeWords, teForecastBasis, teGapSpan, teGlanceConclusion, teMomentWords, tePayAsYouGo, teQuotaWords, teReturnWindow, teTapeLegend, teTapeWords, teWindowWord, teQuotaNoun, teSelectedQuotaHeading } from '../strings/te/quota.js';
 import { confirmedReset, isTapeEstimate, keptAfterFailure, quotaEvents, tapeConclusion } from './events.js';
 import { expiredHeading, tapeEventMark } from './quota-events.js';
 import { consentPanel } from './quota-consent.js';
 import { projectFailure } from './quota-failure.js';
-import { planWide, PAGE_SIZE, type QuotaRow, type QuotaWindow } from './quota.js';
+import { planWide, PAGE_SIZE, usageOnly, type QuotaRow, type QuotaWindow } from './quota.js';
 import { gapCoverage, gapStart, meteredAt } from './quota-preview.js';
 import { projectTape, readEmpty, tapeEventTime, tapeNoteText, type Moment, type MomentFact, type TapeView } from './tape.js';
 import type { QuotaDisplayContext, QuotaContext } from './quota-context.js';
@@ -138,7 +138,8 @@ export function projectConclusion(c: QuotaDisplayContext, selected: QuotaRow | u
     ? confirmedReset(c.pages.tape, selected ? [selected] : c.rows, now) : undefined;
   const event = reset ? undefined : upcoming;
   const noticeHeading = notice && (named ? expiredHeading(c, old) : c.local(selected ? teSelectedQuotaHeading(notice.heading) : notice.heading));
-  const fallback = noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
+  const noLimit = (scope ? [scope] : c.rows).every(usageOnly);
+  const fallback = noLimit ? quotaNoLimit(locale) : noticeHeading ?? (unreadable ? words.unreadNow : headline ? c.local(headline.text) :
     unavailable ? events.unavailable :
       events.none(teRangeNames[locale][c.range], c.range === 'today'));
   const eventName = reset ? c.local(reset.row.row.name) : event && c.local(event.row.row.name);

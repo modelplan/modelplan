@@ -2,10 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, historyOfSessions, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
-import { openDeck, scene, sub } from '../quota-states-fixture.mjs';
+import { NOW, openDeck, scene, sub, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -46,7 +47,7 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day', load = {}) {
+async function open(page, theme = 'day', load = {}, send = commands()) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -54,7 +55,6 @@ async function open(page, theme = 'day', load = {}) {
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   await page.goto('/?skin=te&pageId=' + pageId);
-  const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -369,6 +369,50 @@ for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, '
     await expect(page.locator('.te-tape-preview .te-tape-plate')).toHaveText('14:00');
     await expect(row.locator('[data-role=quota-verdict]')).toBeEmpty();
     await expect(row).not.toContainText(words.bonus);
+  });
+}
+
+for (const locale of ['en', 'zh-CN']) {
+  test(`#4637: monthly credits fit the long column and leave the week and next row clear (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } }, rawCommands());
+    await page.clock.setFixedTime(new Date(NOW));
+    for (const [usedCredits, amount, mixed] of [
+      [12.5, '12.5', false], [19614.375, '19,614', false], [1, '1', false],
+      [12.5, '12.5', true], [19614.375, '19,614', true],
+    ]) {
+      const windows = mixed ? [win('five', { left: 9 }), win('week', { left: usedCredits === 12.5 ? 42 : 100 })] : [];
+      const first = sub('codex', { windows });
+      const display = withQuotaDisplay(scene(mixed ? [first, sub('claude')] : [first]).data);
+      const shown = display.projection.rows[0].accounts[0];
+      shown.windows.push({ id: 'month', role: 'monthly', durationSeconds: null, label: { en: 'Monthly', zh: '每月' },
+        limitKey: 'credits', poolKey: 'main', remainingPercent: null, usedCredits, resetMode: 'fixed', current: true,
+        observedAt: shown.observedAt, validUntil: shown.freshUntil, resetsAt: shown.freshUntil, displayUntil: shown.freshUntil });
+      for (const verdict of shown.quotaDisplay) {
+        verdict.windows.push({ id: 'month', state: 'normal' });
+        if (!mixed) verdict.state = 'normal';
+      }
+      expect(await receive('display', { data: display })).toBe(true);
+      const credits = page.locator('.te-monthly-credits');
+      const unit = usedCredits === 1 ? 'credit' : 'credits';
+      await expect(credits).toHaveText(locale === 'en' ? `${amount} ${unit} this month` : `本月 ${amount} 点数`);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await cutLines(credits)).toEqual([]);
+      const box = await credits.boundingBox();
+      const row = await page.locator('.te-quota-home-row').first().boundingBox();
+      expect(box.y).toBeGreaterThan(row.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(row.y + row.height);
+      if (mixed) {
+        const cell = credits.locator('..');
+        const number = await cell.locator('[data-role=reading-number]').boundingBox();
+        const bar = await cell.locator('.te-bar').boundingBox();
+        const reset = await cell.locator('.te-value small').boundingBox();
+        const next = await page.locator('.te-quota-home-row').nth(1).boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(number.x + number.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+        expect(bar.y + bar.height).toBeLessThanOrEqual(reset.y);
+        expect(reset.y + reset.height).toBeLessThanOrEqual(next.y);
+      }
+    }
   });
 }
 

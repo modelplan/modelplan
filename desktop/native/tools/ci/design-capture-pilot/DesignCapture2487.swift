@@ -437,7 +437,11 @@ extension G1SettingsJourneys {
                     rows[0]["accounts"] = accounts
                 }
             }
-            if !kept {
+            // A supplied snapshot can have a live or retained reading on any of the unread routes.
+            let hasReading = given?.projection.rows.contains { row in
+                row.accounts.contains { $0.valueState == .current || $0.valueState == .retained }
+            } == true
+            if !kept && !hasReading {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
                 let row = try XCTUnwrap(rows.first)
                 var failure = try XCTUnwrap(row["reason"] as? [String: Any])
@@ -541,19 +545,28 @@ extension G1SettingsJourneys {
         data.removeValue(forKey: "details")
         data.removeValue(forKey: "history")
         var subscriptions: [[String: Any]] = []
+        var cardDetails: [[String: Any]] = []
         for row in rows {
             for account in try XCTUnwrap(row["accounts"] as? [[String: Any]]) {
                 if let ref = account["subscriptionRef"] as? String {
                     let tool = try XCTUnwrap(row["id"] as? String)
                     let member: [String: Any] = ["tool": tool, "account": account]
                     subscriptions.append(["subscriptionRef": ref, "accounts": [member]])
+                    // The Deck reads banked resets from the verified subscription details.
+                    if given != nil, let cards = account["resetCards"] as? [String: Any] {
+                        cardDetails.append(["subscriptionRef": ref, "resetCards": cards, "today": [], "resetCounts": []])
+                    }
                 }
             }
         }
         data["subscriptions"] = subscriptions
+        if !cardDetails.isEmpty {
+            data["details"] = ["version": 1, "sources": [], "subscriptions": cardDetails, "sessions": [],
+                               "sessionCoverage": "synthetic", "resetEvents": [], "alerts": []] as [String: Any]
+        }
         let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
         XCTAssertEqual(result.projection.invalidRowCount, 0)
-        XCTAssertEqual(result.projection.rows.count, quotaRows == nil ? 1 : rows.count)
+        XCTAssertEqual(result.projection.rows.count, given?.projection.rows.count ?? (quotaRows == nil ? 1 : rows.count))
         if area.hasPrefix("mcp-") {
             XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
         }

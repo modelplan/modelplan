@@ -229,11 +229,11 @@ func buildCandidate(in Input, c *candidate) Row {
 				continue
 			}
 			anyCurrent = true
-			percent := false
+			usage := false
 			for _, w := range a.Windows {
-				percent = percent || w.RemainingPercent != nil
+				usage = usage || w.hasValue()
 			}
-			balanceOnly = balanceOnly && a.Credits != nil && !percent
+			balanceOnly = balanceOnly && a.Credits != nil && !usage
 		}
 		f.UsageNotReported = anyCurrent && balanceOnly
 		for _, a := range row.Accounts {
