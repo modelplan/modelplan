@@ -15,12 +15,16 @@ import ModelPlanWire
     private let chinese: Bool
     private let zaiMarkEnabled: Bool
     private let showsNumbers: Bool
+    /// The pause, while Find holds a paused bar on screen (#4671). The empty tile then shows the widget's own mark, dimmed,
+    /// without the dots and the word of a first read, and VoiceOver says this sentence.
+    private let paused: String?
 
-    init(_ surface: WireSurface, chinese: Bool, zaiMarkEnabled: Bool, showsPercentages: Bool = true) {
+    init(_ surface: WireSurface, chinese: Bool, zaiMarkEnabled: Bool, showsPercentages: Bool = true, paused: String? = nil) {
         rows = surface.rows
         self.chinese = chinese
         self.zaiMarkEnabled = zaiMarkEnabled
         showsNumbers = showsPercentages
+        self.paused = paused
     }
 
     /// The tiles there are, their order and what stands on them, all from this one answer.
@@ -35,6 +39,7 @@ import ModelPlanWire
     private func words(_ text: RowsText) -> String { chinese ? text.zh : text.en }
 
     private func fact(_ row: WireSurfaceRow) -> TEWidgetTiles.Fact {
+        if let paused, row.kind == .reading { return .init(tile: .empty, spoken: paused) }
         let tile: TEWidgetTiles.Tile = row.kind == .rest ? .rest : row.memberId.isEmpty ? .empty : .subscription(row.memberId)
         // Numbers of the moment: not a kept one, and none while the tile waits or cannot be read.
         let current = row.tile == .normal || row.tile == .usedUp || row.tile == .paidUse || row.tile == .amount
@@ -71,6 +76,12 @@ import ModelPlanWire
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSBezierPath(rect: rect).addClip()
+        if paused != nil, row.kind == .reading {
+            StaticDockPreviewHost.teWidgetTopMark?.draw(in: CGRect(x: x + at.markCenter.x - at.markSide / 2,
+                    y: y + at.markCenter.y - at.markSide / 2, width: at.markSide, height: at.markSide),
+                from: .zero, operation: .sourceOver, fraction: TEQuotaInk.dimmedMark, respectFlipped: true, hints: nil)
+            return ink.lines
+        }
         func write(_ value: String, _ place: TEWidgetTileLayout.Text, width: CGFloat? = nil, color: NSColor = TEQuotaInk.muted,
                    bold: Bool = false, align: TEQuotaInk.Align = .left) {
             ink.fitted(value, x: x + place.x, baseline: y + place.baseline, width: width ?? place.width, sizes: place.sizes,

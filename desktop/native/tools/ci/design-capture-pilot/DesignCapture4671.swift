@@ -90,7 +90,7 @@ import ModelPlanWire
         menu.performActionForItem(at: menu.index(of: item))
         try await wait("the dimming") { app.spotlight.phase == .shown }
         XCTAssertTrue(dock.presentationSuspendedForChecks, "the bar is back, still held by the pause")
-        try assertNoReading(view)
+        try assertPausedFace(view, locale.language)
 
         var frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         let dimmed = try desktop(try draw(view), at: frame)
@@ -102,7 +102,7 @@ import ModelPlanWire
         try await wait("the end of the dimming") { app.spotlight.phase == .idle }
         XCTAssertTrue(dock.presentationSuspendedForChecks, "the bar stays on screen")
         XCTAssertEqual(dock.edgePresentation?.state, .expanded)
-        try assertNoReading(view)
+        try assertPausedFace(view, locale.language)
         frame = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
         let after = try desktop(try draw(view), at: frame)
         try write(try XCTUnwrap(after.makeImage()), to: out.appendingPathComponent("find-paused-after-\(suffix)"))
@@ -118,13 +118,17 @@ import ModelPlanWire
         app.liveStatusMenu?.items.first { $0.accessibilityIdentifier() == "status.findQuotaWidget" }
     }
 
-    /// No figure of any reading: the bar's one tile has no number, and nothing it paints has a digit.
-    private func assertNoReading(_ view: DockInstrumentView) throws {
+    /// The bar states the pause and nothing else: its one tile has no number and no word, VoiceOver says the pause,
+    /// and nothing it paints has a digit or the word of a first read.
+    private func assertPausedFace(_ view: DockInstrumentView, _ language: SettingsLanguage) throws {
         XCTAssertEqual(view.teTilesForChecks.map(\.tile), [.empty])
         XCTAssertNil(view.teTilesForChecks.first?.number)
+        XCTAssertEqual(view.teTilesForChecks.map(\.word), [""])
+        XCTAssertEqual(view.teTilesForChecks.map(\.spoken), [EngineRowsText.paused.value(language)])
         let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
         let painted = view.teStringsPaintedForChecks { view.cacheDisplay(in: view.bounds, to: image) }
         XCTAssertEqual(painted.filter { $0.rangeOfCharacter(from: .decimalDigits) != nil }, [])
+        XCTAssertEqual(painted.filter { $0.contains("Reading") || $0.contains("读取中") }, [])
     }
 
     /// The spotlight's own view with the geometry the app gave its surface, drawn alone so it can lie on the desktop.

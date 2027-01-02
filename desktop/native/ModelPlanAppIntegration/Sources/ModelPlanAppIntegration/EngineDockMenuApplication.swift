@@ -1142,10 +1142,10 @@ struct StatusNoticePresentation {
     }
 
     func allowDockPresentation(forFind: Bool = false) {
-        // No Quota Gauges before the first run was shown. Find (#4671) also brings back a paused bar, which shows no reading.
+        // No Quota Gauges before the first run was shown. Find (#4671) also brings back a paused bar: no reading, no first read.
         guard forFind || settingsAvailable, !onboardingUnresolved, !setupActive,
               forFind || !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
-        composition.dock.setPresentationAllowed(true)
+        composition.dock.shownForFind = forFind; composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
     }
     /// The saved mark is known: a set-up profile gets its widget, a first run keeps it away through `setupActive`.

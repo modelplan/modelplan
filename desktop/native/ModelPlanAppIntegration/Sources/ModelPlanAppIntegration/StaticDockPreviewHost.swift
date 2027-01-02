@@ -576,7 +576,7 @@ struct DockHelpInteraction: Equatable {
     /// end-of-tracking notice, so a missed close callback never keeps the widget from collapsing.
     var menuOpenForChecks: Bool { menuOpen }
     private var menuEndObserver: NSObjectProtocol?
-    private(set) var lifecycleSuspended = false
+    private(set) var lifecycleSuspended = false; var shownForFind = false // a held bar that Find brought back (#4671)
     private var sliverPrepared = false
     private var preparedSliverGeometrySize: CGSize?
     private var rebuildPending = false
@@ -590,7 +590,7 @@ struct DockHelpInteraction: Equatable {
         /// A reset can be confirmed while the shown numbers stay the same (the display had already moved on).
         let refills: [String: TEWidgetRefillFact]
         let catalogue: String
-        let menuStatusLines: [String]?, emptyText: String?
+        let menuStatusLines: [String]?, emptyText: String?, pauseFace: String?
         let notices: [String: DockNotice]
         let display: DockDisplayArea?
         let backingScale: Int
@@ -1353,12 +1353,12 @@ struct DockHelpInteraction: Equatable {
         rebuild()
     }
     func pauseForLifecycle() {
-        lifecycleSuspended = true
+        lifecycleSuspended = true; shownForFind = false
         dockView.forgetTERefills()
         NotificationCenter.default.post(name: LivePrivateMenus.lifecyclePause, object: self)
         setPresentationAllowed(false)
     }
-    func resumeFromLifecycle() { lifecycleSuspended = false }
+    func resumeFromLifecycle() { lifecycleSuspended = false; shownForFind = false }
     /// Whether the widget may be on screen now (checks only).
     var presentationPermittedForChecks: Bool { permitted && !lifecycleSuspended }
     /// The widget is on screen while the lifecycle holds it (checks only).
@@ -1506,7 +1506,7 @@ struct DockHelpInteraction: Equatable {
         let refills = next.presentationRows.compactMapValues(\.widgetRefill)
         var passKey: PassKey?
         if carriedTo == nil {
-            passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText,
+            passKey = PassKey(rows: rows, refills: refills, catalogue: key, menuStatusLines: content.menuStatusLines, emptyText: content.emptyText, pauseFace: shownForFind ? statedSuspension.value(preferences.language) : nil,
                               notices: presentationNotices, display: display, backingScale: backingScale,
                               preferences: try? Self.passKeyEncoder.encode(passPreferences),
                               surface: usesTEWidget ? try? Self.passKeyEncoder.encode(teWidgetSurface(rows, next)) : nil)
@@ -1555,7 +1555,7 @@ struct DockHelpInteraction: Equatable {
             let surface = teWidgetSurface(samples, next)
             let layout = TEWidgetLayout(side: side, count: surface.rows.count, horizontal: horizontal)
             let tiles = TEWidgetTileFace(surface, chinese: oriented.language == .chinese, zaiMarkEnabled: view.zaiMarkEnabled,
-                                         showsPercentages: oriented.showPercentages).tiles
+                                         showsPercentages: oriented.showPercentages, paused: shownForFind ? statedSuspension.value(oriented.language) : nil).tiles
             let canPlay = view === dockView && !teWindowOpen && teTapePreview == nil
                 && !changedWhilePressed && !edge.isBackgroundPressed
             try view.applyTEWidget(tiles, rows: samples, layout: layout,

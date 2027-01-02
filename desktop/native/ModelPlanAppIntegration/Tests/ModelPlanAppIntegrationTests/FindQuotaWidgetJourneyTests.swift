@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
-import ModelPlanDock
+@_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -507,8 +507,29 @@ private actor D56SyntheticEngine: EngineClient {
         try await wait { dock.edgePresentation?.state == .sliver }
     }
 
+    /// What the bar paints as text now.
+    private func painted(_ view: DockInstrumentView) throws -> [String] {
+        let image = try XCTUnwrap(view.bitmapImageRepForCachingDisplay(in: view.bounds))
+        return view.teStringsPaintedForChecks { view.cacheDisplay(in: view.bounds, to: image) }
+    }
+
+    /// A lock between the Find request and its first run: the request is cancelled, so it brings no bar back.
+    func testFindEndedByALockBeforeItRunsLeavesTheBarOffScreen() async throws {
+        let locks = NotificationCenter()
+        let app = try await make(profile())
+        try await start(app, locks: locks)
+        let dock = app.composition.dock
+        app.findQuotaWidget()
+        locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+        XCTAssertTrue(app.lifecyclePaused, "the lock landed before the request first ran")
+        XCTAssertEqual(app.spotlight.lastEnd, .withdrawn)
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertFalse(dock.presentationSuspendedForChecks, "the ended request switched nothing on")
+        XCTAssertFalse(dock.presentationPermittedForChecks)
+    }
+
     /// Find runs while readings are paused: the pause took the bar off screen, and Find brings it back stating the
-    /// pause, with no reading. The line is enabled and the shortcut does the same.
+    /// pause, with no reading and no word of a first read. The line is enabled and the shortcut does the same.
     func testD56FindRunsWhileReadingsArePaused() async throws {
         let locks = NotificationCenter(), registrar = D56ShortcutRegistrar()
         let app = try await make(profile(), registrar: registrar)
@@ -528,12 +549,19 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertEqual(try surface(app).shown?.displayID, "primary")
         XCTAssertEqual(try XCTUnwrap(try dock.emptyCardContent()).rows.map(\.value), ["Readings paused"])
         XCTAssertEqual(app.composition.presentedContent.snapshot.inputs.count, 0, "no reading comes back")
+        XCTAssertEqual(try painted(dock.dockView).filter { $0.contains("Reading") || $0.contains("读取中") }, [])
+        XCTAssertEqual(dock.dockView.teTilesForChecks.map(\.spoken), ["Readings paused"])
         try await wait { app.spotlight.phase == .idle }
         XCTAssertEqual(app.spotlight.lastEnd, .timeout)
 
         registrar.onPress?(.toggleDock)
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(app.spotlight.shownCount, 2)
+
+        // The way back: once the lifecycle lets the bar go, the paused face goes too.
+        dock.resumeFromLifecycle()
+        dock.setPresentationAllowed(true)
+        XCTAssertFalse(dock.dockView.teTilesForChecks.contains { $0.spoken == "Readings paused" })
     }
 
     func testD56ReduceMotionDimsAndRestoresWithoutFades() async throws {
