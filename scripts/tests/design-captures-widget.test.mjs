@@ -102,13 +102,14 @@ test("the widget state scenario names a test of its harness, and every picture t
   const dated = [...harness.matchAll(/LostCard\(name: "([a-z-]+)"/g)].map((m) => m[1]);
   // The card of an empty widget is named after its scene, like every other card.
   assert.equal(harness.split('"card-states-\\(scene.name)-\\(finish.name)-\\(locale).png"').length - 1, 3);
-  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 39, 2, 6]);
+  assert.deepEqual([widgets.length, cards.length, dated.length, emptyCards.length], [11, 42, 2, 6]);
   assert.ok(cards.includes("counted-used-up"));
   for (const name of ["long-names", "lasts", "deck-overlap"]) assert.ok(cards.includes(name), name);
   for (const name of ["kept-balance", "kept-balance-recent", "kept-balance-yesterday", "kept-balance-dated",
     "daily-only", "named-window"]) assert.ok(cards.includes(name), name);
   for (const name of ["monthly-only", "monthly-lasts", "monthly-old", "monthly-old-alone",
-    "monthly-old-week-old", "fallback-five-hour", "fallback-daily", "fallback-named"]) {
+    "monthly-old-week-old", "monthly-old-no-window",
+    "monthly-old-yesterday", "monthly-old-hours", "fallback-five-hour", "fallback-daily", "fallback-named"]) {
     assert.ok(cards.includes(name), name);
   }
   const of = (first, ...lists) => lists.reduce((names, list) => names.flatMap((name) => list.map((part) => `${name}-${part}`)), [first]).map((name) => `${name}.png`);

@@ -305,6 +305,21 @@ func scenes() []scene {
 	oldBoth.windows = []rows.WindowInput{oldMonth.windows[0], oldMonth.windows[1]}
 	oldBoth.windows[1].ObservedAt = in(-40 * time.Minute)
 	out = append(out, scene{Name: "monthly_credits_old_week_old", input: []sub{oldBoth}})
+	// A week-only reply, then the week's reset: no quota to draw, and the month is older than the account's reading.
+	noWindow := oldMonth
+	noWindow.age = 15 * time.Minute
+	noWindow.windows = []rows.WindowInput{week(70, -10*time.Minute), oldMonth.windows[1]}
+	noWindow.windows[1].ObservedAt = in(-40 * time.Minute)
+	out = append(out, scene{Name: "monthly_credits_old_no_window", input: []sub{noWindow}})
+	// One credit read yesterday, and an amount read hours ago today.
+	yesterday := oldMonth
+	yesterday.windows = []rows.WindowInput{oldMonth.windows[0], oldMonth.windows[1]}
+	yesterday.windows[1].UsedCredits, yesterday.windows[1].ObservedAt = ptr(1.0), in(-20*time.Hour)
+	out = append(out, scene{Name: "monthly_credits_old_yesterday", input: []sub{yesterday}})
+	hoursAgo := oldMonth
+	hoursAgo.windows = []rows.WindowInput{oldMonth.windows[0], oldMonth.windows[1]}
+	hoursAgo.windows[1].ObservedAt = in(-2 * time.Hour)
+	out = append(out, scene{Name: "monthly_credits_old_hours", input: []sub{hoursAgo}})
 	// Keep the Deck and hover card on the same engine readings.
 	count := func(left float64, calls int64) rows.WindowInput {
 		w := mcp(left, 9*day)

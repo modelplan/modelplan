@@ -827,15 +827,19 @@ struct WidgetTableRow: Decodable {
                                 if scene.name == "monthly-old" {
                                     let row = try WidgetTableRow.row("card-monthly-amount-old")
                                     words = english ? row.en : row.zh
+                                } else if scene.name == "monthly-old-yesterday" || scene.name == "monthly-old-hours" {
+                                    // The week is read now: only the month's line is old.
+                                    XCTAssertFalse(answer.windows.isEmpty)
+                                    XCTAssertFalse(answer.dimmed)
                                 } else {
                                     // The headline and the line under it are the engine's, never the month's amount.
                                     let title = english ? answer.conclusion.en : answer.conclusion.zh
                                     let basis = english ? answer.basis.en : answer.basis.zh
                                     try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
-                                    // A week that is old too greys the card and keeps its own, later reading time.
-                                    let weekIsOld = scene.name == "monthly-old-week-old"
-                                    XCTAssertEqual(answer.windows.isEmpty, !weekIsOld)
-                                    XCTAssertEqual(answer.dimmed, weekIsOld)
+                                    // A week that is old too greys the card and keeps its own, later reading time. So does
+                                    // an old card with no quota left, whose account was read after the month.
+                                    XCTAssertEqual(answer.windows.isEmpty, scene.name != "monthly-old-week-old")
+                                    XCTAssertEqual(answer.dimmed, scene.name != "monthly-old-alone")
                                     XCTAssertNotEqual(answer.basis.en, old.read.en)
                                 }
                                 // The month's line is a row of its own, under the card's rows.
@@ -1028,9 +1032,13 @@ struct WidgetTableRow: Decodable {
             ("monthly-only", .table("card-monthly-only")),
             ("monthly-lasts", .table("card-monthly-only")),
             ("monthly-old", .table("card-monthly-amount-old")),
-            // No state row holds these two: the old month with no quota above it, and under a week that is old too (#4697).
+            // No state row holds these: the old month with no quota above it, under a week that is old too, on an old card
+            // with no quota left, and read yesterday or hours ago (#4697).
             ("monthly-old-alone", .engine("monthly_credits_old_alone")),
             ("monthly-old-week-old", .engine("monthly_credits_old_week_old")),
+            ("monthly-old-no-window", .engine("monthly_credits_old_no_window")),
+            ("monthly-old-yesterday", .engine("monthly_credits_old_yesterday")),
+            ("monthly-old-hours", .engine("monthly_credits_old_hours")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),

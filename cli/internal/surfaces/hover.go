@@ -843,11 +843,12 @@ func hoverName(m member, w *rows.Window) rows.Text {
 
 // oldMonthly is the month's amount of credits with its own reading time, once the verdict holds that window as old,
 // whatever the week of the same account says (#4697). It is a line below the quotas, also where the card has none of
-// them: only a card that is old as a whole keeps the amount in its headline, which it greys and dates. The account's
-// own verdict is asked, as provable leaves an old window out of the member.
+// them. A card that is old as a whole keeps the amount in its headline, which it greys and dates by the account's
+// reading: only an amount read with it, not one read before it. The account's own verdict is asked, as provable leaves
+// an old window out of the member.
 func (b *builder) oldMonthly(m member, c *wire.SurfaceCard) *wire.SurfaceOldAmount {
 	headline := len(c.Windows) == 0 && !strings.HasPrefix(c.Conclusion.EN, "? ")
-	if headline && c.Dimmed || c.ReadingState == "loading" || c.ReadingState == "error" {
+	if c.ReadingState == "loading" || c.ReadingState == "error" {
 		return nil
 	}
 	live := b.readingClock()
@@ -861,7 +862,8 @@ func (b *builder) oldMonthly(m member, c *wire.SurfaceCard) *wire.SurfaceOldAmou
 			end = w.ResetsAt
 		}
 		old := slices.ContainsFunc(verdict.Windows, func(d rows.QuotaWindowDisplay) bool { return d.ID == w.ID && kept(&d) })
-		if !old || end != nil && !end.After(b.in.Now) {
+		before := w.ObservedAt != nil && m.account.ObservedAt != nil && w.ObservedAt.Before(*m.account.ObservedAt)
+		if !old || end != nil && !end.After(b.in.Now) || headline && c.Dimmed && !before {
 			return nil
 		}
 		read := message(catalogue.Message{Key: "hover.unknownReadTime"})
