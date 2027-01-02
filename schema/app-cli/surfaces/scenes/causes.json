@@ -1,0 +1,1527 @@
+{
+  "name": "causes",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "claude",
+        "kind": "tool",
+        "order": 0,
+        "name": {
+          "en": "Claude Code",
+          "zh": "Claude Code"
+        },
+        "vendorKey": "claude",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "failed",
+        "reason": {
+          "code": "http_403",
+          "class": "user_must_act",
+          "text": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          }
+        },
+        "nextStep": {
+          "action": "refresh",
+          "text": {
+            "en": "The provider denied the request; check the account's access there",
+            "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": "0000000000000003",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-11T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "http_403",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "No permission to read",
+                "zh": "没有读取权限"
+              },
+              "action": "refresh",
+              "nextStep": {
+                "en": "The provider denied the request; check the account's access there",
+                "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      },
+      {
+        "id": "codex",
+        "kind": "tool",
+        "order": 1,
+        "name": {
+          "en": "Codex",
+          "zh": "Codex"
+        },
+        "vendorKey": "openai",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "needs_action",
+        "reason": {
+          "code": "login_expired",
+          "class": "user_must_act",
+          "text": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          }
+        },
+        "nextStep": {
+          "action": "open_tool",
+          "text": {
+            "en": "Sign in to Codex again",
+            "zh": "重新登录 Codex 后再读"
+          },
+          "hint": {
+            "signInCommand": "codex login",
+            "text": {
+              "en": "To sign in, run this in Terminal",
+              "zh": "在终端运行这条命令登录"
+            }
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": "0000000000000002",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-12T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "login_expired",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "Sign-in expired",
+                "zh": "登录过期"
+              },
+              "action": "open_tool",
+              "nextStep": {
+                "en": "Sign in to Codex again",
+                "zh": "重新登录 Codex 后再读"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      },
+      {
+        "id": "cursor",
+        "kind": "tool",
+        "order": 2,
+        "name": {
+          "en": "Cursor",
+          "zh": "Cursor"
+        },
+        "vendorKey": "cursor",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "needs_keychain",
+        "reason": {
+          "code": "keychain_denied",
+          "class": "user_must_act",
+          "text": {
+            "en": "Keychain access needed",
+            "zh": "需要钥匙串访问权限"
+          }
+        },
+        "nextStep": {
+          "action": "open_settings_keychain",
+          "text": {
+            "en": "Review this tool’s Keychain access in Subscriptions.",
+            "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": "0000000000000004",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-10T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "keychain_denied",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "Keychain access needed",
+                "zh": "需要钥匙串访问权限"
+              },
+              "action": "open_settings_keychain",
+              "nextStep": {
+                "en": "Review this tool’s Keychain access in Subscriptions.",
+                "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      },
+      {
+        "id": "kimi",
+        "kind": "tool",
+        "order": 6,
+        "name": {
+          "en": "Kimi Code",
+          "zh": "Kimi Code"
+        },
+        "vendorKey": "kimi",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "needs_action",
+        "reason": {
+          "code": "http_401",
+          "class": "user_must_act",
+          "text": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          }
+        },
+        "nextStep": {
+          "action": "open_settings_consent",
+          "text": {
+            "en": "Sign in to Kimi Code again",
+            "zh": "重新登录 Kimi Code 后再读"
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": "0000000000000005",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-12T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "http_401",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "Sign-in expired",
+                "zh": "登录过期"
+              },
+              "action": "open_settings_consent",
+              "nextStep": {
+                "en": "Sign in to Kimi Code again",
+                "zh": "重新登录 Kimi Code 后再读"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      },
+      {
+        "id": "zai",
+        "kind": "tool",
+        "order": 7,
+        "name": {
+          "en": "ZCode / GLM",
+          "zh": "ZCode / GLM"
+        },
+        "vendorKey": "glm",
+        "surfaces": [
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "failed",
+        "reason": {
+          "code": "network",
+          "class": "nothing_to_do",
+          "text": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          }
+        },
+        "nextStep": {
+          "action": "refresh",
+          "text": {
+            "en": "Check the connection; it retries on its own",
+            "zh": "请检查网络，会自动重试"
+          }
+        },
+        "accounts": [
+          {
+            "resetCards": {
+              "state": "unknown",
+              "count": null,
+              "truncated": false,
+              "sources": []
+            },
+            "route": "saved_login_api",
+            "subscriptionRef": "0000000000000001",
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": "2026-12-12T02:30:00Z",
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "network",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "nothing_to_do",
+              "text": {
+                "en": "Can't reach the service",
+                "zh": "连不上服务"
+              },
+              "action": "refresh",
+              "nextStep": {
+                "en": "Check the connection; it retries on its own",
+                "zh": "请检查网络，会自动重试"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "none",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Nothing can be read now",
+        "zh": "现在都读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000003",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": false,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "last ok 12/11",
+            "zh": "上次成功 12/11"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, quota can't be read. No permission to read. last ok 12/11 10:30, Return opens the Deck on it",
+            "zh": "Claude Code，读不到额度。没有读取权限。上次成功 12/11 10:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "No permission to read · last ok 12/11 10:30",
+            "zh": "没有读取权限 · 上次成功 12/11 10:30"
+          }
+        },
+        {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": false,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "last ok 12/12",
+            "zh": "上次成功 12/12"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Codex, quota can't be read. Sign-in expired. last ok 12/12 10:30, Return opens the Deck on it",
+            "zh": "Codex，读不到额度。登录过期。上次成功 12/12 10:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Sign-in expired · last ok 12/12 10:30",
+            "zh": "登录过期 · 上次成功 12/12 10:30"
+          }
+        },
+        {
+          "reason": {
+            "en": "Keychain access needed",
+            "zh": "需要钥匙串访问权限"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000004",
+          "rowId": "cursor",
+          "vendorKey": "cursor",
+          "markDimmed": false,
+          "name": {
+            "en": "Cursor",
+            "zh": "Cursor"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Keychain access needed",
+            "zh": "需要钥匙串访问权限"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "last ok 12/10",
+            "zh": "上次成功 12/10"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Cursor, quota can't be read. Keychain access needed. last ok 12/10 10:30, Return opens the Deck on it",
+            "zh": "Cursor，读不到额度。需要钥匙串访问权限。上次成功 12/10 10:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Keychain access needed · last ok 12/10 10:30",
+            "zh": "需要钥匙串访问权限 · 上次成功 12/10 10:30"
+          }
+        },
+        {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000005",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": false,
+          "name": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "last ok 12/12",
+            "zh": "上次成功 12/12"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "Kimi Code, quota can't be read. Sign-in expired. last ok 12/12 10:30, Return opens the Deck on it",
+            "zh": "Kimi Code，读不到额度。登录过期。上次成功 12/12 10:30，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Sign-in expired · last ok 12/12 10:30",
+            "zh": "登录过期 · 上次成功 12/12 10:30"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": []
+    },
+    "widget": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "Claude unreadable; Codex unreadable; Cursor unreadable; Kimi Code unreadable",
+        "zh": "Claude 读不到；Codex 读不到；Cursor 读不到；Kimi Code 读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "guidance": {
+              "en": "The provider denied the request; check the account's access there",
+              "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Claude Code · Last reading",
+              "zh": "Claude Code · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Claude Code · No permission to read · The provider denied the request; check the account's access there",
+              "zh": "Claude Code · 没有读取权限 · 服务商拒绝了请求，请到服务商处确认账号权限"
+            },
+            "heldUsedMenuLine": {
+              "en": "Claude Code · Last reading",
+              "zh": "Claude Code · 上次读数"
+            },
+            "conclusion": {
+              "en": "? No permission to read · last ok 12/11",
+              "zh": "? 没有读取权限 · 上次成功 12/11"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Claude Code · No permission to read · The provider denied the request; check the account's access there",
+              "zh": "Claude Code · 没有读取权限 · 服务商拒绝了请求，请到服务商处确认账号权限"
+            },
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/11",
+              "zh": "上次成功 12/11"
+            },
+            "cause": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "nextStep": {
+              "en": "The provider denied the request; check the account's access there",
+              "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Claude Code",
+              "zh": "Claude Code"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 12/11 10:30",
+              "zh": "读不到 · 上次成功 12/11 10:30"
+            },
+            "nextStep": {
+              "en": "The provider denied the request; check the account's access there",
+              "zh": "服务商拒绝了请求，请到服务商处确认账号权限"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000003",
+          "rowId": "claude",
+          "vendorKey": "claude",
+          "markDimmed": true,
+          "name": {
+            "en": "Claude Code",
+            "zh": "Claude Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "Claude Code, quota can't be read. The provider denied the request; check the account's access there. No permission to read",
+            "zh": "Claude Code，读不到额度。服务商拒绝了请求，请到服务商处确认账号权限。没有读取权限"
+          }
+        },
+        {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "guidance": {
+              "en": "Sign in to Codex again",
+              "zh": "重新登录 Codex 后再读"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Sign-in expired · Sign in to Codex again",
+              "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Sign-in expired · last ok 12/12",
+              "zh": "? 登录过期 · 上次成功 12/12"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Codex · Sign-in expired · Sign in to Codex again",
+              "zh": "Codex · 登录过期 · 重新登录 Codex 后再读"
+            },
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/12",
+              "zh": "上次成功 12/12"
+            },
+            "cause": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "nextStep": {
+              "en": "Sign in to Codex again",
+              "zh": "重新登录 Codex 后再读"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Codex",
+              "zh": "Codex"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 12/12 10:30",
+              "zh": "读不到 · 上次成功 12/12 10:30"
+            },
+            "nextStep": {
+              "en": "Sign in to Codex again",
+              "zh": "重新登录 Codex 后再读"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000002",
+          "rowId": "codex",
+          "vendorKey": "openai",
+          "markDimmed": true,
+          "name": {
+            "en": "Codex",
+            "zh": "Codex"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "Codex, quota can't be read. Sign in to Codex again. Sign-in expired",
+            "zh": "Codex，读不到额度。重新登录 Codex 后再读。登录过期"
+          }
+        },
+        {
+          "reason": {
+            "en": "Keychain access needed",
+            "zh": "需要钥匙串访问权限"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Keychain access needed",
+              "zh": "需要钥匙串访问权限"
+            },
+            "guidance": {
+              "en": "Review this tool’s Keychain access in Subscriptions.",
+              "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Keychain access needed",
+              "zh": "需要钥匙串访问权限"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Cursor · Last reading",
+              "zh": "Cursor · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Cursor · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+              "zh": "Cursor · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+            },
+            "heldUsedMenuLine": {
+              "en": "Cursor · Last reading",
+              "zh": "Cursor · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Keychain access needed · last ok 12/10",
+              "zh": "? 需要钥匙串访问权限 · 上次成功 12/10"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Cursor · Keychain access needed · Review this tool’s Keychain access in Subscriptions.",
+              "zh": "Cursor · 需要钥匙串访问权限 · 在订阅管理中查看该工具的钥匙串访问权限"
+            },
+            "name": {
+              "en": "Cursor",
+              "zh": "Cursor"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/10",
+              "zh": "上次成功 12/10"
+            },
+            "cause": {
+              "en": "Keychain access needed",
+              "zh": "需要钥匙串访问权限"
+            },
+            "nextStep": {
+              "en": "Review this tool’s Keychain access in Subscriptions.",
+              "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Cursor",
+              "zh": "Cursor"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 12/10 10:30",
+              "zh": "读不到 · 上次成功 12/10 10:30"
+            },
+            "nextStep": {
+              "en": "Review this tool’s Keychain access in Subscriptions.",
+              "zh": "在订阅管理中查看该工具的钥匙串访问权限"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000004",
+          "rowId": "cursor",
+          "vendorKey": "cursor",
+          "markDimmed": true,
+          "name": {
+            "en": "Cursor",
+            "zh": "Cursor"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "Cursor, quota can't be read. Review this tool’s Keychain access in Subscriptions. Keychain access needed",
+            "zh": "Cursor，读不到额度。在订阅管理中查看该工具的钥匙串访问权限。需要钥匙串访问权限"
+          }
+        },
+        {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "guidance": {
+              "en": "Sign in to Kimi Code again",
+              "zh": "重新登录 Kimi Code 后再读"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Kimi Code · Last reading",
+              "zh": "Kimi Code · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Kimi Code · Sign-in expired · Sign in to Kimi Code again",
+              "zh": "Kimi Code · 登录过期 · 重新登录 Kimi Code 后再读"
+            },
+            "heldUsedMenuLine": {
+              "en": "Kimi Code · Last reading",
+              "zh": "Kimi Code · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Sign-in expired · last ok 12/12",
+              "zh": "? 登录过期 · 上次成功 12/12"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Kimi Code · Sign-in expired · Sign in to Kimi Code again",
+              "zh": "Kimi Code · 登录过期 · 重新登录 Kimi Code 后再读"
+            },
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "last ok 12/12",
+              "zh": "上次成功 12/12"
+            },
+            "cause": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "nextStep": {
+              "en": "Sign in to Kimi Code again",
+              "zh": "重新登录 Kimi Code 后再读"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "Kimi Code",
+              "zh": "Kimi Code"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read · last ok 12/12 10:30",
+              "zh": "读不到 · 上次成功 12/12 10:30"
+            },
+            "nextStep": {
+              "en": "Sign in to Kimi Code again",
+              "zh": "重新登录 Kimi Code 后再读"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "0000000000000005",
+          "rowId": "kimi",
+          "vendorKey": "kimi",
+          "markDimmed": true,
+          "name": {
+            "en": "Kimi Code",
+            "zh": "Kimi Code"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "Kimi Code, quota can't be read. Sign in to Kimi Code again. Sign-in expired",
+            "zh": "Kimi Code，读不到额度。重新登录 Kimi Code 后再读。登录过期"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}

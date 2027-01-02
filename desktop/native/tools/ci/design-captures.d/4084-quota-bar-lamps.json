@@ -10,7 +10,8 @@
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/TEWidgetMarkTestSupport.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/WP15WidgetCardStateTests.swift",
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/IgnitionEntryTests.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [],
   "npmBuild": false,

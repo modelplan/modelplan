@@ -36,7 +36,7 @@ func claims(a Account, shown []QuotaWindowDisplay) []claim {
 	var out []claim
 	for _, w := range a.Windows {
 		i := slices.IndexFunc(shown, func(s QuotaWindowDisplay) bool { return s.ID == w.ID })
-		if i < 0 || w.OneTime || w.Role == RoleMonthly && w.LimitKey == "mcp" {
+		if i < 0 || w.RemainingPercent == nil || w.OneTime || w.Role == RoleMonthly && w.LimitKey == "mcp" {
 			continue
 		}
 		out = append(out, claim{Window: w, state: shown[i].State, runsOutAt: shown[i].RunsOutAt,
@@ -148,6 +148,9 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
 	allPoolsSpent := !hasPlan && !slices.ContainsFunc(all, func(c claim) bool { return !c.spent })
+	if allPoolsSpent && unjudged {
+		return cannotTell()
+	}
 	if spent := pick(func(c claim) bool { return c.spent && !c.Full }); allPoolsSpent && len(spent) == len(all) {
 		return said(QuotaConclusionUsedUp, returnsLast(spent))
 	}
@@ -165,7 +168,9 @@ func conclude(all []claim, current, unjudged bool, at time.Time) *QuotaConclusio
 			}
 		}
 		out := said(QuotaConclusionModelUsedUp, returnsLast(spent))
-		out.ModelCount = len(models)
+		if !models["unknown"] {
+			out.ModelCount = len(models)
+		}
 		out.PayAsYouGo = !slices.ContainsFunc(spent, func(c claim) bool { return !c.Full })
 		return out
 	}
@@ -255,6 +260,7 @@ func quotaPreview(a Account, present QuotaDisplay, now time.Time) []QuotaConclus
 		renewed := false
 		for _, c := range judged {
 			if c.ResetsAt != nil && !c.ResetsAt.After(at) {
+				unjudged = unjudged || c.long()
 				renewed = renewed || c.long() || pools
 				continue
 			}

@@ -4,7 +4,8 @@
   "filter": "DesignCapture3051/testHostedDesignCaptureSpendWithoutBalance",
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostCardHoverTestSupport.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [],
   "npmBuild": false,

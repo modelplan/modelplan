@@ -120,7 +120,7 @@ jobs:
     if: ${{ needs.plan.outputs.mac == 'true' && needs.plan.outputs.captures == 'true' }}
     runs-on: macos-15
     continue-on-error: true
-    timeout-minutes: 35
+    timeout-minutes: 52
     concurrency:
       group: ${{ needs.plan.outputs.p0 == 'true' && format('mac-outside-lanes-pictures-{0}', github.run_id) || contains(fromJSON('["mac-pr-lane-0-3","mac-pr-lane-2-3","mac-pr-lane-4-6","mac-pr-lane-7-9","mac-pr-lane-extra-1","mac-pr-lane-extra-2","mac-pr-lane-extra-3","mac-pr-lane-extra-4","mac-pr-lane-extra-5","mac-pr-lane-extra-6","mac-pr-lane-extra-7","mac-pr-lane-extra-8","mac-pr-lane-extra-9","mac-pr-lane-extra-10","mac-pr-lane-extra-11","mac-pr-lane-extra-12","mac-pr-lane-extra-13","mac-pr-lane-extra-14","mac-pr-lane-extra-15","mac-pr-lane-extra-16"]'), needs.plan.outputs.picture_lane) && needs.plan.outputs.picture_lane || (needs.plan.outputs.lane == 'mac-pr-lane-extra-1' && 'mac-pr-lane-extra-2' || 'mac-pr-lane-extra-1') }}
       queue: max
@@ -286,7 +286,7 @@ jobs:
         id: capture
         if: ${{ !cancelled() && steps.captures.outcome == 'success' && steps.captures_head.outcome == 'success' }}
         continue-on-error: true
-        timeout-minutes: 23
+        timeout-minutes: 40
         env:
           PLAN: ${{ steps.captures.outputs.plan }}
           MERGED: ${{ steps.merge.outputs.merged }}

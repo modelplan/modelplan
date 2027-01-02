@@ -2,19 +2,24 @@
 package rows
 
 import (
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"math"
 	"strconv"
 	"time"
 )
 
+// MoneySign stands in front of an amount: the sign of a currency that has one here, else its code. It is empty for none.
+func MoneySign(currency string) string {
+	if sign, ok := map[string]string{"USD": "$", "CNY": "¥", "": ""}[currency]; ok {
+		return sign
+	}
+	return currency + " "
+}
+
 // Money is a wallet balance as the engine writes it; short is at most five characters for a widget tile and never more
 // than there is. The balance must be known.
 func Money(c Credits, short bool) string {
-	sign, ok := map[string]string{"USD": "$", "CNY": "¥", "": ""}[c.Currency]
-	if !ok {
-		sign = c.Currency + " "
-	}
-	v := *c.Balance
+	sign, v := MoneySign(c.Currency), *c.Balance
 	switch {
 	case !short:
 		return sign + strconv.FormatFloat(v, 'f', 2, 64)
@@ -47,7 +52,7 @@ func quotaBalance(a Account, at time.Time, zone *time.Location) *QuotaBalance {
 	}
 	amount := Money(*c, false)
 	out := &QuotaBalance{Label: Text{EN: "Wallet balance", ZH: "钱包余额"}, Amount: Text{EN: amount, ZH: amount},
-		Read: Text{EN: "read time unknown", ZH: "读取时间未知"}}
+		Read: deliveredText(catalogue.Message{Key: "hover.unknownReadTime"})}
 	if read := balanceReadAt(a); read != nil {
 		local, layout := read.In(zone), "15:04"
 		if local.Format(time.DateOnly) != at.In(zone).Format(time.DateOnly) {

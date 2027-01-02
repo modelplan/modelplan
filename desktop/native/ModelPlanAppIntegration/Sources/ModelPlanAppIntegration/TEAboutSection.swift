@@ -64,13 +64,15 @@ import ModelPlanWire
 
     /// The four update states of the prototype, plus the ones that cannot ask.
     enum UpdateRow: Equatable {
-        case latest, notChecked, checking, off, available(String), failed, unavailable
-        static func make(state: SettingsUpdateState, version: String?, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
+        case latest, notChecked, checking, off, available(String), skipped(String), unavailable
+        case failed(available: String?, skipped: String?)
+        static func make(state: SettingsUpdateState, version: String?, skipped: String? = nil, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
             guard serviceAvailable else { return .unavailable }
             switch state {
             case .available: return .available(version ?? "")
-            case .checking: return .checking
-            case .failed: return .failed
+            case .checking: return version.map { .available($0) } ?? .checking
+            case .failed: return .failed(available: version, skipped: skipped)
+            case .skipped: return .skipped(skipped ?? "")
             case .current: return .latest
             // A version with no check yet is the offer kept from the last launch.
             case .notChecked: return version.map { .available($0) } ?? (automatic ? .notChecked : .off)
@@ -128,20 +130,21 @@ import ModelPlanWire
             for copy in installed {
                 guard let version = Self.olderVersion(copy.output, bundled: c.about.cliVersion) else { continue }
                 let locale = p.language.rawValue
-                var params = ["installed": version, "bundled": c.about.cliVersion]
                 if let folder = copy.folder {
-                    params["folder"] = folder
-                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale, params: params) ?? ""
+                    notice = WireCatalogue.sentence("about.olderFolderCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion, "folder": folder])!
                     command = WireCatalogue.sentence("about.folderUpdateCommand", locale: locale,
-                                                     params: ["folder": Self.shellFolder(folder)]) ?? ""
+                                                     params: ["folder": Self.shellFolder(folder)])!
                 } else {
-                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale, params: params) ?? ""
-                    command = WireCatalogue.aboutUpdateCommand(locale: locale)
+                    notice = WireCatalogue.sentence("about.olderTerminalCLI", locale: locale,
+                                                    params: ["installed": version, "bundled": c.about.cliVersion])!
+                    command = WireCatalogue.sentence("about.updateCommand", locale: locale)!
                 }
                 break
             }
         }
-        let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion, automatic: p.automaticUpdates,
+        let update = UpdateRow.make(state: c.updateState, version: c.availableUpdateVersion,
+                                    skipped: c.skippedUpdateVersion, automatic: p.automaticUpdates,
                                     serviceAvailable: c.capabilities.updateServiceAvailable)
         let checked = c.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         let key = [p.language.rawValue, checked, String(describing: update), p.updateChannel.rawValue, c.about.version,
@@ -176,11 +179,7 @@ import ModelPlanWire
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
         func release(_ version: String) -> String {
-            let parts = version.components(separatedBy: "-beta.")
-            guard parts.count == 2, Int(parts[1]) != nil else { return version }
-            let base = parts[0].hasSuffix(".0") && parts[0].split(separator: ".").count == 3
-                ? String(parts[0].dropLast(2)) : parts[0]
-            return base + t(" 测试版 ", " Beta ") + parts[1]
+            SettingsAbout.releaseVersion(version, language: p.language)
         }
         var version = t("版本 ", "Version ") + release(c.about.version)
         if let build = c.about.buildNumber, !build.isEmpty {
@@ -190,21 +189,33 @@ import ModelPlanWire
             summary: t("一台看得见额度、能比较档位的小仪器", "A small instrument for seeing quota and comparing tiers"), finish: finish)
         var updateNote: String
         var updateKeys: [NSView]
+        func installKey() -> NSButton {
+            key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))
+        }
         switch update {
         case .available(let v):
-            let shown = release(SettingsAbout(appVersion: v).version)
+            let shown = release(v)
             updateNote = shown == "unknown" ? t("新版本可安装", "An update is available")
-                : t("新版本 \(shown) 可安装", "Version \(shown) is available")
-            updateKeys = [key(t("安装…", "Install…"), label: t("安装新版本", "Install the new version"), style: .primary, action: #selector(checkForUpdates))]
+                : WireCatalogue.sentence("about.updateAvailable", locale: p.language.rawValue, params: ["version": shown]) ?? shown
+            if !p.automaticUpdates && !checked.isEmpty { updateNote += " · " + checked }
+            updateKeys = [installKey()]
+        case .skipped(let v):
+            let shown = release(v)
+            updateNote = WireCatalogue.sentence("about.updateSkipped", locale: p.language.rawValue, params: ["version": shown]) ?? shown
+            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         case .checking:
             updateNote = t("正在检查…", "Checking…")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
         case .off:
             updateNote = t("自动检查已关", "Automatic checks are off")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
-        case .failed:
-            updateNote = t("没能检查更新", "Could not check for updates")
-            updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+        case .failed(let available, _):
+            updateNote = c.failedUpdateNote(language: p.language, checked: checked)
+            if available != nil {
+                updateKeys = [installKey()]
+            } else {
+                updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
+            }
         case .unavailable:
             updateNote = t("此版本不能自动更新", "This build cannot update itself")
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), enabled: false, action: #selector(checkForUpdates))]
@@ -213,9 +224,7 @@ import ModelPlanWire
             updateNote = update == .latest ? t("已是最新", "Up to date") : checked.isEmpty ? t("尚未检查", "Not checked") : checked
             updateKeys = [key(t("检查更新", "Check for Updates"), label: t("检查更新", "Check for Updates"), action: #selector(checkForUpdates))]
         }
-        let offered: Bool
-        if case .available = update { offered = true } else { offered = false }
-        if !checked.isEmpty && (update == .latest || update == .off || (!p.automaticUpdates && (offered || update == .failed))) {
+        if !checked.isEmpty && (update == .latest || update == .off) {
             updateNote += " · " + checked
         }
         let channel = TEWindowValueText(p.updateChannel == .beta ? t("测试版", "Beta") : t("正式版", "Stable"), finish: finish)
@@ -224,7 +233,7 @@ import ModelPlanWire
         let status = c.about.cliState == .ready ? ready : c.about.cliStatus.value(p.language)
         let cli = TEWindowValueText(status, finish: finish)
         let locale = p.language.rawValue
-        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.aboutCliTitle(locale: locale),
+        var cliRow = TESettingsRow(id: "cli", title: WireCatalogue.sentence("about.cliTitle", locale: locale)!,
                                    note: cliPath, controls: [cli], noteStyle: .path)
         if !notice.isEmpty, !command.isEmpty {
             cliRow.commandLine = (notice, TEWindowValueText(command, finish: finish, selectable: true))
@@ -277,7 +286,7 @@ import ModelPlanWire
                       noteStyle: update == .checking ? .checking : .regular),
                 .init(id: "channel", title: t("渠道", "Channel"), note: t("在 通用 › 更新渠道 里改", "Change it in General › Update channel"), controls: [channel]),
             ]),
-            .init(id: "cli", title: WireCatalogue.aboutCommandLine(locale: locale), rows: [cliRow]),
+            .init(id: "cli", title: WireCatalogue.sentence("about.commandLine", locale: locale)!, rows: [cliRow]),
             .init(id: "links", title: t("链接", "LINKS"), rows: rows, compact: true),
             .init(id: "feedback", title: t("反馈", "FEEDBACK"), rows: [
                 .init(id: "feedback", title: t("发送反馈", "Send feedback"),

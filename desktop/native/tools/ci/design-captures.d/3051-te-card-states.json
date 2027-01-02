@@ -3,7 +3,8 @@
   "surfaces": [],
   "filter": "DesignCapture3051/testHostedDesignCapture3051CardStates",
   "harnessFiles": [
-    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift"
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
   ],
   "swiftFlags": [],
   "npmBuild": false,
@@ -176,6 +177,14 @@
     "card-states-reset-on-account-silver-zh-CN.png",
     "card-states-reset-on-account-black-en-US.png",
     "card-states-reset-on-account-black-zh-CN.png",
+    "card-states-date-reset-today-silver-en-US.png",
+    "card-states-date-reset-today-silver-zh-CN.png",
+    "card-states-date-reset-today-black-en-US.png",
+    "card-states-date-reset-today-black-zh-CN.png",
+    "card-states-date-reset-today-badge-silver-en-US.png",
+    "card-states-date-reset-today-badge-silver-zh-CN.png",
+    "card-states-date-reset-today-badge-black-en-US.png",
+    "card-states-date-reset-today-badge-black-zh-CN.png",
     "states.json"
   ],
   "verifier": null

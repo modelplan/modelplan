@@ -346,7 +346,7 @@ type ReaderRouteFact struct {
 	Consent  string `json:"consent" schema:"pattern=^(unset|granted|denied|outdated)$"`
 	Presence string `json:"presence" schema:"pattern=^(present|absent|unknown)$"`
 	Admitted bool   `json:"admitted"`
-	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted)$"`
+	Reason   string `json:"reason" schema:"pattern=^(ready|not_detected|not_selected|last_login_expired|consent_required|consent_denied|consent_outdated|keychain_required|native_off|privacy_off|privacy_passive|history_off|cleanup_pending|file_unreadable|no_key|not_admitted|not_verified)$"`
 }
 
 type ConsentFacts struct {
@@ -519,6 +519,9 @@ type ReaderKeyResult struct {
 	// Refused (#2986): the provider refused the key saved now. It stays saved until it is replaced or removed, also
 	// while another source supplies the reading. Absent: not refused, or an engine that does not say.
 	Refused bool `json:"refused,omitempty" null:"forbidden"`
+	// Unusable (#4291): the saved entry holds no key that can be sent, so no provider refused it. Refused is set too, for
+	// the same way out. Absent: the entry holds a key, or an engine that does not say.
+	Unusable bool `json:"unusable,omitempty" null:"forbidden"`
 	// SavedGeneration (#4292): the count of the last save the engine recorded for this entry; 0 without an entry or a
 	// count. It changes with every recorded save, also of the same region, so an app that lost the reply to a save
 	// compares it with the value before. Absent: the record cannot be read, or an engine that does not say.

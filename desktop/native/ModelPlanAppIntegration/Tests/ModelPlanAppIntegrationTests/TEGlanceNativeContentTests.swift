@@ -32,18 +32,23 @@ import XCTest
             struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
             let scenes: [Scene]
         }
-        var root = URL(fileURLWithPath: #filePath)
-        for _ in 0..<6 { root.deleteLastPathComponent() }
-        let data = try Data(contentsOf: root.appendingPathComponent("schema/app-cli/surfaces/scenes.json"))
+        let data = try SurfaceScenes.data()
         return try XCTUnwrap(JSONDecoder().decode(Fixture.self, from: data).scenes.first { $0.name == name }, name).surfaces.glance
     }
 
-    private func content(chinese: Bool = false, onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
+    private func content(chinese: Bool = false, update: UUID? = nil, read: Bool = false,
+                         viewUpdate: @escaping @MainActor (UUID) -> Void = { _ in },
+                         onAlerts: @escaping (Bool) -> Void = { _ in }) -> TEGlanceNativeContent {
         let content = TEGlanceNativeContent(environment: .init(
             display: { [unowned self] in (surface, countsUsed) },
             want: { [unowned self] in wanted.append($0 != nil) },
             alerts: { [unowned self] _, _, chinese, used in
                 onAlerts(used)
+                if let update {
+                    let version = chinese ? "1.0 测试版 9" : "1.0 Beta 9"
+                    return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: read, version: version), inputs: [],
+                                          runOuts: [:], names: [:], now: Date(), chinese: chinese)
+                }
                 return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
                                       ids: unread, update: nil, chinese: chinese)
             },
@@ -52,7 +57,7 @@ import XCTest
             retiredReset: { [unowned self] _, _ in resetRetired },
             addSubscription: { [unowned self] in settings += 1 },
             manageSubscriptions: { [unowned self] in managed += 1 },
-            reviewConsent: { [unowned self] in reviewed.append($0) }))
+            reviewConsent: { [unowned self] in reviewed.append($0) }, viewUpdate: viewUpdate))
         content.enabled = true
         return content
     }
@@ -66,14 +71,16 @@ import XCTest
         content.route = { [weak glance] in glance?.environment.route($0) }
         glance.show(origin: .mark, offersDeck: false, display: nil)
         opened.append(glance)
-        // Glance finishes on the main queue. A nested run loop inside a main-actor job
-        // cannot drain that queue. Use the same allowance as TEGlanceWindowTests.
-        let deadline = ContinuousClock.now + .seconds(15)
-        while glance.phase == .opening, ContinuousClock.now < deadline {
-            try await Task.sleep(for: .milliseconds(20))
-        }
-        XCTAssertEqual(glance.phase, .open)
+        try await waitFor(.open, glance)
         return (glance, try XCTUnwrap(glance.panel))
+    }
+
+    /// Yield the main actor so Glance's queued animation completion can enable input. A nested run loop
+    /// inside a main-actor job cannot drain that queue. Same allowance as TEGlanceWindowTests.
+    private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
+        let deadline = Date().addingTimeInterval(15)
+        while glance.phase != phase, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
 
     /// `point` is in the points of the face, from the top left.
@@ -96,6 +103,38 @@ import XCTest
 
     private let secondRow = CGPoint(x: 100, y: 52 + 40 + 48 + 20)
     private let alertsKey = CGPoint(x: 230, y: 32), panelKey = CGPoint(x: 318, y: 32)
+
+    func testPressingTheUpdateAlertOpensItsOfferInBothLanguages() async throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, viewUpdate: { opened.append($0) })
+            let (glance, panel) = try await open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.action, .viewUpdate(id))
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
+            withExtendedLifetime(glance) {}
+        }
+    }
+
+    func testReadUpdateStillOpensInBothLanguages() async throws {
+        for chinese in [false, true] {
+            let id = UUID()
+            var opened: [UUID] = []
+            let content = content(chinese: chinese, update: id, read: true, viewUpdate: { opened.append($0) })
+            let (_, panel) = try await open(content)
+            try click(alertsKey, panel)
+            let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+            let row = try XCTUnwrap(view.face?.elements.first { $0.target == .alert(id.uuidString) })
+            XCTAssertEqual(row.spoken, chinese ? "ModelPlan｜有新版本 1.0 测试版 9 ›" : "ModelPlan｜update available 1.0 Beta 9 ›")
+            XCTAssertEqual(view.face?.alerts?.count, 0)
+            try click(CGPoint(x: row.frame.midX, y: row.frame.midY), panel)
+            XCTAssertEqual(opened, [id])
+        }
+    }
 
     func testFullPanelOpensOnReleaseAndSlidingOffCancels() async throws {
         let content = content()

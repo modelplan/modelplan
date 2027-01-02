@@ -428,9 +428,7 @@ private actor JourneyCredentialAgent: CredentialAgent {
     func testD726_AChangedOrMissingFigureFailsItsSurface() throws {
         let name = "consent_later"
         struct Scenes: Decodable { struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }; let scenes: [Scene] }
-        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
-            .appendingPathComponent("../../../../../schema/app-cli/surfaces/scenes.json").standardizedFileURL
-        let scene = try XCTUnwrap(JSONDecoder().decode(Scenes.self, from: Data(contentsOf: file)).scenes.first { $0.name == name })
+        let scene = try XCTUnwrap(JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes.first { $0.name == name })
         let answer = JourneyFigures(byRole: ["session": 62, "weekly": 71], reading: .current, perModel: false)
 
         func glance(_ edit: (inout [[String: Any]]) throws -> Void) throws -> String? {
@@ -600,6 +598,13 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 let stepText = try XCTUnwrap(failure.nextStep?.en, name)
                 XCTAssertEqual(plan, cause + " · last ok " + TEWidgetTime.lastRead(observed, now: now, chinese: false), name)
                 XCTAssertEqual(shown.card.rows.first { $0.id == "te.step" }?.value, stepText, name)
+                let admitted = try XCTUnwrap(application.composition.presentedContent.snapshot.presentationRows[shown.member.id], name)
+                let answer = try XCTUnwrap(admitted.surfaceCard, name)
+                XCTAssertEqual(conclusion, answer.conclusion.en, name)
+                XCTAssertEqual(plan, answer.basis.en, name)
+                XCTAssertEqual(stepText, answer.guidance.en, name)
+                XCTAssertTrue(application.composition.presentedContent.menuStatusLines?.contains(answer.menuLine.en) == true, name)
+                XCTAssertTrue(answer.menuLine.en.hasSuffix(cause + " · " + stepText), name)
                 XCTAssertFalse(fields.contains { $0.accessibilityIdentifier() == "dock.card.text.sign" }, name)
             }
             if !withheld && !notOpen && step.state == "failed-reading-user-must-act" {
@@ -641,7 +646,10 @@ private actor JourneyCredentialAgent: CredentialAgent {
             XCTAssertFalse(plan.contains("resets in"), name + " must give no forecast on an old reading")
             let time: String
             if withheld {
-                let age = try XCTUnwrap(StaticDockPreviewHost.teReadingAge(observedAt: observed, now: now, english: true))
+                // The engine writes the age of a kept reading; the card shows that text.
+                let sent = application.composition.presentedContent.snapshot.presentationRows[shown.member.id]?.surfaceCard
+                let age = try XCTUnwrap(sent?.basis.en, name)
+                XCTAssertFalse(age.isEmpty, name + " must have the age of its reading from the engine")
                 XCTAssertEqual(plan, age, name)
                 time = age
             } else {
@@ -758,10 +766,16 @@ private actor JourneyCredentialAgent: CredentialAgent {
                 return "\(Int(Date().timeIntervalSince(date))) s"
             } ?? "none"
             let changed = before.map { String($0.member.subscriptionRef != member.subscriptionRef) } ?? "no earlier reading"
+            let composition = application.composition
+            let sent = composition.teSurfaces.dockRows.first { $0.memberId == member.id }?.card
+            let admitted = composition.presentedContent.snapshot.presentationRows[member.id]
+            let retained = composition.contentProvider.retainedWindows.filter { $0.memberID == member.id }
             let card = (try? application.composition.dock.cardContent(for: member.id))
                 .map { content in content.rows.map { row in "\(row.id)=\(row.value)" }.joined(separator: "; ") } ?? "no card"
             return "valueState \(account.valueState), lastFailure \(account.lastFailure?.code.rawValue ?? "none"), "
-                + "observedAt age \(age), subscriptionRef changed \(changed), card rows [\(card)]"
+                + "observedAt age \(age), subscriptionRef changed \(changed), "
+                + "engine card windows \(sent?.windows.count ?? -1), retained proofs \(retained.count), "
+                + "admitted card \(admitted?.surfaceCard != nil), card rows [\(card)]"
         }.joined(separator: " | ")
     }
 

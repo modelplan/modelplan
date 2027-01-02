@@ -17,11 +17,11 @@ import ModelPlanWire
 /// name (desktop/tests/shared/glance-scenes.json). The strip focus and pointer tests need a native panel.
 /// Reference: Pulse (qunqin24/Pulse) for the ring, the hover card and the auto-hide strip.
 @MainActor final class WidgetStateTableTests: XCTestCase {
-    /// A Wednesday at 10:40 local time. The lost sign-in scene last succeeded three days earlier, on December 18.
+    /// The engine scene clock, expressed in the test machine’s local time.
     private let now: Date = {
         var calendar = Calendar(identifier: .gregorian)
         calendar.timeZone = .current
-        return calendar.date(from: DateComponents(year: 2039, month: 12, day: 21, hour: 10, minute: 40))!
+        return calendar.date(from: DateComponents(year: 2026, month: 12, day: 15, hour: 10, minute: 30))!
     }()
     private let languages: [SettingsLanguage] = [.english, .chinese]
     /// The widget strings read last, shown when a check fails.
@@ -70,6 +70,39 @@ import ModelPlanWire
         let sceneless = try table().filter { $0.code_differs?.contains("no scene yet") == true }.map(\.id)
         XCTAssertEqual(Set(ids), listed.union(sceneless))
         XCTAssertTrue(Self.covered.isDisjoint(with: Self.leftOut.keys))
+    }
+
+    /// The host withholds a whole card, with its menu line, when it cannot prove one window of it. So the engine may list
+    /// only windows that the provider's own admission (a current proof, or a retained window) accepts, in every scene.
+    func testTheHostProvesEveryWindowTheEngineListsInEveryScene() async throws {
+        struct Scenes: Decodable {
+            struct Scene: Decodable { let name: String }
+            let scenes: [Scene]
+        }
+        let names = try JSONDecoder().decode(Scenes.self, from: SurfaceScenes.data()).scenes.map(\.name)
+        let read = Date(timeIntervalSince1970: floor(Date().timeIntervalSince1970))
+        var checked = 0
+        for name in names {
+            let (rows, finished) = try WidgetTableRow.live(name, at: read)
+            XCTAssertEqual(rows.projection.invalidRowCount, 0, name)
+            let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+            let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+            await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+            await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                consentGeneration: 1, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+            let pair = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: read))
+            for tile in finished.widget.rows + finished.widget.restRows {
+                guard let card = tile.card else { continue }
+                let proved = Set(pair.verifiedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID)
+                    + pair.retainedWindows.filter { $0.memberID == tile.memberId }.map(\.windowID))
+                let listed = card.windows.compactMap(\.windowId)
+                XCTAssertEqual(listed.count, card.windows.count, name)
+                XCTAssertEqual(Set(listed).subtracting(proved), [], "\(name) \(tile.memberId)")
+                if let main = card.mainWindowId { XCTAssertTrue(listed.contains(main), "\(name) \(tile.memberId)") }
+                checked += listed.count
+            }
+        }
+        XCTAssertGreaterThan(checked, 100)
     }
 
     // MARK: - Widget cells
@@ -254,7 +287,9 @@ import ModelPlanWire
 
             let monthly = try await launch("card-monthly-only", language: language)
             let monthlyCard = try card(monthly)
-            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? "Can't tell yet if it will last" : "暂时无法估算")
+            // The engine's scene judges the month; the headline without a forecast is the engine's Go test's.
+            let judged = try XCTUnwrap(WidgetTableRow.cardRow(monthly.id, in: monthly.surface).card)
+            XCTAssertEqual(monthlyCard.rows.first?.value, language == .english ? judged.conclusion.en : judged.conclusion.zh)
             check("card-monthly-only", language,
                   try contains(text(monthlyCard), "card-monthly-only", language))
         }
@@ -296,22 +331,19 @@ import ModelPlanWire
         let account = try XCTUnwrap(finished.widget.rows.first { $0.tile == .nothing })
         let wallet = try XCTUnwrap(finished.widget.rows.first { $0.tile == .amount })
         for language in languages {
-            let scene = try await launch(name, rows: rows, finished: finished, language: language, autoHide: false)
+            let seen = DockSeenSubscriptionsStore()
+            seen.adopt(.init(storeEpoch: "wp15", generation: 1))
+            seen.record([(key: account.memberId, durable: true)])
+            let scene = try await launch(name, rows: rows, finished: finished, language: language, autoHide: false, seen: seen)
             let composition = scene.app.composition
-            let before = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
-            XCTAssertFalse(text(before).contains("≈$"))
-
             let until = now.addingTimeInterval(3600)
+            // The engine's scene prices each account; the separately delivered cockpit reply brings the peak.
             try await DesignCapture3051.deliverSpend(to: scene.app, at: now, peakUntil: until)
-            // The scene supplies the engine rows. The separately delivered cockpit history
-            // supplies the estimates, including a different amount for the wallet account.
-            composition.contentProvider.cardSpend = { ref, _ in
-                ref == account.memberId ? ("≈$3.4", "≈$21") : ("≈$9", "≈$90")
-            }
-            composition.resumeDeadlines()
             let card = try XCTUnwrap(composition.dock.cardContent(for: account.memberId, at: now))
             let english = language == .english
-            XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.4" : "今天 ≈$3.4")
+            XCTAssertEqual(card.rows.first?.value, english ? "Today ≈$3.40" : "今天 ≈$3.40")
+            XCTAssertTrue(card.rows.allSatisfy { $0.remainingFraction == nil })
+            XCTAssertFalse(text(card).contains("$18.46"))
             XCTAssertEqual(card.rows.first { $0.id == "te.basis" }?.value,
                            english ? "7 days ≈$21 · pay as you go" : "7天 ≈$21 · 按量付费，没有额度")
             let peak = try XCTUnwrap(card.rows.first { $0.id == "te.peak" })
@@ -322,6 +354,10 @@ import ModelPlanWire
             let balance = try XCTUnwrap(composition.dock.cardContent(for: wallet.memberId, at: now))
             XCTAssertTrue(text(balance).contains("$18.46"))
             XCTAssertFalse(text(balance).contains("≈$"))
+            let proof = try XCTUnwrap(composition.presentedContent.snapshot.presentationRows[account.memberId])
+            XCTAssertTrue(proof.surfaceCard?.balance.en.isEmpty == true)
+            XCTAssertEqual(proof.surfaceCard?.today.en, "≈$3.40")
+            XCTAssertEqual(proof.surfaceCard?.sevenDays.en, "≈$21")
         }
     }
 
@@ -335,9 +371,9 @@ import ModelPlanWire
                 .init(.month, left: 50, resetIn: 1_040_400),
             ])
             let wallet = Sub(name: "Wallet", windows: [], balance: 12.5)
-            for (id, sub) in [("card-current", weekly), ("card-monthly-only", monthly),
-                              ("card-all-windows", several), ("card-prepaid", wallet)] {
-                let scene = try await launch([sub], language: language)
+            for (id, sub, key) in [("card-current", weekly, "tableWeekly"), ("card-monthly-only", monthly, "tableMonthly"),
+                                   ("card-all-windows", several, "tableSeveral"), ("card-prepaid", wallet, "tableWallet")] {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let fields = text(content).components(separatedBy: "\n").map { plain($0) }
                 if id == "card-all-windows" {
@@ -369,9 +405,12 @@ import ModelPlanWire
             let spent = Sub(name: "Claude Code", windows: [.init(.week, left: 0, resetIn: 7_200)])
             let running = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)], lasting: true,
                               running: 1)
-            for (id, sub) in [("card-reset-within-a-day", soon), ("card-cannot-tell", unsure),
-                              ("card-model-used-up", spent), ("card-speed", running)] {
-                let scene = try await launch([sub], language: language)
+            let lasts = try teHoverCard("tableWeekly")
+            for (id, sub, answer) in [("card-reset-within-a-day", soon, lasts),
+                                      ("card-cannot-tell", unsure, try teCannotTell(lasts)),
+                                      ("card-model-used-up", spent, try teHoverCard("weeklySpent")),
+                                      ("card-speed", running, lasts)] {
+                let scene = try await launch([sub], language: language, answering: answer)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let view = try render(content)
                 check(id, language, try contains(text(content), id, language), card: view)
@@ -385,6 +424,7 @@ import ModelPlanWire
         }
     }
 
+    /// Yesterday and dated readings are words alone: TestTheHoverCardGivesAKeptBalanceOneReadingTime in the engine.
     func testOldAndRetainedWalletsShowOneReadingTime() async throws {
         for language in languages {
             let english = language == .english
@@ -394,14 +434,10 @@ import ModelPlanWire
                 (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 1_500, balance: 12.5),
                  english ? "read 25 min ago" : "25 分钟前读到"),
                 (Sub(name: "Wallet", windows: [], state: "failed", value: "retained", age: 4_800,
-                     failure: "network", balance: 12.5), english ? "Last read 09:20" : "上次读数 09:20"),
-                (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 86_400, balance: 12.5),
-                 english ? "Last read yesterday" : "上次读数 昨天"),
-                (Sub(name: "Wallet", windows: [], state: "stale", value: "retained", age: 259_200, balance: 12.5),
-                 english ? "Last read 12/18" : "上次读数 12/18")
+                     failure: "network", balance: 12.5), english ? "Last read 09:10" : "上次读数 09:10")
             ]
-            for (sub, age) in cases {
-                let scene = try await launch([sub], language: language)
+            for ((sub, age), key) in zip(cases, ["walletTen", "walletOld", "walletFailed"]) {
+                let scene = try await launch([sub], language: language, card: key)
                 let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
                 let heading = try XCTUnwrap(content.rows.first { $0.id == "te.conclusion" })
                 XCTAssertTrue(heading.value.contains("12.50"))
@@ -438,6 +474,10 @@ import ModelPlanWire
                 let view = try render(kept)
                 let fields = view.subviews.compactMap { $0 as? NSTextField }
                 let message = "\(id) [\(language.rawValue)]\n\(view.paintedLinesForChecks)"
+                if !kept.actionLabel.isEmpty {
+                    XCTAssertFalse(view.subviews.contains { $0.accessibilityIdentifier() == "dock.card.action" }, message)
+                    XCTAssertFalse(view.paintedLinesForChecks.contains(kept.actionLabel), message)
+                }
                 let account = try XCTUnwrap(scene.rows.projection.rows.first?.accounts.first, message)
                 let window = try XCTUnwrap(account.windows.first, message)
                 let success = try XCTUnwrap(EngineResetTimestampContract.date(window.observedAt), message)
@@ -488,13 +528,28 @@ import ModelPlanWire
             let lostView = try render(lost)
             XCTAssertTrue(lost.rows.first?.value.hasPrefix("? ") == true, lostView.paintedLinesForChecks)
             XCTAssertFalse(lost.rows.contains { $0.kind == .quota || $0.kind == .extraQuota }, lostView.paintedLinesForChecks)
-            check(gone.id, language, try contains(text(lost), gone.id, language), card: lostView)
+            // The date is the last good read, not the failed attempt after it. The test's clock gives the table's own day.
+            let account = try XCTUnwrap(gone.rows.projection.rows.first?.accounts.first, lostView.paintedLinesForChecks)
+            let read = try XCTUnwrap(EngineResetTimestampContract.date(account.observedAt), lostView.paintedLinesForChecks)
+            let english = language == .english
+            XCTAssertEqual(lost.teLastOK, (english ? "last ok " : "上次成功 ") + TEWidgetTime.lastRead(read, now: now, chinese: !english),
+                           lostView.paintedLinesForChecks)
+            let sceneDate = (sample: "12/18", shown: "12/12")
+            check(gone.id, language, try contains(text(lost), gone.id, language, instead: sceneDate), card: lostView)
 
             // The engine can drop the last observation on a subsequent failure of the same account.
             let missing = try withoutObservation(gone.rows)
+            let dated = try XCTUnwrap(gone.app.composition.contentProvider.surfaceRows().first {
+                $0.memberId == lost.subscriptionID })
+            let undated = try teUndated(dated)
+            gone.app.composition.contentProvider.surfaceRows = { [undated] }
             try await deliver(missing, to: gone.app)
+            let provider = gone.app.composition.contentProvider
+            XCTAssertNotNil(provider.savedReadsForSurface(now: now)[lost.subscriptionID])
+            XCTAssertNil(try card(gone).teLastOK, "Only the engine can date the card")
+            answer(gone, with: dated)
             let dropped = try card(gone)
-            check(gone.id, language, try contains(text(dropped), gone.id, language), card: try render(dropped))
+            check(gone.id, language, try contains(text(dropped), gone.id, language, instead: sceneDate), card: try render(dropped))
             let row = try XCTUnwrap(gone.app.composition.presentedContent.snapshot.presentationRows[dropped.subscriptionID])
             XCTAssertNil(row.originalObservedAt)
             XCTAssertNil(try DockInstrumentProjection.evaluate(row.input, now: now).remainingPercent)
@@ -605,7 +660,8 @@ import ModelPlanWire
             let reopened = try await launch(id, language: language, initialRows: missing,
                                             seen: DockSeenSubscriptionsStore(url: file))
             let shown = try card(reopened)
-            check(id, language, try contains(text(shown), id, language), card: try render(shown))
+            XCTAssertEqual(reopened.app.composition.contentProvider.savedReadsForSurface(now: now)[shown.subscriptionID], read)
+            check(id, language, try contains(text(shown), id, language, instead: ("12/18", "12/12")), card: try render(shown))
             XCTAssertEqual(cardDate(reopened.app), read, "kept across a quit and reopen")
 
             let never = try await launch(id, language: language, initialRows: missing,
@@ -702,7 +758,7 @@ import ModelPlanWire
     func testFailedCardTimesTheKeptWindowRatherThanTheAccountOrAttempt() async throws {
         let sub = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 3600)],
                       state: "stale", value: "retained", age: 20 * 60, failure: "network", windowAge: 70 * 60)
-        let scene = try await launch([sub], language: .english)
+        let scene = try await launch([sub], language: .english, card: "keptWindowClock")
         let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
         let view = try render(content)
         let message = view.paintedLinesForChecks
@@ -1189,9 +1245,24 @@ import ModelPlanWire
     }
 
     /// The table examples and wallet regression vary the readings independently of the shared engine scenes.
-    private func launch(_ subs: [Sub], language: SettingsLanguage) async throws -> Scene {
+    private func launch(_ subs: [Sub], language: SettingsLanguage, card: String) async throws -> Scene {
+        try await launch(subs, language: language, answering: try teHoverCard(card))
+    }
+
+    private func launch(_ subs: [Sub], language: SettingsLanguage, answering card: WireSurfaceCard) async throws -> Scene {
         let rows = try snapshot(subs)
-        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false)
+        let row = try XCTUnwrap(rows.projection.rows.first)
+        let answer = try teCardRow(card, id: ref(0), tool: row.id)
+        return try await launch("example", rows: rows, finished: nil, language: language, autoHide: false, supplied: answer)
+    }
+
+    /// Install the engine's answer for the same rows, as a language change also does.
+    private func answer(_ scene: Scene, with row: WireSurfaceRow) {
+        let composition = scene.app.composition
+        composition.contentProvider.surfaceRows = { [row] }
+        let language = composition.language
+        composition.setLanguage(language == "en" ? "zh" : "en")
+        composition.setLanguage(language)
     }
 
     /// Deliver the projection and the surface together, with the clock shifted to the test instant.
@@ -1200,12 +1271,22 @@ import ModelPlanWire
                         initialRows: WireRowsSnapshot? = nil, seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let name = try WidgetTableRow.scene(id)
         let (rows, finished) = try WidgetTableRow.live(name, at: now)
-        return try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
-                                nativePanel: nativePanel, seen: seen)
+        let supplied = try initialRows.map { _ in
+            try teUndated(try XCTUnwrap(finished.widget.rows.first { $0.kind == .subscription }))
+        }
+        let scene = try await launch(id, rows: initialRows ?? rows, finished: finished, language: language, autoHide: autoHide,
+                                     nativePanel: nativePanel, supplied: supplied, seen: seen)
+        // The saved dates become available only after the engine has named its consent scope.
+        if let supplied, seen?.savedReads[supplied.memberId] != nil {
+            let row = try XCTUnwrap(finished.widget.rows.first { $0.memberId == supplied.memberId })
+            answer(scene, with: row)
+        }
+        return scene
     }
 
     private func launch(_ id: String, rows: WireRowsSnapshot, finished: WireSurfaces?,
                         language: SettingsLanguage, autoHide: Bool, nativePanel: Bool = false,
+                        supplied: WireSurfaceRow? = nil,
                         seen: DockSeenSubscriptionsStore? = nil) async throws -> Scene {
         let shown = finished?.widget.rows.filter { $0.kind == .subscription }.map(\.memberId) ?? []
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("state-table-" + UUID().uuidString)
@@ -1238,6 +1319,7 @@ import ModelPlanWire
             tearDownOnMain { binding.stop() }
         }
         if finished != nil { app.composition.dock.teStatedRowsForChecks = nil }
+        if let supplied { app.composition.contentProvider.surfaceRows = { [supplied] } }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         let dock = app.composition.dock
         if let finished {

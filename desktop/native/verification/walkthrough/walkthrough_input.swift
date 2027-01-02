@@ -6,8 +6,12 @@
 import AppKit
 import ApplicationServices
 import CoreGraphics
+import CoreImage
 import Foundation
+import ImageIO
 import Metal
+import ScreenCaptureKit
+import UniformTypeIdentifiers
 
 func emit(_ value: Any) {
     let data = try! JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
@@ -316,9 +320,129 @@ func hit(x: Double, y: Double) -> [String: Any] {
     return ["id": text(element, kAXIdentifierAttribute) ?? "", "label": text(element, kAXDescriptionAttribute) ?? ""]
 }
 
+// #4342. Record only the key's rectangle in the walked app's own window.
+// Capture at normal speed and stretch the timestamps on playback.
+@available(macOS 14.0, *)
+private final class KeyRecording: NSObject, SCStreamOutput {
+    let queue = DispatchQueue(label: "walkthrough.usage")
+    private let context = CIContext()
+    private var frames: [(Double, CGImage)] = []
+    private var times: [Double] = []
+    private var filming = true
+
+    func stream(_ stream: SCStream, didOutputSampleBuffer sample: CMSampleBuffer, of type: SCStreamOutputType) {
+        guard type == .screen, let buffer = sample.imageBuffer,
+              let attachments = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: false)
+                as? [[SCStreamFrameInfo: Any]],
+              attachments.first?[.status] as? Int == SCFrameStatus.complete.rawValue else { return }
+        let time = sample.presentationTimeStamp.seconds
+        times.append(time)
+        if filming {
+            let image = CIImage(cvPixelBuffer: buffer)
+            if let frame = context.createCGImage(image, from: image.extent) { frames.append((time, frame)) }
+        }
+    }
+
+    func finishMovie(_ directory: URL) {
+        queue.sync { filming = false }
+        let url = directory.appendingPathComponent("usage-press.png") as CFURL
+        guard frames.count >= 3, let movie = CGImageDestinationCreateWithURL(
+            url, UTType.png.identifier as CFString, frames.count, nil) else { fail("too few Usage frames") }
+        CGImageDestinationSetProperties(movie, [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGLoopCount: 0]] as CFDictionary)
+        for (i, frame) in frames.enumerated() {
+            let duration = i + 1 < frames.count ? (frames[i + 1].0 - frame.0) * 8 : 0.6
+            CGImageDestinationAddImage(movie, frame.1,
+                [kCGImagePropertyPNGDictionary: [kCGImagePropertyAPNGDelayTime: max(0.02, duration)]] as CFDictionary)
+        }
+        guard CGImageDestinationFinalize(movie),
+              let source = CGImageSourceCreateWithURL(url, nil),
+              CGImageSourceGetCount(source) == frames.count else { fail("incomplete Usage recording") }
+    }
+
+    func timestamps() -> [Double] { queue.sync { times } }
+}
+
+// Mach absolute time units, not nanoseconds (XNU fill_task_rusage); the caller converts.
+private func cpuTicks(_ pid: pid_t) -> UInt64 {
+    var usage = rusage_info_v4()
+    let status = withUnsafeMutablePointer(to: &usage) {
+        $0.withMemoryRebound(to: rusage_info_t?.self, capacity: 1) { proc_pid_rusage(pid, RUSAGE_INFO_V4, $0) }
+    }
+    guard status == 0 else { fail("could not measure Deck CPU") }
+    return usage.ri_user_time + usage.ri_system_time
+}
+
+@available(macOS 14.0, *)
+@MainActor private func recordKeyPress(_ args: [String]) async throws {
+    let pid = Int32(number(args[1])), id = CGWindowID(number(args[2]))
+    let box = CGRect(x: number(args[3]), y: number(args[4]), width: number(args[5]), height: number(args[6]))
+    let directory = URL(fileURLWithPath: args[7])
+    let content = try await SCShareableContent.current
+    guard let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid }),
+          window.frame.contains(box), box.width > 0, box.height > 0 else { fail("Usage is outside the Deck") }
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    let config = SCStreamConfiguration()
+    config.showsCursor = false
+    config.sourceRect = box.insetBy(dx: -4, dy: -4).offsetBy(dx: -window.frame.minX, dy: -window.frame.minY)
+    config.width = Int((config.sourceRect.width * CGFloat(filter.pointPixelScale)).rounded())
+    config.height = Int((config.sourceRect.height * CGFloat(filter.pointPixelScale)).rounded())
+    config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
+    config.queueDepth = 6
+    func picture(_ state: String) async throws {
+        let image = try await SCScreenshotManager.captureImage(contentFilter: filter, configuration: config)
+        guard let png = CGImageDestinationCreateWithURL(directory.appendingPathComponent("usage-\(state).png") as CFURL,
+                                                       UTType.png.identifier as CFString, 1, nil) else { fail("Usage PNG") }
+        CGImageDestinationAddImage(png, image, nil)
+        guard CGImageDestinationFinalize(png) else { fail("Usage PNG") }
+    }
+    let point = CGPoint(x: box.midX, y: box.midY)
+    glide(from: cursor(), to: point, seconds: 0.25, type: .mouseMoved)
+    let recording = KeyRecording()
+    let stream = SCStream(filter: filter, configuration: config, delegate: nil)
+    try stream.addStreamOutput(recording, type: .screen, sampleHandlerQueue: recording.queue)
+    try await stream.startCapture()
+    try await Task.sleep(for: .milliseconds(150))
+    try await picture("rest")
+    post(.leftMouseDown, point)
+    do {
+        defer { post(.leftMouseUp, point) }
+        try await Task.sleep(for: .milliseconds(180))
+        try await picture("held")
+    }
+    try await Task.sleep(for: .milliseconds(200))
+    try await picture("released")
+    recording.finishMovie(directory)
+    var clicks: [[Double]] = []
+    func now() -> Double { CMClockGetTime(CMClockGetHostTimeClock()).seconds }
+    for _ in 0..<20 {
+        let down = now()
+        post(.leftMouseDown, point)
+        try await Task.sleep(for: .milliseconds(40))
+        post(.leftMouseUp, point)
+        clicks.append([down, now()])
+        try await Task.sleep(for: .milliseconds(160))
+    }
+    try await stream.stopCapture()
+    try await Task.sleep(for: .seconds(1))
+    let start = now(), cpu = cpuTicks(pid)
+    try await Task.sleep(for: .seconds(5))
+    var timebase = mach_timebase_info_data_t()
+    mach_timebase_info(&timebase)
+    let cpuSeconds = Double(cpuTicks(pid) - cpu) * Double(timebase.numer) / Double(timebase.denom) / 1e9
+    emit(["clicks": clicks, "frames": recording.timestamps(), "idleCPUSeconds": cpuSeconds,
+          "idleSeconds": now() - start, "playback": 0.125] as [String: Any])
+}
+
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { fail("usage: host|modes|setmode|windows|front|cover|tree|press|move|click|rightclick|down|held|up|key|scroll|stats|diff|hit") }
 switch (command, arguments.count) {
+case ("recordKeyPress", 8):
+    guard #available(macOS 14.0, *) else { fail("Usage recording needs macOS 14") }
+    Task { @MainActor in
+        do { try await recordKeyPress(arguments); exit(0) }
+        catch { fail("Usage recording failed: \(error.localizedDescription)") }
+    }
+    dispatchMain()
 case ("host", 1): emit(host())
 case ("windows", 2): emit(windows(pid: Int32(number(arguments[1]))))
 case ("front", 2): emit(front(pid: Int32(number(arguments[1]))))

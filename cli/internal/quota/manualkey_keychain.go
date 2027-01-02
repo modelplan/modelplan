@@ -4,6 +4,7 @@ package quota
 import (
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 
 	"github.com/modelplan/modelplan/cli/internal/consent"
@@ -23,6 +24,8 @@ const manualKeychainCode = "keychain_not_found"
 // manualKeyUnconfirmedCode: the app holds two pasted keys and cannot tell which one it recorded here, so
 // it gives neither (#4292). No Keychain access is missing: the user removes both and pastes one again.
 const manualKeyUnconfirmedCode = "key_save_unconfirmed"
+
+const manualKeyRemovalCode = "key_removal_unfinished"
 
 // ManualKeyNeedsApp: the pasted key can only be read while the app runs the engine. The command
 // line alone leaves that provider to the app: no request, no budget, no change to its reading. The
@@ -66,6 +69,8 @@ func manualKeyForRead(ctx context.Context, p Paths, provider string, k ManualKey
 		return ManualKey{}, manualKeychainCode
 	case "save_unconfirmed":
 		return ManualKey{}, manualKeyUnconfirmedCode
+	case "removal_unfinished":
+		return ManualKey{}, manualKeyRemovalCode
 	}
 	return ManualKey{}, "timeout" // the app did not answer this time; the next read asks again
 }
@@ -126,15 +131,23 @@ func dropMovedManualKey(dir, provider string, moved [sha256.Size]byte) error {
 		return errors.New("manual key file not written")
 	}
 	defer unlock()
-	keys, err := loadManualKeys(dir)
+	keys, err := loadManualKeyEntries(dir)
 	if err != nil {
 		return ErrManualKeyFileUnsafe
 	}
-	k, ok := keys[provider]
+	var held ManualKey
+	if raw, saved := keys[provider]; !saved || json.Unmarshal(raw, &held) != nil {
+		return errors.New("manual key changed")
+	}
+	k, ok := storedManualKey(provider, held)
 	if !ok || k.Keychain || k.Digest() != moved {
 		return errors.New("manual key changed")
 	}
-	keys[provider] = ManualKey{Region: k.Region, Keychain: true, Generation: k.Generation}
+	entry, err := json.Marshal(ManualKey{Region: k.Region, Keychain: true, Generation: k.Generation})
+	if err != nil {
+		return errors.New("manual key file not written")
+	}
+	keys[provider] = entry
 	return writeManualKeys(dir, keys)
 }
 

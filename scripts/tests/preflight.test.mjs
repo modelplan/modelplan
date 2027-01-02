@@ -371,7 +371,7 @@ test("#2933: repo checks runs the whole cockpit unit suite, once, and preflight 
   for (const f of ["desktop/native/Sources/A/b.swift", "desktop/shared/te/params/params.json", "schema/app-cli/x.json", "testdata/x/y.json"]) {
     const c = selectChecks({ changed: [f], cockpitTests, cockpitDepsInstalled: false, base: "abc123" });
     assert.deepEqual(names(c).filter((n) => n.startsWith("cockpit")),
-      ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
+      ["cockpit dependencies", "cockpit wire check", "cockpit livery check", "cockpit catalogue", "cockpit compile", "cockpit language audit", "cockpit unit tests (whole suite)"], f);
     assert.deepEqual(c.find((x) => x.name === "cockpit unit tests (whole suite)").args, ["--test", cockpitTests[2], cockpitTests[1]], f);
     assert.equal(c.find((x) => x.name === "cockpit unit tests (whole suite)").env.PROVIDER_LITERAL_BASE, "abc123");
   }
@@ -809,17 +809,17 @@ test("a malformed registry invalidates the stamp before gate imports", (t) => {
 
 test("a missing jq refuses the stamp even when the capture file has passing tests", (t) => {
   const { dir, git, preflight, bin } = routeRepo(t);
-  const file = "scripts/tests/design-captures-plan.test.mjs";
+  const file = "scripts/tests/design-captures-workflow.test.mjs";
   mkdirSync(dirname(join(dir, file)), { recursive: true });
   // Exercise the shipped test and its actual integration skips in a disposable checkout.
-  symlinkSync(fileURLToPath(new URL("./design-captures-plan.test.mjs", import.meta.url)), join(dir, file));
+  symlinkSync(fileURLToPath(new URL("./design-captures-workflow.test.mjs", import.meta.url)), join(dir, file));
   git("add", file);
   git("commit", "-qm", "capture checks");
   const stamp = join(dir, ".git", "preflight", git("rev-parse", "HEAD").trim() + ".ok");
   writeFileSync(join(bin, "jq"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
   const result = preflight();
   assert.notEqual(result.status, 0, result.stdout + result.stderr);
-  assert.match(result.stdout, /design-captures-plan\.test\.mjs: skipped tests/);
+  assert.match(result.stdout, /design-captures-workflow\.test\.mjs: skipped tests/);
   assert.match(result.stdout, /# pass [1-9]/);
   assert.match(result.stdout, /# skipped [1-9]/);
   assert.ok(!existsSync(stamp));
@@ -929,7 +929,8 @@ function cockpitRepo(t) {
   writeFileSync(join(bin, "npm"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
   for (const file of ["generate-wire.mjs", "sync-livery.mjs", "node_modules/typescript/bin/tsc"]) write("desktop/cockpit/" + file, "");
   write("desktop/tests/cockpit/unit/host-strings.test.mjs", "import test from 'node:test'; test('audit', () => {});");
-  git("add", "-f", "desktop");
+  write("scripts/catalogue/generate.mjs", "");
+  git("add", "-f", "desktop", "scripts/catalogue/generate.mjs");
   git("commit", "-qm", "cockpit fixture");
   git("update-ref", "refs/remotes/origin/main", "HEAD");
   return { ...repo, write };

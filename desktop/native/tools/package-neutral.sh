@@ -60,6 +60,7 @@ case "$updater" in
         update_plist="<key>SUFeedURL</key><string>$update_feed</string>
 <key>SUPublicEDKey</key><string>$update_key</string>
 <key>SUEnableAutomaticChecks</key><true/>
+<key>SUAllowsAutomaticUpdates</key><false/>
 <key>ModelPlanUpdateChannel</key><string>$update_channel</string>
 "
         ;;
@@ -178,6 +179,20 @@ if [ "$cockpit_entry" = true ]; then
 fi
 # The native factory uses the reserved-licence outline tray template from this SwiftPM resource bundle.
 cp -R "$bin_path/ModelPlanAppIntegration_ModelPlanAppIntegration.bundle" "$app/Contents/Resources/"
+cp -R "$bin_path/ModelPlanWire_ModelPlanWire.bundle" "$app/Contents/Resources/"
+# Validate the actual copy before sealing the app. Both SwiftPM layouts must
+# contain the same relative paths and bytes as the engine's source tree.
+wire_bundle="$app/Contents/Resources/ModelPlanWire_ModelPlanWire.bundle"
+source_messages="$repo_root/cli/internal/catalogue/i18n/messages"
+if [ -z "$(find "$source_messages" -type f -name '*.json' -print -quit)" ]; then
+    echo 'Missing source catalogue' >&2; exit 1
+fi
+wire_messages="$wire_bundle/Contents/Resources/messages"
+if [ ! -d "$wire_messages" ]; then wire_messages="$wire_bundle/messages"; fi
+if [ ! -d "$wire_messages" ] || ! diff -qr "$source_messages" "$wire_messages"; then
+    echo "Missing or stale packaged catalogue at $wire_messages" >&2; exit 1
+fi
+echo "Verified packaged catalogue at $wire_messages"
 # D57/D321: the reserved Dock artwork (T2 skin, flames) and the reserved menu-bar template ship only in the
 # official edition; a neutral app renders the plain community Dock and a system status symbol instead.
 if [ "$edition" = official ]; then

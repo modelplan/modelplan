@@ -176,6 +176,7 @@ private actor CountingEngine: EngineClient {
     /// #3496: the Dock card's button answers for its own subscription, not for another tool whose read started.
     func testReadAgainShowsTheCardsOwnRetryTime() async throws {
         let app = try await makeEntry("card-retry", readerFailed: true)
+        try teAnswerCards(app.composition, ["expired"])
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         app.scopeConsentEntry.controller.clock = { ISO8601DateFormatter().date(from: "2026-12-02T00:00:00Z")! }
         app.renderMenu()

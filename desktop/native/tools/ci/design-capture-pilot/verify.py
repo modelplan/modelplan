@@ -11,9 +11,9 @@ output = Path(os.environ["MODELPLAN_DESIGN_CAPTURE_OUT"])
 variants = [f"{finish}-{locale}" for finish in ("silver", "black") for locale in ("en-US", "zh-CN")]
 scenarios = [
     "about-current", "about-checking", "about-available", "about-automatic-off",
-    "about-updater-unavailable", "about-after-read", "diagnostics",
+    "about-updater-unavailable", "about-after-read", "about-failed", "diagnostics",
     "menubar-unread", "menubar-read",
-] + [f"te-deck-{state}" for state in ("closed-unread", "alerts-unread", "closed-read", "alerts-read")]
+] + [f"te-deck-{state}" for state in ("closed-unread", "alerts-unread", "alerts-summary", "closed-read", "alerts-read")]
 expected = {f"{scenario}-{variant}" for scenario in scenarios for variant in variants}
 if sys.argv[1:] == ["--picture-names"]:
     for scenario in sorted(expected):

@@ -233,9 +233,9 @@ func (m *codexMemo) pinned(ctx context.Context, order []string) string {
 // codexFallbackRead tries, once, the next binary after failed in codexOrder, when failed was
 // chosen by discovery (an explicit path or a binary from elsewhere has no fallback). A working
 // fallback for the desktop app's CLI is remembered in the memo.
-func codexFallbackRead(ctx context.Context, cache, failed string) (string, *rlResponse) {
+func codexFallbackRead(ctx context.Context, cache, failed string) (string, *rlResponse, error) {
 	if codexOverride() != "" || ctx.Err() != nil {
-		return "", nil
+		return "", nil, nil
 	}
 	home, _ := os.UserHomeDir()
 	m := codexMemoLoad(cache)
@@ -248,17 +248,17 @@ func codexFallbackRead(ctx context.Context, cache, failed string) (string, *rlRe
 		}
 	}
 	if next == "" {
-		return "", nil
+		return "", nil, nil
 	}
 	resp, err := askCodex(ctx, next)
 	if err != nil {
-		return "", nil
+		return "", nil, err
 	}
 	if codexSource(failed) == "app" && codexLaunchRefused(ctx) == nil {
 		m.Pin = &codexPinRecord{App: codexPathKey(failed), AppKey: m.appKey(ctx, failed), Alt: codexPathKey(next)}
 		m.save(ctx)
 	}
-	return next, resp
+	return next, resp, nil
 }
 
 // codexSource names where an installed codex came from, by its path and the file it links to.

@@ -246,10 +246,14 @@ import XCTest
             func width(_ label: NSView) -> CGFloat {
                 label.alignmentRect(forFrame: NSRect(origin: .zero, size: label.fittingSize)).width
             }
-            let longest = NSTextField(labelWithString: part == .quota ? "Unavailable" : "Not offered")
-            longest.font = word.font
             let mark = cell.arrangedSubviews.dropLast().reduce(CGFloat(0)) { $0 + width($1) + cell.spacing }
-            XCTAssertLessThanOrEqual(mark + width(longest), cell.frame.width + 1, longest.stringValue)
+            // #4291: the word of a part that waits for permission, in both languages.
+            let permission = CapabilityCell(capability: part, mark: .hollow, word: .init("Needs permission", "需要授权"), isProblem: true).tableWord
+            for said in [part == .quota ? "Unavailable" : "Not offered", permission.english, permission.chinese] {
+                let longest = NSTextField(labelWithString: said)
+                longest.font = word.font
+                XCTAssertLessThanOrEqual(mark + width(longest), cell.frame.width + 1, said)
+            }
         }
     }
 

@@ -67,7 +67,7 @@ final class SubscriptionRowModelTests: XCTestCase {
             for id in entry.tools {
                 let line = entry.cause.settingsLine(tool: id)
                 XCTAssertTrue([entry.text.text, entry.nextStep.text].contains(line), "\(id) \(entry.code)")
-                XCTAssertTrue(line == entry.text.text || entry.code == "file_linked" || ReaderCause.notOpen(entry.code, tool: id) ||
+                XCTAssertTrue(line == entry.text.text || ["file_linked", "saved_key_waits"].contains(entry.code) || ReaderCause.notOpen(entry.code, tool: id) ||
                               line.english.hasPrefix(entry.text.en + " · "), "\(id) \(entry.code): the step only where it is the message")
                 let added = build([sub(id, vendor: id, source: .unavailable, cause: entry.code)], order: [id], tools: [])
                 XCTAssertEqual(added.added[0].status, line, "\(id) \(entry.code)")
@@ -144,7 +144,7 @@ final class SubscriptionRowModelTests: XCTestCase {
     func testReadingOffComesFromTheCatalogue() {
         let model = build([sub("zai", vendor: "zai", source: .readerDisabled)], order: ["zai"], tools: [], facts: [:], keys: true)
         for language in SettingsLanguage.allCases {
-            XCTAssertEqual(model.added[0].status.value(language), WireCatalogue.summaryReadersOff(locale: language.rawValue))
+            XCTAssertEqual(model.added[0].status.value(language), WireCatalogue.sentence("summary.readersOff", locale: language.rawValue)!)
         }
     }
 

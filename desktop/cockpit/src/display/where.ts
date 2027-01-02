@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: MIT
-import { observedModelName } from '../../shared/runtime/model-display.js';
+import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import type { WireCockpitData, WireCockpitUsageProject, WireCockpitUsageSession } from '../../generated/wire.js';
 import type { Appearance } from '../bridge.js';
@@ -10,6 +10,7 @@ import { teDuration, teRangeNames } from '../strings/te/common.js';
 import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup } from './models.js';
+import { planLabel, retainedDate } from './messages.js';
 import { sameLocalDay } from './usage.js';
 import { currentReading, historyConsentPending, historyWaiting, localCountWindows, providerHistoryNotice, usageModelRows, usageSourceBindings, usageSourceName } from './usage-data.js';
 
@@ -127,7 +128,10 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     const published = session.model && labels.get(session.model);
     const observed = observedModelName(published ? published.name : null, session.modelDisplay);
     return {
-      row, running, tool, title, elapsed, observed, model: published ? session.model : undefined, effort: published ? session.effort : null,
+      row, running, tool, title, elapsed, observed,
+      shortName: observed.kind === 'published' ? shortModelName(observed.name, modelNames) : '',
+      last: !running && elapsed ? words.last.replace('{at}', elapsed) : '',
+      model: published ? session.model : undefined, effort: published ? session.effort : null,
       recommended: !!published && !!session.effort && session.effort === published.recommended,
       sessionRef: session.sessionRef, tokens: session.tokens.total,
       current: currentReading(row, retained),
@@ -267,7 +271,10 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     legacyCapped ? words.projectTotalsUnavailable : historyNotice ??
     (waiting ? permission : group ? words.noConfirmedProjects : currentDay ? words.noProjects : words.noToday);
   return {
-    offerHistory, shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine,
+    offerHistory, shownProjects: shownProjects.map(project => ({ ...project, sessionLabel: count(project.sessions) })),
+    remainder: remainder && { ...remainder, sessionLabel: remainder.totals ? count(remainder.totals.sessions) : '' },
+    plan: overflow ? undefined : planLabel(appearance.locale, selected),
+    date: showsDate ? retainedDate(appearance.locale, new Date(deliveredAt)) : undefined, moreProjects, accountLine, localLine, waitingLine,
     overflow, fixedNotice, listText, emptyProjects,
     range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
     permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,

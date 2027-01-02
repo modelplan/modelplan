@@ -290,7 +290,7 @@ func (s *readerState) pauseEnded(p Paths, provider string, g ReaderGrant) bool {
 // retryEarly (G3-103): after failed reads the back-off grows to an hour, and a user who signs in
 // to the tool again or turns its reading back on would wait that long. Either change allows
 // the next read at the provider's five-minute floor. A rate limit, a Keychain outcome or a busy
-// reader keeps its back-off, and the floor still holds.
+// reader keeps its back-off. An expired Claude file can be replaced without using the Keychain.
 func (s *readerState) retryEarly(p Paths, provider string, g ReaderGrant, now time.Time) bool {
 	next, ok := s.earlyAt(p, provider, g)
 	return ok && !now.Before(next)
@@ -420,10 +420,24 @@ func (s *readerState) earlyEligible(p Paths, provider string, g ReaderGrant) boo
 	if s.AttemptedAt.IsZero() {
 		return false
 	}
+	expiredFile := false
 	for _, e := range s.Entries {
-		if e.LastFailure != nil && (e.LastFailure.Code == "http_429" || e.LastFailure.Code == "reader_busy" || strings.HasPrefix(e.LastFailure.Code, "keychain_")) {
+		if e.LastFailure == nil {
+			continue
+		}
+		code := e.LastFailure.Code
+		if code == "http_429" || code == "reader_busy" {
 			return false
 		}
+		if strings.HasPrefix(code, "keychain_") {
+			if provider != toolid.Claude || !claudeFileExpiredFailure(e) || (code != "keychain_unset" && code != "keychain_denied") {
+				return false
+			}
+			expiredFile = true
+		}
+	}
+	if expiredFile {
+		return s.Failures > 0 && s.signInFilesChanged(p, provider, g, claudeFileExpiredFailure)
 	}
 	return s.Failures > 0 && s.signInChanged(p, provider, g, signInFailure) || s.signedInAfter(p, provider, g)
 }
@@ -439,6 +453,10 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	if s.GrantKey != "" && g.Generation != "" && s.GrantKey != readerHash(p.Cache, provider+":grant", g.Generation) {
 		return true
 	}
+	return s.signInFilesChanged(p, provider, g, func(e readerEntry) bool { return counts(e.LastFailure.Code) })
+}
+
+func (s *readerState) signInFilesChanged(p Paths, provider string, g ReaderGrant, counts func(readerEntry) bool) bool {
 	profiles := g.Profiles
 	if len(profiles) == 0 {
 		if n := nativeFor(provider); n != nil && n.Profiles != nil {
@@ -451,7 +469,7 @@ func (s *readerState) signInChanged(p Paths, provider string, g ReaderGrant, cou
 	for _, profile := range profiles {
 		key := readerHash(p.Cache, provider+":profile", profile.Root+"\x00"+profile.AccountFile)
 		for _, e := range s.Entries {
-			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e.LastFailure.Code) && loginStamp(provider, profile) != e.LoginStamp {
+			if key != "" && e.ProfileKey == key && e.LoginStamp != "" && e.LastFailure != nil && counts(e) && loginStamp(provider, profile) != e.LoginStamp {
 				return true
 			}
 		}
@@ -1201,6 +1219,7 @@ func managedRowsAccount(provider, key string, a *Account, cache string, now time
 		}
 		v := rows.WindowInput{Source: rows.WindowSourceSavedLogin, ReadScope: a.readScope, Kind: w.Kind, Limit: w.Limit, ModelIDs: w.ModelIDs, ScopeName: w.ScopeName, OtherModel: w.OtherModel, Pool: windowPool(a.Pool, w), ResetMode: w.ResetMode, OneTime: w.OneTime(), ExpiresAt: w.ExpiresAt, RemainingPercent: w.RemainingForDisplay(), MCPRemaining: w.MCPRemaining, ResetsAt: w.ResetsAt, ObservedAt: readerTime(w.ObservedAt), Forecast: w.RunOutForecast(),
 			KeepUntil: retentionCeiling(quotaWindowObservedAt(w, a.ObservedAt))} // Q1: same ceiling visibleQuotaWindows applied above
+		v.UsedCredits = w.UsedCredits
 		if w.WindowMinutes > 0 && !w.DurationUnreported {
 			seconds := int64(w.WindowMinutes) * 60
 			v.DurationSeconds = &seconds

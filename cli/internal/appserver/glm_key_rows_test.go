@@ -178,7 +178,7 @@ func TestEstablishedZCodeFollowsTheClassAcrossCacheAndDetectionChanges(t *testin
 		}
 	}
 	row := func() *rows.Row {
-		for _, r := range backend.buildView(consent.Capture(), logindex.Ticket{}, false).Projection.Rows {
+		for _, r := range backend.buildView(consent.Capture(), logindex.Ticket{}, false, nil).Projection.Rows {
 			if r.ID == "zai" {
 				return &r
 			}

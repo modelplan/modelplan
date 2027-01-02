@@ -22,6 +22,7 @@ Without a draft nothing fails: preflight prints what the body must contain for y
 | Rule | Where it runs |
 | --- | --- |
 | D239/D507: reader and adapter paths need `Reference:`, `Ported from:`, `Deviations:`, or `Reference: none (<reason>)` | `scripts/check-pr-body.mjs` (`bodyVerdict`), called by preflight when a draft exists |
+| Size: more than 10 handwritten files (all changed files but those main's `.gitattributes` marks `linguist-generated=true`; a rename counts once; the one-text files of the text catalogue count as one) need `Why together: <reason, at least 30 characters>`, more than 30 also the `large-ok` label; pull requests opened before 2027-01-02T12:00Z only get a note | `scripts/check-pr-body.mjs` (`bodyVerdict`), called by preflight when a draft exists |
 | D493: every D<n> on the `Decisions:` line has an added test whose title names it, or `D<n> (no-build)`; a removed or retitled decision test needs `Supersedes: D<n> by D<m>`, or `by #<issue>` for the issue the PR closes or is part of, or one whose deciding comment's address is in the body | same |
 | Visual paths changed (`VISUAL_PATHS` in `scripts/merge-gates/visual.mjs`) need a `Visual-change: <area>` or `Visual-change: none` line | preflight `prFormatReport` (draft required to fail) |
 | Native surfaces that design captures show (`surfaces` in `desktop/native/tools/ci/design-captures.d/*.json`) need a `Design-captures: <id>` or `Visual-change: none` line | preflight `prFormatReport` (draft required to fail), and the Linux plan of the `mac pr` run |

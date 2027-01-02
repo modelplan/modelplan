@@ -3,6 +3,8 @@ import AppKit
 import Foundation
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanWire
 import ModelPlanTEShell
 @testable import ModelPlanSettings
@@ -138,7 +140,14 @@ import ModelPlanTEShell
             XCTAssertTrue(sentence.contains(chinese ? "用完" : "used up"), "card: \(place): \(all)")
         }
         if entry.state == "old" { XCTAssertTrue(sentence.contains(left), "card: \(place): \(all)") }
-        if entry.missing != nil { XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)") }
+        if entry.missing != nil {
+            let missing = try XCTUnwrap(content?.rows.first { $0.id == "quota:session:18000:main:main" })
+            XCTAssertNil(missing.remainingFraction)
+            XCTAssertNil(missing.timeLeftFraction)
+            XCTAssertEqual(missing.value, "--")
+            XCTAssertEqual(field("row." + missing.id + ".value"), "--", "card: \(place): \(all)")
+            XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)")
+        }
     }
 
     private func checkMenu(_ entry: Case, title: String, tooltip: String, _ language: SettingsLanguage,
@@ -175,8 +184,8 @@ import ModelPlanTEShell
         let marks: [(surface: String, issue: String, money: [String: String])]
         /// The engine's reason words of the row.
         let reason: (en: String, zh: String)
-        let projection: [String: Any]
-        let surfaces: [String: Any]
+        var projection: [String: Any]
+        var surfaces: [String: Any]
 
         func figure(_ basis: PercentageMode) -> String? { (basis == .used ? used : left).map { $0 + "%" } }
     }
@@ -227,28 +236,40 @@ import ModelPlanTEShell
     }
 
     /// The normal entry, with the engine's rows and surfaces of the case and the clock at its instant.
-    private func launch(_ entry: Case, now: Date, language: SettingsLanguage, basis: PercentageMode) async throws -> Shown {
+    private static func snapshot(_ entry: Case) throws -> WireRowsSnapshot { try snapshot(entry.projection, entry.id) }
+
+    private static func snapshot(_ engine: [String: Any], _ id: String) throws -> WireRowsSnapshot {
         var root = try Self.object("../../../../../schema/app-cli/captures/WireRowsSnapshot.json")
-        var projection = entry.projection
+        var projection = engine
         projection["resetEvents"] = [Any](); projection["forecasts"] = [Any]()
         root["projection"] = projection
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: root))
-        XCTAssertEqual(rows.projection.invalidRowCount, 0, entry.id)
+        XCTAssertEqual(rows.projection.invalidRowCount, 0, id)
+        return rows
+    }
+
+    private func launch(_ entry: Case, now: Date, language: SettingsLanguage, basis: PercentageMode,
+                        theme: SettingsTheme? = nil, autoHide: Bool? = nil,
+                        edition: ProductionEdition = .current) async throws -> Shown {
+        let rows = try Self.snapshot(entry)
         let surfaces = try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject:
             try XCTUnwrap(entry.surfaces[basis == .used ? "used" : "remaining"])))
 
         let folder = FileManager.default.temporaryDirectory.appendingPathComponent("surface-figures-" + UUID().uuidString)
         addTeardownBlock { try? FileManager.default.removeItem(at: folder) }
-        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: folder, preferredLanguages: ["en"])
+        let settings = try EngineRowsEntry.makeSettingsStore(applicationSupport: folder, preferredLanguages: ["en"],
+                                                             edition: edition)
         _ = try await settings.update { preferences in
             preferences.showDock = true; preferences.language = language; preferences.size = .medium
+            if let theme { preferences.te.appearance = theme }
+            if let autoHide { preferences.autoHide = autoHide }
             preferences.percentageMode = basis; preferences.menuDisplay = .tightest
             for _ in 0..<16 { preferences.onboarding.next() }
         }
         let app = EngineRowsEntry.make(configuration: .init(executableURL: folder.appendingPathComponent("not-launched"),
             applicationVersion: "synthetic", allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: settings, createsNativePanels: false, cockpitEntryEnabled: false,
-            dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
+            dockEnvironment: normalEntryTestEnvironment, edition: edition, deadlineNow: { now },
             makeClient: { _, store in WP15Engine(store: store, rows: rows, finished: surfaces) }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -258,6 +279,281 @@ import ModelPlanTEShell
         }
         XCTAssertEqual(app.composition.dock.dockView.teTilesForChecks.map(\.spoken), expected, entry.id)
         return Shown(app: app, surfaces: surfaces)
+    }
+
+    // MARK: - Synthetic wallet readings for the hosted design capture
+
+    static func walletSnapshots() throws -> (now: Date, states: [(area: String, rows: WireRowsSnapshot)]) {
+        let list = try list()
+        let states = try list.cases.filter { $0.money != nil }.map { (area: $0.id, rows: try snapshot($0)) }
+        return (list.now, states)
+    }
+
+    /// #4370: the USD wallet two days after its last read. The credits are still in the account and the verdict has no
+    /// balance, once with no failed read and once after a rejected key.
+    static func expiredWalletSnapshots() throws -> [(area: String, rows: WireRowsSnapshot)] {
+        let wallet = try XCTUnwrap(list().cases.first { $0.id == "wallet-usd" })
+        let read = "2026-12-21T10:39:00Z"
+        return try [("wallet-expired", false), ("wallet-expired-signin", true)].map { area, signIn in
+            var projection = wallet.projection
+            var row = try XCTUnwrap((projection["rows"] as? [[String: Any]])?.first)
+            var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+            var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+            credits["observedAt"] = read
+            account["credits"] = credits
+            account["observedAt"] = read
+            account["freshUntil"] = "2026-12-21T11:39:00Z"
+            account["valueState"] = "retained"
+            account.removeValue(forKey: "nextChangeAt")
+            var notice: [String: Any] = signIn
+                ? ["priority": 2, "heading": ["en": "Quota availability is unknown", "zh": "暂不清楚哪些订阅可用"]]
+                : ["priority": 3, "heading": ["en": "Readings are out of date", "zh": "读数已过期"]]
+            if !signIn {
+                notice["showWithAvailable"] = true
+                notice["detail"] = ["en": "Updates after the next successful read.", "zh": "下次成功读取后更新"]
+            }
+            let verdict: [String: Any] = ["state": signIn ? "failed" : "none", "available": false, "payAsYouGo": false,
+                "readingUsable": false, "order": "010000000000000000.00", "cells": [[String: String](), [:]],
+                "windows": [Any](), "availabilityNotice": notice]
+            account["quotaDisplay"] = [verdict]
+            if signIn {
+                let reason: [String: Any] = ["code": "http_401", "class": "user_must_act",
+                                             "text": ["en": "Key rejected", "zh": "密钥被拒绝"]]
+                let step = ["en": "Check the DeepSeek API key", "zh": "请检查 DeepSeek 的 API 密钥"]
+                row["state"] = "failed"
+                row["reason"] = reason
+                row["nextStep"] = ["action": "open_settings_consent", "text": step,
+                                   "availableAt": NSNull(), "disabledReason": NSNull()]
+                account["lastFailure"] = reason.merging(["at": "2026-12-23T10:39:00Z", "nextStep": step,
+                                                         "action": "open_settings_consent"]) { _, new in new }
+            }
+            row["accounts"] = [account]
+            projection["rows"] = [row]
+            return (area, try snapshot(projection, area))
+        }
+    }
+
+    func drawWalletCards(theme: SettingsTheme, language: SettingsLanguage,
+                         save: @MainActor (String, NSView) throws -> Void) async throws {
+        let list = try Self.list()
+        for entry in list.cases where entry.money != nil {
+            let shown = try await launch(entry, now: list.now, language: language, basis: .remaining, theme: theme)
+            let host = shown.app.composition.dock
+            do {
+                try presentSyntheticHostCard(host, id: Self.ref(entry))
+                let text = try XCTUnwrap(dockCardText("te.conclusion", in: host.card))
+                XCTAssertEqual(String(text.prefix { $0 != " " }), entry.money, entry.id)
+                try save(entry.id, host.card)
+            } catch {
+                host.close()
+                await shown.app.composition.stop()
+                throw error
+            }
+            host.close()
+            await shown.app.composition.stop()
+        }
+    }
+
+    /// The starting balances the CNY wallet of ¥1234.50 is measured against: 62% of the first is left, and 21% of the
+    /// second, which is under a quarter.
+    nonisolated static let startingBalance = 2000.0, lowStartingBalance = 6000.0
+
+    /// The CNY wallet measured against a starting balance. The starting balance is the only thing this adds to the reading.
+    private static func baselineWallet(_ baseline: Double) throws -> (now: Date, entry: Case) {
+        let list = try list()
+        var entry = try XCTUnwrap(list.cases.first { $0.id == "wallet-cny" })
+        var row = try XCTUnwrap((entry.projection["rows"] as? [[String: Any]])?.first)
+        var account = try XCTUnwrap((row["accounts"] as? [[String: Any]])?.first)
+        var credits = try XCTUnwrap(account["credits"] as? [String: Any])
+        XCTAssertGreaterThanOrEqual(try XCTUnwrap(credits["balance"] as? Double), 1000)
+        credits["baseline"] = baseline
+        credits["baselineSince"] = "2026-12-01T02:00:00Z"
+        account["credits"] = credits
+        row["accounts"] = [account]
+        entry.projection["rows"] = [row]
+        // The host needs the engine's measured menu as well as the corresponding account facts.
+        let card = try teHoverCard("wallet-cny-\(Int(baseline))")
+        let menu = try XCTUnwrap(card.walletMenu)
+        let alternative = try JSONSerialization.jsonObject(with: JSONEncoder().encode(menu))
+        for basis in ["remaining", "used"] {
+            var surfaces = try XCTUnwrap(entry.surfaces[basis] as? [String: Any])
+            var widget = try XCTUnwrap(surfaces["widget"] as? [String: Any])
+            var tiles = try XCTUnwrap(widget["rows"] as? [[String: Any]])
+            var answer = try XCTUnwrap(tiles.first?["card"] as? [String: Any])
+            answer["walletMenu"] = alternative
+            tiles[0]["card"] = answer
+            widget["rows"] = tiles
+            surfaces["widget"] = widget
+            entry.surfaces[basis] = surfaces
+        }
+        return (list.now, entry)
+    }
+
+    /// #4370: the hover card of that wallet, both figures 1,000 or more. The row the card is built from carries the
+    /// product's starting-balance sentence; the TE card of an API account draws no such line, whole or cut.
+    func drawBaselineWalletCard(theme: SettingsTheme, language: SettingsLanguage, baseline: Double = SurfaceFiguresTests.startingBalance,
+                                name area: String = "wallet-cny-baseline",
+                                save: @MainActor (String, NSView) throws -> Void) async throws {
+        let (now, entry) = try Self.baselineWallet(baseline)
+        let sentence = try await creditsDetail(entry, now: now, language: language)
+        // The yen sign and no thousands separator, from the formatter the card's own figures come from.
+        XCTAssertTrue(sentence.contains(String(format: "¥%.2f", baseline)), sentence)
+
+        let shown = try await launch(entry, now: now, language: language, basis: .remaining, theme: theme)
+        let host = shown.app.composition.dock
+        do {
+            try presentSyntheticHostCard(host, id: Self.ref(entry))
+            let conclusion = try XCTUnwrap(dockCardText("te.conclusion", in: host.card))
+            XCTAssertEqual(String(conclusion.prefix { $0 != " " }), entry.money)
+            let painted = host.card.paintedLinesForChecks
+            let name = String(sentence.prefix { $0 != "¥" }).trimmingCharacters(in: .whitespaces)
+            XCTAssertFalse(name.isEmpty, sentence)
+            for part in [name, String(Int(baseline)), "\(Int(baseline) / 1000),000", "%"] {
+                XCTAssertFalse(painted.contains(part), "\(part): \(painted)")
+            }
+            try save(area, host.card)
+        } catch {
+            host.close()
+            await shown.app.composition.stop()
+            throw error
+        }
+        host.close()
+        await shown.app.composition.stop()
+    }
+
+    /// #4370: the widget's tile of that wallet (widget.json tile-prepaid): the short balance and its word under it, and
+    /// no percentage. The TE tile draws no ring, so a low wallet's tile says the same.
+    func drawBaselineWalletTile(theme: SettingsTheme, language: SettingsLanguage, baseline: Double,
+                                save: @MainActor (NSView) throws -> Void) async throws {
+        try await withBaselineWallet(theme: theme, language: language, baseline: baseline, autoHide: false) { entry, shown in
+            let view = shown.app.composition.dock.dockView
+            let words = try XCTUnwrap(view.teTileWordsForChecks(Self.ref(entry)))
+            XCTAssertTrue(words.contains(try XCTUnwrap(entry.moneyShort)), "\(words)")
+            XCTAssertTrue(words.contains(language == .chinese ? "余额" : "Balance"), "\(words)")
+            XCTAssertEqual(Self.percentages(words), [], "\(words)")
+            try save(view)
+        }
+    }
+
+    /// #4370: the tucked strip of the low wallet. It has no mark and no quota colour.
+    func drawBaselineWalletStrip(theme: SettingsTheme, language: SettingsLanguage,
+                                 save: @MainActor (NSView) throws -> Void) async throws {
+        try await withBaselineWallet(theme: theme, language: language, baseline: Self.lowStartingBalance,
+                                     autoHide: true) { _, shown in
+            let dock = shown.app.composition.dock
+            dock.refreshPresence()
+            XCTAssertEqual(dock.edgePresentation?.state, .sliver)
+            let size = try XCTUnwrap(dock.edgePresentation?.placement).sliverFrame.size
+            let strip = try dock.prepareSliver(size: size)
+            XCTAssertEqual(strip.teStrip?.marks, [])
+            XCTAssertEqual(strip.teStrip?.unread, 0)
+            try save(strip)
+        }
+    }
+
+    private static func measuredWalletTooltip(language: SettingsLanguage, basis: PercentageMode) -> String {
+        if basis == .used {
+            return language == .chinese ? "DeepSeek API · ¥1234.50 · 已用起始余额 ¥2000.00 的 38%"
+                                        : "DeepSeek API · ¥1234.50 · 38% of the starting balance ¥2000.00 used"
+        }
+        return language == .chinese ? "DeepSeek API · ¥1234.50 · 剩余起始余额 ¥2000.00 的 62%"
+                                    : "DeepSeek API · ¥1234.50 · 62% of the starting balance ¥2000.00 left"
+    }
+
+    func testWalletMenuAndVoiceOverWithAndWithoutStartingBalance() async throws {
+        let list = try Self.list()
+        let wallet = try XCTUnwrap(list.cases.first { $0.id == "wallet-cny" })
+        let measured = try Self.baselineWallet(Self.startingBalance).entry
+        for language in [SettingsLanguage.english, .chinese] {
+            let reason = language == .english ? wallet.reason.en : wallet.reason.zh
+            for (entry, basis, title, tooltip) in [
+                (wallet, PercentageMode.remaining, "", "DeepSeek API · ¥1234.50 · " + reason),
+                (measured, .remaining, "62%", Self.measuredWalletTooltip(language: language, basis: .remaining)),
+                (measured, .used, "38%", Self.measuredWalletTooltip(language: language, basis: .used))
+            ] {
+                let shown = try await launch(entry, now: list.now, language: language, basis: basis, edition: .neutral)
+                shown.app.installStatusItem()
+                shown.app.renderMenu()
+                let button = shown.app.statusButtonForTesting
+                XCTAssertEqual(button?.title, title)
+                XCTAssertEqual(button?.toolTip, tooltip)
+                XCTAssertEqual(button?.accessibilityHelp(), tooltip)
+                XCTAssertEqual(shown.app.composition.menuPresentation.detail, tooltip)
+                shown.app.removeStatusItem()
+                shown.app.composition.dock.close()
+                await shown.app.composition.stop()
+            }
+        }
+    }
+
+    /// #4370: the community menu-bar item shows the measured percentage and explains its basis on hover.
+    func withBaselineWalletStatusItem(language: SettingsLanguage, basis: PercentageMode,
+                                      _ body: @MainActor (NSStatusBarButton) async throws -> Void) async throws {
+        try await withBaselineWallet(theme: .day, language: language, baseline: Self.startingBalance,
+                                     edition: .neutral, basis: basis) { _, shown in
+            shown.app.installStatusItem()
+            defer { shown.app.removeStatusItem() }
+            shown.app.renderMenu()
+            let button = try XCTUnwrap(shown.app.statusButtonForTesting)
+            XCTAssertEqual(button.title, basis == .used ? "38%" : "62%")
+            let tooltip = try XCTUnwrap(button.toolTip)
+            XCTAssertEqual(tooltip, Self.measuredWalletTooltip(language: language, basis: basis))
+            try await body(button)
+        }
+    }
+
+    /// The normal entry with the wallet against this starting balance. The balance ring is on the widget's reading, red
+    /// once a quarter or less is left, so each picture shows the state it is named for.
+    private func withBaselineWallet(theme: SettingsTheme, language: SettingsLanguage, baseline: Double,
+                                    autoHide: Bool? = nil, edition: ProductionEdition = .current,
+                                    basis: PercentageMode = .remaining,
+                                    _ body: @MainActor (Case, Shown) async throws -> Void) async throws {
+        let (now, entry) = try Self.baselineWallet(baseline)
+        let shown = try await launch(entry, now: now, language: language, basis: basis, theme: theme,
+                                     autoHide: autoHide, edition: edition)
+        let dock = shown.app.composition.dock
+        do {
+            let ring = dock.dockView.presentedReadingsForChecks[Self.ref(entry)]?.outer
+            XCTAssertEqual(ring?.windowID, DockInstrumentProjection.apiBalanceWindowID)
+            XCTAssertEqual(ring?.status, baseline == Self.lowStartingBalance ? DockQuotaStatus.critical : .normal)
+            try await body(entry, shown)
+        } catch {
+            dock.close()
+            await shown.app.composition.stop()
+            throw error
+        }
+        dock.close()
+        await shown.app.composition.stop()
+    }
+
+    /// #4370: a starting balance changes nothing on the card: the same lines at the same size, the balance first.
+    func testAWalletCardReadsTheSameWithAStartingBalance() async throws {
+        for language in [SettingsLanguage.english, .chinese] {
+            var cards: [String: String] = [:]
+            let keep: @MainActor (String, NSView) throws -> Void = { name, view in
+                let card = try XCTUnwrap(view as? DockCardView)
+                cards[name] = "\(card.bounds.size)\n\(card.paintedLinesForChecks)"
+            }
+            try await drawWalletCards(theme: .day, language: language, save: keep)
+            try await drawBaselineWalletCard(theme: .day, language: language, save: keep)
+            XCTAssertNotNil(cards["wallet-cny"])
+            XCTAssertEqual(cards["wallet-cny-baseline"], cards["wallet-cny"])
+        }
+    }
+
+    /// The detail of the money row the content provider makes of the case, on the default basis (the starting balance).
+    private func creditsDetail(_ entry: Case, now: Date, language: SettingsLanguage) async throws -> String {
+        let rows = try Self.snapshot(entry)
+        let store = EngineStore(), provider = EngineDockContentProvider(source: EngineDockMenuProvider(store: store))
+        provider.language = language == .english ? "en" : "zh-CN"
+        let context = EngineDeliveryContext(sessionID: "synthetic", floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+        await store.consume(.connection(.ready(context))); await store.consume(.context(context))
+        await store.consume(.rowsChanged(.init(envelope: try .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+            consentGeneration: 7, data: rows), delivery: context), invalidRowCount: rows.projection.invalidRowCount))
+        let content = provider.makeContentAndDeadline(.init(snapshot: nil, diagnostics: .init(), now: now)).content
+        let input = try XCTUnwrap(content.snapshot.inputs.first, entry.id)
+        let shown = try XCTUnwrap(content.snapshot.presentationRows[input.id], entry.id)
+        return try XCTUnwrap(shown.additionalRows.first { $0.id == "credits" }?.detail, entry.id)
     }
 
     // MARK: - What is drawn

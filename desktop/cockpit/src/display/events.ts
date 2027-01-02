@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: MIT
 import { effectiveAt, resetDate } from '../calendar-data.js';
-import { withoutConfirmedAnnouncements } from '../reset-events.js';
+import { arrivalTime, matchesReset, withoutConfirmedAnnouncements } from '../reset-events.js';
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { headlineOf, lastReadFailed, onlyMcpCount, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { usageOnly } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -54,7 +55,9 @@ type EventSource = { readonly details?: Pick<WireCockpitDetails, 'resetEvents' |
 
 /** Resolve the publication once. The strip and its navigation must use the same instant and plan scope. */
 export function tapeInputs(data: EventSource) {
-  const notices = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []).flatMap(event => {
+  const events = withoutConfirmedAnnouncements(data.details?.resetEvents ?? []);
+  const confirmed = events.filter(event => event.status === 'confirmed' && event.kind !== 'reset_credit');
+  const notices = events.flatMap(event => {
     const date = resetDate(event);
     const at = date?.at ?? effectiveAt(event.schedule);
     if (at === null) return [];
@@ -68,7 +71,28 @@ export function tapeInputs(data: EventSource) {
       early: event.status === 'announced' && event.kind === 'direct_reset' && event.schedule?.precision === 'deadline' }];
   });
   const peaks = (data.details?.peaks ?? []).map(({ rowId, startsAt, endsAt, status }) => ({ rowId, startsAt, endsAt, status }));
-  return { notices, peaks } as const;
+  return { notices, peaks, confirmed } as const;
+}
+
+/** A past confirmation belongs on the conclusion line, outside the forward tape. */
+export function confirmedReset(inputs: TapeInputs, rows: readonly QuotaRow[], now: number) {
+  let latest = -Infinity;
+  let result: { row: QuotaRow; at: number | null } | undefined;
+  for (const event of inputs.confirmed) {
+    const phase = Date.parse(event.confirmedAt ?? event.publishedAt);
+    if (!(phase <= now && phase > latest && Date.parse(event.expiresAt) > now)) continue;
+    for (const row of rows) {
+      if (!row.account || row.account.kind === 'api' || !readingCurrent(row) || !row.windows.length) continue;
+      const member = { row: row.row, account: row.account, unstable: row.unstable };
+      if (!matchesReset(event, member)) continue;
+      const local = event.confirmedAtBasis === 'observed' || event.confirmedAtBasis === 'firstSeen';
+      const at = arrivalTime(event, member) ?? (local || !event.confirmedAt ? null : phase);
+      latest = phase;
+      result = { row, at: at !== null && at <= now ? at : null };
+      break;
+    }
+  }
+  return result;
 }
 
 export type TapeInputs = ReturnType<typeof tapeInputs>;
@@ -98,8 +122,9 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
   const inputs = c.model?.tape ?? tapeInputs(c.model?.data ?? {});
   // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
   const runOuts: QuotaEvent[] = [];
-  let allBlocked = scope.length > 0;
+  let allBlocked = scope.some(row => !usageOnly(row));
   for (const row of scope) {
+    if (usageOnly(row)) continue;
     const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
     if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
@@ -173,14 +198,15 @@ export function tapeNeighbours(events: readonly QuotaEvent[], now: number, offse
 export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly QuotaRow[], selected: QuotaRow | undefined,
     now: number, offset: number) {
   const { current, next } = tapeNeighbours(events, now, offset);
-  const unreadable = !selected && nothingReadable(rows);
+  const judged = rows.filter(row => !usageOnly(row));
+  const unreadable = !selected && nothingReadable(judged);
   const scope = selected ? [selected] : rows;
   const old = expiredRows(scope);
   const headline = headlineOf(scope);
   const available = rows.some(item => item.display.available);
   const found = unreadable ? undefined : selected ?
     old[0]?.display.availabilityNotice ?? (onlyMcpCount(selected) ? selected.display.availabilityNotice : undefined) :
-    rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+    judged.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !available) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
@@ -194,6 +220,6 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
     : next;
   const event = offset ? current : unreadable ? undefined : !notice ? lead : notice.showWithAvailable ? expiryLead(events, now) :
     lead?.kind === 'forecast' || lead?.kind === 'overage' ? lead : undefined;
-  const unavailable = rows.every(row => row.display.readingUsable && !row.display.available);
+  const unavailable = judged.length > 0 && judged.every(row => row.display.readingUsable && !row.display.available);
   return { current, next, unreadable, old, headline, notice, named, event, unavailable };
 }

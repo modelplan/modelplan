@@ -2,9 +2,11 @@
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
 import { assertChartOrder } from '../chart-order.mjs';
-import { appearance, commands, historyOfSessions, pageId, sampleWithDetails, shell } from '../fixture.mjs';
+import { appearance, commands, historyOfSessions, pageId, rawCommands, sampleWithDetails, shell } from '../fixture.mjs';
+import { withQuotaDisplay } from '../quota-display-fixture.mjs';
 import { withEffortComparisons } from '../te-comparison-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
+import { NOW, openDeck, scene, sub, win } from '../quota-states-fixture.mjs';
 import { cutLines } from '../text-fit.mjs';
 
 test.use({ timezoneId: 'UTC' });
@@ -45,7 +47,7 @@ function readings() {
   return data;
 }
 
-async function open(page, theme = 'day', load = {}) {
+async function open(page, theme = 'day', load = {}, send = commands()) {
   await page.setViewportSize({ width: 580, height: 528 });
   await page.clock.setFixedTime(now);
   await page.addInitScript(() => {
@@ -53,7 +55,6 @@ async function open(page, theme = 'day', load = {}) {
     window.webkit = { messageHandlers: { cockpit: { postMessage: raw => window.sent.push(JSON.parse(raw)) } } };
   });
   await page.goto('/?skin=te&pageId=' + pageId);
-  const send = commands();
   const receive = (type, payload) => page.evaluate(raw => window.modelPlanCockpit.receive(raw), send(type, payload));
   expect(await receive('load', { appearance: { ...appearance, theme }, shell, ...load })).toBe(true);
   expect(await receive('visibility', { visible: true, occluded: false, key: true })).toBe(true);
@@ -744,6 +745,50 @@ for (const [locale, words] of Object.entries({ en: { bonus: 'Bonus credits' }, '
   });
 }
 
+for (const locale of ['en', 'zh-CN']) {
+  test(`#4637: monthly credits fit the long column and leave the week and next row clear (${locale})`, async ({ page }) => {
+    const { receive } = await open(page, 'day', { appearance: { ...appearance, theme: 'day', locale, reduceMotion: true } }, rawCommands());
+    await page.clock.setFixedTime(new Date(NOW));
+    for (const [usedCredits, amount, mixed] of [
+      [12.5, '12.5', false], [19614.375, '19,614', false], [1, '1', false],
+      [12.5, '12.5', true], [19614.375, '19,614', true],
+    ]) {
+      const windows = mixed ? [win('five', { left: 9 }), win('week', { left: usedCredits === 12.5 ? 42 : 100 })] : [];
+      const first = sub('codex', { windows });
+      const display = withQuotaDisplay(scene(mixed ? [first, sub('claude')] : [first]).data);
+      const shown = display.projection.rows[0].accounts[0];
+      shown.windows.push({ id: 'month', role: 'monthly', durationSeconds: null, label: { en: 'Monthly', zh: '每月' },
+        limitKey: 'credits', poolKey: 'main', remainingPercent: null, usedCredits, resetMode: 'fixed', current: true,
+        observedAt: shown.observedAt, validUntil: shown.freshUntil, resetsAt: shown.freshUntil, displayUntil: shown.freshUntil });
+      for (const verdict of shown.quotaDisplay) {
+        verdict.windows.push({ id: 'month', state: 'normal' });
+        if (!mixed) verdict.state = 'normal';
+      }
+      expect(await receive('display', { data: display })).toBe(true);
+      const credits = page.locator('.te-monthly-credits');
+      const unit = usedCredits === 1 ? 'credit' : 'credits';
+      await expect(credits).toHaveText(locale === 'en' ? `${amount} ${unit} this month` : `本月 ${amount} 点数`);
+      await page.evaluate(() => document.fonts.ready);
+      expect(await cutLines(credits)).toEqual([]);
+      const box = await credits.boundingBox();
+      const row = await page.locator('.te-quota-home-row').first().boundingBox();
+      expect(box.y).toBeGreaterThan(row.y);
+      expect(box.y + box.height).toBeLessThanOrEqual(row.y + row.height);
+      if (mixed) {
+        const cell = credits.locator('..');
+        const number = await cell.locator('[data-role=reading-number]').boundingBox();
+        const bar = await cell.locator('.te-bar').boundingBox();
+        const reset = await cell.locator('.te-value small').boundingBox();
+        const next = await page.locator('.te-quota-home-row').nth(1).boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(number.x + number.width);
+        expect(box.y + box.height).toBeLessThanOrEqual(bar.y);
+        expect(bar.y + bar.height).toBeLessThanOrEqual(reset.y);
+        expect(reset.y + reset.height).toBeLessThanOrEqual(next.y);
+      }
+    }
+  });
+}
+
 // #2607, #2644: the monthly quota on the Deck Quota page.
 const monthOf = (window, remainingPercent, resetsAt) => ({ ...window, id: 'month', role: 'monthly', durationSeconds: 2_592_000, limitKey: 'main',
   poolKey: 'main', label: { en: 'Monthly', zh: '每月' }, remainingPercent, resetsAt });
@@ -1250,6 +1295,87 @@ test('D772: the 30-day vendor lane keeps every plan-wide outage', async ({ page 
   await expect(bands).toHaveAttribute('x', '56.3');
 });
 
+function grokFixture(history=false){
+ const ref='000000000000000f';
+ const wallet=sub('grok',{name:'Grok Build',ref,api:true,windows:[],credits:{balance:12.34,currency:'USD'}});
+ const what=scene(['codex','claude','cursor','gemini'].map(id=>sub(id)).concat(wallet,sub('kimi',{name:'Spare'})));
+ const {data}=what,account=data.projection.rows[4].accounts[0];
+ account.plan={id:'grok',name:{en:'X Subscription',zh:'X 订阅'}};
+ account.windows=[{source:'saved_login',id:'other:unknown:other:other',role:'other',durationSeconds:null,label:{en:'Other limit',zh:'其他限额'},limitKey:'other',poolKey:'other',resetMode:'unknown',remainingPercent:null,resetsAt:null,observedAt:account.observedAt,current:true,validUntil:account.freshUntil}];
+ // macrev2-925-1: a verified Grok subscription whose local history has a recorded day, so the Overview draws its chart.
+ if(history){
+  account.accountLocator=ref;
+  const sums={inputTokens:null,outputTokens:200,cacheReadTokens:null,cacheWriteTokens:null,cacheHitRatio:null,generationTps:null,observedRequests:1,eligibleRequests:1};
+  data.history=historyOfSessions([{sessionRef:'0000000000000001',subscriptionRef:ref,source:'grok',model:'model-a',effort:'medium',lastObservedAt:account.observedAt,totalTokens:200}]);
+  const measured={state:'measured',unit:'output',tokens:200};
+  data.history.subscriptions=[{subscriptionRef:ref,sources:[{source:'grok',bindingBasis:'source-wide-current-binding',recent7d:sums,recent30d:sums}],usage:{today:measured,recent7d:measured,recent30d:measured}}];
+  data.history.daily=[{at:what.now.slice(0,10),source:'grok',origin:'live',observedOutputTokens:200}];
+ }
+ return what;
+}
+async function openGrok(page,locale,history=false){
+ await page.setViewportSize({width:580,height:528});
+ await openDeck(page,grokFixture(history),locale,{expect});
+ const rows=page.locator('.te-quota-home-row');
+ await expect(rows).toHaveCount(4);
+ await page.locator('[data-role=te-next]').click();
+ await expect(rows).toHaveCount(2);
+ return rows.filter({hasText:'Grok Build'});
+}
+
+for(const locale of ['zh-CN','en'])test(`G3-109 six subscriptions: no raw key, no overflow (${locale})`,async({page})=>{
+ await openGrok(page,locale);
+ const rows=page.locator('.te-quota-home-row');
+ for(const count of [2,4]){
+  await expect(rows).toHaveCount(count);
+  const texts=await rows.locator('.te-reading-clip, .te-reading-name, .te-home-usage-value small').evaluateAll(list=>list.map(e=>{
+   const col=e.closest('[role=cell], strong').getBoundingClientRect(),r=e.getBoundingClientRect();
+   return {text:e.textContent,fits:e.scrollWidth<=e.clientWidth+1,inside:r.left>=col.left-1&&r.right<=col.right+1};
+  }));
+  expect(texts.length).toBeGreaterThan(0);
+  for(const x of texts){expect(x.text).not.toMatch(/\b(?:extra|eng)\.[a-z.]+/);expect(x,JSON.stringify(x)).toMatchObject({fits:true,inside:true});}
+  if(count===2)await page.locator('[data-role=te-next]').click();
+ }
+});
+
+async function openedGrok(page,locale,history){
+ const grok=await openGrok(page,locale,history);
+ await expect(grok.locator('.te-payg-copy small')).toHaveText(locale==='en'?'No reset cycle':'不设重置');
+ await grok.click();
+ const view=page.locator('[data-role=quota-home-window-scroll]');
+ const wallet=view.locator('[data-role=quota-home-balance]');
+ await expect(wallet.locator('.te-payg-value b')).toHaveText('$12.34');
+ await expect(wallet.locator('.te-payg-value small')).toHaveText(locale==='en'?'Pay as you go':'按量付费');
+ await expect(view.locator('[data-role=quota-value]')).toHaveCount(0);
+ return view;
+}
+
+for(const locale of ['en','zh-CN'])
+ test(`G3-109 Quota for a balance-only subscription shows its balance (${locale})`,async({page})=>{
+  const overview=await openedGrok(page,locale,false);
+  await expect(overview.locator('[data-role=quota-home-single-usage]')).toHaveCount(2);
+  await expect(overview.locator('.te-home-usage-value').first()).toContainText(locale==='en'?'No record':'没有记录');
+ });
+
+// macrev2-925-1: recorded token history stays visible alongside the wallet and its note.
+for(const locale of ['en','zh-CN'])
+ test(`G3-109 Quota for a balance-only subscription with token history shows its balance and the history (${locale})`,async({page})=>{
+  const overview=await openedGrok(page,locale,true);
+  const total=overview.locator('[data-role=quota-home-single-usage][data-range="7d"] .te-home-usage-value b');
+  await expect(total).toHaveAttribute('title',/200/);
+  await expect(total).toContainText('200');
+ });
+
+for(const [locale,label] of [['en','Wallet balance'],['zh-CN','钱包余额']])
+ test(`G3-109 the Quota list shows a money balance in its currency (${locale})`,async({page})=>{
+  const row=await openGrok(page,locale);
+  const wallet=row.locator('.te-payg-value').first();
+  await expect(wallet.locator('small')).toHaveText(label);
+  await expect(wallet.locator('b')).toHaveText('$12.34');
+  const shown=await wallet.locator('.te-reading-clip').evaluate(e=>({text:e.textContent,fits:e.scrollWidth<=e.clientWidth+1}));
+  expect(shown).toEqual({text:'$12.34',fits:true});
+ });
+
 test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattributable spend', async ({ page }) => {
   const data = readings();
   const row = data.projection.rows[0];
@@ -1262,7 +1388,7 @@ test('D712/F05: a PAYG DeepSeek row shows its verified wallet, not an unattribut
   const { receive } = await open(page, 'day', { appearance: { ...appearance, locale: 'zh-CN' } });
   expect(await receive('display', { data })).toBe(true);
   const deepseek = page.locator('.te-reading').filter({ hasText: 'DeepSeek' });
-  await expect(deepseek.locator('.te-payg-value b')).toHaveText(['US$10.00', '按量付费']);
+  await expect(deepseek.locator('.te-payg-value b')).toHaveText(['$10.00', '按量付费']);
   await expect(deepseek).toContainText('钱包余额');
   await expect(deepseek).not.toContainText('今天');
   await expect(deepseek).not.toContainText('7天');

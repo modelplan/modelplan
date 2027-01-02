@@ -258,3 +258,41 @@ func TestNewerSchemaSpeedAndClearedAreNotReset(t *testing.T) {
 		}
 	}
 }
+
+func TestLegacyPerformanceWatermarkObservation(t *testing.T) {
+	cache := t.TempDir()
+	seedPerf(t, cache, t0)
+	path := PerfPath(cache)
+	for _, invalid := range []string{
+		`{"schemaVersion":1,"stores":{"zcode:a":{"rowid":-1}}}`,
+		`{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42,"held":{"future":"account"}}}}`,
+		`{"schemaVersion":1,"stores":{},"held":{"future":"account"}}`,
+		`{"schemaVersion":1,"stores":{},"sessions":[{"source":"codex","held":{"future":"account"}}]}`,
+		`{"schemaVersion":4,"since":"2026-01-01T00:00:00Z","sessions":[{"source":"codex","held":{"future":"account"}}]}`,
+	} {
+		if err := os.WriteFile(path, []byte(invalid), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if err := observePerf(cache, t0, Ingest{}, func(*PerfLedger) bool { return true }); err != nil {
+			t.Fatal(err)
+		}
+		if string(mustRead(t, path)) != invalid {
+			t.Fatalf("overwrote unrecognized history: %s", invalid)
+		}
+	}
+	legacy := `{"schemaVersion":1,"stores":{"zcode:a":{"rowid":42},"opencode:b":{"rowid":70}}}`
+	if err := os.WriteFile(path, []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before, ok := loadPerfForWrite(cache)
+	if !ok || !before.Since.IsZero() || before.Stores["zcode:a"].RowID != 42 || before.Stores["opencode:b"].RowID != 70 {
+		t.Fatal("writer did not load the stored watermarks")
+	}
+	if err := observePerf(cache, t0, Ingest{}, func(*PerfLedger) bool { return false }); err != nil {
+		t.Fatal(err)
+	}
+	l, ok := LoadPerf(cache)
+	if !ok || !l.Since.Equal(t0) {
+		t.Fatal("observation did not start a live ledger")
+	}
+}

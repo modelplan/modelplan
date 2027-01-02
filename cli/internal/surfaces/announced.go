@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"github.com/modelplan/modelplan/cli/internal/resetevents/deadline"
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
@@ -138,8 +139,12 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 	if !a.dateOnly {
 		return b.glanceTime(a.at, false)
 	}
-	local := a.at.In(b.in.Zone)
-	if days := -b.daysSince(a.at); days >= -6 && days <= 6 {
+	local, days := a.at.In(b.in.Zone), -b.daysSince(a.at)
+	switch {
+	case days == 0:
+		// #4288: by its weekday today would read as the same day next week, which the seven days ahead end on.
+		return todayText
+	case days >= -6 && days <= 6:
 		return text("周"+weekdaysZH[local.Weekday()], local.Format("Mon"))
 	}
 	return text(local.Format("1月2日"), local.Format("Jan 2"))
@@ -148,21 +153,37 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 // confirmedReset selects the newest confirmed extra reset for a visible plan.
 func (b *builder) confirmedReset(list []member) (*member, rows.Text) {
 	var latest time.Time
+	var resetAt *time.Time
 	var subject *member
 	for _, e := range b.in.ResetEvents {
-		if e.Status != "confirmed" || e.Kind == "reset_credit" || e.ConfirmedAt == nil || e.ConfirmedAt.After(b.in.Now) || !e.ExpiresAt.After(b.in.Now) || !e.ConfirmedAt.After(latest) {
+		if e.Status != "confirmed" || e.Kind == "reset_credit" || !e.ExpiresAt.After(b.in.Now) {
+			continue
+		}
+		phase := e.PublishedAt
+		if e.ConfirmedAt != nil {
+			phase = *e.ConfirmedAt
+		}
+		if phase.After(b.in.Now) || subject != nil && !phase.After(latest) {
 			continue
 		}
 		if i := slices.IndexFunc(list, func(m member) bool {
 			return m.hasQuota() && m.row.ID == e.RowID && (len(e.PlanIDs) == 0 || slices.Contains(e.PlanIDs, m.account.Plan.ID))
 		}); i >= 0 {
 			subject = &list[i]
-			latest = *e.ConfirmedAt
+			latest = phase
+			resetAt = e.ResetTime(subject.account.SubscriptionRef)
 			b.wake(e.ExpiresAt)
 		}
 	}
 	if subject == nil {
 		return nil, rows.Text{}
 	}
-	return subject, wordf("%s 额外重置（已确认）", "extra reset %s (confirmed)", b.glanceTime(latest, false))
+	en, zh := catalogue.Message{Key: "reset.confirmed"}, catalogue.Message{Key: "reset.confirmed"}
+	if resetAt != nil && !resetAt.After(b.in.Now) {
+		clock := b.glanceTime(*resetAt, false)
+		en, zh = catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.EN}}, catalogue.Message{Key: "reset.confirmedAt", Params: map[string]any{"time": clock.ZH}}
+	}
+	english, _ := en.Text("en")
+	chinese, _ := zh.Text("zh-CN")
+	return subject, text(chinese, english)
 }

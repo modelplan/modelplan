@@ -58,7 +58,7 @@ func classify(f classification) Outcome {
 			return Describe(f.Keychain)
 		} // 5
 		// The user can replace a refused key and remove two unconfirmed ones.
-		savedKey := f.Latest == AttemptResultFailed && (f.Failure == CodeSavedKeyRefused || f.Failure == CodeKeySaveUnconfirmed)
+		savedKey := f.Latest == AttemptResultFailed && (f.Failure == CodeSavedKeyRefused || f.Failure == CodeKeySaveUnconfirmed || f.Failure == CodeKeyRemovalUnfinished)
 		if f.NeverRead && !savedKey && f.Current == 0 && f.Retained == 0 { // 5a: paused, whatever else the last try said
 			return Describe(CodeNeverRead)
 		}

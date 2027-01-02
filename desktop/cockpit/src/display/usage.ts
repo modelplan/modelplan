@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: MIT
-import { observedModelName } from '../../shared/runtime/model-display.js';
+import { observedModelName, shortModelName } from '../../shared/runtime/model-display.js';
+import { usageExcludedKeySessions, usageExcludedSessions } from '../../generated/catalogue.js';
 import type { WireCockpitData } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
+import { glmKeyRowID } from '../provider-facts.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
-import { unconfirmedReason } from '../strings/te/where.js';
+import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { teHomeQuotaWords } from '../strings/te/quota.js';
+import { planLabel, retainedDate, memberName } from './messages.js';
+import { estCostText } from '../prototype-cost.js';
 import { observation } from './observation.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup, type ModelKey } from './models.js';
@@ -27,6 +31,9 @@ type UsageLine = {
 } & ({
   kind: 'reading';
   stale: boolean;
+  shortName: string;
+  price: string;
+  shareLabel: string;
   published: boolean;
   unlisted: boolean;
   observedEffort?: string | null;
@@ -55,6 +62,8 @@ function localDay(now: Date, offset: number) {
 }
 
 /** Q16: the whole percent; above zero but under half a percent is "<1%". Shares are not forced to add up to 100. */
+const usagePrice = (value: UsageCount) => value.priced > 0 ? estCostText(value.usd) ?? '' : '';
+
 export const shareText = (share: number) => share > 0 && share < 0.5 ? '&lt;1%' : Math.round(share) + '%';
 
 export function sameLocalDay(first: Date, second: Date) {
@@ -237,7 +246,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   observe = (row: QuotaRow) => observation(locale, row, instant, true)) {
   const words = teUsageWords[locale], now = new Date(instant), delivery = new Date(deliveredAt);
   const pagedAll = !selected && rows.length > PAGE_SIZE;
-  const scopeLabel = selected ? selected.row.name[locale === 'en' ? 'en' : 'zh'] :
+  const scopeLabel = selected ? memberName(selected, locale) :
     pagedAll ? words.allCount.replace('{count}', String(rows.length)) : teCopy[locale].all;
   const bindings = usageSourceBindings(data, rows);
   const { cost } = bindings;
@@ -417,8 +426,13 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const totalWords = mixedUnits ? words.reportedTotal : words.tokens;
   const unit = usageUnit === 'total' ? totalWords : words.output;
   const greyUnit = unboundOutput ? words.output : totalWords;
-  const reason = bindingRows && unboundBySource.size ? unconfirmedReason(locale,
-    bindingRows.filter(binding => binding.subscriptionRef === null && concerns(binding.source))) : '';
+  const excluded = bindingRows?.filter(binding => binding.subscriptionRef === null && concerns(binding.source)) ?? [];
+  const excludedSessions = excluded.reduce((sum, binding) => sum + binding.sessions, 0);
+  let reason = unboundBySource.size ? unconfirmedReason(locale, excluded) : '';
+  if (selected?.account && excludedSessions) {
+    reason = selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api'
+      ? usageExcludedKeySessions(locale, { count: excludedSessions }) : usageExcludedSessions(locale, { count: excludedSessions });
+  }
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));
   const peaks = (data?.details?.peaks ?? [])
@@ -456,8 +470,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     partial: incompleteTotal || !!localEntries.length || !!omittedModels || !!usage?.otherSubscriptionProjects || !!usage?.otherUnboundModels,
   } as const;
   const entries: UsageLine[] = [];
-  const rowName = (row: QuotaRow) => row.row.name[locale === 'en' ? 'en' : 'zh'];
-  const plan = (row: QuotaRow) => observe(row) || row.account?.plan.name?.[locale === 'en' ? 'en' : 'zh'] || '';
+  const rowName = (row: QuotaRow) => memberName(row, locale);
+  const plan = (row: QuotaRow) => observe(row) || planLabel(locale, row) || '';
   const linkedModel = (id: string) => names.has(id) && efforts.has(id) ? id : undefined;
   const reading = (row: QuotaRow, key: string, name: string, counted: UsageCount | undefined, share: number | null, model?: string) => {
     const value = displayedCount(row, counted);
@@ -469,7 +483,8 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     // A subscription's trend must account for the whole reading.
     const complete = model || trend?.reduce((sum, tokens) => sum + tokens, 0) === (value?.tokens ?? 0);
     entries.push({
-      kind: 'reading', key, name, brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
+      kind: 'reading', key, name, shortName: shortModelName(name, modelNames),
+      price: value ? usagePrice(value) : '', shareLabel: share === null ? '' : words.share + shareText(share), brand: selected ? undefined : row, detail: selected ? undefined : plan(row),
       member: !row.consent && !selected ? row.id : undefined,
       modelID: !row.consent && model ? linkedModel(model) : undefined,
       stale: row.stale, current: currentReading(row, retained), value, share,
@@ -524,22 +539,30 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const emptyPage = unsubscribed && !entries.length && !unboundBySource.size ?
     (range === 'today' ? words.noToday : words.noFigures) : undefined;
   const unboundRows = selected ? [] : [...unboundBySource].map(([source, value]) => ({
-    source, value, name: unsubscribed ? sourceNames.get(source) ?? source : source, current: !retained,
+    source, value, price: usagePrice(value), name: unsubscribed ? sourceNames.get(source) ?? source : source, current: !retained,
   }));
   const showChart = hasTotals || split;
   const emptyChart = single.length ? words.noTimeBreakdown : uncounted.notice ? words.historyNotCounted :
     nothing ?? (range === 'today' && !currentDay ? words.noToday : words.empty);
+  const unboundLabel = teWhereWords[locale].unboundHistory;
+  const unboundAmount = unboundLabel + ' · ' + amount(unbound) + ' ' + greyUnit;
   const chartSlots = slots.map((slot, index) => ({
     ...slot, peak: overlapsPeak(slot), bar: bars[index], unconfirmed: grey[index],
     showBar: !split || !!bars[index].tokens,
-    description: bars[index].tokens || (measuredRange && !slot.future) ? amount(bars[index]) + ' ' + unit :
-      waiting.notice || uncounted.notice || nothing || words.empty,
+    description: slot.name + ' · ' + (bars[index].tokens || (measuredRange && !slot.future) ? amount(bars[index]) + ' ' + unit :
+      waiting.notice || uncounted.notice || nothing || words.empty),
+    unconfirmedTitle: slot.name + ' · ' + unboundLabel + ' · ' + amount(grey[index]) + ' ' + greyUnit,
   }));
   // The chart and its empty state use the same coverage decision as the heading.
   const lower = showChart ? (scoped ? 'chart' : 'no-breakdown') :
     notice === words.historyConsent ? 'settings' : localEntries.length ? 'local' :
     !notice && waiting.notice ? 'waiting' : 'message';
+  const price = usagePrice(total);
+  const showDate = retained && !!(totals.size || hasTotals || split || single.length || localEntries.length);
   return {
+    price, estimate: price ? price + ' ' + words.estimate : '',
+    plan: planLabel(locale, selected), date: showDate ? retainedDate(locale, delivery) : undefined,
+    unboundAmount, unboundNotice: unboundLabel + ' · ' + reason, unboundKey: unboundAmount + ' · ' + words.notInTotal,
     offerHistory, entries, settingsNotice: notice === words.historyConsent ? notice : undefined,
     range, locale, selected, unsubscribed, delivery, scopeLabel, retained, hasTotals, total, totals,
     usageUnit, unit, greyUnit, incompleteTotal, cost: !!cost, publicationStale: cost?.publicationStale,
@@ -549,7 +572,7 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
     maximum, greyBars, greyDrawn, scoped, trendSize, current, split,
     showLocalExclusion: hasTotals && !!localEntries.length, showUnboundKey: split && !!unbound.tokens,
     emptyPage, emptyRows: totals.size && selected ? words.noModels : '',
-    showDate: retained && !!(totals.size || hasTotals || split || single.length || localEntries.length),
+    showDate,
     columnUnit: hasTotals && !(bindingRows && selected) ? unit : words.tokens,
     modelNames, someModelsMissing, coverage,
     elsewhere, waiting, uncounted, notice, start, recordedSince,
