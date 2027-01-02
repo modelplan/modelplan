@@ -5,18 +5,18 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 )
 
-// The app stops its engine while the screen is locked or asleep and starts another one afterwards, so a stretch
-// without an engine does not show that the app was closed. A different app process does: the stretch between the last
-// note of one app process and the first pass of an engine of another is time in which no app ran. The file holds times
-// and a process number only: no account, no session, nothing about what ran.
+// The app stops its engine while the screen is locked or asleep and can quit before it starts another one, so an engine
+// cannot tell when the app was closed. The app can: it keeps the time of a normal quit and gives the engines of the
+// next launch that time and its own start. A run that ends any other way leaves no time, and nothing is claimed for it.
+// The file holds times only: no account, no session, nothing about what ran.
 
 const (
-	appSeenEvery  = 2 * time.Minute     // how often a running engine notes that it is there
-	appAwayMargin = 5 * time.Minute     // this long after the last note still proves nothing
-	appAwayKeep   = 45 * 24 * time.Hour // longer than any view of sessions looks back
+	AppClosedEnv  = "MODELPLAN_APP_CLOSED" // "<quit>,<launch>" in RFC 3339, set by the app on its engine
+	appAwayKeep   = 45 * 24 * time.Hour    // longer than any view of sessions looks back
 	maxAppAway    = 64
 	appRunsSchema = 1
 	maxAppRuns    = 64 << 10
@@ -29,8 +29,6 @@ type appSpan struct {
 
 type appRuns struct {
 	SchemaVersion int       `json:"schemaVersion"`
-	Seen          time.Time `json:"seen"`
-	App           int       `json:"app"` // the process that started the engine which noted last
 	Away          []appSpan `json:"away,omitempty"`
 }
 
@@ -38,33 +36,43 @@ type appRuns struct {
 // builds no view.
 func AppRunsPath(cache string) string { return filepath.Join(cache, "diagnostics", "app-runs.json") }
 
-// AppRun is one engine's note that the app is running. The record is read once, at the engine's first note; after that
-// it is only written, so an idle engine reads nothing for it. Only the app's engine keeps one: a command run on its own
-// says nothing about the app.
+// AppRun is the stretch one engine was told the app was closed, until it is written down. After that the engine neither
+// reads nor writes the record again. Only the app's engine has one: a command run on its own says nothing about the app.
 type AppRun struct {
-	App    int       // the app process that started this engine (its parent)
-	since  time.Time // the first pass of this engine
-	record appRuns
-	read   bool
-	keep   bool // a newer build's record: left as it is
+	closed appSpan
+	resets int64 // ledgerResets when the engine started
+	done   bool
 }
 
-// Note records that the engine runs at now.
+// NewAppRun takes what the app set in AppClosedEnv. It is made when the engine starts, so that a reset from then on
+// leaves the stretch unwritten.
+func NewAppRun(cache, closed string) *AppRun {
+	a := &AppRun{resets: ledgerResets(cache)}
+	from, to, _ := strings.Cut(closed, ",")
+	f, fromErr := time.Parse(time.RFC3339, from)
+	t, toErr := time.Parse(time.RFC3339, to)
+	if fromErr == nil && toErr == nil && f.Before(t) {
+		a.closed = appSpan{From: f.UTC(), To: t.UTC()}
+	}
+	return a
+}
+
+// Note writes the stretch down, on the first pass that can.
 func (a *AppRun) Note(cache string, now time.Time) error {
-	now = now.UTC().Truncate(time.Second)
-	if a.since.IsZero() {
-		a.since = now
+	if a.done {
+		return nil
 	}
 	path := AppRunsPath(cache)
 	if Off() {
-		// With recording off nothing is noted, and what was noted before says nothing about this time.
-		*a = AppRun{App: a.App, since: a.since}
+		// With recording off nothing is noted, and what was noted before goes.
+		a.done = true
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
 			return err
 		}
 		return nil
 	}
-	if a.keep || a.read && !now.Before(a.record.Seen) && now.Sub(a.record.Seen) < appSeenEvery {
+	if a.closed.To.IsZero() || a.closed.To.After(now) { // nothing told, or a clock that cannot be right
+		a.done = true
 		return nil
 	}
 	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -75,27 +83,28 @@ func (a *AppRun) Note(cache string, now time.Time) error {
 		return nil // the next pass notes it
 	}
 	defer unlock()
-	r := a.record
-	if !a.read {
-		r = appRuns{}
-		if _, err := readLedger(path, maxAppRuns, &r); err != nil {
-			r = appRuns{} // nothing is known from it
-		} else if r.SchemaVersion > appRunsSchema {
-			a.keep = true
-			return nil
-		}
-		// The stretch before this engine, judged once: from the last note of another app process to this first pass.
-		if from := r.Seen.Add(appAwayMargin); !r.Seen.IsZero() && r.App != a.App && a.since.After(from) {
-			r.Away = append(r.Away, appSpan{From: from, To: a.since})
+	if ledgerResets(cache) != a.resets {
+		a.done = true // the stretch belongs to the erased profile
+		return nil
+	}
+	var r appRuns
+	if _, err := readLedger(path, maxAppRuns, &r); err != nil {
+		r = appRuns{} // nothing is known from it
+	} else if r.SchemaVersion > appRunsSchema {
+		a.done = true // a newer build's record is left as it is
+		return nil
+	}
+	// A later engine of the same launch is told the same stretch.
+	if !slices.ContainsFunc(r.Away, func(s appSpan) bool { return s.From.Equal(a.closed.From) }) {
+		r.Away = append(r.Away, a.closed)
+		r.Away = slices.DeleteFunc(r.Away, func(s appSpan) bool { return now.Sub(s.To) > appAwayKeep })
+		r.Away = r.Away[max(0, len(r.Away)-maxAppAway):]
+		r.SchemaVersion = appRunsSchema
+		if err := writeLedger(path, r, maxAppRuns); err != nil {
+			return err
 		}
 	}
-	r.Away = slices.DeleteFunc(r.Away, func(s appSpan) bool { return now.Sub(s.To) > appAwayKeep })
-	r.Away = r.Away[max(0, len(r.Away)-maxAppAway):]
-	r.SchemaVersion, r.Seen, r.App = appRunsSchema, now, a.App
-	if err := writeLedger(path, r, maxAppRuns); err != nil {
-		return err
-	}
-	a.record, a.read = r, true
+	a.done = true
 	return nil
 }
 

@@ -219,10 +219,13 @@ import ModelPlanWire
         }, ask: { error in
             PreferencesBootstrap.ask(PreferencesBootstrap.message(for: error, directory: folder, language: language))
         }) else { return }
+        var environment = profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) })
+        // Only this app says when it was closed: an inherited value never stands in for it.
+        environment[AppClosedEnvironment.key] = UncleanQuitMarker(directory: profile.modelPlanSupport).takeClosedStretch()
         let app = EngineRowsEntry.make(configuration: .init(
             executableURL: Bundle.main.bundleURL.appendingPathComponent("Contents/Helpers/modelplan"),
             applicationVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "community",
-            allowedEnvironment: profile.childEnvironment(ProcessInfo.processInfo.environment.filter { WireChildEnvironment.allows(key: $0.key, value: $0.value) }),
+            allowedEnvironment: environment,
             minimumServerVersion: EngineRowsEntry.minimumAppServerVersion), settingsStore: preferences,
             // The packaged widget and Deck have no resource surface. Keep the saved choice without sampling.
             // P2-54: only the installed app on the real profile has the Keychain; there is one item set per Mac user.

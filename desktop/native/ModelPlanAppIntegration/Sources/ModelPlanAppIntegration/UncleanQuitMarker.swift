@@ -3,9 +3,15 @@ import AppKit
 import Foundation
 import ModelPlanSettings
 
+/// The environment name under which a launch tells its engine when the app was closed.
+public enum AppClosedEnvironment { public static let key = "MODELPLAN_APP_CLOSED" }
+
 /// D534: a one-file crash marker. A launch writes it; a normal quit removes it. If it is still there at the next
 /// launch, in the same boot session, the last run ended without a normal quit. The new launch replaces it, so one
 /// crash asks at most once. Nothing about the crash is read or stored here.
+/// A normal quit also leaves its time, and the next launch tells its engine that the app was closed until then (#4574).
+/// The engine cannot tell this itself: the app stops it for a locked or sleeping screen and can quit before it starts
+/// another one.
 public struct UncleanQuitMarker {
     struct Record: Codable, Equatable { var launched: Double; var boot: Double? }
     public let url: URL
@@ -33,7 +39,23 @@ public struct UncleanQuitMarker {
         return unexpected
     }
     /// Call on a normal quit.
-    public func endRun() { try? FileManager.default.removeItem(at: url) }
+    public func endRun(now: Date = Date()) {
+        try? FileManager.default.removeItem(at: url)
+        try? Data(ISO8601DateFormatter().string(from: now).utf8).write(to: quitTime, options: .atomic)
+    }
+
+    private var quitTime: URL { url.deletingLastPathComponent().appendingPathComponent("quit.time") }
+
+    /// Call once per launch, before an engine starts. "<quit>,<launch>" when the last run quit normally, otherwise nil:
+    /// after a crash, a forced quit or a power loss no stretch is claimed as closed.
+    public func takeClosedStretch(launched: Date = Date()) -> String? {
+        // A time that cannot be removed would be read again after a later crash.
+        guard let text = try? String(contentsOf: quitTime, encoding: .utf8),
+              (try? FileManager.default.removeItem(at: quitTime)) != nil else { return nil }
+        let times = ISO8601DateFormatter()
+        guard let quit = times.date(from: text), quit < launched else { return nil }
+        return times.string(from: quit) + "," + times.string(from: launched)
+    }
 }
 
 public enum CrashPromptChoice: Equatable { case send, exportDiagnostics, dismiss }

@@ -15,24 +15,25 @@ import (
 // was not running. Only the published reason differs; the account it is counted to and the stored reason do not.
 func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 	const (
-		runsOn     = iota // the same engine throughout
-		newEngine         // the app stopped and started its engine, as for a locked screen
-		appStarted        // the app was closed and opened again
-		twoDays    = 2 * 24 * 60
+		twoDays = 2 * 24 * 60
+		never   = -1
 	)
 	for _, tc := range []struct {
-		name   string
-		engine int
-		turnAt int
-		want   speed.BindingReason
+		name string
+		// The minutes of the journey at which the app quit and was launched again; never when it did not quit.
+		quit, launch int
+		turnAt       int
+		want         speed.BindingReason
 	}{
-		{"the app was closed for two days when the turn was made", appStarted, 24 * 60, speed.AppAbsent},
-		{"the app ran on and had no reading", runsOn, 90, speed.BeforeCutoff},
-		{"the app stayed open and restarted its engine", newEngine, 90, speed.BeforeCutoff},
-		// The app noted itself at minute 1; a start soon after proves no absence.
-		{"the turn was within the margin of the last note", appStarted, 4, speed.BeforeCutoff},
+		{"the app was closed for two days when the turn was made", 5, twoDays - 5, 24 * 60, speed.AppAbsent},
+		{"the app ran on and had no reading", never, never, 90, speed.BeforeCutoff},
+		{"the screen was locked and the app restarted its engine", never, never, 90, speed.BeforeCutoff},
+		// The screen is locked, which stops the engine; the turn ends; the app quits at logout before any unlock.
+		{"the turn was made while the screen was locked, before the app quit", 120, twoDays - 5, 90, speed.BeforeCutoff},
+		{"the app quit without saying when, as after a crash", never, never, 24 * 60, speed.BeforeCutoff},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv(speed.AppClosedEnv, "")
 			j := newBindingJourney(t)
 			// Two days of journey, on a ledger older than all of it.
 			j.start = j.start.Add(-48 * time.Hour)
@@ -42,15 +43,11 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 			j.observe(1)
 			j.rewriteLogin(2) // Codex renews its sign-in, and no reading follows in time.
 			j.turn("away", tc.turnAt)
-			switch tc.engine {
-			case newEngine:
-				j.restart()
-			case appStarted:
-				process := appProcess
-				t.Cleanup(func() { appProcess = process })
-				appProcess = func() int { return process() + 1 }
-				j.restart()
+			if tc.quit != never {
+				minute := func(m int) string { return j.start.Add(time.Duration(m) * time.Minute).Format(time.RFC3339) }
+				t.Setenv(speed.AppClosedEnv, minute(tc.quit)+","+minute(tc.launch))
 			}
+			j.restart() // every case ends with another engine than the one that saw the verification
 			ref := j.verify(twoDays, accountA)
 			j.observe(twoDays + 1)
 			got := j.usage(ref)
