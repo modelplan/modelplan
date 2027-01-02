@@ -26,7 +26,9 @@ struct TEGlanceAlerts: Equatable {
     let update: UUID?
     let listedUpdate: UUID?
     let chinese: Bool
-    var hasNewerAlerts = false
+    /// A count in the last line does not identify the records behind it.
+    var shownIDs: [String] { rows.filter { !$0.memberID.isEmpty }.map(\.id) }
+    private var locale: String { chinese ? "zh-CN" : "en" }
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
     /// The alerts without a line of their own; with the rows they add up to the heading.
@@ -35,14 +37,16 @@ struct TEGlanceAlerts: Equatable {
         return left <= 0 ? nil : chinese ? "另外 \(left) 条" : "+\(left) more"
     }
     var heading: String {
-        if count == 0 { return chinese ? "没有未读提醒" : "No unread alerts" }
+        if count == 0 { return WireCatalogue.sentence("alerts.none", locale: locale)! }
         return chinese ? "\(count) 条未读提醒" : count == 1 ? "1 unread alert" : "\(count) unread alerts"
     }
     /// What the Alerts key does while the list is open.
     var hint: String {
-        if hasNewerAlerts { return chinese ? "再按一次收起" : "Press again to close" }
-        if count == 0 { return chinese ? "再按「提醒」收起" : "press Alerts again to close" }
-        return chinese ? "再按「提醒」= 全部已读" : "press Alerts again = all read"
+        if count == 0 { return WireCatalogue.sentence("alerts.closeEmpty", locale: locale)! }
+        return WireCatalogue.sentence("alerts.close", locale: locale)!
+    }
+    var note: String {
+        count == 0 ? "" : WireCatalogue.sentence("alerts.newUnread", locale: locale)!
     }
 
     /// What a row says of a window without a current reading: no old number.

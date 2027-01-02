@@ -51,6 +51,7 @@ import AppKit
   private var raster: NSImage?
   private var generation = 0
   private var finished = false
+  @_spi(DockResourceChecks) public var onRedrawRequested: ((NSView) -> Void)?
   typealias Submit = (Request, @escaping @MainActor (NSImage?) -> Void) -> Void
   private let submit: Submit
 
@@ -189,7 +190,10 @@ import AppKit
         self.finished = true
         guard let image else { return }
         self.raster = image
-        self.owner?.needsDisplay = true
+        if let owner = self.owner {
+          owner.needsDisplay = true
+          self.onRedrawRequested?(owner)
+        }
       }
     }
     return raster

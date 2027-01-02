@@ -375,6 +375,13 @@ const STATES = {
   'today-used': [shows('today-used', () => dayRows())],
   'today-late': [shows('today-late', () => dayRows())],
   'today-failed': [shows('today-failed', () => dayRows())],
+  'today-late-failed': [shows('today-late-failed', () => {
+    const kept = failed('network', { observed: '2026-12-23T14:00:00Z' });
+    const what = scene([kept], { scope: 'codex', history: true, now: '2026-12-23T14:05:00Z' });
+    what.data.history.quotaDays = [{ subscriptionRef: kept.ref, windowId: 'week', kind: 'weekly', usedPercent: 25,
+      days: [{ day: what.data.calculatedOn, today: true, state: 'since', usedPercent: 12, since: '2026-12-23T09:10:00Z' }] }];
+    return what;
+  })],
   'today-nothing': [shows('today-nothing', () => dayRows())],
   'today-no-reading': [shows('today-no-reading', () => dayRows({ observed: '2026-12-22T23:10:00Z' }))],
   'today-incomplete': [shows('today-incomplete', () => dayRows())],

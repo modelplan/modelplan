@@ -1,11 +1,18 @@
 // SPDX-License-Identifier: MIT
+import { alertsClose, alertsCloseEmpty, alertsEmpty, alertsNewUnread, alertsNone } from '../../../generated/catalogue.js';
+
+function alerts(locale: 'en' | 'zh-CN') {
+  return {
+    none: alertsNone(locale), close: alertsClose(locale), hide: alertsCloseEmpty(locale),
+    newUnread: alertsNewUnread(locale), noReminders: alertsEmpty(locale),
+  };
+}
+
 export const teReminderWords = {
   en: {
-    unread: "{n} unread", allRead: "All read", none: "No unread reminders",
-    close: "Press again to mark as read", hide: "Press Alerts again to close",
-    noReminders: 'No reminders', retry: 'Retry',
-    yesterday: "Yesterday", remaining: "{window} quota down to {pct}%", restore: " · back in {time}",
-    runOut: "{window} runs out ~{time}", runOutLead: "At this pace, ", runOutGap: "", usedUp: "{window} used up", usedUpBack: " · back {time}",
+    ...alerts('en'), unread: "{n} unread", allRead: "All read", retry: 'Retry',
+    yesterday: "Yesterday", remaining: "{window} quota down to {pct}%",
+    runOut: "{window} runs out ~{time}", runOutLead: "At this pace, ", runOutGap: "", usedUp: "{window} used up",
     cantRead: "{name} can't be read", lastOk: " · last ok {time}",
     keychainBusy: "{name}: {cause}",
     signedOut: "{name} signed out, quota unreadable", unreadable: "{name} {cause}, quota unreadable",
@@ -16,11 +23,9 @@ export const teReminderWords = {
     tentative: " (tentative)", separator: " · ", spokenSeparator: ", ",
   },
   "zh-CN": {
-    unread: "{n} 条未读", allRead: "全部已读", none: "没有未读提醒",
-    close: "再按一次标为已读", hide: "再按「提醒」收起",
-    noReminders: '没有提醒', retry: '重试',
-    yesterday: "昨天", remaining: "{window}只剩 {pct}%", restore: " · {time}后恢复",
-    runOut: "{window}约 {time} 用完", runOutLead: "按当前速度，", runOutGap: " ", usedUp: "{window}已用完", usedUpBack: " · {time} 恢复",
+    ...alerts('zh-CN'), unread: "{n} 条未读", allRead: "全部已读", retry: '重试',
+    yesterday: "昨天", remaining: "{window}只剩 {pct}%",
+    runOut: "{window}约 {time} 用完", runOutLead: "按当前速度，", runOutGap: " ", usedUp: "{window}已用完",
     cantRead: "{name} 读不到", lastOk: " · 上次成功 {time}",
     keychainBusy: "{name}：{cause}",
     signedOut: "{name} 登录过期，读不到额度", unreadable: "{name} {cause}，读不到额度",

@@ -144,7 +144,7 @@ import ModelPlanWire
 
     /// The conclusion, or the line over the alerts, for VoiceOver.
     var summary: String {
-        let parts = alerts.map { [$0.heading, $0.hint] }
+        let parts = alerts.map { [$0.heading, $0.hint, $0.note] }
             ?? [sentence, note, (surface.lanesRest ?? surface.peakLegend).map(local) ?? ""]
         return parts.filter { !$0.isEmpty }.joined(separator: " ")
     }
@@ -836,10 +836,16 @@ import ModelPlanWire
 
     private func drawAlerts(_ alerts: TEGlanceAlerts, _ ink: TEQuotaInk) {
         rule(Self.lower, ink)
-        let baseline = Self.lower + 19.75
+        let baseline = Self.lower + (alerts.note.isEmpty ? 19.75 : 14)
         let used = ink.text(alerts.heading, x: Self.left, baseline: baseline, width: 200, size: 14, color: TEQuotaInk.light, bold: true)
-        ink.text(alerts.hint, x: Self.left + used + 8, baseline: baseline, width: Self.right - Self.left - used - 8, size: 11,
-                 color: TEQuotaInk.muted, align: .right)
+        let rightColumn = Self.left + used + 8
+        if !alerts.note.isEmpty {
+            ink.text(alerts.note, x: rightColumn, baseline: baseline, width: Self.right - rightColumn, size: 11,
+                     color: TEQuotaInk.muted, align: .right)
+        }
+        let hintLeft = alerts.note.isEmpty ? rightColumn : Self.left
+        ink.text(alerts.hint, x: hintLeft, baseline: alerts.note.isEmpty ? baseline : Self.lower + 28,
+                 width: Self.right - hintLeft, size: 11, color: TEQuotaInk.muted, align: .right)
         rule(Self.lower + 32, ink)
         for (index, row) in alerts.rows.enumerated() {
             let baseline = Self.alertTop + CGFloat(index) * 20 + 13.75

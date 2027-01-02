@@ -9,6 +9,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 import { deckTools, teEdgeFixture, unpublishedNames, edgeClock, modelsScoreScene } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
+import { listedBindings, listedRange, withTodayModels } from '../te-capture-totals.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
@@ -701,7 +702,7 @@ test('D698: Models includes unbound and unscored session models without attribut
   await unscored.click();
   await expect(page.locator('.te-lower h2')).toHaveText('Unscored Aurora');
   await expect(page.locator('.te-lower .te-unlisted')).toHaveText('Unlisted');
-  await expect(page.getByText('No current score. Its usage still counts.', { exact: true })).toBeVisible();
+  await expect(page.getByText('No score yet; usage still counts', { exact: true })).toBeVisible();
   await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Effort preview' })).toBeDisabled();
   await expect(page.locator('.te-map-header')).not.toContainText('Turn to compare');
@@ -722,7 +723,7 @@ test('D698: Models includes unbound and unscored session models without attribut
   expect(await receive('display', { data })).toBe(true);
   await page.getByTitle(listed.name, { exact: true }).click();
   await expect(page.locator('.te-lower h2 .te-compare-name')).toHaveText(listed.name);
-  await expect(page.locator('.te-lower [data-role=te-no-score]')).toHaveText('No current score. Its usage still counts.');
+  await expect(page.locator('.te-lower [data-role=te-no-score]')).toHaveText('No score yet; usage still counts');
   await expect(page.locator('.te-lower [data-role=comparison-value]')).toHaveCount(0);
   await expect(page.locator('[data-role=te-dial]')).toBeDisabled();
   await expect(page.locator('[data-role=te-dot] .star')).toHaveCount(0);
@@ -820,7 +821,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       Object.assign(unlisted, { model: null, modelDisplay: longName, effort: null });
       Object.assign(unknown, { model: null, effort: null });
       last.model = sol.id;
-      Object.assign(data.history.cost.models.today[1], { source: first.source, pricedTokens: 1_400_000, estimatedUsd: 1.4 });
+      withTodayModels(data.history.cost, first.source, data.calculatedOn);
       data.details.recentSessions = [astra, sol].map((model, index) => ({
         ...session(model.id, index, '2026-11-04T12:20:00Z', 'high', 40_000 - index * 10_000),
         subscriptionRef: first.subscriptionRef,
@@ -871,6 +872,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.locator('[data-act=page1]').click();
       await expect(page.locator('.te-usage-name').filter({ hasText: 'Astra 6.3' })).toBeVisible();
       await expect(page.locator('.te-usage-name').filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      // #4694: the rows add up to the total over the chart.
+      await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText(['2M', '1M']);
+      await expect(page.locator('[data-role=te-usage-chart] h2')).toContainText('3M');
       await capture('usage');
 
       data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
@@ -884,18 +888,20 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const listed = count => Array.from({ length: count }, (_, index) => ({ ...first, title: `Session ${index + 1}`,
         sessionRef: `00000000000000d${index}` }));
       const show = async (sessions, bindings) => {
-        data.history.usage.today = { ...today, sessions, sessionCount: sessions.length, ...(bindings && { bindings }) };
+        data.history.usage.today = { ...listedRange(today, sessions), ...(bindings && { bindings }) };
         expect(await receive('display', { data })).toBe(true);
         await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
       };
       await show(listed(8));
       await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      // #4694: the project line counts all eight sessions of 8K.
+      await expect(page.locator('[data-role=te-where-projects]')).toContainText('64K');
       await capture('where-overflow');
       const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
-      await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
-        reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
-          pricedTokens: 0, tokens: first.tokens, costUsd: null })));
+      const mixed = listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null });
+      await show(mixed, listedBindings(mixed, reasons));
       await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
+      await expect(page.locator('[data-role=te-where-projects]')).toContainText('48K');
       await capture('where-overflow-notice');
     });
   }
@@ -2541,7 +2547,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const models = page.locator('[data-act=page3]');
       const deck = page.locator('[data-role=te-deck]');
       const chart = deck.locator('[data-role=te-effort-map]');
-      const message = locale === 'en' ? 'No current score. Its usage still counts.' : '暂无当前评分，用量照常统计。';
+      const message = locale === 'en' ? 'No score yet; usage still counts' : '暂无分数，用量照常统计';
       await models.press('Enter');
       for (const scope of ['all', 'one']) {
         if (scope === 'one') await page.locator('[data-act="0"]').press('Enter');
@@ -2578,7 +2584,7 @@ for (const locale of ['en', 'zh-CN']) {
     await page.locator('[data-act=page3]').press('Enter');
     await page.locator('[data-act=model0]').press('Enter');
     await expect(page.locator('[data-role=te-no-score]')).toHaveText(locale === 'en' ?
-      'No current score. Its usage still counts.' : '暂无当前评分，用量照常统计。');
+      'No score yet; usage still counts' : '暂无分数，用量照常统计');
     await page.locator('[data-act=page3]').press('Enter');
     await expect(page.locator('[data-role=te-effort-map]')).toHaveAttribute('data-view', 'wireframe');
     await expect(page.locator('[data-role=te-undrawn] button:visible')).toHaveText('Astra 6.2');
@@ -2639,7 +2645,7 @@ for (const locale of ['en', 'zh-CN']) {
     await page.locator('[data-act=page3]').press('Enter');
     const dial = page.locator('[data-role=te-dial]');
     const lower = page.locator('.te-lower');
-    const message = locale === 'en' ? 'No current score. Its usage still counts.' : '暂无当前评分，用量照常统计。';
+    const message = locale === 'en' ? 'No score yet; usage still counts' : '暂无分数，用量照常统计';
     for (const observed of [true, false]) {
       if (!observed) expect(await receive('display', { data: withoutCurrentEfforts(data) })).toBe(true);
       await page.locator('[data-act=model0]').press('Enter');
@@ -2650,6 +2656,48 @@ for (const locale of ['en', 'zh-CN']) {
       await expect(lower.locator('[data-role=te-no-score]')).toHaveText(message);
       await expect(lower.locator('[data-role=comparison-value]')).toHaveCount(0);
       await page.keyboard.press('Escape');
+    }
+  });
+
+  test(`#4062 the missing score sentence is whole, with and without a newer model, in ${locale}`, async ({ page }) => {
+    const data = teEdgeFixture('models-pending');
+    const receive = await openOwnerModels(page, data);
+    expect(await receive('appearance', { ...appearance, locale, reduceMotion: true })).toBe(true);
+    const models = page.locator('[data-act=page3]');
+    const chart = page.locator('[data-role=te-effort-map]');
+    const lower = page.locator('.te-lower');
+    const newer = lower.locator('button[data-act^="chart-model:"]');
+    const check = async (view, named) => {
+      await still(page);
+      await expect(chart).toHaveAttribute('data-view', view);
+      await expect(lower.locator('[data-role=te-no-score]')).toHaveText(locale === 'en' ?
+        'No score yet; usage still counts' : '暂无分数，用量照常统计');
+      if (named) await expect(newer).toHaveText('Astra 6.3');
+      else await expect(newer).toHaveCount(0);
+      expect(await lower.evaluate(node => {
+        const screen = node.getBoundingClientRect();
+        const line = node.querySelector('[data-role=te-no-score]');
+        const range = document.createRange();
+        range.selectNodeContents(line);
+        const words = range.getBoundingClientRect();
+        const link = node.querySelector('button');
+        return {
+          inside: words.left >= screen.left - .5 && words.right <= screen.right + .5 &&
+            words.top >= screen.top - .5 && words.bottom <= screen.bottom + .5,
+          cut: line.scrollWidth > line.clientWidth || line.scrollHeight > line.clientHeight,
+          scrolls: node.scrollHeight > node.clientHeight,
+          covered: !!link && link.getBoundingClientRect().top < words.bottom - .5,
+        };
+      })).toEqual({ inside: true, cut: false, scrolls: false, covered: false });
+    };
+    await models.press('Enter');
+    await page.locator('[data-act=model0]').press('Enter');
+    await check('ladder', false);
+    await models.press('Enter');
+    await check('wireframe', false);
+    for (const threeD of [false, true]) {
+      await page.evaluate(modelsScoreScene, { data, state: 'successor', locale, now: Date.parse(edgeClock), threeD });
+      await check(threeD ? 'wireframe' : 'ladder', true);
     }
   });
 
@@ -2718,7 +2766,7 @@ for (const locale of ['en', 'zh-CN']) {
   for (const scale of [1, .8]) {
     test(`#4062 whole undrawn names and title at ${scale * 100}% in ${locale}`, async ({ page }) => {
       const zh = locale === 'zh-CN';
-      const message = zh ? '暂无当前评分，用量照常统计。' : 'No current score. Its usage still counts.';
+      const message = zh ? '暂无分数，用量照常统计' : 'No score yet; usage still counts';
       const receive = await openOwnerModels(page, teEdgeFixture('models-unlisted'));
       expect(await receive('appearance', { ...appearance, locale, theme: 'day', reduceMotion: true })).toBe(true);
       await page.setViewportSize({ width: Math.ceil(580 * scale), height: Math.ceil(528 * scale) });

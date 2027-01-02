@@ -71,10 +71,11 @@ import XCTest
         page.onDisplayTaken = { target = $0 }
         page.makeNativeDeck = { _ in mount }
         page.deckLightFollows = { follows }
-        tearDownOnMain { page.discard() }
         page.open()
         XCTAssertTrue(page.hasNativeDeck, "fixture: the native Deck")
-        let deck = Deck(page: page, metal: mount.metal, window: try XCTUnwrap(page.window), area: try XCTUnwrap(page.dragRegion))
+        let window = try XCTUnwrap(page.window)
+        tearDownOnMain { page.discard() }
+        let deck = Deck(page: page, metal: mount.metal, window: window, area: try XCTUnwrap(page.dragRegion))
         deck.area.buttonHeld = { true }
         deck.area.systemDrag = { _, _ in }
         return deck
