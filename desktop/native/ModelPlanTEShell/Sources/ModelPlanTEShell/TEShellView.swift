@@ -61,7 +61,7 @@ public final class TEShellView: MTKView, MTKViewDelegate {
     animator = TEShellAnimator(clock: clock)
     animator.finish = scene.theme == "black" ? .black : .silver
     // On screen the drawable is BGRA; still a non-sRGB format, so the shader's sRGB-encoded values pass through as is.
-    renderer = try TEShellRenderer(device: device, pixelFormat: .bgra8Unorm, trace: TEShellRenderer.startupTrace)
+    renderer = try TEShellRenderer(device: device, pixelFormat: .bgra8Unorm)
     let c = scene.canvasPoints
     super.init(frame: NSRect(x: 0, y: 0, width: c.width, height: c.height), device: renderer.device)
     colorPixelFormat = .bgra8Unorm

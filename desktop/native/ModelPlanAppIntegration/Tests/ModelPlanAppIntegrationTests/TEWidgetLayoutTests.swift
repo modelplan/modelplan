@@ -67,7 +67,7 @@ final class TEWidgetLayoutTests: XCTestCase {
                 NSGraphicsContext.saveGraphicsState()
                 defer { NSGraphicsContext.restoreGraphicsState() }
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                view.draw(view.bounds)
+                view.drawForPicture()
                 let raster = try sRGBBytes(XCTUnwrap(context.makeImage()))
                 func luminance(_ x: Int, _ y: Int, in source: [UInt8]? = nil) -> Double {
                     let pixels = source ?? raster
@@ -86,8 +86,10 @@ final class TEWidgetLayoutTests: XCTestCase {
                 if dark { XCTAssertLessThan(body, 0.12, message) }
                 else { XCTAssertGreaterThan(body, 0.50, message) }
                 if hasMetal {
-                    let plate = try XCTUnwrap(unshaded.image(.widget(dockedTo: .maxXEdge), size: view.bounds.size, radius: 9,
-                                                               dark: dark, scale: 1, keys: []))
+                    let plate = try XCTUnwrap(TECompactPlate.withFinishedPictures {
+                        unshaded.image(.widget(dockedTo: .maxXEdge), size: view.bounds.size, radius: 9,
+                                       dark: dark, scale: 1, keys: [])
+                    })
                     let reference = try sRGBBytes(XCTUnwrap(plate.cgImage(forProposedRect: nil, context: nil, hints: nil)))
                     XCTAssertEqual(body, luminance(bodyX, bodyY, in: reference), accuracy: 0.005, message)
                     let x = side / 2
@@ -133,7 +135,7 @@ final class TEWidgetLayoutTests: XCTestCase {
                         NSGraphicsContext.saveGraphicsState()
                         defer { NSGraphicsContext.restoreGraphicsState() }
                         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                        view.draw(view.bounds)
+                        view.drawForPicture()
                         return try sRGBBytes(XCTUnwrap(context.makeImage()))
                     }
                     let with = try pixels(mark), without = try pixels(nil), width = Int(key.width) * scale

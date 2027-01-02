@@ -206,6 +206,7 @@ import ModelPlanWire
     fileprivate weak var content: TEGlanceNativeContent?
     private(set) var face: TEGlanceFace?
     private let plate = TECompactPlate()
+    var isWaitingForTEPlate: Bool { plate.hasPendingPicture }
     private var spoken: [TEGlanceSpokenElement] = []
     private(set) var tips: [NSView.ToolTipTag: String] = [:]
     private var tracking: NSTrackingArea?
@@ -231,7 +232,9 @@ import ModelPlanWire
     }
 
     override func draw(_ dirtyRect: NSRect) {
-        face?.draw(plate: plate, scale: window?.backingScaleFactor ?? 2)
+        plate.draw(in: self) {
+            face?.draw(plate: plate, scale: window?.backingScaleFactor ?? 2)
+        }
     }
 
     /// Named as NSViewToolTipOwner asks for it.

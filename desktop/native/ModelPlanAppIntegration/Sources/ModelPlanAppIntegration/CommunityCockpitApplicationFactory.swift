@@ -69,11 +69,6 @@ import ModelPlanTEWindowLayout
                             resourceReader: (() -> ResourceReader)? = nil,
                             credentialReader: (any FixedItemReading)? = nil,
                             activateSettings: @escaping @MainActor () -> Void = { NSApplication.shared.activate() }) -> EngineDockMenuApplication {
-        if let mode = LaunchTimingLog.startupProbe {
-            TEShellRenderer.startupTrace = { stage in LaunchTimingLog.shared.mark(stage) }
-            TEShellRenderer.skipCompactMetal = mode == "no-compact-metal"
-            if TEShellRenderer.skipCompactMetal { LaunchTimingLog.shared.mark("compact-metal-skipped") }
-        }
         // Preserve the existing injected-client/console seam used by its callers.
         if let makeClient {
             return EngineDockMenuApplication(configuration:configuration,settingsStore:settingsStore,
@@ -212,6 +207,9 @@ import ModelPlanTEWindowLayout
             let prewarms = true
             #endif
             if prewarms {
+                application.composition.dock.onFirstWidgetRowsDrawn = { [weak owner] in
+                    owner?.widgetRowsDrawn()
+                }
                 application.releaseCockpitPrewarm = { [weak owner] in owner?.releasePrewarm() }
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })
             }
@@ -578,6 +576,19 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private(set) var prewarmHeld = false
     private var prewarmReleaseRequested = false
     private var prewarmApplied: (@MainActor () -> SettingsApplication?)?
+    private var firstRowsDrawn = false
+    private var bundleReadyForPrewarm = false
+
+    func widgetRowsDrawn() {
+        firstRowsDrawn = true
+        enablePrewarmIfReady()
+    }
+
+    private func enablePrewarmIfReady() {
+        guard bundleReadyForPrewarm, !usesTE || firstRowsDrawn else { return }
+        coordinator?.prewarmEnabled = true
+        currentPage?.keepClearedPageAfterClose = true
+    }
     func startPrewarm(applied: @escaping @MainActor () -> SettingsApplication?) {
         prewarmApplied = applied
         Task { @MainActor [weak self] in
@@ -601,14 +612,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // never hashes the bundle on the main thread.
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
-            if LaunchTimingLog.startupProbe == "no-hidden-deck", self?.usesTE == true {
-                LaunchTimingLog.shared.mark("hidden-deck-skipped")
-            } else {
-                self?.coordinator?.prewarmEnabled = true
-            }
-            // A click waits for the same bundle check and may have made its page first. That page is kept after a close
-            // like every later one (D397); without this its first close threw the Deck away.
-            self?.currentPage?.keepClearedPageAfterClose = true
+            self?.bundleReadyForPrewarm = true
+            self?.enablePrewarmIfReady()
         }
     }
     /// What the page treats as hidden: Settings visibility and, in a TE build, what Hide in Settings › Subscriptions

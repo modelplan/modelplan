@@ -104,7 +104,7 @@ import ModelPlanWire
             switch part {
             case .number:
                 numberWidth = number(row, at: at, x: x, y: y, color: color, ink)
-                if LaunchTimingLog.startupProbe != nil, row.rowId == SettingsConnectionTool.codex.rawValue,
+                if row.rowId == SettingsConnectionTool.codex.rawValue,
                    row.tile == .normal, numberWidth > 0 {
                     LaunchTimingLog.shared.mark("codex-widget-drawn")
                 }

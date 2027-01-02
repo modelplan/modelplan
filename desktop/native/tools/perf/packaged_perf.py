@@ -45,13 +45,7 @@ MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
 STARTUP_STAGES = re.compile(
     r"engine-handshake|engine-first-rows|first-(?:reading|fresh)\.codex|"
-    r"codex-(?:decoded|handoff|store-entry|store-applied|sinks-complete|widget-drawn)|"
-    r"hidden-(?:prewarm-(?:start|end)|deck-skipped)|compact-metal-skipped|"
-    r"compact-(?:plate|plate-wait|lamp-wait)-(?:start|end)|"
-    r"metal\.(?:deck\.bgra8Unorm|compact\.rgba8Unorm)\."
-    r"(?:device\.[01]|(?:library|pipeline|tile\.rgba16Float\.pipeline)-(?:start|end))|"
-    r"sink\.\d+\.\d+-(?:start|end)")
-COMPARISON_LAUNCHES = 3
+    r"codex-widget-drawn")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
 RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
                    r"deferred (?:delivery|gate)|request|reply(?: runtime=[a-z_]+)?|failed)$")
@@ -156,10 +150,6 @@ def startup_trace(lines: list[str], requests: list[float]) -> dict[str, int]:
     if "engine-spawn" not in stages:
         return {}
     trace = {name: at - stages["engine-spawn"] for name, at in stages.items() if STARTUP_STAGES.fullmatch(name)}
-    for name in [name for name in trace if name.startswith("sink.") and name.endswith("-start")]:
-        sink = name.removesuffix("-start")
-        if sink + "-end" in trace:
-            trace[sink + ".durationMs"] = trace[sink + "-end"] - trace[name]
     for line in reversed(lines):
         match = STAGE.search(line)
         if match and match[1] == "engine-spawn":
@@ -215,14 +205,12 @@ def requests_in_window(times: list[float], start: float, seconds: float) -> int:
 class Session:
     """One launch of the packaged app on one throwaway home."""
 
-    def __init__(self, rig: "Rig", home: Path, startup: str | None = None):
+    def __init__(self, rig: "Rig", home: Path):
         self.rig, self.home = rig, home
         self.before = set(processes())
         self.log = AppLog(home)
         with (rig.work / "app-output.log").open("ab") as output:
             env = fixtures.environment(home)
-            if startup:
-                env["MODELPLAN_PERF_STARTUP"] = startup
             self.process = subprocess.Popen([str(rig.executable)], env=env,
                                             stdout=output, stderr=output)
         self.ui = walk.Walkthrough(rig.host, rig.app, rig.work, [], {}, rig.screen)
@@ -400,8 +388,8 @@ def measure_requests(session: Session, start: float, seconds: int) -> dict:
     return result
 
 
-def startup_launch(rig: Rig, home: Path, mode: str) -> tuple[int, dict]:
-    with Session(rig, home, startup=mode) as session:
+def startup_launch(rig: Rig, home: Path) -> tuple[int, dict]:
+    with Session(rig, home) as session:
         value = session.wait_for(lambda: engine_start_ms(session.log.lines()), 60, "the first Codex reading")
         # The verdict stops at first-fresh. Allow the widget to draw after that point.
         deadline = time.monotonic() + 2
@@ -420,27 +408,18 @@ def startup_launch(rig: Rig, home: Path, mode: str) -> tuple[int, dict]:
 def measure_engine_start(rig: Rig, home: Path) -> dict:
     values, traces = [], []
     for _ in range(REQUIRED):
-        value, trace = startup_launch(rig, home, "official")
+        value, trace = startup_launch(rig, home)
         values.append(value)
         traces.append(trace)
         print(f"Startup sample {len(values)} offsets (ms) {trace}", flush=True)
-    return {"firstCodexReadingMs": stats(values)["p90"],
-            "samples": {"firstCodexReadingMs": values, "startupTraceMs": traces}}
-
-
-def compare_startup(rig: Rig, home: Path) -> dict:
-    """Run after the official measurements. No comparison feeds the samples or verdict."""
-    comparisons = {}
-    for mode in ("no-hidden-deck", "no-compact-metal"):
-        traces = comparisons[mode] = []
-        for index in range(COMPARISON_LAUNCHES):
-            try:
-                _, trace = startup_launch(rig, home, mode)
-            except (OSError, MeasurementError, walk.WalkthroughError) as error:
-                trace = {"error": type(error).__name__}
-            traces.append(trace)
-            print(f"Startup comparison {mode} {index + 1} offsets (ms) {trace}", flush=True)
-    return comparisons
+    drawn = [trace.get("codex-widget-drawn") for trace in traces]
+    result = {"firstCodexReadingMs": stats(values)["p90"],
+              "samples": {"firstCodexReadingMs": values, "startupTraceMs": traces, "codexWidgetDrawnMs": drawn}}
+    if None not in drawn:
+        result["codexWidgetDrawnMs"] = stats(drawn)["p90"]
+    print(f"Engine start to current rows p90: {result['firstCodexReadingMs']} ms, "
+          f"Quota Bar drawn p90: {result.get('codexWidgetDrawnMs', 'incomplete')} (ms)", flush=True)
+    return result
 
 
 def skip_special(directory: str, names: list[str]) -> list[str]:
@@ -537,8 +516,6 @@ def measure(rig: Rig, result: dict, settle: int, idle: int, hour: int) -> None:
     attempt(["firstCodexReadingMs"], lambda: measure_engine_start(rig, profile["home"]))
     settings = profile["home"] / "Library/Application Support/ModelPlan/settings.json"
     attempt(["manualRefreshMs"], lambda: measure_manual_refresh(rig, settings))
-    if "firstCodexReadingMs" in result:
-        result["startupComparisons"] = compare_startup(rig, profile["home"])
 
 
 def new_result(sha: str) -> dict:

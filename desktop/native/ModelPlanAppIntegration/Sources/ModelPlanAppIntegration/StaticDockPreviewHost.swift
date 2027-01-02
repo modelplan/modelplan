@@ -166,6 +166,7 @@ struct DockHelpInteraction: Equatable {
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
+    var onFirstWidgetRowsDrawn: (() -> Void)?
     private func reportVisibility(_ visible: Bool, expanded: Bool = false) {
         reportWidgetShown(sliver.widgetShown(visible: visible, expanded: expanded, panel: panel))
         guard visible != isVisible else { return }
@@ -1801,6 +1802,14 @@ struct DockHelpInteraction: Equatable {
             view.appearanceMenuBarExclusion = display.map { max(0, $0.frame.maxY - $0.usableFrame.maxY) } ?? 0
         }
         func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
+            if onFirstWidgetRowsDrawn != nil {
+                view.onFirstTERowsDrawn = { [weak self, weak view] in
+                    guard let self, let view, view.window != nil, view === self.interactionView else { return }
+                    let drawn = self.onFirstWidgetRowsDrawn
+                    self.onFirstWidgetRowsDrawn = nil
+                    drawn?()
+                }
+            }
             let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
             // The native readings follow the tiles: at the previewed instant, and dimmed after ten minutes. An old reading

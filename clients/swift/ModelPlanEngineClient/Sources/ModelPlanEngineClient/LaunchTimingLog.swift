@@ -15,15 +15,6 @@ import Darwin
 /// Privacy: stage names, tool ids (`DiagnosticsLog.safeID`) and numbers only; never account data, paths or error text.
 public final class LaunchTimingLog: @unchecked Sendable {
     public static let shared = LaunchTimingLog()
-    /// Set only on the packaged performance harness's individual launch processes.
-    public static let startupProbe: String? = {
-        let key = "MODELPLAN_PERF_STARTUP"
-        let mode = ProcessInfo.processInfo.environment[key]
-        switch mode {
-        case "official", "no-hidden-deck", "no-compact-metal": return mode
-        default: return nil
-        }
-    }()
 
     private let lock = NSLock()
     private let now: () -> TimeInterval

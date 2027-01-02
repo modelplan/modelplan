@@ -15,10 +15,6 @@ import UniformTypeIdentifiers
 /// - the shader returns premultiplied colour (col * cover, cover); blending is off, the target is cleared to 0, as in WebGL;
 /// - the library is compiled with fast math off (IEEE float, no reassociation) to match highp GLSL.
 public final class TEShellRenderer {
-  /// The app installs these only for the packaged launch probe.
-  @MainActor public static var startupTrace: ((String) -> Void)?
-  @MainActor public static var skipCompactMetal = false
-  private let trace: ((String) -> Void)?
   public let device: MTLDevice
   public let pipeline: MTLRenderPipelineState
   private let tilePipeline: MTLRenderPipelineState
@@ -41,10 +37,7 @@ public final class TEShellRenderer {
   public static let pixelFormat = MTLPixelFormat.rgba8Unorm
 
   public init(device: MTLDevice? = MTLCreateSystemDefaultDevice(), pixelFormat: MTLPixelFormat = TEShellRenderer.pixelFormat,
-              source: String = TEShellVisuals.shaderSource, trace: ((String) -> Void)? = nil) throws {
-    self.trace = trace
-    let format = pixelFormat == .bgra8Unorm ? "deck.bgra8Unorm" : "compact.rgba8Unorm"
-    trace?("metal.\(format).device.\(device == nil ? 0 : 1)")
+              source: String = TEShellVisuals.shaderSource) throws {
     guard let device else { throw TEShellError.noMetalDevice }
     self.device = device
     let options = MTLCompileOptions()
@@ -52,8 +45,6 @@ public final class TEShellRenderer {
     options.preserveInvariance = true
     let library: MTLLibrary
     do {
-      trace?("metal.\(format).library-start")
-      defer { trace?("metal.\(format).library-end") }
       library = try device.makeLibrary(source: source, options: options)
     } catch {
       throw TEShellError.shader(String(describing: error))
@@ -65,19 +56,13 @@ public final class TEShellRenderer {
     d.colorAttachments[0].isBlendingEnabled = false
     var reflection: MTLRenderPipelineReflection?
     do {
-      trace?("metal.\(format).pipeline-start")
-      defer { trace?("metal.\(format).pipeline-end") }
       pipeline = try device.makeRenderPipelineState(descriptor: d, options: [.bindingInfo, .bufferTypeInfo], reflection: &reflection)
     } catch { throw TEShellError.shader(String(describing: error)) }
     let arg = reflection?.fragmentBindings.first { $0.index == 0 && $0.type == .buffer } as? MTLBufferBinding
     uniformBufferSize = arg?.bufferDataSize ?? -1
     d.fragmentFunction = library.makeFunction(name: "teKeyTile")
     d.colorAttachments[0].pixelFormat = .rgba16Float
-    do {
-      trace?("metal.\(format).tile.rgba16Float.pipeline-start")
-      defer { trace?("metal.\(format).tile.rgba16Float.pipeline-end") }
-      tilePipeline = try device.makeRenderPipelineState(descriptor: d)
-    }
+    tilePipeline = try device.makeRenderPipelineState(descriptor: d)
     let empty = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .rgba8Unorm, width: 1, height: 1, mipmapped: false)
     guard let transparent = device.makeTexture(descriptor: empty) else { throw TEShellError.encode("empty-ink") }
     var zero: UInt32 = 0
@@ -214,6 +199,33 @@ public final class TEShellRenderer {
 
   func render(_ scene: TEShellScene, dpr: Double? = nil, frame: TEShellAnimator.Frame = .rest,
               layout: TELayout.Surface? = nil, lamp: TEDeckLight.Lamp = .rest, compact: [Float]?) throws -> TEShellImage {
+    let (cb, readback) = try encodeImage(scene, dpr: dpr, frame: frame, layout: layout, lamp: lamp, compact: compact)
+    cb.commit()
+    cb.waitUntilCompleted()
+    return try readback.image(cb)
+  }
+
+  /// Live compact surfaces read the shared buffer only after the GPU finishes the blit.
+  func submit(_ scene: TEShellScene, compact: [Float]?, completion: @escaping @Sendable (TEShellImage?) -> Void) throws {
+    let (cb, readback) = try encodeImage(scene, dpr: nil, frame: .rest, layout: nil, lamp: .rest, compact: compact)
+    cb.addCompletedHandler { buffer in completion(try? readback.image(buffer)) }
+    cb.commit()
+  }
+
+  private struct Readback: @unchecked Sendable {
+    let buffer: MTLBuffer
+    let width: Int
+    let height: Int
+
+    func image(_ cb: MTLCommandBuffer) throws -> TEShellImage {
+      if let error = cb.error { throw TEShellError.encode(String(describing: error)) }
+      let pixels = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt8.self), count: width * height * 4)
+      return TEShellImage(width: width, height: height, rgba: Array(pixels))
+    }
+  }
+
+  private func encodeImage(_ scene: TEShellScene, dpr: Double?, frame: TEShellAnimator.Frame,
+                           layout: TELayout.Surface?, lamp: TEDeckLight.Lamp, compact: [Float]?) throws -> (MTLCommandBuffer, Readback) {
     let r = dpr ?? scene.dpr
     let c = scene.canvasPoints
     let w = Int((c.width * r).rounded()), h = Int((c.height * r).rounded())
@@ -231,14 +243,7 @@ public final class TEShellRenderer {
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,
               destinationBytesPerRow: w * 4, destinationBytesPerImage: w * h * 4)
     blit.endEncoding()
-    cb.commit()
-    let lamp = compact?.first == -1
-    trace?(lamp ? "compact-lamp-wait-start" : "compact-plate-wait-start")
-    cb.waitUntilCompleted()
-    trace?(lamp ? "compact-lamp-wait-end" : "compact-plate-wait-end")
-    if let e = cb.error { throw TEShellError.encode(String(describing: e)) }
-    let bytes = [UInt8](UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: UInt8.self), count: w * h * 4))
-    return TEShellImage(width: w, height: h, rgba: bytes)
+    return (cb, Readback(buffer: out, width: w, height: h))
   }
 }
 

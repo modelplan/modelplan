@@ -764,9 +764,6 @@ private final class WeakCockpitConsumer: EngineClientEventConsumer, @unchecked S
     guard page == nil else { return }
     if let block = prewarmBlock { prewarmRefusal = block; return }
     guard let delivery, let context = try? Self.bridgeContext(delivery) else { return }
-    let tracing = LaunchTimingLog.startupProbe != nil
-    if tracing { LaunchTimingLog.shared.mark("hidden-prewarm-start") }
-    defer { if tracing { LaunchTimingLog.shared.mark("hidden-prewarm-end") } }
     do {
       let warm = try makeWiredPage(context)
       replacingReleasedPage = false

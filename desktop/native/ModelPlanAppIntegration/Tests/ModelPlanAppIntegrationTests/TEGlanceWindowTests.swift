@@ -579,7 +579,7 @@ import XCTest
             let rep = try XCTUnwrap(NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width), pixelsHigh: Int(view.bounds.height),
                 bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
             rep.size = view.bounds.size
-            view.cacheDisplay(in: view.bounds, to: rep)
+            view.cacheForPicture(in: view.bounds, to: rep)
             let data = try XCTUnwrap(rep.representation(using: .png, properties: [:]))
             try data.write(to: out.appendingPathComponent("\(finish.rawValue)-panel-1x.png"))
             glance.handOffToDeck()

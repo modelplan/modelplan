@@ -180,7 +180,6 @@ import WebKit
         let deck = resources.surface
         surface = deck
         presentation = appearance
-        TEShellRenderer.startupTrace?("metal.deck.bgra8Unorm.device.\(device == nil ? 0 : 1)")
         guard let device else { throw NativeDeckResources.Failure.device }
         guard let shell = try? TEShellView(scene: resources.scene(appearance.theme), device: device,
                                            layout: deck, clock: clock, brandMarks: resources.marks)
