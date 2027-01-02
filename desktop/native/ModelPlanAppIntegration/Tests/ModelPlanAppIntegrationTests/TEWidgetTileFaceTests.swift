@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import Metal
-import QuartzCore
 import ModelPlanSettings
 import ModelPlanShellInterface
 @_spi(DockResourceChecks) import ModelPlanTEShell
@@ -11,7 +10,7 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 /// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
-/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Drawn off screen.
+/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Headless: no window.
 @MainActor final class TEWidgetTileFaceTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
@@ -669,14 +668,12 @@ import XCTest
         defer { view.dispose() }
         var completions: [@MainActor (NSImage?) -> Void] = []
         view.tePlate = TECompactPlate { _, completed in completions.append(completed) }
-        // AppKit keeps no redraw request for a view outside a window.
-        _ = NSApplication.shared
-        let window = NSWindow(contentRect: CGRect(x: 210, y: 320, width: 200, height: 400), styleMask: [.borderless],
-                              backing: .buffered, defer: false)
-        window.isReleasedWhenClosed = false
-        defer { window.close() }
-        try XCTUnwrap(window.contentView).addSubview(view)
-        window.orderFrontRegardless()
+        // AppKit can consume the layer-backed view's dirty flag before the test reads it.
+        var redraws = 0
+        view.tePlate.onRedrawRequested = { [weak view] owner in
+            XCTAssertTrue(owner === view)
+            redraws += 1
+        }
         func draw(_ side: CGFloat, dark: Bool = false, edge: DockEdge? = nil) throws -> NSImage? {
             try apply(surface, to: view, now: now, side: side, dark: dark)
             view.setTEWidgetDockedEdge(edge)
@@ -694,17 +691,16 @@ import XCTest
         XCTAssertTrue(try draw(64, dark: true) === original)
         XCTAssertTrue(try draw(64, dark: true, edge: .right) === original)
         XCTAssertEqual(completions.count, 5)
-        window.displayIfNeeded()
-        CATransaction.flush()
-        view.needsDisplay = false
+        XCTAssertEqual(redraws, 1)
         completions[1](obsolete)
         completions[2](nil)
-        XCTAssertFalse(view.needsDisplay)
+        XCTAssertEqual(redraws, 1)
         XCTAssertTrue(view.isWaitingForTEPlate)
         let current = NSImage(size: view.bounds.size)
         completions[4](current)
-        XCTAssertTrue(view.needsDisplay)
+        XCTAssertEqual(redraws, 2)
         completions[3](original)
+        XCTAssertEqual(redraws, 2)
         XCTAssertTrue(try draw(64, dark: true, edge: .right) === current)
         XCTAssertFalse(view.isWaitingForTEPlate)
     }
