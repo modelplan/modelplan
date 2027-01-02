@@ -9,6 +9,7 @@ import { appearance, commands, pageId, sampleWithDetails, shell } from '../fixtu
 import { deckTools, teEdgeFixture, unpublishedNames, edgeClock, modelsScoreScene } from '../te-edge-fixture.mjs';
 import { withEffortComparisons, withoutCurrentEfforts } from '../te-comparison-fixture.mjs';
 import { acceptanceFixture } from '../acceptance-fixture.mjs';
+import { listedBindings, listedRange, withTodayModels } from '../te-capture-totals.mjs';
 import { scenes, mutators } from '../../../cockpit/tools/te-proto-diff-scenes.mjs';
 
 const now = new Date('2026-11-04T12:30:00Z');
@@ -820,7 +821,7 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       Object.assign(unlisted, { model: null, modelDisplay: longName, effort: null });
       Object.assign(unknown, { model: null, effort: null });
       last.model = sol.id;
-      Object.assign(data.history.cost.models.today[1], { source: first.source, pricedTokens: 1_400_000, estimatedUsd: 1.4 });
+      withTodayModels(data.history.cost, first.source, data.calculatedOn);
       data.details.recentSessions = [astra, sol].map((model, index) => ({
         ...session(model.id, index, '2026-11-04T12:20:00Z', 'high', 40_000 - index * 10_000),
         subscriptionRef: first.subscriptionRef,
@@ -871,6 +872,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       await page.locator('[data-act=page1]').click();
       await expect(page.locator('.te-usage-name').filter({ hasText: 'Astra 6.3' })).toBeVisible();
       await expect(page.locator('.te-usage-name').filter({ hasText: 'Sol 6.2' })).toBeVisible();
+      // #4694: the rows add up to the total over the chart.
+      await expect(page.locator('.te-usage-row [data-role=reading-number]')).toHaveText(['2M', '1M']);
+      await expect(page.locator('[data-role=te-usage-chart] h2')).toContainText('3M');
       await capture('usage');
 
       data.history.usage.today = { ...today, sessions: [], sessionCount: 0, projects: [], projectCount: 0 };
@@ -884,18 +888,20 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) {
       const listed = count => Array.from({ length: count }, (_, index) => ({ ...first, title: `Session ${index + 1}`,
         sessionRef: `00000000000000d${index}` }));
       const show = async (sessions, bindings) => {
-        data.history.usage.today = { ...today, sessions, sessionCount: sessions.length, ...(bindings && { bindings }) };
+        data.history.usage.today = { ...listedRange(today, sessions), ...(bindings && { bindings }) };
         expect(await receive('display', { data })).toBe(true);
         await expect(page.locator('.te-where-session')).toHaveCount(sessions.length);
       };
       await show(listed(8));
       await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 8');
+      // #4694: the project line counts all eight sessions of 8K.
+      await expect(page.locator('[data-role=te-where-projects]')).toContainText('64K');
       await capture('where-overflow');
       const reasons = ['signed_out_at_read', 'two_accounts', 'imported_without_session'];
-      await show(listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null }),
-        reasons.map(reason => ({ source: first.source, state: 'unbound', subscriptionRef: null, sessions: 1, reason,
-          pricedTokens: 0, tokens: first.tokens, costUsd: null })));
+      const mixed = listed(6).map((entry, index) => index < 3 ? entry : { ...entry, subscriptionRef: null });
+      await show(mixed, listedBindings(mixed, reasons));
       await expect(page.locator('[data-role=te-where-account]')).toBeVisible();
+      await expect(page.locator('[data-role=te-where-projects]')).toContainText('48K');
       await capture('where-overflow-notice');
     });
   }

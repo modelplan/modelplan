@@ -377,6 +377,9 @@ private func cpuTicks(_ pid: pid_t) -> UInt64 {
     let pid = Int32(number(args[1])), id = CGWindowID(number(args[2]))
     let box = CGRect(x: number(args[3]), y: number(args[4]), width: number(args[5]), height: number(args[6]))
     let directory = URL(fileURLWithPath: args[7])
+    // A command-line process has no window-server connection yet, and the window filter below aborts without
+    // one (CGS_REQUIRE_INIT). Asking Core Graphics for the main display opens it.
+    _ = CGMainDisplayID()
     let content = try await SCShareableContent.current
     guard let window = content.windows.first(where: { $0.windowID == id && $0.owningApplication?.processID == pid }),
           window.frame.contains(box), box.width > 0, box.height > 0 else { fail("Usage is outside the Deck") }

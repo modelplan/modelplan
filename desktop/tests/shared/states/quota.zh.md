@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（90 个状态）
+# 额度页状态表（91 个状态）
 
 ## 1. current-all
 
@@ -223,7 +223,18 @@
 - 出处：#4205, #4674
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
 
-## 21. today-nothing
+## 21. today-late-failed
+
+- 中文字样：09:10 至 14:00 用了周额度的 12%
+- 英文字样：Used 12% of the weekly quota, 09:10 to 14:00
+- 情形：The first reading of today came at 09:10 and the last read failed; the reading of 14:00 is kept
+- 要看到：The Today row keeps its last figure, greyed like the other kept figures and not cut, and says from what time to what time it counts
+- 操作：none
+- 不能出现：a figure for the whole day; a figure that reads as current
+- 出处：#4205, #4703
+- 代码与设计不同处：The page has no share of the quota for today (#4205).
+
+## 22. today-nothing
 
 - 中文字样：用了周额度的 0%
 - 英文字样：Used 0% of the weekly quota
@@ -234,7 +245,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
 
-## 22. today-no-reading
+## 23. today-no-reading
 
 - 中文字样：今天还没有读数
 - 英文字样：No readings yet today
@@ -245,7 +256,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
 
-## 23. today-incomplete
+## 24. today-incomplete
 
 - 中文字样：记录不足
 - 英文字样：Incomplete readings
@@ -256,7 +267,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page has no share of the quota for today (#4205).
 
-## 24. days-used
+## 25. days-used
 
 - 中文字样：本周期近日用量；12/27 6% · 12/28 21% · 12/29 9%；本周期已用 48%
 - 英文字样：Used per day; recent days; Dec 27 6% · Dec 28 21% · Dec 29 9%; 48% used since the last reset
@@ -267,7 +278,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page has no row of days (#4205).
 
-## 25. days-late
+## 26. days-late
 
 - 中文字样：12/28 14:00 起 9%
 - 英文字样：Dec 28 9% since 14:00
@@ -278,7 +289,7 @@
 - 出处：#4205, #4674
 - 代码与设计不同处：The page has no row of days (#4205).
 
-## 26. days-incomplete
+## 27. days-incomplete
 
 - 中文字样：记录不足
 - 英文字样：incomplete
@@ -289,7 +300,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page has no row of days (#4205).
 
-## 27. days-first
+## 28. days-first
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -299,7 +310,7 @@
 - 不能出现：the row of days
 - 出处：#4205
 
-## 28. daily-none
+## 29. daily-none
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -310,7 +321,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page shows the token rows of today and 7 days for such a tool (#4205).
 
-## 29. weeks-some
+## 30. weeks-some
 
 - 中文字样：8 周中 3 周用完，其余平均剩约 35%
 - 英文字样：Lasted 5 of 8 weeks · avg. ~35% left
@@ -321,7 +332,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
 
-## 30. weeks-all-lasted
+## 31. weeks-all-lasted
 
 - 中文字样：8 周都没用完，平均剩约 41%
 - 英文字样：Lasted 8 of 8 weeks · avg. ~41% left
@@ -332,7 +343,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
 
-## 31. weeks-all-out
+## 32. weeks-all-out
 
 - 中文字样：8 周每周都用完
 - 英文字样：Ran out in all 8 weeks
@@ -343,7 +354,7 @@
 - 出处：#4205
 - 代码与设计不同处：The page says nothing about past weeks (#4205).
 
-## 32. weeks-too-few
+## 33. weeks-too-few
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -353,7 +364,7 @@
 - 不能出现：the sentence of past weeks
 - 出处：#4205
 
-## 33. conclusion-calm
+## 34. conclusion-calm
 
 - 中文字样：够用到下次重置（一个）/ 都够用到下次重置（多个）（按当前速度）
 - 英文字样：Lasts to the reset / All last to their reset (at current pace)
@@ -364,7 +375,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: the Deck says "{range}内没有已知变化" / "No known changes in the next 7d". Prototype words stand until the owner says otherwise. With a reset ahead the bottom line names that event instead ("Codex 周额 日 10:40 重置").
 
-## 34. conclusion-run-out
+## 35. conclusion-run-out
 
 - 中文字样：{名称} › 周额度约 周五 15:30 用完（按当前速度）
 - 英文字样：{name} › weekly quota runs out ~Fri 15:30 (at this pace)
@@ -375,7 +386,7 @@
 - 出处：design v5; #4205
 - 代码与设计不同处：The line reads "At this pace, {name} weekly runs out ~Fri 15:30" (#4205).
 
-## 35. run-out-one
+## 36. run-out-one
 
 - 中文字样：周额度约 周六 11:30 用完（按当前速度）
 - 英文字样：Weekly quota runs out ~Sat 11:30 (at this pace)
@@ -386,7 +397,7 @@
 - 出处：#4205
 - 代码与设计不同处：The line opens with "At this pace" (#4205).
 
-## 36. run-out-long-name
+## 37. run-out-long-name
 
 - 中文字样：Claude Code › 周额度约 周五 21:00 用完
 - 英文字样：Claude Code › weekly quota runs out ~Fri 21:00
@@ -397,7 +408,7 @@
 - 出处：#4205
 - 代码与设计不同处：The line reads "At this pace, Claude Code weekly runs out ~Fri 21:00" (#4205).
 
-## 37. preview-used-up
+## 38. preview-used-up
 
 - 中文字样：预演 周五 21:00 · Codex 预计已用完，周日 21:00 恢复（估算）
 - 英文字样：Preview Fri 21:00 · Codex likely used up until Sun 21:00
@@ -408,7 +419,7 @@
 - 出处：#4205
 - 代码与设计不同处：The preview line does not say this (#4205).
 
-## 38. preview-quota-left
+## 39. preview-quota-left
 
 - 中文字样：预演 周三 14:00 · 有额度
 - 英文字样：Preview Wed 14:00 · quota left
@@ -419,7 +430,7 @@
 - 出处：#4205
 - 代码与设计不同处：The preview line does not say this (#4205).
 
-## 39. line-paid-use
+## 40. line-paid-use
 
 - 中文字样：07:29 恢复额度（现在按量付费）
 - 英文字样：quota resets 07:29 (now pay as you go)
@@ -430,7 +441,7 @@
 - 出处：#4205
 - 代码与设计不同处：English writes "back within quota" and "(pay-as-you-go now)" (#4205).
 
-## 40. old
+## 41. old
 
 - 中文字样：12 分钟前 / 上次 09:20
 - 英文字样：12m ago / last 09:20
@@ -440,7 +451,7 @@
 - 不能出现：run-out warning, running lamp
 - 出处：design v5; decision (D943)
 
-## 41. failed-reading-user-must-act
+## 42. failed-reading-user-must-act
 
 - 中文字样：? 登录过期 · 上次成功 09:20；灰色数字是上次读到的，读到新数会自动更新
 - 英文字样：? Sign-in expired · last ok 09:20; Greyed numbers are from then; a new read replaces them
@@ -450,7 +461,7 @@
 - 不能出现：run-out warning, pace note
 - 出处：design v5; decision (D943)
 
-## 42. failed-reading-no-action
+## 43. failed-reading-no-action
 
 - 中文字样：连不上服务 · 上次成功 09:20
 - 英文字样：Can't reach the service · last ok 09:20
@@ -460,7 +471,7 @@
 - 不能出现："?" mark, run-out warning, extra line about grey numbers, second button
 - 出处：Coordinator decision 2026-12-30, #4196; D943 for network failures. On main the Deck can offer Retry for a format failure or omit the action for an ended service.
 
-## 43. failed-no-valid-reading-must-act
+## 44. failed-no-valid-reading-must-act
 
 - 中文字样：登录过期 · 上次成功 12/18；那次读到的数已经过期，重新登录后会再读
 - 英文字样：Sign-in expired · last ok 12/18; The last numbers have expired; sign in to read again
@@ -470,7 +481,7 @@
 - 不能出现：numbers, bars, times
 - 出处：decision (D943); owner 2026-12-24
 
-## 44. saved-key-waits
+## 45. saved-key-waits
 
 - 中文字样：保存的密钥需要授权 · 上次成功 12/18；可能有以前保存的密钥。授权读取 API 密钥后才会显示额度。
 - 英文字样：Saved key needs permission · last ok 12/18; An older saved key may be here. Allow API key reading to show the quota.
@@ -481,7 +492,7 @@
 - 出处：#4291; #4300 #issuecomment-8249240998, #issuecomment-8251932686
 - 代码与设计不同处：The engine can select a lower route instead of reporting the unresolved saved key.
 
-## 45. failed-without-last-reading
+## 46. failed-without-last-reading
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -491,7 +502,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 46. failed-no-information-no-action
+## 47. failed-no-information-no-action
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -502,7 +513,7 @@
 - 出处：decision (D943)
 - 代码与设计不同处：Code on main differs: a subscription with nothing still valid is still listed: the ZCode placeholder with "?", any other tool as a row with its failed date and no numbers.
 
-## 47. all-failed-kept
+## 48. all-failed-kept
 
 - 中文字样：现在都读不到
 - 英文字样：Nothing can be read now
@@ -512,7 +523,7 @@
 - 不能出现：run-out and reset conclusions
 - 出处：design v5
 
-## 48. never-read
+## 49. never-read
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -522,7 +533,7 @@
 - 不能出现：whole row, "?" mark
 - 出处：decision (D943)
 
-## 49. consent-first-run
+## 50. consent-first-run
 
 - 中文字样：找到 3 个订阅的登录，读之前先逐个问你
 - 英文字样：Found 3 sign-ins; we ask about each one before reading
@@ -533,7 +544,7 @@
 - 出处：decision (D940-2); design v5
 - 代码与设计不同处：Code on main differs: with the app's subscription list the page says "No subscriptions yet" and lists no tool.
 
-## 50. no-permission-consent-later
+## 51. no-permission-consent-later
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -543,7 +554,7 @@
 - 不能出现：whole row
 - 出处：decision (D943)
 
-## 51. no-permission-system
+## 52. no-permission-system
 
 - 中文字样：没有读取权限；系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan
 - 英文字样：No permission to read; System Settings › Privacy & Security › Full Disk Access › ModelPlan
@@ -553,7 +564,7 @@
 - 不能出现：run-out warning
 - 出处：design v5
 
-## 52. no-permission-keychain
+## 53. no-permission-keychain
 
 - 中文字样：需要钥匙串访问权限；在订阅管理中查看该工具的钥匙串访问权限
 - 英文字样：Keychain access needed; Review this tool’s Keychain access in Subscriptions.
@@ -563,7 +574,7 @@
 - 不能出现：retry button
 - 出处：owner 2026-12-24
 
-## 53. hidden-one
+## 54. hidden-one
 
 - 中文字样：已隐藏 · 已停止读取
 - 英文字样：Hidden · reading paused
@@ -573,7 +584,7 @@
 - 不能出现：its row, lane, conclusion
 - 出处：decision (D831); design v5
 
-## 54. all-hidden
+## 55. all-hidden
 
 - 中文字样：订阅已全部隐藏；在订阅管理里恢复显示
 - 英文字样：All subscriptions are hidden; Restore one in Subscriptions
@@ -583,7 +594,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 55. some-hidden-rest-empty
+## 56. some-hidden-rest-empty
 
 - 中文字样：没有额度可以显示；有订阅已隐藏，到订阅管理里查看
 - 英文字样：No quota to show; Some are hidden. Check Subscriptions
@@ -593,7 +604,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 56. none-has-information
+## 57. none-has-information
 
 - 中文字样：没有额度可以显示
 - 英文字样：No quota to show
@@ -603,7 +614,7 @@
 - 不能出现：rows, strip
 - 出处：design v5; owner 2026-12-24
 
-## 57. no-tool
+## 58. no-tool
 
 - 中文字样：接入一个工具 / 去设置里打开
 - 英文字样：Add a tool / Turn on in Settings
@@ -614,7 +625,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: "还没有订阅 · 在订阅管理里接入一家" / "No subscriptions yet · Add one in Subscriptions".
 
-## 58. reading
+## 59. reading
 
 - 中文字样：正在读取额度…；ModelPlan 会自动重试
 - 英文字样：Reading quotas…; ModelPlan retries on its own
@@ -624,7 +635,7 @@
 - 不能出现：rows, strip
 - 出处：owner 2026-12-24
 
-## 59. used-up
+## 60. used-up
 
 - 中文字样：用完；2 小时后；等它恢复；{名称} 周额 周四 12:42 恢复
 - 英文字样：Used; in 2h; wait for the reset; {name} weekly resets Thu 12:42
@@ -635,7 +646,7 @@
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: under the bar it writes "Resets in 2h" for the time alone; the line reads "{name} back Thu 12:42" / "{名称} 四 12:42 恢复" (no window name, a one-character Chinese weekday) (#4205).
 
-## 60. used-up-unknown-return
+## 61. used-up-unknown-return
 
 - 中文字样：用完；恢复时间未知
 - 英文字样：Used; unknown
@@ -646,7 +657,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code writes "Time unknown" where the prototype writes "unknown". Chinese writes "时间未知" for "恢复时间未知".
 
-## 61. paid-use-api
+## 62. paid-use-api
 
 - 中文字样：按量付费，没有额度；今天；7天；估算，按官方价
 - 英文字样：pay as you go, no quota; Today; 7d; estimate, list price
@@ -657,7 +668,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: it shows wallet balance and no spend (see prepaid-balance).
 
-## 62. paid-use-overage
+## 63. paid-use-overage
 
 - 中文字样：超额按量 · 2 小时后恢复
 - 英文字样：Overage · resets in 2h
@@ -667,7 +678,7 @@
 - 不能出现："用完" in place of the percentage
 - 出处：owner 2026-12-24
 
-## 63. prepaid-balance
+## 64. prepaid-balance
 
 - 中文字样：¥12.50 钱包余额；按量付费；不设重置
 - 英文字样：¥12.50 Wallet balance; Pay as you go; No reset cycle
@@ -678,7 +689,7 @@
 - 出处：owner 2026-12-24
 - 代码与设计不同处：Code on main differs: the opened page shows local spend, or "No record", in place of the balance. The last words are "No reset" / "没有重置" ("Pay as you go · No reset" / "按量付费 · 没有重置" on the opened page).
 
-## 64. monthly-only
+## 65. monthly-only
 
 - 中文字样：月；每 30 天
 - 英文字样：Month; every 30d
@@ -689,7 +700,7 @@
 - 出处：design v5; #4205
 - 代码与设计不同处：Code on main differs: English writes "Every 30 days"; the second column is usage (#4205).
 
-## 65. monthly-mixed
+## 66. monthly-mixed
 
 - 中文字样：周 / 月；月 · 12天后
 - 英文字样：Week / Month; mo · in 12d
@@ -699,7 +710,7 @@
 - 不能出现：none
 - 出处：design v5
 
-## 66. monthly-overage
+## 67. monthly-overage
 
 - 中文字样：按量付费可用；现在用不了；额度内可用
 - 英文字样：Available, pay-as-you-go; Unavailable now; Available
@@ -709,7 +720,7 @@
 - 不能出现：Included use before the reset
 - 出处：#3829
 
-## 67. announced-reset
+## 68. announced-reset
 
 - 中文字样：官方预告 今天 16:00–周五 16:00 重置
 - 英文字样：Announced reset today 16:00–Fri 16:00
@@ -720,7 +731,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
 
-## 68. announced-reset-short
+## 69. announced-reset-short
 
 - 中文字样：官方预告 周五 16:00 前重置
 - 英文字样：Announced reset by Fri 16:00
@@ -731,7 +742,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
 
-## 69. announced-reset-due
+## 70. announced-reset-due
 
 - 中文字样：官方预告 周五 16:00 已到，等待确认
 - 英文字样：Reset was due Fri 16:00, unconfirmed
@@ -742,7 +753,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
 
-## 70. confirmed-reset
+## 71. confirmed-reset
 
 - 中文字样：周五 03:10 额外重置（已确认）
 - 英文字样：Extra reset Fri 03:10 (confirmed)
@@ -753,7 +764,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The time is shown but the line has no source links.
 
-## 71. confirmed-reset-no-time
+## 72. confirmed-reset-no-time
 
 - 中文字样：额外重置（已确认）
 - 英文字样：extra reset (confirmed)
@@ -764,7 +775,7 @@
 - 出处：#4573 #issuecomment-8275445782
 - 代码与设计不同处：The Quota conclusion omits a confirmed reset without a schedule.
 
-## 72. arrived-reset
+## 73. arrived-reset
 
 - 中文字样：本账号 周五 03:10 起已重置
 - 英文字样：Reset on this account since Fri 03:10
@@ -775,7 +786,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The Deck uses the old event text and has no source links in the line.
 
-## 73. announced-reset-preview
+## 74. announced-reset-preview
 
 - 中文字样：官方预告：Codex 会在今天 16:00 到周五 16:00 之间重置。如果包含你的账号，周额度剩下的部分到时作废。
 - 英文字样：Announced: Codex resets between today 16:00 and Fri 16:00. If it covers your account, what is left of the weekly quota is lost then.
@@ -786,7 +797,7 @@
 - 出处：#4384 #issuecomment-8245962562
 - 代码与设计不同处：The preview uses the previous announcement wording.
 
-## 74. date-reset-today
+## 75. date-reset-today
 
 - 中文字样：今天
 - 英文字样：today
@@ -796,7 +807,7 @@
 - 不能出现：Weekday for today
 - 出处：#4288; #4374 #issuecomment-8248578470
 
-## 75. format-step-no-updater
+## 76. format-step-no-updater
 
 - 中文字样：更新 ModelPlan
 - 英文字样：Update ModelPlan
@@ -807,7 +818,7 @@
 - 出处：#4288; #4374 #issuecomment-8248578470
 - 代码与设计不同处：The step can name the unavailable check button.
 
-## 76. peak-known
+## 77. peak-known
 
 - 中文字样：斜线 = 高峰 工作日 10–18
 - 英文字样：Hatching = peak, weekdays 10–18
@@ -818,7 +829,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the legend gives clock hours ("10:00–18:00"), never "weekdays 10–18".
 
-## 77. peak-unavailable
+## 78. peak-unavailable
 
 - 中文字样：读不到高峰规则
 - 英文字样：Peak rules unavailable
@@ -828,7 +839,7 @@
 - 不能出现：hatching
 - 出处：owner 2026-12-24
 
-## 78. peak-tentative
+## 79. peak-tentative
 
 - 中文字样：斜线 = 高峰 {时段}（暂定）
 - 英文字样：Hatching = peak, {hours} (tentative)
@@ -838,7 +849,7 @@
 - 不能出现：none
 - 出处：owner 2026-12-24
 
-## 79. rows-1
+## 80. rows-1
 
 - 中文字样：够用到下次重置
 - 英文字样：Lasts to the reset
@@ -849,7 +860,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code titles a single-subscription list as "额度 · {name}" rather than "额度 · 全部". With a reset ahead the bottom line names it ("Codex 周额 日 10:40 重置"), not "够用到下次重置".
 
-## 80. rows-2-4
+## 81. rows-2-4
 
 - 中文字样：额度 · 全部；都够用到下次重置
 - 英文字样：Quota · All; All last to their reset
@@ -860,7 +871,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code on main differs: the bottom line names the next event ("{name} weekly resets Sun 10:40") or says "No known changes in the next 7 days" (see conclusion-calm).
 
-## 81. rows-5-plus
+## 82. rows-5-plus
 
 - 中文字样：1–4 / 6；（第 2 页）
 - 英文字样：1–4 / 6; (page 2)
@@ -871,7 +882,7 @@
 - 出处：design v5
 - 代码与设计不同处：Code differs: marker is page count "1/2". (The dense eight-row list in the prototype is the Glance, not this page.) The English page key reads "Page", not "Next".
 
-## 82. long-name
+## 83. long-name
 
 - 中文字样：{名称前段}…
 - 英文字样：{start of name}…
@@ -881,7 +892,7 @@
 - 不能出现：end of name; secondary grey text when no room
 - 出处：design v5
 
-## 83. all-monthly-amount-no-limit
+## 84. all-monthly-amount-no-limit
 
 - 中文字样：本月 {amount} 点数；未报告上限
 - 英文字样：{amount} credits this month; No limit reported
@@ -892,7 +903,7 @@
 - 出处：#4637; #4642; #4645
 - 代码与设计不同处：The long column and the two status lines lack the monthly amount and no-limit wording.
 
-## 84. key-removal-unfinished
+## 85. key-removal-unfinished
 
 - 中文字样：?；密钥移除未完成；重新粘贴或移除
 - 英文字样：?; Key removal did not finish; Paste it again, or remove it
@@ -903,7 +914,7 @@
 - 出处：#4633; #4640; #4645
 - 代码与设计不同处：The Deck omits the question mark on the kept reading.
 
-## 85. quota-model-key-comparison
+## 86. quota-model-key-comparison
 
 - 中文字样：（这个状态不显示字）
 - 英文字样：（这个状态不显示字）
@@ -914,7 +925,7 @@
 - 出处：#4218; #4646; presses.json P20, P21; docs/design/4241-beta8-pages.md
 - 代码与设计不同处：The key lights the model without opening the comparison. The title lacks the link to Models.
 
-## 86. all-early-announced-reset
+## 87. all-early-announced-reset
 
 - 中文字样：提前约 2 天用完；周额度 · 预计；官方预告 周五 16:00 前重置（如果包含你的账号）
 - 英文字样：May run out; ~2d early · weekly; announced reset by Fri 16:00 (if it covers your account)
@@ -925,7 +936,7 @@
 - 出处：#4668
 - 代码与设计不同处：The page says no such statement and names no announced time with it. [differs: engine]
 
-## 87. one-early-announced-reset
+## 88. one-early-announced-reset
 
 - 中文字样：预计提前约 2 天用完；官方预告 周五 16:00 前重置
 - 英文字样：May run out ~2d early; announced reset by Fri 16:00
@@ -936,7 +947,7 @@
 - 出处：#4668
 - 代码与设计不同处：The window shows its run-out time, not this statement, and no announced time. [differs: engine]
 
-## 88. conclusion-run-out-announced-reset
+## 89. conclusion-run-out-announced-reset
 
 - 中文字样：{名称} › 约 周五 15:30 用完；官方预告 周四 16:00 前重置
 - 英文字样：{name} › runs out ~Fri 15:30; announced reset by Thu 16:00
@@ -947,7 +958,7 @@
 - 出处：#4668
 - 代码与设计不同处：The line names the earlier of the announcement and the run-out alone. [differs: engine]
 
-## 89. run-out-one-announced-reset
+## 90. run-out-one-announced-reset
 
 - 中文字样：约 周六 11:30 用完；官方预告 周四 16:00 前重置
 - 英文字样：Runs out ~Sat 11:30; announced reset by Thu 16:00
@@ -958,7 +969,7 @@
 - 出处：#4668
 - 代码与设计不同处：The line names the earlier of the announcement and the run-out alone. [differs: engine]
 
-## 90. run-out-announced-reset-hover
+## 91. run-out-announced-reset-hover
 
 - 中文字样：{名称} › 周额度约 周五 15:30 用完（按当前速度）；官方预告 周四 16:00 前重置（如果包含你的账号）
 - 英文字样：{name} › weekly quota runs out ~Fri 15:30 (at this pace); announced reset by Thu 16:00 (if it covers your account)
