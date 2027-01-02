@@ -705,6 +705,42 @@ import XCTest
         XCTAssertFalse(view.isWaitingForTEPlate)
     }
 
+    /// Counts what asks it to redraw. AppKit can clear the stored flag before a test reads it, so the setter is counted.
+    private final class RedrawSpy: NSView {
+        var requests = 0
+        override var needsDisplay: Bool {
+            get { super.needsDisplay }
+            set {
+                if newValue { requests += 1 }
+                super.needsDisplay = newValue
+            }
+        }
+    }
+
+    func testOnlyTheCurrentPictureAsksItsViewToRedraw() {
+        var completions: [@MainActor (NSImage?) -> Void] = []
+        let plate = TECompactPlate { _, completed in completions.append(completed) }
+        let view = RedrawSpy(frame: .zero)
+        func ask(_ side: CGFloat) {
+            _ = plate.image(.card, size: CGSize(width: side, height: side), radius: 9, dark: false, scale: 1, keys: [],
+                            redraw: view)
+        }
+        ask(48); ask(56); ask(64)
+        XCTAssertEqual(completions.count, 3)
+        view.requests = 0
+        let picture = NSImage(size: CGSize(width: 64, height: 64))
+        completions[0](picture)
+        completions[1](nil)
+        XCTAssertEqual(view.requests, 0, "a stale picture and a stale failure")
+        completions[2](picture)
+        XCTAssertEqual(view.requests, 1, "the current picture")
+        ask(72)
+        completions[3](nil)
+        completions[1](picture)
+        XCTAssertEqual(view.requests, 1, "the current failure and a late stale picture")
+        XCTAssertFalse(plate.hasPendingPicture)
+    }
+
     func testRowsAndInputWorkWhileTheFirstPlateNeverFinishes() throws {
         let (surface, now) = try Self.widget("tile-current-s-m")
         let row = try XCTUnwrap(surface.rows.first)
