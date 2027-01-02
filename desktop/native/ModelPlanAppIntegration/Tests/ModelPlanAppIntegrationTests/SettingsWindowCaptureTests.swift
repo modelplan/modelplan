@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ScreenCaptureKit
 import XCTest
 import ModelPlanEngineClient
 import ModelPlanEngineStore
@@ -1456,9 +1457,19 @@ private actor SettingsSceneEngine: EngineClient {
         XCTAssertEqual(frame.selectedSection, "section-widget", file)
         XCTAssertTrue(window.firstResponder === table, file)
         try await Task.sleep(for: .milliseconds(500))
+        // Its own call of the window server, so that every scene staging this file compiles without further helpers.
         let image: CGImage
         do {
-            image = try await captureSingleWindow(window, scale: window.backingScaleFactor)
+            let shared = try await SCShareableContent.current
+            let subject = try XCTUnwrap(shared.windows.first { $0.windowID == window.windowNumber }, file)
+            let configuration = SCStreamConfiguration()
+            configuration.width = Int(window.frame.width * window.backingScaleFactor)
+            configuration.height = Int(window.frame.height * window.backingScaleFactor)
+            configuration.showsCursor = false
+            configuration.ignoreShadowsSingleWindow = true
+            if #available(macOS 14.2, *) { configuration.includeChildWindows = false }
+            image = try await SCScreenshotManager.captureImage(
+                contentFilter: SCContentFilter(desktopIndependentWindow: subject), configuration: configuration)
         } catch {
             XCTFail("\(file): ScreenCaptureKit: \(error)")
             return []
