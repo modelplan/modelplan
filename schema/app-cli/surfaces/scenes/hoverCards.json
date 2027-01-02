@@ -36412,6 +36412,445 @@
       "zh": ""
     }
   },
+  "modelsAfterResets": {
+    "headerAge": {
+      "en": "Updated 1 min ago",
+      "zh": "1 分钟前更新"
+    },
+    "heldNote": {
+      "en": "",
+      "zh": ""
+    },
+    "readingState": "ok",
+    "reason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "guidance": {
+      "en": "",
+      "zh": ""
+    },
+    "actionLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "keptReason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "legendQuota": {
+      "en": "quota left 100%",
+      "zh": "额度剩 100%"
+    },
+    "legendTime": {
+      "en": "",
+      "zh": ""
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": false,
+    "dimmedHeadline": false,
+    "wrapBasis": false,
+    "heldMenuLine": {
+      "en": "Antigravity · Last reading · Remaining 100%",
+      "zh": "Antigravity · 上次读数 · 剩余 100%"
+    },
+    "usedMenuLine": {
+      "en": "Antigravity · Used 0% · Reading available",
+      "zh": "Antigravity · 已用 0% · 已读到用量"
+    },
+    "heldUsedMenuLine": {
+      "en": "Antigravity · Last reading · Used 0%",
+      "zh": "Antigravity · 上次读数 · 已用 0%"
+    },
+    "conclusion": {
+      "en": "Pro 100% left",
+      "zh": "Pro剩 100%"
+    },
+    "basis": {
+      "en": "",
+      "zh": ""
+    },
+    "menuLine": {
+      "en": "Antigravity · Remaining 100% · Reading available",
+      "zh": "Antigravity · 剩余 100% · 已读到用量"
+    },
+    "mainWindowId": "weekly:604800:other:other:1",
+    "name": {
+      "en": "Antigravity",
+      "zh": "Antigravity"
+    },
+    "plan": {
+      "en": "",
+      "zh": ""
+    },
+    "windows": [
+      {
+        "hover": {
+          "name": {
+            "en": "Pro",
+            "zh": "Pro"
+          },
+          "value": {
+            "en": "100%",
+            "zh": "100%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          }
+        },
+        "remainingFraction": 1,
+        "windowId": "weekly:604800:other:other:1",
+        "name": {
+          "en": "Pro",
+          "zh": "Pro"
+        },
+        "value": {
+          "en": "100",
+          "zh": "100"
+        },
+        "unit": {
+          "en": "%",
+          "zh": "%"
+        },
+        "detail": {
+          "en": "time unknown",
+          "zh": "时间未知"
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "",
+          "zh": ""
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "none",
+        "bar": {
+          "lit": 12
+        },
+        "tooltip": {
+          "en": "last ok 10:29",
+          "zh": "上次成功 10:29"
+        }
+      },
+      {
+        "hover": {
+          "name": {
+            "en": "Flash",
+            "zh": "Flash"
+          },
+          "value": {
+            "en": "100%",
+            "zh": "100%"
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          }
+        },
+        "remainingFraction": 1,
+        "windowId": "weekly:604800:other:other:2",
+        "name": {
+          "en": "Flash",
+          "zh": "Flash"
+        },
+        "value": {
+          "en": "100",
+          "zh": "100"
+        },
+        "unit": {
+          "en": "%",
+          "zh": "%"
+        },
+        "detail": {
+          "en": "time unknown",
+          "zh": "时间未知"
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "",
+          "zh": ""
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "none",
+        "bar": {
+          "lit": 12
+        },
+        "tooltip": {
+          "en": "last ok 10:29",
+          "zh": "上次成功 10:29"
+        }
+      }
+    ],
+    "lastOk": {
+      "en": "last ok 10:29",
+      "zh": "上次成功 10:29"
+    },
+    "cause": {
+      "en": "",
+      "zh": ""
+    },
+    "nextStep": {
+      "en": "",
+      "zh": ""
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "",
+      "zh": ""
+    }
+  },
+  "modelsApart": {
+    "headerAge": {
+      "en": "Updated 1 min ago",
+      "zh": "1 分钟前更新"
+    },
+    "heldNote": {
+      "en": "",
+      "zh": ""
+    },
+    "readingState": "ok",
+    "reason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "guidance": {
+      "en": "",
+      "zh": ""
+    },
+    "actionLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "keptReason": {
+      "en": "Reading available",
+      "zh": "已读到用量"
+    },
+    "legendQuota": {
+      "en": "quota left 0%",
+      "zh": "额度剩 0%"
+    },
+    "legendTime": {
+      "en": "time left 1%",
+      "zh": "本周期时间剩 1%"
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": false,
+    "dimmedHeadline": false,
+    "wrapBasis": false,
+    "heldMenuLine": {
+      "en": "Antigravity · Last reading · Remaining 0%",
+      "zh": "Antigravity · 上次读数 · 剩余 0%"
+    },
+    "usedMenuLine": {
+      "en": "Antigravity · Used 100% · Reading available",
+      "zh": "Antigravity · 已用 100% · 已读到用量"
+    },
+    "heldUsedMenuLine": {
+      "en": "Antigravity · Last reading · Used 100%",
+      "zh": "Antigravity · 上次读数 · 已用 100%"
+    },
+    "conclusion": {
+      "en": "Pro used up, back in 2h",
+      "zh": "Pro已用完，2时后恢复"
+    },
+    "basis": {
+      "en": "",
+      "zh": ""
+    },
+    "menuLine": {
+      "en": "Antigravity · Remaining 0% · Reading available",
+      "zh": "Antigravity · 剩余 0% · 已读到用量"
+    },
+    "mainWindowId": "weekly:604800:other:other:1",
+    "name": {
+      "en": "Antigravity",
+      "zh": "Antigravity"
+    },
+    "plan": {
+      "en": "",
+      "zh": ""
+    },
+    "windows": [
+      {
+        "hover": {
+          "name": {
+            "en": "Pro",
+            "zh": "Pro"
+          },
+          "value": {
+            "en": "used",
+            "zh": "用完"
+          },
+          "detail": {
+            "en": "in 2h",
+            "zh": "2时后"
+          }
+        },
+        "second": {
+          "kind": "usedUp",
+          "text": {
+            "en": "used up",
+            "zh": "已用完"
+          }
+        },
+        "remainingFraction": 0,
+        "windowId": "weekly:604800:other:other:1",
+        "name": {
+          "en": "Pro",
+          "zh": "Pro"
+        },
+        "value": {
+          "en": "Used",
+          "zh": "用完"
+        },
+        "unit": {
+          "en": "",
+          "zh": ""
+        },
+        "detail": {
+          "en": "back in 2h",
+          "zh": "2时后恢复"
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "",
+          "zh": ""
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "none",
+        "bar": {
+          "lit": 0,
+          "needle": 0.0119
+        },
+        "tooltip": {
+          "en": "last ok 10:29",
+          "zh": "上次成功 10:29"
+        }
+      },
+      {
+        "hover": {
+          "name": {
+            "en": "Flash",
+            "zh": "Flash"
+          },
+          "value": {
+            "en": "20%",
+            "zh": "20%"
+          },
+          "detail": {
+            "en": "in 4h",
+            "zh": "4时后"
+          }
+        },
+        "remainingFraction": 0.2,
+        "windowId": "weekly:604800:other:other:2",
+        "name": {
+          "en": "Flash",
+          "zh": "Flash"
+        },
+        "value": {
+          "en": "20",
+          "zh": "20"
+        },
+        "unit": {
+          "en": "%",
+          "zh": "%"
+        },
+        "detail": {
+          "en": "in 4h",
+          "zh": "4时后"
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "under pace",
+          "zh": "用得比时间慢"
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "none",
+        "bar": {
+          "lit": 3,
+          "needle": 0.0238
+        },
+        "tooltip": {
+          "en": "last ok 10:29",
+          "zh": "上次成功 10:29"
+        }
+      }
+    ],
+    "lastOk": {
+      "en": "last ok 10:29",
+      "zh": "上次成功 10:29"
+    },
+    "cause": {
+      "en": "",
+      "zh": ""
+    },
+    "nextStep": {
+      "en": "",
+      "zh": ""
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "",
+      "zh": ""
+    }
+  },
   "modelsBefore": {
     "headerAge": {
       "en": "Updated 1 min ago",
