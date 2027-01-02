@@ -29,6 +29,18 @@ import XCTest
               focus: focus.map { .focusRequest(.init(partId: $0)) }, inputLock: lock)
     }
 
+    func testAlertsKeyShowsTheNoUnreadHintOnlyWhileTheLampIsOff() throws {
+        try withFocusDeck { deck, _ in
+            let key = try XCTUnwrap(deck.input.parts["key-alert"])
+            for state in [HardwareLampState.off, .white, .orange, .off] {
+                deck.apply(.init(context: "synthetic", viewRevision: 1,
+                                 lamps: [.init(partId: "key-alert-lamp", state: state)], disabled: [],
+                                 currentTier: .h, sliderPosition: 1, a11ySummary: "Summary"))
+                XCTAssertEqual(key.toolTip, state == .off ? "No unread alerts" : nil)
+            }
+        }
+    }
+
     func testCloseAndReopenRestoresLastDeckPart() throws {
         try withFocusDeck { deck, window in
             deck.apply(focusFrame())
@@ -287,12 +299,14 @@ extension NativeDeckInputTests {
         let point = CGPoint(x: close.bounds.midX, y: close.bounds.midY)
         let sheet = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 160, height: 80),
                              styleMask: [.titled], backing: .buffered, defer: false)
+        sheet.isReleasedWhenClosed = false
         window.orderFront(nil)
         deck.input.begin(close, at: point)
         window.beginSheet(sheet)
         defer {
             if window.attachedSheet === sheet { window.endSheet(sheet) }
             sheet.orderOut(nil)
+            sheet.close()
         }
         XCTAssertTrue(window.attachedSheet === sheet)
         XCTAssertTrue(deck.ownsDeckInput)

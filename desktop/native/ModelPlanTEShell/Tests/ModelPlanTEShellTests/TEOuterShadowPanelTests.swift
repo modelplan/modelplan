@@ -14,6 +14,7 @@ final class TEOuterShadowPanelTests: XCTestCase {
     owner.isReleasedWhenClosed = false
     defer { owner.close() }
     let shadow = TEOuterShadowPanel()
+    defer { shadow.detach() }
     typealias Expected = (cast: TEOuterShadowPanel.Cast, opacity: [Float], sigma: [CGFloat], offset: [CGSize])
     // #4036 specifies offsets and Gaussian sigma in 2x pixels, here in AppKit points.
     let window = [CGSize(width: 0.47, height: -1.01), CGSize(width: 3.67, height: -7.92)]
@@ -64,6 +65,7 @@ final class TEOuterShadowPanelTests: XCTestCase {
     owner.isReleasedWhenClosed = false
     defer { owner.close() }
     let shadow = TEOuterShadowPanel()
+    defer { shadow.detach() }
     shadow.place(under: owner, radius: 12, cast: .window(dark: true))
     let layer = try XCTUnwrap(shadow.contentView?.layer)
     for (part, start) in [(CGRect(x: 140, y: 0, width: 60, height: 120), CGRect(x: 187, y: 0, width: 107, height: 214)),
@@ -78,6 +80,5 @@ final class TEOuterShadowPanelTests: XCTestCase {
     owner.setFrame(CGRect(x: 300, y: 280, width: 200, height: 140), display: false)
     shadow.place(under: owner, radius: 12, cast: .window(dark: true))
     XCTAssertNil(layer.mask)
-    shadow.detach()
   }
 }

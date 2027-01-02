@@ -21,11 +21,10 @@ import XCTest
     override func setUp() async throws {
         routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
-    }
-
-    override func tearDown() async throws {
-        for glance in opened { glance.handOffToDeck() }
-        opened = []
+        tearDownOnMain { [self] in
+            for glance in opened { glance.handOffToDeck() }
+            opened = []
+        }
     }
 
     private static func scene(_ name: String) throws -> WireSurface {
@@ -50,7 +49,8 @@ import XCTest
                     return TEGlanceAlerts(records: [], hidden: [], update: .init(id: update, read: read, version: version), inputs: [],
                                           runOuts: [:], names: [:], now: Date(), chinese: chinese)
                 }
-                return TEGlanceAlerts(rows: unread.map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
+                let limit = unread.count > TEGlanceAlerts.most ? TEGlanceAlerts.most - 1 : TEGlanceAlerts.most
+                return TEGlanceAlerts(rows: unread.prefix(limit).map { .init(id: $0, memberID: $0, name: $0, message: "", time: "") },
                                       ids: unread, update: nil, chinese: chinese)
             },
             acknowledge: { [unowned self] ids, _ in acknowledged.append(ids) },
@@ -76,9 +76,10 @@ import XCTest
         return (glance, try XCTUnwrap(glance.panel))
     }
 
-    /// Yield the main actor so Glance's queued animation completion can enable input.
+    /// Yield the main actor so Glance's queued animation completion can enable input. A nested run loop
+    /// inside a main-actor job cannot drain that queue. Same allowance as TEGlanceWindowTests.
     private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(15)
         while glance.phase != phase, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }
@@ -203,9 +204,10 @@ import XCTest
             unread = ["new"]
             content.refresh()
             let face = try XCTUnwrap(view.face)
-            let hint = chinese ? "再按一次收起" : "Press again to close"
+            let hint = chinese ? "再按收起，本次提醒标为已读" : "Press again to close and mark these as read"
             XCTAssertEqual(face.alerts?.hint, hint)
-            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint)
+            let note = chinese ? "之后新到的仍算未读" : "New alerts stay unread"
+            XCTAssertEqual(face.summary, (chinese ? "1 条未读提醒 " : "1 unread alert ") + hint + " " + note)
             try click(alertsKey, panel)
             XCTAssertEqual(acknowledged, [[]])
             XCTAssertEqual(view.face?.unread, true)
@@ -378,6 +380,17 @@ import XCTest
         XCTAssertEqual(face.tips.values.sorted(), (rowTips + [words]).sorted())
     }
 
+    func testClosingAcknowledgesOnlyRowsWithTheirOwnLine() async throws {
+        unread = ["a", "b", "c", "d", "e"]
+        let content = content()
+        let (_, panel) = try await open(content)
+        try click(alertsKey, panel)
+        let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
+        XCTAssertEqual(view.face?.alerts?.more, "+2 more")
+        try click(alertsKey, panel)
+        XCTAssertEqual(acknowledged, [["a", "b", "c"]])
+    }
+
     func testAlertsOpenCloseAndMarkAsReadWhatWasUnreadThen() async throws {
         unread = ["a", "b"]
         let content = content()
@@ -389,7 +402,7 @@ import XCTest
         unread = ["a", "b", "c"]
         content.refresh()
         let view = try XCTUnwrap(content.view as? TEGlanceFaceView)
-        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close")
+        XCTAssertEqual(view.face?.alerts?.hint, "Press again to close and mark these as read")
         try click(alertsKey, panel)
         XCTAssertEqual(acknowledged, [["a", "b"]])
         XCTAssertFalse(content.takesEscape)

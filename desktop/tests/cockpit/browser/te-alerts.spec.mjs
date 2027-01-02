@@ -235,7 +235,8 @@ test('D712 Alerts uses Chinese durations, occurrence time, unread dots and singl
   await expect(list).toContainText('2天23时后恢复', { timeout: 2000 });
   await expect(list).toContainText('1时30分后进入高峰，持续 4 小时');
   await expect(list).toContainText('1 条未读');
-  await expect(list).toContainText('再按「提醒」收起');
+  await expect(list).toContainText('再按收起，本次提醒标为已读');
+  await expect(list).toContainText('之后新到的仍算未读');
   await expect(list.locator('time').first()).toHaveText('10:42');
   await expect(list.locator('li[data-unread=true]')).toHaveCount(1);
   await expect(list.locator('li[data-forecast=true]')).toHaveCount(0);
@@ -487,6 +488,9 @@ for (const [locale, title, label, button, version] of [
     await expect(key).toHaveAttribute('data-unread', '1');
     await key.press('Enter');
     await expect(update).toHaveAttribute('data-unread', 'true');
+    await expect(list.locator('h2 small')).toHaveText(
+      locale === 'en' ? 'Press again to close and mark these as read' : '再按收起，本次提醒标为已读');
+    await expect(list.locator('.te-alert-note')).toHaveText(locale === 'en' ? 'New alerts stay unread' : '之后新到的仍算未读');
     await expect(update.locator('small')).toHaveText(version + ' · <one & two>');
     await expect(update.getByRole('group')).toHaveAccessibleName(
       [label, version, '<one & two>', locale === 'en' ? 'Unread' : '未读'].join(locale === 'en' ? ', ' : '，'));
@@ -508,6 +512,8 @@ for (const [locale, title, label, button, version] of [
     await expect(key).toHaveAttribute('data-unread', '0');
     await key.press('Enter');
     await expect(list.locator('h2 .te-unread-count')).toHaveText(title);
+    await expect(list.locator('h2 small')).toHaveText(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起');
+    await expect(list.locator('.te-alert-note')).toHaveCount(0);
     await expect(update).toHaveAttribute('data-unread', 'false');
     await expect(update.locator('small')).toHaveText(version);
     await expect(update.getByRole('group')).toHaveAccessibleName([label, version].join(locale === 'en' ? ', ' : '，'));

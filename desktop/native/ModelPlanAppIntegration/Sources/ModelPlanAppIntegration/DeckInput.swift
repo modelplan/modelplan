@@ -2,6 +2,7 @@
 import AppKit
 import ModelPlanShellInterface
 import ModelPlanTEShell
+import ModelPlanWire
 import WebKit
 
 /// The printed tier and its lamp form a release target separate from the knob's rim.
@@ -516,6 +517,10 @@ private extension HardwareKnobStop {
                 view.setAccessibilityLabel(name)
                 if id.hasPrefix("key-model-") {
                     view.toolTip = modelName
+                } else if id == "key-alert" {
+                    let quiet = frame.lamps.contains { $0.partId == "key-alert-lamp" && $0.state == .off }
+                    view.toolTip = quiet && view.enabled
+                        ? WireCatalogue.sentence("alerts.none", locale: lang == .en ? "en" : "zh-CN") : nil
                 }
                 view.setAccessibilityValue(frame.lamps.contains { $0.partId == id + "-lamp" && $0.state == .orange } ? 1 : 0)
             }

@@ -112,7 +112,10 @@ private actor RowsEntryClient: EngineClient {
         var client: RowsEntryClient?
         let app = EngineRowsEntry.make(configuration: config, settingsStore: store, createsNativePanels: false,
             makeClient: { _, engine in let value = RowsEntryClient(store: engine, rows: rows); client = value; return value }, activateSettings: {})
-        tearDownOnMain { app.settingsHost.suspend() }
+        tearDownOnMain {
+            app.settingsHost.window?.close()
+            app.settingsHost.suspend()
+        }
         return (app, try XCTUnwrap(client))
     }
 

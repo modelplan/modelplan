@@ -24,6 +24,7 @@ let package = Package(
     .testTarget(
       name: "ModelPlanCockpitWebTests", dependencies: [
         "ModelPlanCockpitWeb",
+        .product(name: "WindowTestObserver", package: "ModelPlanNative"),
         .product(name: "ModelPlanShellInterface", package: "ModelPlanTEShell"),
       ],
       resources: [.copy("Fixtures")]),

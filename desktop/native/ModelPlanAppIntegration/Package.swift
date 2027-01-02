@@ -85,6 +85,7 @@ let package = Package(
             .product(name: "ModelPlanSettings", package: "ModelPlanSettings"),
         ], path: "AppCLIContractTests"),
         .testTarget(name: "ModelPlanAppIntegrationTests", dependencies: ["ModelPlanAppIntegration", "S1GalleryCore",
+            .product(name: "WindowTestObserver", package: "ModelPlanNative"),
             .product(name: "ModelPlanCredentialAgent", package: "ModelPlanCredentialAgent"),
             .product(name: "ModelPlanEngineStore", package: "ModelPlanEngineStore"),
             .product(name: "ModelPlanResources", package: "ModelPlanResources"),
