@@ -103,6 +103,14 @@ func ConfigDir(home string) string {
 // ConfigFile is one named file in ConfigDir.
 func ConfigFile(home, name string) string { return filepath.Join(ConfigDir(home), name) }
 
+// AppSupportDir is the Mac app's folder in Application Support (ProfileRoot.swift).
+func AppSupportDir(home string) string {
+	if root := Root(); root != "" {
+		return filepath.Join(root, "app", "Application Support", "ModelPlan")
+	}
+	return filepath.Join(home, "Library", "Application Support", "ModelPlan")
+}
+
 // CacheDir is the store folder: <root>/engine/cache under an override, else
 // $MODELPLAN_CACHE, else the user cache folder's modelplan.
 func CacheDir() (string, error) {

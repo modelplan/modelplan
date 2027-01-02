@@ -288,7 +288,7 @@ func places(home string) (items []Item, otherCache string, err error) {
 		app := filepath.Join(root, "app")
 		return append(items,
 			Item{Kind: LocalData, Path: cache},
-			Item{Kind: AppSettings, Path: filepath.Join(app, "Application Support", "ModelPlan")},
+			Item{Kind: AppSettings, Path: profile.AppSupportDir(home)},
 			Item{Kind: AppLogs, Path: filepath.Join(app, "Logs", "ModelPlan")},
 			Item{Kind: AppCache, Path: filepath.Join(app, "Caches")}), "", nil
 	}
@@ -315,7 +315,7 @@ func places(home string) (items []Item, otherCache string, err error) {
 	if goos == "darwin" {
 		library := filepath.Join(home, "Library")
 		items = append(items,
-			Item{Kind: AppSettings, Path: filepath.Join(library, "Application Support", "ModelPlan")},
+			Item{Kind: AppSettings, Path: profile.AppSupportDir(home)},
 			Item{Kind: AppLogs, Path: filepath.Join(library, "Logs", "ModelPlan")})
 		for _, id := range BundleIDs {
 			items = append(items,

@@ -7,16 +7,18 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/modelplan/modelplan/cli/internal/profile"
 )
 
 // The app stops its engine while the screen is locked or asleep and can quit before it starts another one, so an engine
-// cannot tell when the app was closed. The app can: it keeps the time of a normal quit and gives the engines of the
-// next launch that time and its own start. A run that ends any other way leaves no time, and nothing is claimed for it.
-// The file holds times only: no account, no session, nothing about what ran.
+// cannot tell when the app was closed. The app can: it keeps the time of a normal quit, and at its next launch writes
+// that time and the launch time to AppClosedPath. A run that ends any other way leaves no time, and nothing is claimed
+// for it. An engine notes that stretch in its own record, so that earlier ones are kept.
+// The record holds times only: no account, no session, nothing about what ran.
 
 const (
-	AppClosedEnv  = "MODELPLAN_APP_CLOSED" // "<quit>,<launch>" in RFC 3339, set by the app on its engine
-	appAwayKeep   = 45 * 24 * time.Hour    // longer than any view of sessions looks back
+	appAwayKeep   = 45 * 24 * time.Hour // longer than any view of sessions looks back
 	maxAppAway    = 64
 	appRunsSchema = 1
 	maxAppRuns    = 64 << 10
@@ -36,6 +38,13 @@ type appRuns struct {
 // builds no view.
 func AppRunsPath(cache string) string { return filepath.Join(cache, "diagnostics", "app-runs.json") }
 
+// AppClosedPath is where the app writes "<quit>,<launch>" in RFC 3339 (UncleanQuitMarker.swift). There is no such
+// file outside the Mac app.
+func AppClosedPath() string {
+	home, _ := os.UserHomeDir()
+	return filepath.Join(profile.AppSupportDir(home), "closed.span")
+}
+
 // AppRun is the stretch one engine was told the app was closed, until it is written down. After that the engine neither
 // reads nor writes the record again. Only the app's engine has one: a command run on its own says nothing about the app.
 type AppRun struct {
@@ -44,11 +53,12 @@ type AppRun struct {
 	done   bool
 }
 
-// NewAppRun takes what the app set in AppClosedEnv. It is made when the engine starts, so that a reset from then on
-// leaves the stretch unwritten.
-func NewAppRun(cache, closed string) *AppRun {
+// NewAppRun reads what the app wrote at path. It is made when the engine starts, so that a reset from then on leaves
+// the stretch unwritten.
+func NewAppRun(cache, path string) *AppRun {
 	a := &AppRun{resets: ledgerResets(cache)}
-	from, to, _ := strings.Cut(closed, ",")
+	closed, _ := os.ReadFile(path)
+	from, to, _ := strings.Cut(string(closed), ",")
 	f, fromErr := time.Parse(time.RFC3339, from)
 	t, toErr := time.Parse(time.RFC3339, to)
 	if fromErr == nil && toErr == nil && f.Before(t) {

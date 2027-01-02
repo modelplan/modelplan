@@ -33,7 +33,6 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 		{"the app quit without saying when, as after a crash", never, never, 24 * 60, speed.BeforeCutoff},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(speed.AppClosedEnv, "")
 			j := newBindingJourney(t)
 			// Two days of journey, on a ledger older than all of it.
 			j.start = j.start.Add(-48 * time.Hour)
@@ -44,8 +43,9 @@ func TestCodexSessionRecordedWhileTheAppWasNotRunning(t *testing.T) {
 			j.rewriteLogin(2) // Codex renews its sign-in, and no reading follows in time.
 			j.turn("away", tc.turnAt)
 			if tc.quit != never {
-				minute := func(m int) string { return j.start.Add(time.Duration(m) * time.Minute).Format(time.RFC3339) }
-				t.Setenv(speed.AppClosedEnv, minute(tc.quit)+","+minute(tc.launch))
+				// What the app writes at its next launch.
+				minute := func(m int) string { return j.at(m).Format(time.RFC3339) }
+				j.write(speed.AppClosedPath(), minute(tc.quit)+","+minute(tc.launch), j.at(tc.launch))
 			}
 			j.restart() // every case ends with another engine than the one that saw the verification
 			ref := j.verify(twoDays, accountA)

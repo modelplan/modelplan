@@ -13,6 +13,16 @@ func closedFor(from, to time.Time) string {
 	return from.Format(time.RFC3339) + "," + to.Format(time.RFC3339)
 }
 
+// toldRun is an engine that started after the app wrote closed.
+func toldRun(t *testing.T, cache, closed string) *AppRun {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "closed.span")
+	if err := os.WriteFile(path, []byte(closed), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return NewAppRun(cache, path)
+}
+
 func TestAppRunsKeepsOnlyTheStretchTheAppTold(t *testing.T) {
 	t.Setenv("MODELPLAN_HISTORY", "")
 	cache := t.TempDir()
@@ -20,7 +30,7 @@ func TestAppRunsKeepsOnlyTheStretchTheAppTold(t *testing.T) {
 	launch := quit.Add(48 * time.Hour)
 	note := func(closed string, now time.Time) {
 		t.Helper()
-		if err := NewAppRun(cache, closed).Note(cache, now); err != nil {
+		if err := toldRun(t, cache, closed).Note(cache, now); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -78,7 +88,7 @@ func TestAppRunsLeavesARecordItCannotRead(t *testing.T) {
 	if err := os.WriteFile(AppRunsPath(cache), []byte(newer), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := NewAppRun(cache, closedFor(at.Add(-time.Hour), at)).Note(cache, at); err != nil {
+	if err := toldRun(t, cache, closedFor(at.Add(-time.Hour), at)).Note(cache, at); err != nil {
 		t.Fatal(err)
 	}
 	if got, _ := os.ReadFile(AppRunsPath(cache)); string(got) != newer || appNotRunning(cache, at) {
@@ -94,7 +104,7 @@ func TestAppRunsWritesNothingAfterAReset(t *testing.T) {
 	for name, noted := range map[string]bool{"already noted": true, "not noted yet": false} {
 		t.Run(name, func(t *testing.T) {
 			cache := t.TempDir()
-			run := NewAppRun(cache, closedFor(at.Add(-time.Hour), at))
+			run := toldRun(t, cache, closedFor(at.Add(-time.Hour), at))
 			if noted {
 				if err := run.Note(cache, at); err != nil {
 					t.Fatal(err)
