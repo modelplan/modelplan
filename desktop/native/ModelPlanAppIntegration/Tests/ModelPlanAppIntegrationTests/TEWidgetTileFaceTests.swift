@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import Metal
+import QuartzCore
 import ModelPlanSettings
 import ModelPlanShellInterface
 @_spi(DockResourceChecks) import ModelPlanTEShell
@@ -10,7 +11,7 @@ import XCTest
 @testable import ModelPlanAppIntegration
 
 /// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
-/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Headless: no window.
+/// (schema/app-cli/surfaces/scenes/), and its slots under the pointer and VoiceOver. Drawn off screen.
 @MainActor final class TEWidgetTileFaceTests: XCTestCase {
     private struct Fixture: Decodable {
         struct Scene: Decodable { let name: String; let surfaces: WireSurfaces }
@@ -668,6 +669,14 @@ import XCTest
         defer { view.dispose() }
         var completions: [@MainActor (NSImage?) -> Void] = []
         view.tePlate = TECompactPlate { _, completed in completions.append(completed) }
+        // AppKit keeps no redraw request for a view outside a window.
+        _ = NSApplication.shared
+        let window = NSWindow(contentRect: CGRect(x: 210, y: 320, width: 200, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        defer { window.close() }
+        try XCTUnwrap(window.contentView).addSubview(view)
+        window.orderFrontRegardless()
         func draw(_ side: CGFloat, dark: Bool = false, edge: DockEdge? = nil) throws -> NSImage? {
             try apply(surface, to: view, now: now, side: side, dark: dark)
             view.setTEWidgetDockedEdge(edge)
@@ -685,6 +694,8 @@ import XCTest
         XCTAssertTrue(try draw(64, dark: true) === original)
         XCTAssertTrue(try draw(64, dark: true, edge: .right) === original)
         XCTAssertEqual(completions.count, 5)
+        window.displayIfNeeded()
+        CATransaction.flush()
         view.needsDisplay = false
         completions[1](obsolete)
         completions[2](nil)
@@ -714,10 +725,13 @@ import XCTest
                 bitmap = try? Self.rendered(view, waitForPlate: false)
             }
             let picture = try XCTUnwrap(bitmap)
-            let body = try XCTUnwrap(picture.colorAt(x: 1, y: Int(view.bounds.height) - 14)?.usingColorSpace(.sRGB))
-            XCTAssertEqual(body.alphaComponent, 1)
+            // Bare body is the footer below the last screen. Read the bytes as drawn: on hosted macOS `colorAt`
+            // takes them for gamma 1.8 RGB.
+            var body = [Int](repeating: 0, count: 4)
+            picture.getPixel(&body, atX: 1, y: Int(view.bounds.height) - 7)
+            XCTAssertEqual(body[3], 255)
             let flat = try XCTUnwrap(TEAluminium.finish(dark: dark).middle.usingColorSpace(.sRGB))
-            XCTAssertEqual(body.redComponent, flat.redComponent, accuracy: 1 / 255)
+            XCTAssertLessThanOrEqual(abs(body[0] - Int((flat.redComponent * 255).rounded())), 1, "flat body, dark=\(dark): \(body)")
             XCTAssertEqual(try XCTUnwrap(picture.colorAt(x: 0, y: 0)).alphaComponent, 0)
             XCTAssertTrue(words.contains(row.value.en + row.unit.en))
             XCTAssertNil(view.tePlateForChecks)
