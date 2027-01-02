@@ -1125,10 +1125,10 @@ export function reviewLabelProblems(text) {
 // boundary is the environment itself (owner as required reviewer, deployment ref main). macrevb-1550-2: these rules read
 // the parsed YAML (scalar, block-object and inline-object `environment` forms alike); the text rules stay as a fallback.
 export const MACOS_RELEASE_PATH = ".github/workflows/macos-release.yml";
-// #4505: a second, read-only dispatch shares macos-update. Pin the entire workflow,
+// #4505 and #4460: GitHub writes are separate from storage keys. Pin the entire workflow,
 // including the trigger, checkout, permission scope, step order and secret bindings.
 export const MACOS_PUBLISH_PATH = ".github/workflows/macos-update-publish.yml";
-const MACOS_PUBLISH_SHA256 = "c08fbd266a9428fc04fd23bfaf790e4a45a7763cb67607ad039368f26d9c72d9";
+const MACOS_PUBLISH_SHA256 = "7dabb75ac8b473a090f5a2b6e44728ffe65fffcd8899555b97abb4b4397aa38d";
 export const RELEASE_ENVIRONMENTS = {
   // D665, #4337: OWNER_TEST_RELEASE_TOKEN writes the owner test package and the signed release candidate to drafts in the
   // private repository; only the two delivery steps of the sign job read it (ownerTestHandoffProblems, signedFileProblems).
@@ -1138,7 +1138,7 @@ export const RELEASE_ENVIRONMENTS = {
   "macos-update": { jobs: ["feed"], secrets: ["SPARKLE_ED25519_PRIVATE_KEY", "OWNER_TEST_RELEASE_TOKEN"] },
 };
 // R1393-1: GitHub matches environment names case-insensitively, so every check here does too.
-const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
+const RELEASE_ENV_WORD = () => new RegExp(`(?<![\\w.-])(?:macos-delivery|macos-publish|${Object.keys(RELEASE_ENVIRONMENTS).join("|")})(?![\\w-]|\\.ya?ml)`, "i");
 // #1393 pre-review P1-3: a reusable workflow outside this gate can request a release environment itself, so other
 // workflows may neither hand a called workflow inherited secrets nor name a release secret (secrets match case-insensitively).
 const RELEASE_SECRET_WORD = () => new RegExp(`\\b(?:${Object.values(RELEASE_ENVIRONMENTS).flatMap((r) => r.secrets).join("|")}|R2_UPDATES_ACCESS_KEY_ID|R2_UPDATES_SECRET_ACCESS_KEY|R2_UPDATES_ACCOUNT_ID)\\b`, "i");
@@ -1353,13 +1353,12 @@ function ownerTestHandoffProblems(doc, jobs) {
 const RELEASE_UPLOADS = {
   "modelplan-macos-owner-test-parts": ["build", "${{ runner.temp }}/unsigned/ModelPlan-owner-test-parts.zip"],
   "modelplan-macos-release-unsigned": ["build", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip"],
-  "modelplan-macos-update-signed": ["feed", ["appcast*.xml", "SHA256SUMS", "build-receipt.json"].map((f) => "${{ runner.temp }}/update-artifact/" + f + "\n").join("")],
 };
 const RELEASE_ACTIONS = /^actions\/(?:checkout|setup-(?:python|node|go)|(?:up|down)load-artifact)@/;
 export const PINNED_STEPS = {
   "deliver-candidate": ["sign", "7b5afb6971ff2212"],
   "deliver-owner-test": ["sign", "032147b1ecac01ed"],
-  milestone: ["feed", "c3e4d41f6aa411dd"],
+  milestone: ["feed", "e5919537c23a5270"],
   proven: ["feed", "6db66354c6477323"],
   draft: ["feed", "49aeac1e8f209f7a"],
 };
@@ -1376,6 +1375,7 @@ function signedFileProblems(jobs) {
       const label = step.name ?? step.id ?? step.uses;
       if (step.uses != null && !RELEASE_ACTIONS.test(String(step.uses))) say(id, `may not run the action ${step.uses}`);
       if (/upload-artifact/i.test(String(step.uses ?? ""))) {
+        if (id === "feed" && step.with?.name === "modelplan-macos-update-signed") continue;
         const [owner, path] = Object.hasOwn(RELEASE_UPLOADS, step.with?.name ?? "") ? RELEASE_UPLOADS[step.with.name] : [];
         if (owner !== id || path !== step.with?.path) say(id, `uploads an artifact that is not listed ("${step.with?.name}"); a signed file goes only to the private draft`);
       }
@@ -1389,6 +1389,12 @@ function signedFileProblems(jobs) {
   }
   if (JSON.stringify(jobs.sign?.outputs) !== JSON.stringify(SIGN_OUTPUTS)) say("sign", "must hand on exactly the private draft and the digests of the file it signed");
   const feed = stepList(jobs.feed), at = (id) => feed.findIndex((s) => s.id === id);
+  // #4460: pin both upload guards and their paths, together with the only metadata writer.
+  const uploads = feed.filter((s) => s.with?.name === "modelplan-macos-update-signed");
+  const metadata = feed.filter((s) => s.name === "Record only the candidate identity and hashes for review");
+  if (metadata.length !== 1 || uploads.length !== 2 || feed.indexOf(metadata[0]) >= feed.indexOf(uploads[0])
+      || [metadata[0], ...uploads].map((s) => stepRunHash(JSON.stringify(s))).join(" ") !== "37e311206ec8c76d 19dd7497e11ed87b 570e74a4a006c7a7")
+    say("feed", "uploads an artifact that is not listed for the switch or changed the metadata writer");
   if (!(at("milestone") >= 0 && at("milestone") < at("proven") && at("proven") === feed.findIndex((s) => secretUses(s).length) && at("proven") < at("draft")))
     say("feed", "must check the milestone, then take the proven file, before any other key or draft");
   if (![jobs.feed?.needs].flat().includes("sign")) say("feed", "must need the sign job");

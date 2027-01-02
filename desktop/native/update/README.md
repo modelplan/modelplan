@@ -56,7 +56,7 @@ of the feeds it writes; the GitHub releases keep every build.
    owner approval again) is the publishing step: it refuses an unfinished milestone, takes exactly the proven file, signs it
    with `SPARKLE_ED25519_PRIVATE_KEY`, adds it to the feed and leaves a draft GitHub release with the zip,
    the feed file(s) (`appcast-beta.xml`, and `appcast.xml` for stable), `SHA256SUMS` and the build receipt.
-3. Rehearse the update with the draft, then publish the GitHub prerelease and approve the publisher, as below.
+3. With the switch off, rehearse the draft, publish the prerelease and approve the publisher. See the one-approval order below.
 4. The workflow runs only from main; tags never reach its jobs (a tag would choose the workflow code that checks it).
 
 ### Private signed candidate (#4337)
@@ -68,7 +68,7 @@ the version's milestone are open; its `candidate` job only names them.
    `release-candidate-<run id>-<attempt>` of the private repository `OWNER_TEST_RELEASE_REPO`, where the owner test packages go.
    No artifact of this repository holds a signed file: every signed-in user could download it. The run keeps the SHA-256 of
    the archive and the receipt as outputs of the `sign` job.
-2. The run then waits for the approval of `macos-update`. Check the private file on a real Mac now, and compare its
+2. With the switch off the run waits for the approval of `macos-update`. Check the private file on a real Mac now, and compare its
    SHA-256 with the run summary.
 3. Approve once the file is proven and the milestone is finished. The `feed` job reads the milestone again and refuses, before
    any key, while an issue is open or the milestone cannot be read completely. It then downloads the private file and refuses
@@ -134,6 +134,33 @@ to open Sparkle's window. A scheduled find never opens a window by itself.
 
 ## Publishing an approved update
 
+### One approval for beta (#4460, off by default)
+
+Keep `RELEASE_STOP` off until the maintainer approves the rights and the exact head.
+Before enabling it, restrict all environments to reviewed main. Move all three R2
+credentials from `macos-update` to `macos-delivery`, with no reviewer there. Keep
+the signing credentials in their existing environments and remove their review
+requirements for preparation. Require only the maintainer on `macos-publish`,
+with no secrets or bypass. Remove the old manual rehearsal variable.
+
+Prepare the draft as below. Only version, build, commit and SHA-256 hashes of
+the archive, feed and receipt are visible in the run artifact. The signed files
+stay in the GitHub draft, visible only to users with write access.
+Dispatch `publish` with the release run, display version, successful walkthrough
+run and issue number. Use the exact title `Release ModelPlan <version>` in the
+version's milestone. Review the job name against the signed archive. The review
+names the passing train and walkthrough and marks the update rehearsal pending.
+After approval the publisher compares the private files, publishes the prerelease
+and rehearses from the last public beta on a hosted Mac. Delivery requires the
+successful job and matching result in that run. To withdraw,
+comment `RELEASE-APPROVAL withdrawn` on that issue. A stop even briefly applied
+after the request voids the review. Dispatch again for a new review after a veto.
+For an interrupted upload, matching bytes can be reused. For `rehearsal` and
+`rehearsal-fault`, set `rehearsal_run` to the completed successful publisher run
+that upgraded to this exact prerelease. Both use only their test prefixes.
+
+### Existing path with the switch off
+
 The release run stops at a draft GitHub release with `ModelPlan-<version>-<build>-arm64.zip`, the feed file(s)
 (`appcast-beta.xml`; for stable also `appcast.xml`), `SHA256SUMS` and `build-receipt.json`. The same files except the
 archive are the run's `modelplan-macos-update-signed` artifact (kept 90 days); its `SHA256SUMS` names the archive's digest
@@ -142,9 +169,9 @@ notarization, stapling, version, build and channel.
 
 1. Rehearse the update from the last public version with the files of the draft, before anything is public (#4346,
    [how](../verification/update-rehearsal/README.md)).
-   Only after a pass, publish the draft as a GitHub prerelease, never as the latest release, and record
-   `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable `MACOS_UPDATE_REHEARSAL`.
-   Use the digest of the tested file. Clear the record on failure.
+   Only after a pass, publish the draft as a GitHub prerelease, never as the latest release.
+   Record `pass:<release run ID>:<archive SHA-256>` in the `macos-update` environment variable
+   `MACOS_UPDATE_REHEARSAL`. Use the digest of the tested file. Clear the record on failure.
    The run's draft carries neither the prerelease mark nor the one against "latest", and `install.sh` takes the CLI from
    the latest release, so publish a beta with both:
    `gh release edit macos-v<version>-b<build> -R modelplan/modelplan --draft=false --prerelease --latest=false`.
@@ -179,7 +206,9 @@ own artifact, the live update host and GitHub, so it shows what is true now.
 The release owner is the person who approves the release environments. The deadlines are in `PUBLICATION_STEPS` in
 `update_publish.py`.
 
-`macos-publication-check.yml` runs the command daily (and on demand) and puts the records in its run summary. A step not
+`macos-publication-check.yml` runs the command daily (and on demand) and puts the records in its run summary.
+With the switch on, the same check runs every 30 minutes and reports a missing dispatch or stalled run
+after an hour. GitHub schedules can be delayed. A step not
 done by its deadline is `overdue`, and the run fails with the build, step, owner and reason (except as below). Before
 the deadline it is `open` and the run stays green. A host, release or artifact that cannot be read is never counted as
 done.

@@ -43,6 +43,7 @@ run-name: "${{ inputs.daily_proof && format('Daily candidate {0} {1} {2}', input
 # matches the dispatch, the receipt says cockpitEntry (open/closed) and updateChannel, and update_feed.py,
 # update_publish.py receipt and check-upload refuse a stable feed carrying an open-cockpit build.
 #
+# #4460: with RELEASE_STOP on the feed and receipt stay in the draft. Only hashes and identity leave as an artifact.
 # #4337: a private signed candidate. Artifacts of a public repository are readable by every signed-in user, so no artifact
 # here holds a signed file. The sign job hands the signed release app, as it does the owner test app, only to a draft in the
 # private repository OWNER_TEST_RELEASE_REPO and keeps its SHA-256 as a job output, which nobody can edit. The candidate job
@@ -610,6 +611,8 @@ jobs:
       issues: read
       pull-requests: read
     runs-on: macos-latest
+    # #4460: before enabling RELEASE_STOP, move all R2 credentials to macos-delivery.
+    # The feed environment then holds only Sparkle and private draft credentials.
     environment: macos-update
     timeout-minutes: 30
     steps:
@@ -635,11 +638,15 @@ jobs:
         # checkout is the accepted commit's; the rule is milestoneProblems of scripts/train/candidate-routes.mjs.
         id: milestone
         env:
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
           GH_TOKEN: ${{ github.token }}
           SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
           VERSION: ${{ inputs.version }}
         run: |
           set -euo pipefail
+          # #4460: this job only prepares a draft. The publisher checks release-stop.
+          if [ "$RELEASE_STOP" = on ]; then exit 0; fi
+          [ -z "$RELEASE_STOP" ] || [ "$RELEASE_STOP" = off ] || exit 1
           export MILESTONE="${VERSION#*-}"
           refuse() { echo "::error::$SOURCE_COMMIT may not be published yet: milestone $MILESTONE $1; nothing was published; the private candidate stays, so use Re-run failed jobs on this run once that is settled"; exit 1; }
           found=$(gh api --paginate "repos/$GITHUB_REPOSITORY/milestones?state=all&per_page=100" --jq '.[] | select(.title == env.MILESTONE) | "\(.number) \(.open_issues) \(.closed_issues)"') || refuse "cannot be read"
@@ -730,7 +737,33 @@ jobs:
             cat "$RUNNER_TEMP/update-artifact/SHA256SUMS"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+      - name: Record only the candidate identity and hashes for review
+        if: ${{ vars.RELEASE_STOP == 'on' }}
+        env:
+          VERSION: ${{ inputs.version }}
+          BUILD: ${{ needs.build.outputs.build_number }}
+          SOURCE_COMMIT: ${{ needs.candidate.outputs.sha }}
+          ARCHIVE: ${{ steps.archive.outputs.name }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/update-artifact"
+          python3 - "$VERSION" "$BUILD" "$SOURCE_COMMIT" "$ARCHIVE" <<'PY'
+          import hashlib, json, sys
+          from pathlib import Path
+          version, build, commit, archive = sys.argv[1:]
+          digests = {name: hashlib.file_digest(Path(name).open('rb'), 'sha256').hexdigest()
+                     for name in (archive, 'appcast-beta.xml', 'build-receipt.json')}
+          Path('candidate.json').write_text(json.dumps(dict(version=version, build=build, commit=commit, digests=digests)))
+          PY
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ vars.RELEASE_STOP == 'on' }}
+        with:
+          name: modelplan-macos-update-signed
+          path: ${{ runner.temp }}/update-artifact/candidate.json
+          if-no-files-found: error
+          retention-days: 90
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        if: ${{ vars.RELEASE_STOP == '' || vars.RELEASE_STOP == 'off' }}
         with:
           name: modelplan-macos-update-signed
           # #4337: the feeds, the digests (the archive's among them) and the receipt, never the signed archive itself.
@@ -742,8 +775,7 @@ jobs:
           # #2755: macos-publication-check.yml compares the live files with this artifact for as long as it exists.
           retention-days: 90
       - name: Leave a draft release (archive of every build, mirror for the previous version)
-        # The one step that brings the signed archive to this repository: a draft (readable with write access only) after the
-        # approval and the finished milestone, and only the proven bytes (#4337). scripts/workflow-policy.mjs pins this step.
+        # A draft is visible only with write access. With #4460 on, the approval comes after this step.
         id: draft
         env:
           PROVEN_ARCHIVE_SHA256: ${{ needs.sign.outputs.archive_sha256 }}

@@ -3142,6 +3142,9 @@ test("#4505: only the pinned publisher may use the storage keys", () => {
   for (const key of ["R2_UPDATES_ACCESS_KEY_ID", "R2_UPDATES_SECRET_ACCESS_KEY", "R2_UPDATES_ACCOUNT_ID"]) {
     assert.ok(macosReleaseProblems("env: { KEY: ${{ secrets." + key + " }} }", ".github/workflows/other.yml").length);
   }
+  for (const name of ["macos-delivery", "macos-publish"]) {
+    assert.ok(macosReleaseProblems("environment: " + name, ".github/workflows/other.yml").length);
+  }
 });
 
 test("D531: only the feed job of macos-release.yml names the macos-update environment or the Sparkle key", () => {
@@ -3212,8 +3215,8 @@ test("D665 (sealed-owner-test): no dependency install beside a secret, owner tes
   const releaseOnlyUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ !inputs\.owner_test \}\}\n/g) ?? [];
   const partsUploads = real.match(/- uses: actions\/upload-artifact@[^\n]*\n(?: {8}#[^\n]*\n)* {8}if: \$\{\{ inputs\.owner_test \}\}\n {8}with:\n {10}name: modelplan-macos-owner-test-parts\n/g) ?? [];
   assert.equal(partsUploads.length, 1);
-  // The feed job's upload is guarded by the job's own if (never for owner_test).
-  assert.equal(uploads.length, releaseOnlyUploads.length + partsUploads.length + 1);
+  // The feed job's mutually exclusive uploads are guarded by the job's own if (never for owner_test).
+  assert.equal(uploads.length, releaseOnlyUploads.length + partsUploads.length + 2);
   assert.doesNotMatch(real.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n"), /handoff\.py|\.sealed|MACOS_OWNER_TEST_HANDOFF|Refuse an owner test run|Stop an owner test run/);
   if (!HAVE_YAML) return;
   const has = (b, re) => macosReleaseProblems(b, MACOS_RELEASE_PATH).some((p) => re.test(p));
@@ -3311,6 +3314,8 @@ test("#4337: a signed file leaves the runner only by the pinned steps; any other
   refused("a listed name in the sign job", (j) => j.sign.steps.push(upload("modelplan-macos-release-unsigned", "${{ runner.temp }}/unsigned/ModelPlan-arm64-unsigned.zip")), listed);
   refused("the whole update folder, archive included", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path = "${{ runner.temp }}/update-artifact/"; }, listed);
   refused("the archive beside the feeds", (j) => { j.feed.steps.find((s) => s.with?.name === "modelplan-macos-update-signed").with.path += "${{ runner.temp }}/update-artifact/*.zip\n"; }, listed);
+  refused("the old artifact on the one-approval path", (j) => { j.feed.steps.find((s) => s.with?.path?.includes("appcast*.xml")).if = "${{ always() }}"; }, listed);
+  refused("the signed feed beside the public metadata", (j) => { j.feed.steps.find((s) => s.with?.path?.includes("candidate.json")).with.path += "\nappcast-beta.xml"; }, listed);
   refused("another spelling of the action", (j) => j.sign.steps.push(upload("x", signed, "Actions/Upload-Artifact@v4")), /may not run the action/);
   for (const action of ["actions/cache/save@v4", "actions/upload-pages-artifact@v3", "softprops/action-gh-release@v2", "./.github/actions/send"])
     refused(action, (j) => j.sign.steps.push({ uses: action, with: { path: signed } }), /may not run the action/);
@@ -3371,13 +3376,17 @@ test("#4337: the commit of a private candidate is refused for publication while 
   const at = (milestones, open, over = {}) => {
     fs.writeFileSync(path.join(dir, "milestones.json"), JSON.stringify(milestones));
     fs.writeFileSync(path.join(dir, "issues.json"), JSON.stringify(open));
-    return run("milestone", { GH_TOKEN: "synthetic", SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", ...over });
+    return run("milestone", { GH_TOKEN: "synthetic", SOURCE_COMMIT: "a".repeat(40), VERSION: "1.0.0-beta.7", RELEASE_STOP: "", ...over });
   };
   const m = (over) => ({ number: 3, title: "beta.7", open_issues: 0, closed_issues: 4, ...over });
   const pull = { number: 13, pull_request: {} };
   const done = at([m({ title: "beta.6", open_issues: 9 }), m()], []);
   assert.ok(done.ok, done.text);
   assert.match(done.calls[1], /issues\?state=open&milestone=3&/);
+  const prepare = at([m({ open_issues: 1 })], [{ number: 7 }], { RELEASE_STOP: "on" });
+  assert.ok(prepare.ok);
+  assert.deepEqual(prepare.calls, []);
+  assert.ok(!at([m()], [], { RELEASE_STOP: "typo" }).ok);
   assert.ok(at([m({ open_issues: 1 })], [pull]).ok, "an open pull request is no open issue");
   assert.ok(at([m({ title: "1.0.0" })], [], { VERSION: "1.0.0" }).ok);
   for (const [why, milestones, open, says, over] of [

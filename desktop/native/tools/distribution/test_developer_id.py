@@ -1121,7 +1121,8 @@ class WorkflowShape(unittest.TestCase):
                     block = chunk.split('          path: ', 1)[1].split('          if-no-files-found:', 1)[0]
                     paths.setdefault(job, []).extend(re.findall(r'runner\.temp \}\}/(\S+)', block))
         self.assertEqual(paths, {'build': ['unsigned/ModelPlan-owner-test-parts.zip', 'unsigned/ModelPlan-arm64-unsigned.zip'],
-                                 'feed': ['update-artifact/appcast*.xml', 'update-artifact/SHA256SUMS', 'update-artifact/build-receipt.json']})
+                                 'feed': ['update-artifact/candidate.json', 'update-artifact/appcast*.xml',
+                                          'update-artifact/SHA256SUMS', 'update-artifact/build-receipt.json']})
 
     def test_step_bodies_never_expand_a_possibly_empty_array(self):
         """macrevb-1594-1: the hosted runner's /bin/bash is 3.2, where an empty "${a[@]}" under set -u aborts."""

@@ -9,6 +9,7 @@ name: macOS publication check
 on:
   schedule:
     - cron: "37 7 * * *"
+    - cron: "17,47 * * * *"
   workflow_dispatch:
     inputs:
       update_rehearsal_start:
@@ -27,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 jobs:
   check:
-    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && !inputs.update_rehearsal_start && inputs.update_rehearsal_run == '' }}
+    if: ${{ github.repository == 'modelplan/modelplan' && github.ref == 'refs/heads/main' && (github.event.schedule != '17,47 * * * *' || vars.RELEASE_STOP == 'on') && !inputs.update_rehearsal_start && inputs.update_rehearsal_run == '' }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -38,9 +39,11 @@ jobs:
       - name: Compare every signed build with the live files and GitHub
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_STOP: ${{ vars.RELEASE_STOP }}
         run: |
           set -euo pipefail
-          python3 desktop/native/tools/distribution/update_publish.py publication | tee -a "$GITHUB_STEP_SUMMARY"
+          if [ "$RELEASE_STOP" = on ]; then set -- --watch; else set --; fi
+          python3 desktop/native/tools/distribution/update_publish.py publication "$@" | tee -a "$GITHUB_STEP_SUMMARY"
   update-rehearsal:
     if: ${{ github.repository == 'modelplan/modelplan' && github.event_name == 'workflow_dispatch' && (inputs.update_rehearsal_start || inputs.update_rehearsal_run != '') }}
     runs-on: macos-15

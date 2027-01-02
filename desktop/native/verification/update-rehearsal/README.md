@@ -7,6 +7,11 @@ nothing.
 
 ## Run it
 
+With `RELEASE_STOP` on, the publisher runs this same rehearsal automatically on a hosted Mac
+after the GitHub prerelease. It fetches the preceding public beta and the approved archive,
+and the delivery job verifies the result from the same publisher run. The manual procedure
+below is for the existing path with the switch off.
+
 ```sh
 gh workflow run macos-publication-check.yml -R modelplan/modelplan --ref <branch> -f update_rehearsal_run=<release run id>
 ```

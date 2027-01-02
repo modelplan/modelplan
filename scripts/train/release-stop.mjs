@@ -39,7 +39,7 @@ async function openItems(gh) {
     for (const item of items) {
       if (!Number.isSafeInteger(item?.number) || !Array.isArray(item.labels) || !item.labels.every((l) => typeof l?.name === "string"))
         throw new Error("an open item came without its number or labels");
-      open.set(item.number, item);
+      if (!open.get(item.number)?.labels.some((l) => isStop(l.name))) open.set(item.number, item);
     }
   }
   if (open.size < count) throw new Error("only " + open.size + " of " + count + " open items were read");
@@ -67,7 +67,7 @@ async function openWork(gh, items, version) {
 }
 
 // Check the issue list before requesting missing evidence or admitting a release.
-export async function checkOpenWork({ gh, version }) {
+export async function checkOpenWork({ gh, version, listReports = false }) {
   const problems = [];
   let listed = [];
   try {
@@ -77,7 +77,8 @@ export async function checkOpenWork({ gh, version }) {
     const stops = items.filter((i) => i.labels.some((l) => isStop(l.name)));
     if (stops.length) problems.push("open with the label " + STOP_LABEL + ": " + numbers(stops));
     const waiting = items.filter((i) => fromOutside(i) && !judged(i));
-    if (waiting.length) problems.push("a report from outside has no judgement (" + STOP_LABEL + " or priority:P0 to P3): " + numbers(waiting));
+    if (waiting.length && !listReports) problems.push("a report from outside has no judgement (" + STOP_LABEL + " or priority:P0 to P3): " + numbers(waiting));
+    if (waiting.length && listReports) console.log('Unjudged reports', numbers(waiting));
     listed = (await openWork(gh, items, version)).map((i) => i.number).sort((a, b) => a - b);
   } catch (e) { problems.push("the open issues cannot be judged: " + reason(e)); }
   return { problems, listed };
@@ -85,8 +86,8 @@ export async function checkOpenWork({ gh, version }) {
 
 // problems: each refuses the release. listed: the numbers of the open issues that do not. train: the run/attempt that proved
 // the commit, or null.
-export async function checkReleaseStop({ gh, git, sha, version, proof = verify }) {
-  const { problems, listed } = await checkOpenWork({ gh, version });
+export async function checkReleaseStop({ gh, git, sha, version, proof = verify, listReports = false }) {
+  const { problems, listed } = await checkOpenWork({ gh, version, listReports });
   let train = null;
   try {
     const p = await proof({ gh, git, sha });
