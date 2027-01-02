@@ -299,6 +299,12 @@ func scenes() []scene {
 	pastWeek := oldMonth
 	pastWeek.windows = []rows.WindowInput{week(70, -10*time.Minute), oldMonth.windows[1]}
 	out = append(out, scene{Name: "monthly_credits_old_alone", input: []sub{pastWeek}})
+	// An old week above an older month: each keeps the time of its own reading.
+	oldBoth := oldMonth
+	oldBoth.age = 15 * time.Minute
+	oldBoth.windows = []rows.WindowInput{oldMonth.windows[0], oldMonth.windows[1]}
+	oldBoth.windows[1].ObservedAt = in(-40 * time.Minute)
+	out = append(out, scene{Name: "monthly_credits_old_week_old", input: []sub{oldBoth}})
 	// Keep the Deck and hover card on the same engine readings.
 	count := func(left float64, calls int64) rows.WindowInput {
 		w := mcp(left, 9*day)

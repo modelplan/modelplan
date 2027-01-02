@@ -397,6 +397,25 @@ export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
     }
     data.subscriptions = data.projection.rows.map(tool => ({ subscriptionRef: tool.accounts[0].subscriptionRef,
       accounts: [{ tool: tool.id, account: structuredClone(tool.accounts[0]) }] }));
+  } else if (scenario === 'alerts-partial-refresh') {
+    // #4635: a reply brought the account up to date without its week, whose reading and reminder stay.
+    const account = row.accounts[0];
+    const weekly = account.windows.find(window => window.role === 'weekly');
+    delete weekly.expiresAt;
+    delete weekly.mcpRemaining;
+    Object.assign(weekly, { remainingPercent: 15, observedAt: at(-20), validUntil: at(10), displayUntil: at(120) });
+    Object.assign(account, { windows: [weekly], observedAt: at(-1), freshUntil: at(29) });
+    Object.assign(row, { expiresAt: null, stateAfterExpiry: null });
+    data.projection.rows = [row];
+    data.projection.forecasts = [];
+    data.details.forecasts = [];
+    data.details.subscriptions = [];
+    data.details.resetEvents = [];
+    data.details.alerts = [];
+    withoutLedger(data);
+    data.projection.unread.records.push({ id: 'a'.repeat(32), source: row.id, subscriptionRef: ref,
+      windowId: weekly.id, severity: 'critical', expiresAt: at(10) });
+    data.subscriptions = [{ subscriptionRef: ref, accounts: [{ tool: row.id, account: structuredClone(account) }] }];
   } else if (scenario === 'alerts-half-read') {
     const account = row.accounts[0];
     const weekly = account.windows.find(window => window.role === 'weekly');

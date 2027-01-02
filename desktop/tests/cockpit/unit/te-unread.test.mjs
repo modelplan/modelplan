@@ -180,6 +180,17 @@ test('#4632 the capture fixtures carry the retained reminder and the running ses
   }
 });
 
+test('#4635 the capture fixture dates its reminder at the week\'s reading, before the account\'s', () => {
+  const data = teEdgeFixture('alerts-partial-refresh');
+  const [account] = data.projection.rows[0].accounts, [weekly] = account.windows;
+  assert.equal(account.valueState, 'current');
+  assert.ok(Date.parse(weekly.observedAt) < Date.parse(account.observedAt));
+  const reminder = cautionItems(data, Date.parse(edgeClock), 25, undefined, true)
+    .find(item => item.unreadID === data.projection.unread.records[0].id);
+  assert.equal(reminder.level, 'red');
+  assert.equal(reminder.at, Date.parse(weekly.observedAt));
+});
+
 test('#4224 a format failure offers one check only when the updater has no known offer', () => {
   const clock = after(5, SEEN_0920);
   const now = Date.parse(clock);

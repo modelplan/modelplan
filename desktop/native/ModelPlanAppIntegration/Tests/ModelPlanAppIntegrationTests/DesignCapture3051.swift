@@ -656,7 +656,7 @@ struct WidgetTableRow: Decodable {
                                 let five = try XCTUnwrap(card.rows.first { $0.label == (english ? "5h" : "5时额") })
                                 XCTAssertEqual(five.value, english ? "used" : "用完")
                                 XCTAssertEqual(five.detail, english ? "in 2h" : "2时后")
-                            } else if case .engine = scene.rows {
+                            } else if case .engine = scene.rows, !scene.name.hasPrefix("monthly-old-") {
                                 let card = try XCTUnwrap(host.cardContent(for: member, at: self.wall))
                                 let count = try XCTUnwrap(card.rows.first { $0.label == "MCP" })
                                 XCTAssertEqual(card.rows.filter { $0.label == "MCP" }.count, 1)
@@ -747,15 +747,33 @@ struct WidgetTableRow: Decodable {
                                 let headline = host.card.teLinesForChecks("te.conclusion")
                                 XCTAssertEqual(headline.map(\.text), [expected])
                                 XCTAssertLessThanOrEqual(try XCTUnwrap(headline.first).width, 212)
-                            } else if scene.name == "monthly-old" {
-                                let row = try WidgetTableRow.row("card-monthly-amount-old")
-                                let words = english ? row.en : row.zh
+                            } else if scene.name.hasPrefix("monthly-old") {
+                                let answer = try XCTUnwrap(app.composition.contentProvider.surfaceRows()
+                                    .first { $0.memberId == member }?.card)
+                                let old = try XCTUnwrap(answer.oldMonthly)
+                                var words = english ? old.text.en : old.text.zh
+                                if scene.name == "monthly-old" {
+                                    let row = try WidgetTableRow.row("card-monthly-amount-old")
+                                    words = english ? row.en : row.zh
+                                } else {
+                                    // The headline and the line under it are the engine's, never the month's amount.
+                                    let title = english ? answer.conclusion.en : answer.conclusion.zh
+                                    let basis = english ? answer.basis.en : answer.basis.zh
+                                    try self.assertOneLineEach(host.card, [("te.conclusion", title), ("te.basis", basis)])
+                                    // A week that is old too greys the card and keeps its own, later reading time.
+                                    let weekIsOld = scene.name == "monthly-old-week-old"
+                                    XCTAssertEqual(answer.windows.isEmpty, !weekIsOld)
+                                    XCTAssertEqual(answer.dimmed, weekIsOld)
+                                    XCTAssertNotEqual(answer.basis.en, old.read.en)
+                                }
                                 // The month's line is a row of its own, under the card's rows.
                                 let grouped = host.card.subviews.flatMap(\.subviews).compactMap { ($0 as? NSTextField)?.stringValue }
                                 XCTAssertTrue(grouped.contains(words), grouped.joined(separator: "\n"))
+                                // Neither the amount nor its time is cut: the time ends the last line drawn.
                                 let drawn = host.card.teLinesForChecks("row.monthly-credits.value")
-                                XCTAssertFalse(drawn.isEmpty)
                                 XCTAssertTrue(drawn.allSatisfy { $0.width <= 212 })
+                                let last = try XCTUnwrap(drawn.last).text
+                                XCTAssertTrue(last.hasSuffix(english ? old.read.en : old.read.zh), last)
                             } else if scene.name == "long-names" {
                                 let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
                                 let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
@@ -854,9 +872,9 @@ struct WidgetTableRow: Decodable {
         var emptyCard = false
         var paused = false
         var hidden = false
-        // The counted quota belongs to Codex. The separate MCP count captures use Zai.
+        // The counted quota and the old month belong to Codex. The separate MCP count captures use Zai.
         var engineCardTool: String {
-            name == "counted-used-up" ? "codex" : ReaderKeyProvider.zai.rawValue
+            name == "counted-used-up" || name.hasPrefix("monthly-old-") ? "codex" : ReaderKeyProvider.zai.rawValue
         }
 
         @MainActor func cardMember() throws -> String {
@@ -938,6 +956,9 @@ struct WidgetTableRow: Decodable {
             ("monthly-only", .table("card-monthly-only")),
             ("monthly-lasts", .table("card-monthly-only")),
             ("monthly-old", .table("card-monthly-amount-old")),
+            // No state row holds these two: the old month with no quota above it, and under a week that is old too (#4697).
+            ("monthly-old-alone", .engine("monthly_credits_old_alone")),
+            ("monthly-old-week-old", .engine("monthly_credits_old_week_old")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),
