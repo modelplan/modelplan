@@ -163,14 +163,14 @@ extension G1SettingsJourneys {
                 try await page.waitDOM("!!document.querySelector('.te-window-row [data-reading$=\":week\"]')")
                 XCTAssertTrue(page.window.makeFirstResponder(page.web))
                 _ = try await page.web.evaluateJavaScript("document.querySelector('[data-role=quota-tape]').focus()")
-                try await stepQuotaTape(page, count: 1)
+                try await self.stepQuotaTape(page, count: 1)
                 try await page.waitDOM("""
                     document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.available)')
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) .te-home-window-note')?.textContent.includes('\(labels.early)')
                     && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
                     """)
                 let left = try await page.image("deck-quota-preview-left")
-                try await stepQuotaTape(page, count: 4)
+                try await self.stepQuotaTape(page, count: 4)
                 try await page.waitDOM("""
                     document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.likely)')
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) .te-home-window-note')?.textContent.includes('\(labels.used)')
