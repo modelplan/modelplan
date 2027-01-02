@@ -32,15 +32,15 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
     'deck-quota-all-forecast-line-claude', 'deck-quota-all-monthly', 'deck-quota-all-monthly-one',
     'deck-quota-one-incomplete', 'deck-quota-one-incomplete-nothing', 'deck-quota-one-incomplete-no-reading',
     'deck-quota-one-incomplete-past', 'deck-quota-one-show-used', 'deck-quota-one-reserve',
-    'deck-quota-one-reserve-end', 'deck-quota-one-api-spend', 'deck-quota-preview-left', 'deck-quota-preview',
-    'deck-quota-one-days-late', 'deck-quota-one-days-all-late', 'deck-quota-one-today-failed',
-    'deck-quota-one-today-failed-late', 'deck-quota-all-model-unknown',
+    'deck-quota-one-reserve-end', 'deck-quota-one-api-spend', 'deck-quota-preview-left', 'deck-quota-preview-used',
+    'deck-quota-one-days-late', 'deck-quota-one-days-all-late', 'deck-quota-one-days-widest',
+    'deck-quota-one-today-failed', 'deck-quota-one-today-failed-late', 'deck-quota-all-model-unknown',
   ]);
   const morning = new Date(2026, 11, 30, 10).toISOString();
   const states = [...harness.matchAll(/draw\("([\w-]+)"(?:, at: failedAt)?\)/g)].map(match => match[1]);
   assert.deepEqual(states, ['used-up', 'models', 'paid', 'forecast', 'forecast-claude', 'monthly',
-    'history', 'show-used', 'reserve', 'api-spend', 'preview', 'days-late', 'days-all-late', 'today-failed',
-    'today-failed-late', 'model-unknown']);
+    'history', 'show-used', 'reserve', 'api-spend', 'preview', 'days-late', 'days-all-late', 'days-widest',
+    'today-failed', 'today-failed-late', 'model-unknown']);
   for (const locale of ['en-US', 'zh-CN']) {
     const labels = quotaPictureLabels(locale);
     for (const [, key] of harness.matchAll(/labels\.(\w+)/g)) assert.ok(labels[key], key);
@@ -57,7 +57,7 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
       assert.ok(days.reduce((sum, day) => sum + (day.usedPercent ?? 0), 0) <= usedPercent, state);
     }
     const late = data.history.quotaDays?.[0]?.days.map(day => day.state === 'since');
-    if (state === 'days-all-late') assert.deepEqual(late, [true, true, true, false], state);
+    if (['days-all-late', 'days-widest'].includes(state)) assert.deepEqual(late, [true, true, true, false], state);
     if (state === 'today-failed-late') assert.deepEqual(late, [false, false, false, true], state);
     for (const [index, row] of data.projection.rows.entries()) {
       const account = row.accounts[0];

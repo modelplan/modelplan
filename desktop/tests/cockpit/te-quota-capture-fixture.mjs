@@ -19,6 +19,7 @@ export function quotaPictureLabels(locale) {
     failedLate: first('today-late-failed'),
     allLate: ['12/27', '12/28', '12/29'].map((date, index) => english ?
       `Dec ${date.slice(3)} ${[6, 9, 21][index]}% since 14:00` : `${date} 14:00 起 ${[6, 9, 21][index]}%`),
+    widest: [english ? 'Dec 29 100% since 23:58' : '12/29 23:58 起 100%', words('days-used').at(-1).replace('48', '100')],
     reset: first('all-just-reset').split(' / ')[0], wait: words('used-up')[2],
     paid: first('all-paid-use'), returnLine: first('line-paid-use').replace('07:29', '12:00'),
     basis: first('conclusion-run-out').match(/[（(]([^）)]+)[）)]$/)[1],
@@ -103,25 +104,29 @@ export function quotaPicture(state, clock) {
   if (state === 'reserve') return quotaCapture(clock, { codex: 1 });
   if (state === 'show-used') return quotaCapture(clock);
   if (state === 'history') return historyPictures(clock);
-  if (['days-late', 'days-all-late', 'today-failed', 'today-failed-late'].includes(state)) {
-    const failed = state.startsWith('today-failed');
+  if (['days-late', 'days-all-late', 'days-widest', 'today-failed', 'today-failed-late'].includes(state)) {
+    const failed = state.startsWith('today-failed'), widest = state === 'days-widest';
     const day = offset => localDay(clock, offset);
     const localTime = (offset, time) => new Date(`${day(offset)}T${time}:00`).toISOString();
     // A day first read late says from when it counts; every other day is complete.
     const read = (late, offset, time = '14:00') => late ? { state: 'since', since: localTime(offset, time) } :
       { state: 'complete' };
-    const subscription = plan('codex', [win('week', { left: 52, reset: week })],
+    const subscription = plan('codex', [win('week', { left: widest ? 0 : 52, reset: week })],
       failed ? { observed: localTime(0, '14:00'), failure: 'http_401' } : {});
     const data = delivery([subscription]);
     const display = data.projection.rows[0].accounts[0].quotaDisplay[0];
-    if (!failed) display.windows[0].conclusion = display.conclusion = { state: 'lasts', windowId: 'week', returnsAt: week };
-    const all = state === 'days-all-late';
-    data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: 'week', kind: 'weekly', usedPercent: 48, days: [
-      { day: day(-3), usedPercent: 6, ...read(all, -3) },
-      { day: day(-2), usedPercent: 9, ...read(all || state === 'days-late', -2) },
-      { day: day(-1), usedPercent: 21, ...read(all, -1) },
-      { day: day(0), today: true, usedPercent: 12, ...read(state === 'today-failed-late', 0, '09:10') },
-    ] }];
+    if (!failed) display.windows[0].conclusion = display.conclusion =
+      { state: widest ? 'used_up' : 'lasts', windowId: 'week', returnsAt: week };
+    const all = widest || state === 'days-all-late';
+    // The widest the row gets: three days first read just before midnight, one of them the whole total.
+    const shares = widest ? [0, 0, 100, 0] : [6, 9, 21, 12], started = widest ? '23:58' : '14:00';
+    data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: 'week', kind: 'weekly',
+      usedPercent: widest ? 100 : 48, days: [
+        { day: day(-3), usedPercent: shares[0], ...read(all, -3, started) },
+        { day: day(-2), usedPercent: shares[1], ...read(all || state === 'days-late', -2, started) },
+        { day: day(-1), usedPercent: shares[2], ...read(all, -1, started) },
+        { day: day(0), today: true, usedPercent: shares[3], ...read(state === 'today-failed-late', 0, '09:10') },
+      ] }];
     return data;
   }
   if (state === 'api-spend') {

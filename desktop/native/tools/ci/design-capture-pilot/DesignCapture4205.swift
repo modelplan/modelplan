@@ -12,7 +12,7 @@ private struct QuotaPictureLabels: Decodable {
     let showUsed, available, early, likely, compactLikely: String
     let modelReturn, unknownModel, failedToday, lateDay, monthlyReset, monthlyFull: String
     let failedLate: String
-    let allLate: [String]
+    let allLate, widest: [String]
 }
 
 extension G1SettingsJourneys {
@@ -196,8 +196,10 @@ extension G1SettingsJourneys {
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) [data-role=reading-number]')?.textContent === '12%'
                     && document.querySelector('.te-quota-conclusion').getBoundingClientRect().height
                       < 1.5 * parseFloat(getComputedStyle(document.querySelector('.te-quota-conclusion')).lineHeight)
+                    && document.querySelector('.te-quota-conclusion [data-role=tape-state]').getBoundingClientRect().right
+                      - document.querySelector('.te-quota-conclusion').getBoundingClientRect().right <= 0.001
                     """)
-                let used = try await page.image("deck-quota-preview")
+                let used = try await page.image("deck-quota-preview-used")
                 try await page.waitDOM("document.querySelector('.te-quota-conclusion')?.title.includes('\(labels.likely)')")
                 return [left, used]
             }
@@ -206,17 +208,30 @@ extension G1SettingsJourneys {
                 try await page.waitDOM("document.querySelector('[data-role=quota-days]')?.textContent.includes('\(labels.lateDay)')")
                 return [try await page.image("deck-quota-one-days-late")]
             }
-            let allLate = labels.allLate.joined(separator: "', '")
+            // Every word of the days row is on the glass: none past the cell's side or under its row, and no line cut.
+            func daysWhole(_ texts: [String]) -> String {
+                """
+                (() => {
+                  const cell = document.querySelector('[data-role=quota-days] .te-quota-history');
+                  if (!cell) return false;
+                  const box = cell.getBoundingClientRect(), row = cell.closest('[role=row]').getBoundingClientRect();
+                  const words = document.createRange();
+                  words.selectNodeContents(cell);
+                  return ['\(texts.joined(separator: "', '"))'].every(text => cell.textContent.includes(text))
+                    && [...cell.querySelectorAll('*')].every(part => part.scrollWidth <= part.clientWidth)
+                    && [...words.getClientRects()].every(part => part.right <= box.right + .5 && part.bottom <= row.bottom + .5);
+                })()
+                """
+            }
             images += try await draw("days-all-late") { page in
                 try await page.press("key-sub-1")
-                try await page.waitDOM("""
-                    (() => {
-                      const cell = document.querySelector('[data-role=quota-days] .te-quota-history');
-                      return !!cell && ['\(allLate)'].every(text => cell.textContent.includes(text))
-                        && [...cell.querySelectorAll('*')].every(part => part.scrollWidth <= part.clientWidth);
-                    })()
-                    """)
+                try await page.waitDOM(daysWhole(labels.allLate))
                 return [try await page.image("deck-quota-one-days-all-late")]
+            }
+            images += try await draw("days-widest") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM(daysWhole(labels.widest))
+                return [try await page.image("deck-quota-one-days-widest")]
             }
             let failedAt = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 14, minute: 5)))
             images += try await draw("today-failed", at: failedAt) { page in

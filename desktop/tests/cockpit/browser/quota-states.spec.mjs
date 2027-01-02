@@ -570,6 +570,7 @@ const STATES = {
       await previewUsedUp(d);
       await d.says(d.locale === 'en' ? 'Codex likely' : 'Codex 预计', LINE);
       await oneLine(d.page);
+      await drawnWhole(d.page);
     }),
     check('only the covered window speaks', async d => {
       await previewUsedUp(d);
@@ -1434,6 +1435,10 @@ const uncut = cell => cell.evaluate(node => {
 });
 /** The line over the time strip stands on one line of its 20 pt. */
 const oneLine = async page => expect((await page.locator(LINE).boundingBox()).height).toBeLessThan(28);
+/** The fact that ends the line ends inside it. In fractions: less than a pixel past the side draws an ellipsis already. */
+const drawnWhole = async page => expect(await page.locator(LINE).evaluate(line =>
+  line.querySelector('[data-role=tape-state]').getBoundingClientRect().right - line.getBoundingClientRect().right))
+  .toBeLessThanOrEqual(0.001);
 /** The room before and behind the "›" after a linked name is the same. */
 async function evenChevron(page) {
   const [before, behind] = await page.locator(LINE).evaluate(line => {
@@ -1698,6 +1703,9 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
     await picture('days-all-late', '2026-12-30T10:00:00Z');
     for (const day of [...labels.allLate, words('days-used', locale).at(-1)]) await d.says(day, historyRow('days'));
     expect(await uncut(page.locator(HISTORY_CELL('days')))).toBe(true);
+    await picture('days-widest', '2026-12-30T10:00:00Z');
+    for (const text of labels.widest) await d.says(text, historyRow('days'));
+    expect(await uncut(page.locator(HISTORY_CELL('days')))).toBe(true);
 
     // A late first reading, then a failed read: the share counts from that reading, up to the kept one.
     await picture('today-failed-late', '2026-12-30T14:05:00Z');
@@ -1852,6 +1860,7 @@ for (const locale of LOCALES) {
     const fact = heading.locator('[data-role=tape-state]');
     await expect(fact).toBeVisible();
     await oneLine(page);
+    await drawnWhole(page);
     expect([labels.likely, labels.compactLikely]).toContain(await fact.textContent());
     await d.says(words('all-used-up', locale)[0], WINDOW_VERDICT);
     await d.reads(windowNote('week:opus'), '');
