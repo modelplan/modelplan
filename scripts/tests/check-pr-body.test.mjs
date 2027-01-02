@@ -272,7 +272,7 @@ test("CLI: the size rule reads main's generated files, takes a branch without a 
   const add = (path, text = path) => { mkdirSync(dirname(join(dir, path)), { recursive: true }); writeFileSync(join(dir, path), text); };
   // A stand-in gh: the branch's open pull request was created at GH_CREATED, or there is none.
   const bin = mkdtempSync(join(tmpdir(), "prsize-gh-"));
-  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ -n "$GH_CREATED" ] && echo "$GH_CREATED" || exit 1\n', { mode: 0o755 });
+  writeFileSync(join(bin, "gh"), '#!/bin/sh\n[ "$1" = api ] && { [ -n "$GH_COMMIT" ] && case "$2" in */commits/$GH_COMMIT/pulls) echo 2027-01-01T00:00:00Z; exit 0;; esac; exit 1; }\n[ -n "$GH_CREATED" ] && echo "$GH_CREATED" || exit 1\n', { mode: 0o755 });
   const body = join(bin, "body.md");
   const go = (text, env = {}) => {
     writeFileSync(body, text);
@@ -300,5 +300,10 @@ test("CLI: the size rule reads main's generated files, takes a branch without a 
     const older = await go("Docs.", { GH_CREATED: "2027-01-01T00:00:00Z" });
     assert.equal(older.status, 0, older.out + older.err);
     assert.match(older.out, /note \(the gate only reports it\): 11 handwritten files/);
+    // A checkout of the head without its branch: the pull request is found by the commit.
+    g("checkout", "-q", "--detach");
+    const commit = await go("Docs.", { GH_COMMIT: g("rev-parse", "HEAD").trim() });
+    assert.equal(commit.status, 0, commit.out + commit.err);
+    assert.equal((await go("Docs.", { GH_COMMIT: "0".repeat(40) })).status, 1);
   } finally { rmSync(dir, { recursive: true, force: true }); rmSync(bin, { recursive: true, force: true }); }
 });

@@ -1332,11 +1332,16 @@ const whyTogether = (body) => lines(visible(body)).some((line) => {
   return [...reason].length >= WHY_MIN && !/at least \d+ characters/i.test(reason);
 });
 
+// The text catalogue keeps one file per text so that two new texts never conflict (#4589): however many, they are one table.
+const TEXTS = /^cli\/internal\/catalogue\/i18n\/messages\//;
+
 // What the body or labels still lack for the size of this file list, else null. complete: false when the list is cut off,
 // which counts as over LARGE_OVER whatever it shows. A rename is generated only when both of its paths are.
 export function sizeProblem(pr, files, { isGenerated = () => false, complete = true } = {}) {
   const cut = !complete || files.length >= FILE_LIST_LIMIT;
-  const count = files.filter((f) => !(isGenerated(f.filename) && (!f.previous_filename || isGenerated(f.previous_filename)))).length;
+  const written = files.filter((f) => !(isGenerated(f.filename) && (!f.previous_filename || isGenerated(f.previous_filename))));
+  const others = written.filter((f) => !TEXTS.test(f.filename) || (f.previous_filename && !TEXTS.test(f.previous_filename))).length;
+  const count = others + (others < written.length ? 1 : 0);
   if (!cut && count <= WHY_OVER) return null;
   const why = whyTogether(pr.body);
   const large = cut || count > LARGE_OVER;

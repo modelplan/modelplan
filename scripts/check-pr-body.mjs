@@ -75,10 +75,13 @@ export function trustedAttributes(base, git = (args) => execFileSync("git", args
   try { return git(["show", `${has("origin/main") ? "origin/main" : base}:.gitattributes`]); } catch { return ""; }
 }
 
-// When the branch's open PR was created; undefined without one (gh), which the size rule takes as new.
+// When the open PR of this branch was created, or of this commit: a checkout of a head without its branch has no PR for gh.
+// undefined without one, which the size rule takes as new.
 function prCreatedAt() {
-  const r = spawnSync("gh", ["pr", "view", "--json", "createdAt,state", "-q", 'select(.state == "OPEN").createdAt'], { encoding: "utf8", timeout: 15000 });
-  return r.status === 0 ? r.stdout.trim() || undefined : undefined;
+  const gh = (...args) => { const r = spawnSync("gh", args, { encoding: "utf8", timeout: 15000 }); return r.status === 0 ? r.stdout.trim() : ""; };
+  const sha = spawnSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).stdout?.trim();
+  return gh("pr", "view", "--json", "createdAt,state", "-q", 'select(.state == "OPEN").createdAt') ||
+    (sha && gh("api", `repos/{owner}/{repo}/commits/${sha}/pulls`, "-q", `[.[] | select(.state == "open" and .head.sha == "${sha}")][0].created_at // empty`)) || undefined;
 }
 
 // {errors, pending, advisory: [{problem, fix}], paths}. portRefs: citation key -> ok|missing|error, as resolveCitations returns;
