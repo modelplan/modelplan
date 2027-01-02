@@ -20,12 +20,17 @@ export function quotaPictureLabels(locale) {
     paid: first('all-paid-use'), returnLine: first('line-paid-use').replace('07:29', '12:00'),
     basis: first('conclusion-run-out').match(/[（(]([^）)]+)[）)]$/)[1],
     month: first('monthly-only'), period: words('monthly-only')[1],
+    monthlyReset: english ? 'Resets in 26d 12h' : '26天12时后重置',
+    monthlyFull: english ? 'Resets in 26d 12h' : '26 天 12 小时后重置',
     incomplete: first('today-incomplete'), nothing: first('today-nothing'), missing: first('today-no-reading'),
     today: words('today-used').at(-1), past: first('days-incomplete'),
     none: first('weeks-all-lasted'), one: english ? 'Lasted 7 of 8 weeks' : '8 周中 1 周用完',
     all: first('weeks-all-out'), some: first('weeks-some'), showUsed: first('show-used'),
     available: first('preview-quota-left').split(' · ').at(-1), early: first('one-early-hours'),
-    likely: english ? 'likely used up until' : '预计已用完',
+    // The preview fixture starts at 10:00 on Wednesday, with the reset 30 hours later.
+    likely: first('preview-used-up').split(' · ')[1].replace(sub('codex').name + ' ', '')
+      .replace(english ? 'Sun 21:00' : '周日 21:00', english ? 'Thu 16:00' : '周四 16:00'),
+    compactLikely: english ? 'likely out until Thu 16:00' : '预计周四 16:00 才恢复',
   };
 }
 
@@ -119,7 +124,7 @@ export function quotaPicture(state, clock) {
     return data;
   }
   if (state === 'monthly') {
-    const data = delivery([plan('codex', [win('month', { left: 52, reset: at(12 * 1440) })])]);
+    const data = delivery([plan('codex', [win('month', { left: 52, reset: at(26 * 1440 + 720) })])]);
     const display = data.projection.rows[0].accounts[0].quotaDisplay[0];
     display.windows[0].conclusion = display.conclusion = { state: 'cannot_tell', reason: 'too_few_readings', windowId: 'month' };
     return data;

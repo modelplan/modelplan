@@ -122,6 +122,14 @@ export function projectValue(c: QuotaDisplayContext, window: QuotaWindow | undef
       return { kind: 'reset', label, title, text: description, compact } as const;
     }
     if (!label && !description) return undefined;
+    if (verb && !label && !overage && reset && window.wire.role === 'monthly' && reset === waiting) {
+      return { kind: 'line', text: description, overage, title: description } as const;
+    }
+    if (verb && !label && !overage && reset !== waiting) {
+      // A long monthly countdown can outgrow the cell. Keep its verb and both units.
+      const bare = (remaining === 0 ? words.quotaReturn : words.quotaReset)(c.appearance.locale, { time: waiting });
+      return { kind: 'line', text: description, overage, title: description, forms: { whole: description, bare } } as const;
+    }
     const title = overage && narrow ? teOverageReset(c.appearance.locale, reset, false, verb) : '';
     return { kind: 'line', text: joined(label, description), overage, title, forms: overage ? atRest() : undefined } as const;
   })();
@@ -188,7 +196,10 @@ export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: 
   const label = c.local(window.wire.label);
   const credits = monthlyCredits(c, window, now);
   const verdict = quotaVerdict(c, row, now, window.wire.id);
-  const covered = !c.tapeOffset || verdict;
+  // An observed empty window on a legacy delivery is certain until its reset.
+  // Only the engine's preview may speak for windows when it supplies a forecast.
+  const observedEmpty = !row.initialConclusion && !row.preview?.length && readEmpty(window) && !window.full;
+  const covered = !c.tapeOffset || verdict || observedEmpty;
   const fallback = covered && !(row.display.conclusion && planWide(window)) ? windowNote(c, window, row, now) : '';
   const pace = credits || (verdict?.text ?? fallback);
   const [note, basis = ''] = pace.split(/ ?[（(]/);

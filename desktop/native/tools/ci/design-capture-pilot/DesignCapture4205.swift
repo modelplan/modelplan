@@ -9,8 +9,8 @@ private struct QuotaPictureLabels: Decodable {
     let shortName, longName: String
     let five, day, used, model, models, reset, wait, paid, returnLine, basis: String
     let month, period, incomplete, nothing, missing, today, past, none, one, all, some: String
-    let showUsed, available, early, likely: String
-    let modelReturn, unknownModel, failedToday, lateDay: String
+    let showUsed, available, early, likely, compactLikely: String
+    let modelReturn, unknownModel, failedToday, lateDay, monthlyReset, monthlyFull: String
 }
 
 extension G1SettingsJourneys {
@@ -93,6 +93,14 @@ extension G1SettingsJourneys {
                 let all = try await page.image("deck-quota-all-monthly")
                 try await page.press("key-sub-1")
                 try await page.waitDOM("document.querySelector('.te-home-window-label small')?.textContent === '\(labels.period)'")
+                try await page.waitDOM("""
+                    (() => {
+                      const time = document.querySelector('.te-window-row [data-role=quota-value] small');
+                      return !!time && (time.title || time.textContent) === '\(labels.monthlyFull)'
+                        && ['\(labels.monthlyFull)', '\(labels.monthlyReset)'].includes(time.textContent)
+                        && time.scrollWidth <= time.clientWidth;
+                    })()
+                    """)
                 return [all, try await page.image("deck-quota-all-monthly-one")]
             }
             images += try await draw("history") { page in
@@ -172,7 +180,10 @@ extension G1SettingsJourneys {
                 let left = try await page.image("deck-quota-preview-left")
                 try await self.stepQuotaTape(page, count: 4)
                 try await page.waitDOM("""
-                    document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.likely)')
+                    document.querySelector('.te-quota-conclusion')?.title.includes('\(labels.likely)')
+                    && document.querySelector('.te-quota-conclusion .te-tape-event-name')?.textContent === '\(labels.shortName)'
+                    && ['\(labels.likely)', '\(labels.compactLikely)'].some(text =>
+                      document.querySelector('.te-quota-conclusion [data-role=tape-state]')?.textContent.includes(text))
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) .te-home-window-note')?.textContent.includes('\(labels.used)')
                     && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) [data-role=reading-number]')?.textContent === '12%'

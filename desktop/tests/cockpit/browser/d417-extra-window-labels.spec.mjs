@@ -22,9 +22,10 @@ async function open(page,locale,data=fixture()){
  for(const [index,row] of data.projection.rows.entries()){
   Object.assign(row,{state:'fresh',consent:'allowed',expiresAt:'2026-11-24T15:00:00Z'});
   for(const account of row.accounts){
-   Object.assign(account,{observedAt:'2026-11-24T12:00:00Z',freshUntil:'2026-11-24T15:00:00Z'});
+   // Exercise the named windows with a live reading, inside the ten-minute freshness boundary.
+   Object.assign(account,{observedAt:'2026-11-24T12:29:00Z',freshUntil:'2026-11-24T15:00:00Z'});
    account.subscriptionRef=account.accountLocator=String(index+1).padStart(16,'0');
-   for(const window of account.windows)window.resetsAt='2026-11-24T14:30:00Z';
+   for(const window of account.windows)Object.assign(window,{observedAt:account.observedAt,resetsAt:'2026-11-24T14:30:00Z'});
    data.subscriptions.push({subscriptionRef:account.subscriptionRef,accounts:[{tool:row.id,account:structuredClone(account)}]});
   }
  }

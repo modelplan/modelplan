@@ -178,7 +178,7 @@ export function judge(s, ctx) {
     checkProvider(s.provider, ctx, add);
     checkFigure(s.provider, ctx, add);
     if (ctx.scenario === 'provider-zcode-production-quota-only' && ctx.view.kind === 'deck' && ctx.view.page === 0 && ctx.view.scope === 0 &&
-        !s.provider.windowLabels.some(label => label === '5 hours' || label === '5 小时')) {
+        !s.provider.windowLabels.some(label => label === '5 hours' || label === '5时')) {
       add('provider-field-regression', 'GLM five-hour window label');
     }
   }

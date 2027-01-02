@@ -33,6 +33,7 @@ function longName(what) {
   return what;
 }
 const openPeak = [{ rowId: 'claude', status: 'tentative', startsAt: '2026-12-22T10:00:00Z', endsAt: null }];
+const weekPreview = ['likely used up until Sun 10:40', '预计已用完，周日 10:40 恢复（估算）'];
 
 /** How each state is reached and what shows it is there. `key` is the subscription key pressed first; `hours` is the
  *  chosen moment in steps of Shift+→ (three hours each on seven days); `events` presses of → go from event to event.
@@ -40,20 +41,20 @@ const openPeak = [{ rowId: 'claude', status: 'tentative', startsAt: '2026-12-22T
  *  `page` is in the glass's text. `cut` asks for a subscription's name cut in the line. Each text is [English, Chinese]. */
 export const MOMENT_SCENES = {
   'expected-all': { what: () => scene(usual(), { forecasts }), hours: 16, rows: ['Likely out', '预计已用完'],
-    line: ['likely used up until Sun 10:40', '预计每周额度已用完，周日 10:40 恢复'] },
+    line: weekPreview },
   'expected-one': { what: () => scene(usual(), { scope: 'codex', forecasts }), key: 'key-sub-1', hours: 16,
-    rows: ['Likely out', '预计已用完'], line: ['likely used up until Sun 10:40', '预计每周额度已用完，周日 10:40 恢复'] },
+    rows: ['Likely out', '预计已用完'], line: weekPreview },
   'expected-used-basis': { what: () => scene(usual(), { forecasts, showUsed: true }), hours: 16,
-    rows: ['Likely out', '预计已用完'], line: ['likely used up until Sun 10:40', '预计每周额度已用完，周日 10:40 恢复'] },
+    rows: ['Likely out', '预计已用完'], line: weekPreview },
   // All's line never speaks for a limit of one model, so Codex's week is expected to run out too: the line says "likely"
   // for it, and the week column and the third one hold the words side by side.
   'expected-third-column': { what: () => withModel(scene(usual(),
     { forecasts: { codex: { ...forecasts.codex, ...modelForecast.codex } }, history: true })), hours: 16,
     rows: ['Likely out', '预计已用完'], cells: 2, page: ['Fable', 'Fable'],
-    line: ['Codex weekly likely used up', 'Codex 预计每周额度已用完'] },
+    line: ['Codex ' + weekPreview[0], 'Codex ' + weekPreview[1]] },
   'expected-month': { what: () => scene([sub('codex'), sub('cursor', { windows: [win('month', { left: 40 })] })],
     { forecasts: { cursor: { month: after(1440) } } }), hours: 16, rows: ['Likely out', '预计已用完'],
-    line: ['Cursor monthly likely used up', 'Cursor 预计月额度已用完'] },
+    line: ['Cursor likely used up until Jan 4 10:40', 'Cursor 预计已用完，1月4日 10:40 恢复（估算）'] },
   'expected-model': { what: () => withModel(scene([sub('codex')], { scope: 'codex', forecasts: modelForecast })),
     key: 'key-sub-1', hours: 16, rows: ['Likely out', '预计已用完'],
     line: ['Fable likely used up until Sun 10:40', '预计 Fable额度已用完，周日 10:40 恢复'] },
@@ -61,15 +62,15 @@ export const MOMENT_SCENES = {
     line: ['Week resets', '周额度恢复'] },
   'return-all': { what: () => scene(usedUp()), events: 1, line: ['Codex week resets', 'Codex 周额度恢复'] },
   'return-billed': { what: () => scene(billed(), { scope: 'codex' }), key: 'key-sub-1', events: 1,
-    line: ['5-hour resets within quota (pay-as-you-go now)', '5 小时额度恢复（现在按量付费）'] },
+    line: ['5-hour resets (now pay as you go)', '5 小时额度恢复（现在按量付费）'] },
   'return-billed-all': { what: () => scene(billed()), events: 1,
-    line: ['5-hour resets within quota (pay-as-you-go now)', '5 小时额度恢复（现在按量付费）'] },
+    line: ['5-hour resets (now pay as you go)', '5 小时额度恢复（现在按量付费）'] },
   'return-long-name': { what: () => longName(scene(usedUp())), events: 1, cut: true,
     line: ['week resets', '周额度恢复'] },
   'cut-name': { what: () => longName(scene(usual(), { forecasts })), hours: 16, cut: true,
-    line: ['likely used up until Sun 10:40', '预计每周额度已用完，周日 10:40 恢复'] },
+    line: weekPreview },
   'cut-name-at-rest': { what: () => longName(scene(usual(), { forecasts })), cut: true,
-    line: ['At this pace', '按当前速度'] },
+    line: ['(at this pace)', '按当前速度'] },
   'peak-tentative': { what: () => scene(usual(), { peaks: weekdayPeaks('claude', 'tentative') }), hours: 1,
     line: ['peak hours 10:00–18:00 (tentative)', '高峰时段 10:00–18:00（暂定）'] },
   'peak-tentative-open': { what: () => scene(usual(), { peaks: openPeak }), hours: 9,
@@ -93,8 +94,13 @@ export function momentState(name, language) {
   if (!state) throw new Error('unknown state ' + name);
   const what = state.what(), at = language === 'zh-CN' ? 1 : 0, text = JSON.stringify;
   const line = "document.querySelector('.te-quota-conclusion')";
+  // The full preview names the subscription. Its row identifies the window even when the plate shortens.
+  const window = name === 'expected-month' ? 'month' : name === 'expected-third-column' ? 'week' : null;
   const checks = [
     state.line && `((${line}?.title || ${line}?.textContent) ?? '').includes(${text(state.line[at])})`,
+    window && `document.querySelector('[data-reading$=":${window}"] [data-role=reading-number]')?.textContent === ${text(state.rows[at])}`,
+    name === 'expected-third-column' && `document.querySelector('[data-reading$=":${MODEL}"] [data-role=reading-number]')?.textContent === ${text(state.rows[at])}`,
+    name === 'cut-name-at-rest' && `${line}?.querySelector('[data-role=deck-run-out]')?.textContent.includes(${text(at ? '周额度' : 'weekly quota')})`,
     state.rows && "[...document.querySelectorAll('.te-top [data-role=reading-number]')]" +
       `.filter(node => node.textContent === ${text(state.rows[at])}).length === ${state.cells ?? 1}`,
     state.page && `(document.querySelector('.te-top')?.textContent ?? '').includes(${text(state.page[at])})`,

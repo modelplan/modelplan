@@ -65,8 +65,8 @@ const LOCALES = [
   { locale: 'zh-CN', preview: '预演', available: '有额度', quota: '额度', all: '全部', thu: '周四 12:40', fri: '周五 10:40', sat: '周六 10:40',
     row: { used: '用完', likely: '预计已用完', wait: '等它恢复' },
     back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
-    used: { one: '已用完，周五 15:30 恢复', oneFull: '每周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
-      allFull: 'Codex 每周额度已用完，周五 15:30 恢复' },
+    used: { one: '周额度已用完，周五 15:30 恢复', oneFull: '周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
+      allFull: 'Codex 周额度已用完，周五 15:30 恢复' },
     expected: { one: 'Codex 预计已用完，周日 10:40 恢复（估算）', oneFull: 'Codex 预计已用完，周日 10:40 恢复（估算）',
       all: 'Codex 预计周日 10:40 才恢复', allFull: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
     model: { used: 'Fable额度已用完，周五 15:30 恢复', usedFull: 'Fable额度已用完，周五 15:30 恢复',
@@ -469,8 +469,10 @@ for (const words of LOCALES) {
     await choose(page, 26);
     await expect.poll(() => drawn(page)).toBe(words.model.other);
     await expect(line(page).locator('.te-tape-plate')).toHaveText(words.model.otherClock);
-    // The title keeps the day; it has less room here, beside a window list that pages.
-    await expect(title(page)).toHaveText(`Codex · ${words.thu}`);
+    // The new window list fits without paging, leaving room for the Quota heading and the whole day.
+    await expect(title(page)).toHaveText(`${words.quota} · Codex · ${words.thu}`);
+    await expect(page.locator('[data-role=quota-home-window-scroll] .te-window-row')).toHaveCount(3);
+    expect(await fits(title(page))).toBe(true);
     await expectSaid(page, words, words.thu, words.model.otherFull);
     await expectWhole(page);
   });
@@ -579,7 +581,8 @@ for (const range of ['7d', '30d']) {
     const all = view === 'All', who = all ? 'Codex' : undefined;
     NEIGHBOURS.push({ id: `used up, plan, ${view}, ${range}`, at: inRange(range, 26),
       what: () => scene(usedUp(), { range, ...scope }),
-      en: [who, all ? 'used up until Fri 15:30' : 'Used up, resets Fri 15:30'], zh: [who, '已用完，周五 15:30 恢复'] });
+      en: [who, all ? 'used up until Fri 15:30' : 'Used up, resets Fri 15:30'],
+      zh: [who, all ? '已用完，周五 15:30 恢复' : '周额度已用完，周五 15:30 恢复'] });
     const day = chainedRun ? ['Mon', '周一'] : ['Sun', '周日'];
     NEIGHBOURS.push({ id: `likely used up, plan, ${view}, ${range}`, at: inRange(range, 48),
       what: () => chainedRun ? scene(chained(), { range, forecasts: chain, ...scope }) : scene(usual(), { forecasts, ...scope }),

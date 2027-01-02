@@ -4,7 +4,7 @@
 // (test.fail) naming the pull request that changes the code. No pictures. Fixed clock, synthetic subscriptions only.
 import { readFileSync } from 'node:fs';
 import { test, expect } from '../../../cockpit/node_modules/@playwright/test/index.mjs';
-import { quotaCapture } from '../te-quota-capture-fixture.mjs';
+import { quotaCapture, quotaPictureLabels } from '../te-quota-capture-fixture.mjs';
 import { teEdgeFixture } from '../te-edge-fixture.mjs';
 import { after, FRI_1530, FRI_2042, HOURS_2, openDeck, quotaHistoryScene, resetEvent, scene, screenText,
   SEEN_0920, SEEN_1218, sub, THU_1242, weekdayPeaks, win, withVerdict } from '../quota-states-fixture.mjs';
@@ -1646,6 +1646,10 @@ for (const locale of LOCALES) {
     await d.reads(COLUMNS, words('monthly-only', locale)[0]);
     await d.openRow();
     await d.reads('.te-home-window-label small', words('monthly-only', locale)[1]);
+    const reset = page.locator('.te-window-row [data-role=quota-value] small');
+    await expect(reset).toHaveText(quotaPictureLabels(locale).monthlyReset);
+    await expect(reset).toHaveAttribute('title', locale === 'en' ? 'Resets in 26d 12h' : '26 天 12 小时后重置');
+    expect(await reset.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 
   test(`#4205 capture daily and weekly states (${locale})`, async ({ page }) => {
@@ -1700,6 +1704,13 @@ for (const locale of LOCALES) {
     await d.reads(windowNote('week:opus'), '');
     for (let step = 0; step < 4; ++step) await page.keyboard.press('Shift+ArrowRight');
     await d.says(locale === 'en' ? 'likely used up until' : '预计已用完', LINE);
+    const labels = quotaPictureLabels(locale);
+    const heading = page.locator(LINE);
+    await expect(heading).toHaveAttribute('title', new RegExp(escaped(labels.shortName + ' ' + labels.likely)));
+    await expect(heading.locator('.te-tape-event-name')).toHaveText(labels.shortName);
+    const fact = heading.locator('[data-role=tape-state]');
+    await expect(fact).toBeVisible();
+    expect([labels.likely, labels.compactLikely]).toContain(await fact.textContent());
     await d.says(words('all-used-up', locale)[0], WINDOW_VERDICT);
     await d.reads(windowNote('week:opus'), '');
     await d.reads('[data-role=reading-number]', '12%');
