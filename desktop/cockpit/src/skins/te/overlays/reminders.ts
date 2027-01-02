@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { alertsUpdateAvailable, alertsUpdateUnread, alertsViewUpdate } from '../../../../generated/catalogue.js';
 import { pagesFor } from '../../../display/pages.js';
 import { pendingReminder, type DisplayReminder } from '../../../display/reminders.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
@@ -70,8 +71,16 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const reminderWords = teReminderWords[c.appearance.locale];
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(pendingReminder(c.appearance.locale, tool.name))}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const update = c.appearance.teUpdateReminder ? `<li data-level="blue" data-unread="${!c.appearance.teUpdateRead}"><i aria-hidden="true"></i><span>${html(reminderWords.updateAvailable)}${c.appearance.teUpdateRead ? '' :
-    ` <button class="te-reminder-action" data-act="read-update" type="button">${reminderWords.markRead}</button>`}</span></li>` : '';
+  const { locale, teUpdateReminder, teUpdateRead, teUpdateVersion, teUpdateSummary, teCanUpdate } = c.appearance;
+  const detail = [teUpdateVersion, teUpdateSummary].filter(Boolean).join(' · ');
+  const title = alertsUpdateAvailable(locale);
+  const spoken = [title, teUpdateVersion, teUpdateSummary, teUpdateRead ? '' : alertsUpdateUnread(locale)]
+    .filter(Boolean).join(reminderWords.spokenSeparator);
+  const button = teCanUpdate ?
+    `<button class="te-reminder-action" data-act="update" type="button">${html(alertsViewUpdate(locale))}</button>` : '';
+  const update = teUpdateReminder ? `<li data-update-offer data-level="blue" data-unread="${!teUpdateRead}">
+    <i aria-hidden="true"></i><span role="group" aria-label="${html(spoken)}">${html(title)}${detail ? `<small>${html(detail)}</small>` : ''}</span>
+    ${button}</li>` : '';
   return `<section data-role="te-reminder-list">${reminders.length || pending.length || update ?
     `<h2>${c.text('alerts')} <span class="te-unread-count">${html(unreadCount ? unreadLabel : reminderWords.allRead)}</span>
       <small>${reminderWords.hide}</small></h2>

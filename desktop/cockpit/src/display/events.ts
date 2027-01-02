@@ -4,6 +4,7 @@ import { arrivalTime, matchesReset, withoutConfirmedAnnouncements } from '../res
 import type { WireCockpitDetails, WireText } from '../../generated/wire.js';
 import type { CockpitRange } from '../range.js';
 import { headlineOf, lastReadFailed, onlyMcpCount, planWide, readingCurrent, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { usageOnly } from './quota.js';
 
 export const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
@@ -121,8 +122,9 @@ export function quotaEvents(c: EventView, scope: readonly QuotaRow[], now: numbe
   const inputs = c.model?.tape ?? tapeInputs(c.model?.data ?? {});
   // Every trusted run-out, also one past the thirty days the events stop at (a month can have 31).
   const runOuts: QuotaEvent[] = [];
-  let allBlocked = scope.length > 0;
+  let allBlocked = scope.some(row => !usageOnly(row));
   for (const row of scope) {
+    if (usageOnly(row)) continue;
     const windows = row.windows.filter(window => planWide(window) && window.remaining !== null && !window.stale);
     if (!readingCurrent(row) || !row.account) { allBlocked = false; continue; }
     if (row.account.kind === 'api') {
@@ -196,14 +198,15 @@ export function tapeNeighbours(events: readonly QuotaEvent[], now: number, offse
 export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly QuotaRow[], selected: QuotaRow | undefined,
     now: number, offset: number) {
   const { current, next } = tapeNeighbours(events, now, offset);
-  const unreadable = !selected && nothingReadable(rows);
+  const judged = rows.filter(row => !usageOnly(row));
+  const unreadable = !selected && nothingReadable(judged);
   const scope = selected ? [selected] : rows;
   const old = expiredRows(scope);
   const headline = headlineOf(scope);
   const available = rows.some(item => item.display.available);
   const found = unreadable ? undefined : selected ?
     old[0]?.display.availabilityNotice ?? (onlyMcpCount(selected) ? selected.display.availabilityNotice : undefined) :
-    rows.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
+    judged.reduce<QuotaRow['display']['availabilityNotice']>((best, row) => {
     const candidate = row.consent ? undefined : row.display.availabilityNotice;
     return candidate && (candidate.showWithAvailable || !available) &&
       (!best || candidate.priority > best.priority) ? candidate : best;
@@ -217,6 +220,6 @@ export function tapeConclusion(events: readonly QuotaEvent[], rows: readonly Quo
     : next;
   const event = offset ? current : unreadable ? undefined : !notice ? lead : notice.showWithAvailable ? expiryLead(events, now) :
     lead?.kind === 'forecast' || lead?.kind === 'overage' ? lead : undefined;
-  const unavailable = rows.every(row => row.display.readingUsable && !row.display.available);
+  const unavailable = judged.length > 0 && judged.every(row => row.display.readingUsable && !row.display.available);
   return { current, next, unreadable, old, headline, notice, named, event, unavailable };
 }

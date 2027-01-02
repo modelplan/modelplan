@@ -128,7 +128,7 @@ import XCTest
             let triedOlder = (english ? "Last tried " : "上次尝试 ") + day.string(from: older)
             let results: [(SettingsUpdateState, String, String, String)] = [
                 (.current, english ? "Up to date" : "已是最新版本", checkedToday, checkedOlder),
-                (.failed, english ? "Could not check for updates" : "无法检查更新", triedToday, triedOlder)
+                (.failed, english ? "Could not check for updates" : "没能检查更新", triedToday, triedOlder)
             ]
             for (state, result, todayNote, olderNote) in results {
                 context.updateState = state

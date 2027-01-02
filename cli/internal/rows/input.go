@@ -56,6 +56,8 @@ type ActivityInput struct {
 // CatalogueEntry contains evaluated catalogue facts, not remote display text,
 // paths, signals or hosts. Output names/art keys come from the CLI's title table.
 type CatalogueEntry struct {
+	// A saved key can need a decision before its first successful reading.
+	SavedKey bool
 	ToolID       string
 	ReaderID     string
 	Backend      string
@@ -179,6 +181,7 @@ type WindowInput struct {
 	Pool             string
 	ResetMode        string
 	MCPRemaining     *int64
+	UsedCredits      *float64
 	RemainingPercent *float64
 	ResetsAt         *time.Time
 	// OneTime: a grant that never refills (Kiro bonus credits). ExpiresAt is when it lapses, when known.

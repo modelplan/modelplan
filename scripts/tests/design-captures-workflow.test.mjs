@@ -402,7 +402,8 @@ function assertVerifierFailure(t, id, swift, reason, pictures, basePilot = false
   assert.deepEqual(fs.readdirSync(scene).sort(), [...pictures].sort());
   for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
   const summary = fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8");
-  assert.ok(summary.includes(`${id}: ${id === "2417-settings-alerts" ? "partial (51/52)" : "complete"} (failed)`), summary);
+  const status = id === "2417-settings-alerts" ? `partial (${pictures.length}/${pictures.length + 1})` : "complete";
+  assert.ok(summary.includes(`${id}: ${status} (failed)`), summary);
 }
 
 for (const empty of [false, true]) {
@@ -425,10 +426,12 @@ for (const empty of [false, true]) {
 }
 
 // The verifier on #4232's base names the About page that this head's verifier names General.
-function pilotInventory(page) {
+function pilotInventory(basePilot) {
+  const page = basePilot ? "about" : "general";
   const scenes = [...["current", "checking", "available", "automatic-off", "updater-unavailable", "after-read"].map((state) => `${page}-${state}`),
     "diagnostics", "menubar-unread", "menubar-read", "te-deck-closed-unread", "te-deck-alerts-unread",
     "te-deck-closed-read", "te-deck-alerts-read"];
+  if (!basePilot) scenes.push(`${page}-failed`, "te-deck-alerts-summary");
   const ids = scenes.flatMap((scene) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => `${scene}-${finish}-${locale}`)));
   return ids.map((scenarioID) => {
@@ -447,7 +450,7 @@ function pilotInventory(page) {
 for (const basePilot of [true, false]) {
   const version = basePilot ? "base" : "updated";
   const id = "2417-settings-alerts";
-  const captures = pilotInventory(basePilot ? "about" : "general");
+  const captures = pilotInventory(basePilot);
   const pictures = captures.map(({ scenarioID }) => `${scenarioID}.png`);
   const swift = `case "$*" in *SettingsGeneral*) echo "error: settings failed"; exit 1;; esac
     cd "$MODELPLAN_DESIGN_CAPTURE_OUT"
@@ -456,7 +459,7 @@ for (const basePilot of [true, false]) {
       '{subjectPR: 4242, headSHA: $head, harnessSHA: $head, runAttempt: 1, captures: ($captures | map(.headSHA = $head))}' > manifest.json`;
 
   test(`#4232: a later failure keeps the ${version} pilot's verified pictures and supporting files`, { skip: !HAVE_YAML || !HAVE_JQ }, (t) => {
-    assert.equal(pictures.length, 52);
+    assert.equal(pictures.length, basePilot ? 52 : 60);
     const { result, out, dir } = runStep(t, `${id}, settings-general`, { swift }, { realVerifier: true, basePilot });
     assert.equal(result.status, 1, out);
     assert.match(out, /Design capture settings-general::.*settings failed/);
@@ -474,7 +477,7 @@ for (const basePilot of [true, false]) {
     assert.deepEqual(fs.readdirSync(scene).sort(), expected.sort());
     for (const name of pictures) assert.equal(fs.readFileSync(path.join(scene, name), "utf8"), name);
     const manifest = JSON.parse(fs.readFileSync(path.join(scene, "manifest.json"), "utf8"));
-    assert.equal(manifest.captures.length, 52);
+    assert.equal(manifest.captures.length, pictures.length);
     assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: complete \(\d+s, including build\)\n/);
   });
 
@@ -495,7 +498,7 @@ for (const basePilot of [true, false]) {
     assert.equal(result.status, 1, out);
     assert.match(out, /Design capture 2417-settings-alerts::.*swift test failed/);
     assert.deepEqual(fs.readdirSync(path.join(dir, "design-captures-passed", id)), [pictures[0]]);
-    assert.match(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8"), /2417-settings-alerts: partial \(1\/52\) \(failed\)/);
+    assert.ok(fs.readFileSync(stepEnv(dir).GITHUB_STEP_SUMMARY, "utf8").includes(`2417-settings-alerts: partial (1/${pictures.length}) (failed)`));
   });
 }
 

@@ -232,6 +232,24 @@
 .te-home-tick { display: none; }
 .te-reading { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 32px; }
 .te-reading.te-quota-home-row { display: grid; align-items: start; }
+.te-home-quota-cell:has(> .te-monthly-credits) { position: relative; }
+.te-home-quota-cell .te-monthly-credits {
+  display: block;
+  margin-top: 8px;
+  font: 500 11px/14px var(--te-font);
+  white-space: normal;
+  text-wrap: balance;
+}
+/* The week uses the left of the first line, then the full bar and reset lines. */
+.te-home-quota-cell > .te-value + .te-monthly-credits {
+  position: absolute;
+  top: 1px;
+  left: 36px;
+  right: 0;
+  margin: 0;
+  font-size: 9px;
+  line-height: 12px;
+}
 .te-home-window-scroll, .te-usage-rows, .te-where-sessions { height: 192px; overflow: auto; }
 .te-row-rail { display: none; }
 .te-home-line-one, .te-home-line-two { display: block; }

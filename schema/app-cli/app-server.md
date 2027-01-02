@@ -288,7 +288,7 @@ type CredentialRequest struct { // server -> app
 
 type CredentialResult struct { // app -> server; the only message that may carry a token
 	OperationID string     `json:"operationId"`
-	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error" | "login_expired" | "temporarily_unavailable" (only when both sides negotiated credentialRecoveryV1) | "save_unconfirmed" (only for a pasted key, when both sides negotiated keySaveUnconfirmedV1)
+	Outcome     string     `json:"outcome"` // "ok" | "canceled" | "denied" | "not_found" | "interaction_required" | "timeout" | "error" | "login_expired" | "temporarily_unavailable" (only when both sides negotiated credentialRecoveryV1) | "save_unconfirmed" (only for a pasted key, when both sides negotiated keySaveUnconfirmedV1) | "removal_unfinished" (only for a pasted key, when both sides negotiated keyRemovalUnfinishedV1)
 	AccessToken *string    `json:"accessToken,omitempty"` // only when Outcome == "ok"
 	ExpiresAt   *time.Time `json:"expiresAt,omitempty"`
 }

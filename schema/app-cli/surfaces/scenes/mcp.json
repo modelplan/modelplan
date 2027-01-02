@@ -738,6 +738,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -847,6 +851,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000002",
           "rowId": "zai",
@@ -1067,17 +1075,116 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "hoverReserve": {
+              "name": {
+                "en": "Reserve",
+                "zh": "储备"
+              },
+              "value": {
+                "en": "1",
+                "zh": "1 次"
+              },
+              "expiry": {
+                "en": "Reported subset · Details truncated",
+                "zh": "只含已给出的部分 · 明细没有列全"
+              }
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 64%",
+              "zh": "额度剩 64%"
+            },
+            "legendTime": {
+              "en": "time left 59%",
+              "zh": "本周期时间剩 59%"
+            },
+            "stateLabel": {
+              "en": "running",
+              "zh": "运行中"
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 64%",
+              "zh": "Codex · 上次读数 · 剩余 64%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 36% · Reading available",
+              "zh": "Codex · 已用 36% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 36%",
+              "zh": "Codex · 上次读数 · 已用 36%"
+            },
+            "conclusion": {
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
+            },
+            "basis": {
+              "en": "resets in 4d 3h · Sat 13:30",
+              "zh": "4天3时后恢复 · 六 13:30"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 64% · Reading available",
+              "zh": "Codex · 剩余 64% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
             },
             "plan": {
-              "en": "Pro 100 · res. 1",
-              "zh": "Pro 100 · 可重置 1"
+              "en": "Pro 100",
+              "zh": "Pro 100"
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "64%",
+                    "zh": "64%"
+                  },
+                  "detail": {
+                    "en": "in 4d 3h",
+                    "zh": "4天3时后"
+                  }
+                },
+                "remainingFraction": 0.64,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -1118,6 +1225,22 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "82%",
+                    "zh": "82%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.82,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -1295,7 +1418,76 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 40%",
+              "zh": "额度剩 40%"
+            },
+            "legendTime": {
+              "en": "time left 43%",
+              "zh": "本周期时间剩 43%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading · Remaining 40%",
+              "zh": "ZCode / GLM · 上次读数 · 剩余 40%"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Used 60% · Reading available",
+              "zh": "ZCode / GLM · 已用 60% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading · Used 60%",
+              "zh": "ZCode / GLM · 上次读数 · 已用 60%"
+            },
+            "conclusion": {
+              "en": "Can't tell yet if it will last",
+              "zh": "暂时无法估算"
+            },
+            "basis": {
+              "en": "resets in 3d · Fri 10:30",
+              "zh": "3天后恢复 · 五 10:30"
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Remaining 40% · Reading available",
+              "zh": "ZCode / GLM · 剩余 40% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "ZCode / GLM",
               "zh": "ZCode / GLM"
@@ -1306,6 +1498,22 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "40%",
+                    "zh": "40%"
+                  },
+                  "detail": {
+                    "en": "in 3d",
+                    "zh": "3天后"
+                  }
+                },
+                "remainingFraction": 0.4,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -1346,6 +1554,22 @@
                 }
               },
               {
+                "hover": {
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "80%",
+                    "zh": "80%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.8,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -1379,6 +1603,63 @@
                 "bar": {
                   "lit": 10,
                   "needle": 0.6
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              },
+              {
+                "hover": {
+                  "name": {
+                    "en": "MCP",
+                    "zh": "MCP"
+                  },
+                  "value": {
+                    "en": "5%",
+                    "zh": "5%"
+                  },
+                  "detail": {
+                    "en": "in 9d",
+                    "zh": "9天后"
+                  }
+                },
+                "remainingFraction": 0.05,
+                "detailOnly": true,
+                "windowId": "monthly:2592000:mcp:main",
+                "name": {
+                  "en": "MCP",
+                  "zh": "MCP"
+                },
+                "value": {
+                  "en": "5",
+                  "zh": "5"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 9d",
+                  "zh": "9天后"
+                },
+                "period": {
+                  "en": "every 30d",
+                  "zh": "每 30 天"
+                },
+                "pace": {
+                  "en": "over pace",
+                  "zh": "用得比时间快"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 1,
+                  "needle": 0.3
                 },
                 "tooltip": {
                   "en": "last ok 10:29",

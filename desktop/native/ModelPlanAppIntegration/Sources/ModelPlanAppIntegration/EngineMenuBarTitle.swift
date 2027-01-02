@@ -16,27 +16,6 @@ enum EngineMenuBarTitle {
         used ? (english ? "Used" : "已用") : (english ? "Remaining" : "剩余")
     }
 
-    static func menuPercentage(remaining: Double, input: DockInstrumentInput) -> String {
-        let shown = percentage(remaining: remaining, used: input.showUsedPercent)
-        if let balance = input.balanceReadout, let amount = input.startingBalanceText {
-            let locale = input.englishLabels ? "en" : "zh-CN"
-            let detail = input.showUsedPercent
-                ? WireCatalogue.sentence("wallet.startingBalanceUsed", locale: locale,
-                                         params: ["balance": balance, "percent": shown, "amount": amount])
-                : WireCatalogue.sentence("wallet.startingBalance", locale: locale,
-                                         params: ["balance": balance, "percent": shown, "amount": amount])
-            if let detail { return detail }
-        }
-        let basis = menuBasis(used: input.showUsedPercent, english: input.englishLabels)
-        return "\(basis) \(shown)"
-    }
-
-    static func menuReadout(_ reading: DockInstrumentReading?, input: DockInstrumentInput) -> String {
-        guard let reading else { return "--" }
-        guard let remaining = reading.remainingPercent else { return reading.readout }
-        return menuPercentage(remaining: remaining, input: input)
-    }
-
     static func make(inputs: [DockInstrumentInput], preferences: SettingsPreferences, now: Date) -> String {
         if case .value(let title) = reading(inputs: inputs, preferences: preferences, now: now) { return title }
         return ""

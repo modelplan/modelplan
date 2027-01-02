@@ -255,6 +255,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "This plan reports no usage percentage; only the balance is shown",
+            "zh": "该订阅不提供用量百分比，只显示余额"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "deepseek",
@@ -373,14 +377,82 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "This plan reports no usage percentage; only the balance is shown",
+            "zh": "该订阅不提供用量百分比，只显示余额"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "This plan reports no usage percentage; only the balance is shown",
+              "zh": "该订阅不提供用量百分比，只显示余额"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "This plan reports no usage percentage; only the balance is shown",
+              "zh": "该订阅不提供用量百分比，只显示余额"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "DeepSeek API · Last reading",
+              "zh": "DeepSeek API · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "DeepSeek API · $18.46 · This plan reports no usage percentage; only the balance is shown",
+              "zh": "DeepSeek API · $18.46 · 该订阅不提供用量百分比，只显示余额"
+            },
+            "heldUsedMenuLine": {
+              "en": "DeepSeek API · Last reading",
+              "zh": "DeepSeek API · 上次读数"
+            },
+            "conclusion": {
+              "en": "$18.46 Wallet balance",
+              "zh": "$18.46 钱包余额"
+            },
+            "basis": {
+              "en": "Pay as you go · No reset",
+              "zh": "按量付费 · 没有重置"
+            },
+            "menuLine": {
+              "en": "DeepSeek API · $18.46 · This plan reports no usage percentage; only the balance is shown",
+              "zh": "DeepSeek API · $18.46 · 该订阅不提供用量百分比，只显示余额"
+            },
             "name": {
               "en": "DeepSeek API",
               "zh": "DeepSeek API"
             },
             "plan": {
-              "en": "Pay as you go",
-              "zh": "按量付费"
+              "en": "API",
+              "zh": "API"
             },
             "windows": [],
             "lastOk": {
@@ -499,6 +571,6 @@
       "restRows": [],
       "days": []
     },
-    "nextChangeAt": "2026-12-15T02:39:00Z"
+    "nextChangeAt": "2026-12-15T02:31:00Z"
   }
 }

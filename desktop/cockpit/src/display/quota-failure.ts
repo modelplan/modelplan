@@ -23,7 +23,7 @@ function failureControls(selected: QuotaRow, code: string, kind: QuotaRow['row']
   if (code === 'file_unreadable') return { asks, action: 'permission' };
   if (recovery === 'open_settings_keychain' || (recovery === 'open_settings_consent' && code !== 'http_401') ||
       code === 'saved_key_refused' || code === 'saved_key_waits' || code === 'key_save_unconfirmed' ||
-      code === 'privacy_blocked' || code === 'file_linked' ||
+      code === 'key_removal_unfinished' || code === 'privacy_blocked' || code === 'file_linked' ||
       (code.startsWith('keychain_') && code !== 'keychain_temporarily_unavailable')) {
     return { asks, action: 'subscriptions' };
   }

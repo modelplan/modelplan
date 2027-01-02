@@ -1366,6 +1366,69 @@ func TestCodexSavedLoginMonthlyOnly(t *testing.T) {
 	}
 }
 
+func TestCodexMonthlyCreditsBeatOlderLogs(t *testing.T) {
+	isolateHome(t)
+	cache := t.TempDir()
+	var reply rlResponse
+	if err := json.Unmarshal([]byte(`{"rateLimits":{"individualLimit":{"used":0}}}`), &reply); err != nil {
+		t.Fatal(err)
+	}
+	if err := save(cache, snapFrom(&reply, acctNow)); err != nil {
+		t.Fatal(err)
+	}
+	old := acctNow.Add(-time.Minute)
+	report := Report{Accounts: []Account{{Source: "codex", ObservedAt: old,
+		Windows: []Window{{Kind: "weekly", UsedPercent: ptr(30.0), ObservedAt: old}}}}}
+	applyAccount(&report, cache, acctNow)
+	if len(report.Accounts) != 1 || report.Accounts[0].Via != "codex-account" ||
+		!CodexRuntimeAvailable(cache, consent.Capture(), acctNow) {
+		t.Fatalf("fresh zero credits lost to logs: %+v", report.Accounts)
+	}
+}
+
+func TestCodexMonthlyCreditsReset(t *testing.T) {
+	for _, body := range []string{
+		`{"rateLimits":{"individualLimit":{"used":12.5,"resetsAt":1793987862}}}`,
+		`{"individual_limit":{"used":12.5,"resets_at":1793987862}}`,
+	} {
+		e := (codexAdapter{}).ParseWindows(json.RawMessage(body), acctNow)
+		a := Account{Windows: e.Windows, ObservedAt: acctNow}
+		Evaluate(&a, time.Unix(1793987862, 0))
+		if len(a.Windows) != 1 || a.Windows[0].UnknownReason != "reset_passed" || a.Windows[0].UsedCredits != nil {
+			t.Fatalf("monthly credits survived reset: %+v", a.Windows)
+		}
+	}
+}
+
+func TestCodexMonthlyCreditsDesktop(t *testing.T) {
+	e := (codexAdapter{}).ParseWindows(json.RawMessage(`{"individual_limit":{"used":12.5}}`), acctNow)
+	a := Account{Source: "codex", Via: "codex-account", Windows: e.Windows, ObservedAt: acctNow}
+	Evaluate(&a, acctNow)
+	row := replayRow(t, Report{Accounts: []Account{a}}, "codex", acctNow)
+	if row == nil || len(row.Accounts) != 1 || len(row.Accounts[0].Windows) != 1 {
+		t.Fatalf("missing monthly credits: %+v", row)
+	}
+	w := row.Accounts[0].Windows[0]
+	if w.UsedCredits == nil || *w.UsedCredits != 12.5 || w.RemainingPercent != nil || row.Accounts[0].Credits != nil {
+		t.Fatalf("wrong monthly credits: %+v", w)
+	}
+}
+
+func TestCodexMonthlyCreditsJSON(t *testing.T) {
+	e := (codexAdapter{}).ParseWindows(json.RawMessage(`{"individual_limit":{"used":12.5}}`), acctNow)
+	data, err := json.Marshal(e.Windows[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	var fields map[string]any
+	if err := json.Unmarshal(data, &fields); err != nil {
+		t.Fatal(err)
+	}
+	if _, dollars := fields["usedUsd"]; dollars || fields["usedCredits"] != 12.5 {
+		t.Fatalf("wrong credits unit: %s", data)
+	}
+}
+
 func TestCodexUncappedMonthlyCredits(t *testing.T) {
 	for _, tc := range []struct {
 		name, body string
@@ -1392,7 +1455,7 @@ func TestCodexUncappedMonthlyCredits(t *testing.T) {
 			a := Account{Windows: e.Windows, ObservedAt: acctNow}
 			Evaluate(&a, acctNow)
 			w := a.Windows[0]
-			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedUSD == nil || *w.UsedUSD != tc.want ||
+			if w.Kind != "monthly" || w.Limit != "credits" || w.UsedCredits == nil || *w.UsedCredits != tc.want || w.UsedUSD != nil ||
 				w.LimitUSD != nil || w.UsedPercent != nil || w.RemainingPercent != nil {
 				t.Fatalf("unexpected monthly credits: %+v", w)
 			}

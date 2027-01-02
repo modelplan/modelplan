@@ -7,6 +7,7 @@ import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
 import ModelPlanSettings
+import ModelPlanTEShell
 import ModelPlanEngineClient
 import ModelPlanEngineStore
 import ModelPlanWire
@@ -80,7 +81,7 @@ import ModelPlanWire
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         return try XCTUnwrap(context.makeImage())
     }
 

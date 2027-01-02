@@ -2,8 +2,8 @@
 export const teReminderWords = {
   en: {
     unread: "{n} unread", allRead: "All read", none: "No unread reminders",
-    close: "Press again to mark as read", hide: "Press Alerts again to close", markRead: "Mark as read",
-    noReminders: 'No reminders', retry: 'Retry', updateAvailable: 'A ModelPlan update is available',
+    close: "Press again to mark as read", hide: "Press Alerts again to close",
+    noReminders: 'No reminders', retry: 'Retry',
     yesterday: "Yesterday", remaining: "{window} quota down to {pct}%", restore: " · back in {time}",
     runOut: "{window} runs out ~{time}", runOutLead: "At this pace, ", runOutGap: "", usedUp: "{window} used up", usedUpBack: " · back {time}",
     cantRead: "{name} can't be read", lastOk: " · last ok {time}",
@@ -13,12 +13,12 @@ export const teReminderWords = {
     announced: "{name} announced reset {time}", announcedAbout: "{name} announced reset ~{time}", about: "~{time}",
     windows: { Weekly: "weekly", Week: "weekly", "5 hours": "5-hour" } as Readonly<Record<string, string>>,
     peakSoon: "enters peak in {time}", peakNow: "is now in peak", peakDuration: "lasts {time}", peakHours: "{n}h",
-    tentative: " (tentative)", separator: " · ",
+    tentative: " (tentative)", separator: " · ", spokenSeparator: ", ",
   },
   "zh-CN": {
     unread: "{n} 条未读", allRead: "全部已读", none: "没有未读提醒",
-    close: "再按一次标为已读", hide: "再按「提醒」收起", markRead: "标为已读",
-    noReminders: '没有提醒', retry: '重试', updateAvailable: 'ModelPlan 有新版本',
+    close: "再按一次标为已读", hide: "再按「提醒」收起",
+    noReminders: '没有提醒', retry: '重试',
     yesterday: "昨天", remaining: "{window}只剩 {pct}%", restore: " · {time}后恢复",
     runOut: "{window}约 {time} 用完", runOutLead: "按当前速度，", runOutGap: " ", usedUp: "{window}已用完", usedUpBack: " · {time} 恢复",
     cantRead: "{name} 读不到", lastOk: " · 上次成功 {time}",
@@ -28,6 +28,6 @@ export const teReminderWords = {
     announced: "{name} 官方公告 {time} 重置", announcedAbout: "{name} 官方公告约 {time} 重置", about: "约 {time}",
     windows: { "每周": "周", "5 小时": "5时" } as Readonly<Record<string, string>>,
     peakSoon: "{time}后进入高峰", peakNow: "正处于高峰", peakDuration: "持续 {time}", peakHours: "{n} 小时",
-    tentative: "（时间待确认）", separator: "，",
+    tentative: "（时间待确认）", separator: "，", spokenSeparator: "，",
   },
 } as const;

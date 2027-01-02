@@ -140,7 +140,14 @@ import ModelPlanTEShell
             XCTAssertTrue(sentence.contains(chinese ? "用完" : "used up"), "card: \(place): \(all)")
         }
         if entry.state == "old" { XCTAssertTrue(sentence.contains(left), "card: \(place): \(all)") }
-        if entry.missing != nil { XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)") }
+        if entry.missing != nil {
+            let missing = try XCTUnwrap(content?.rows.first { $0.id == "quota:session:18000:main:main" })
+            XCTAssertNil(missing.remainingFraction)
+            XCTAssertNil(missing.timeLeftFraction)
+            XCTAssertEqual(missing.value, "--")
+            XCTAssertEqual(field("row." + missing.id + ".value"), "--", "card: \(place): \(all)")
+            XCTAssertTrue(fields.contains { $0.stringValue == "--" }, "card: \(place): \(all)")
+        }
     }
 
     private func checkMenu(_ entry: Case, title: String, tooltip: String, _ language: SettingsLanguage,
@@ -178,7 +185,7 @@ import ModelPlanTEShell
         /// The engine's reason words of the row.
         let reason: (en: String, zh: String)
         var projection: [String: Any]
-        let surfaces: [String: Any]
+        var surfaces: [String: Any]
 
         func figure(_ basis: PercentageMode) -> String? { (basis == .used ? used : left).map { $0 + "%" } }
     }
@@ -364,6 +371,21 @@ import ModelPlanTEShell
         account["credits"] = credits
         row["accounts"] = [account]
         entry.projection["rows"] = [row]
+        // The host needs the engine's measured menu as well as the corresponding account facts.
+        let card = try teHoverCard("wallet-cny-\(Int(baseline))")
+        let menu = try XCTUnwrap(card.walletMenu)
+        let alternative = try JSONSerialization.jsonObject(with: JSONEncoder().encode(menu))
+        for basis in ["remaining", "used"] {
+            var surfaces = try XCTUnwrap(entry.surfaces[basis] as? [String: Any])
+            var widget = try XCTUnwrap(surfaces["widget"] as? [String: Any])
+            var tiles = try XCTUnwrap(widget["rows"] as? [[String: Any]])
+            var answer = try XCTUnwrap(tiles.first?["card"] as? [String: Any])
+            answer["walletMenu"] = alternative
+            tiles[0]["card"] = answer
+            widget["rows"] = tiles
+            surfaces["widget"] = widget
+            entry.surfaces[basis] = surfaces
+        }
         return (list.now, entry)
     }
 

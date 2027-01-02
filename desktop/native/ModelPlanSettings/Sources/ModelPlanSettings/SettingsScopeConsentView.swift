@@ -137,6 +137,7 @@ import ModelPlanWire
     private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    public var onReaderKeyStatusChanged: (() -> Void)?
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
     /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
     var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
@@ -712,7 +713,7 @@ import ModelPlanWire
     public static let cleanupPendingLine = SettingsText(
         "Permission cleanup is pending. Check current permissions to follow progress.", "权限清理尚未完成，可检查当前权限查看进度。")
     private func keychainAllowButton() -> ScopeConsentButton {
-        button(.init("Allow reading", "允许读取"), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
+        button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain() }
     }
     private var codexInstalled: SettingsText? {
         guard case .result(.codex, .installed) = controller.pluginPhase else { return nil }
@@ -754,7 +755,7 @@ import ModelPlanWire
             // D380: one sentence with the engine row (rows.ZCodeKeychainText), including the "Always Allow" hint.
             label(Self.zcodeKeychainLine)
             arrangedSubviews.last?.setAccessibilityIdentifier("scope.keychain.zcode.needed")
-            line([button(.init("Allow reading", "允许读取"), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
+            line([button(.init(catalogue: { WireCatalogue.sentence("hover.allowReading", locale: $0)! }), id: "scope.keychain.zcode.allow", enabled: controller.canMutate) { [weak self] in await self?.controller.allowKeychain(tool: ZCodeSavedLogin.descriptor.owner) }])
         }
         if controller.codexSavedLoginNoticePending {
             // D564: one-time notice for the default-on Codex saved sign-in; either answer records a choice.
@@ -973,7 +974,10 @@ import ModelPlanWire
         guard let backend = readerKeys else { return nil }
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
         section.look = look
-        section.onPresenceChange = { [weak self] in self?.render() }
+        section.onPresenceChange = { [weak self] in
+            self?.onReaderKeyStatusChanged?()
+            self?.render()
+        }
         // #3404: keep the field open where allowed and follow the row if it moves.
         section.onKeyRemoved = { [weak self] provider in
             self?.keyEntryOpen.insert(provider.rawValue); self?.removedKeyTools.insert(provider.rawValue)
@@ -1001,7 +1005,11 @@ import ModelPlanWire
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
             keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
-            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools, name: { Self.toolName($0) })
+            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools,
+            unfinishedRemoval: { tool in
+                guard let provider = ReaderKeyProvider(rawValue: tool) else { return false }
+                return self.readerKeys?.leavesRemovalUnfinished(provider) == true
+            }, name: { Self.toolName($0) })
             .includingManagement(management)
         for (id, item) in management where item.pending || item.needsInspection {
             if item.pending { expandedDetails.insert(id) }

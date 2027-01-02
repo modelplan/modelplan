@@ -1693,11 +1693,17 @@ private actor LifecycleEngine: EngineClient {
     func testD18NormalEntryExposesBilingualControlLabels() async throws {
         XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "en")), "Reading is off")
         XCTAssertEqual(try XCTUnwrap(WireCatalogue.sentence("summary.readersOff", locale: "zh-CN")), "读取已关闭")
-        let (rows, ids) = try aliasedRows(memberCount: 2)
+        // Two accounts of one tool, with each cell and its own proved card from the same query.
+        let (rows, finished) = try WidgetTableRow.live("peak_third")
+        let ids = finished.widget.rows.map(\.memberId)
         let app = try await make(profile(), topology: Topology(), rows: rows) {
             $0.autoHide = true
             $0.motion = .on
         }
+        let dockRows = finished.widget.rows
+        app.composition.contentProvider.surfaceRows = { dockRows }
+        app.composition.dock.teSurface = { _ in finished.widget }
+        app.composition.dock.teStatedRowsForChecks = nil
         _ = start(app)
         try await wait { !app.lifecyclePaused }
         let dock = app.composition.dock
@@ -1758,6 +1764,7 @@ private actor LifecycleEngine: EngineClient {
             $0.size = .medium
             for _ in 0..<16 { $0.onboarding.next() }
         }
+        try teAnswerCards(app.composition)
         _ = start(app)
         app.allowDockPresentation()
         let dock = app.composition.dock, view = dock.dockView

@@ -43,6 +43,9 @@ REQUEST_SECONDS = 60 * 60
 FAILURES_BEFORE_REFRESH = 4
 MANUAL_SPACING_SECONDS = 31  # The engine answers a manual refresh at most every 30 seconds.
 STAGE = re.compile(r"timing launch stage=(\S+) uptimeMs=(\d+)")
+STARTUP_STAGES = re.compile(
+    r"engine-handshake|engine-first-rows|first-(?:reading|fresh)\.codex|"
+    r"codex-widget-drawn")
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
 RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
                    r"deferred (?:delivery|gate)|request|reply(?: runtime=[a-z_]+)?|failed)$")
@@ -141,6 +144,26 @@ def engine_start_ms(lines: list[str]) -> int | None:
     return stages["first-fresh.codex"] - stages["engine-spawn"]
 
 
+def startup_trace(lines: list[str], requests: list[float]) -> dict[str, int]:
+    """Offsets from engine spawn. Only the fixture request uses the wall clock."""
+    stages = {match[1]: int(match[2]) for match in map(STAGE.search, lines) if match}
+    if "engine-spawn" not in stages:
+        return {}
+    trace = {name: at - stages["engine-spawn"] for name, at in stages.items() if STARTUP_STAGES.fullmatch(name)}
+    for line in reversed(lines):
+        match = STAGE.search(line)
+        if match and match[1] == "engine-spawn":
+            stamp = line.split()[0]
+            if not stamp.endswith("Z"):
+                break
+            spawn = datetime.fromisoformat(stamp.replace("Z", "+00:00")).timestamp()
+            request = next((at for at in requests if at >= spawn), None)
+            if request is not None:
+                trace["codexRequestWallMs"] = round((request - spawn) * 1000)
+            break
+    return trace
+
+
 def fresh_at(lines: list[str]) -> float | None:
     """Wall-clock seconds of the first line that says the Codex row became current."""
     for line in lines:
@@ -187,7 +210,8 @@ class Session:
         self.before = set(processes())
         self.log = AppLog(home)
         with (rig.work / "app-output.log").open("ab") as output:
-            self.process = subprocess.Popen([str(rig.executable)], env=fixtures.environment(home),
+            env = fixtures.environment(home)
+            self.process = subprocess.Popen([str(rig.executable)], env=env,
                                             stdout=output, stderr=output)
         self.ui = walk.Walkthrough(rig.host, rig.app, rig.work, [], {}, rig.screen)
         self.ui.pid = self.process.pid
@@ -364,12 +388,38 @@ def measure_requests(session: Session, start: float, seconds: int) -> dict:
     return result
 
 
+def startup_launch(rig: Rig, home: Path) -> tuple[int, dict]:
+    with Session(rig, home) as session:
+        value = session.wait_for(lambda: engine_start_ms(session.log.lines()), 60, "the first Codex reading")
+        # The verdict stops at first-fresh. Allow the widget to draw after that point.
+        deadline = time.monotonic() + 2
+        lines = session.log.lines()
+        while not any("stage=codex-widget-drawn " in line for line in lines) and time.monotonic() < deadline:
+            time.sleep(0.05)
+            lines = session.log.lines()
+        try:
+            trace = startup_trace(lines, fixtures.request_times(home, "codex"))
+        except (OSError, ValueError, KeyError) as error:
+            print(f"Startup trace unavailable ({type(error).__name__})", flush=True)
+            trace = {"first-fresh.codex": value}
+        return value, trace
+
+
 def measure_engine_start(rig: Rig, home: Path) -> dict:
-    values = []
+    values, traces = [], []
     for _ in range(REQUIRED):
-        with Session(rig, home) as session:
-            values.append(session.wait_for(lambda: engine_start_ms(session.log.lines()), 60, "the first Codex reading"))
-    return {"firstCodexReadingMs": stats(values)["p90"], "samples": {"firstCodexReadingMs": values}}
+        value, trace = startup_launch(rig, home)
+        values.append(value)
+        traces.append(trace)
+        print(f"Startup sample {len(values)} offsets (ms) {trace}", flush=True)
+    drawn = [trace.get("codex-widget-drawn") for trace in traces]
+    result = {"firstCodexReadingMs": stats(values)["p90"],
+              "samples": {"firstCodexReadingMs": values, "startupTraceMs": traces, "codexWidgetDrawnMs": drawn}}
+    if None not in drawn:
+        result["codexWidgetDrawnMs"] = stats(drawn)["p90"]
+    print(f"Engine start to current rows p90: {result['firstCodexReadingMs']} ms, "
+          f"Quota Bar drawn p90: {result.get('codexWidgetDrawnMs', 'incomplete')} (ms)", flush=True)
+    return result
 
 
 def skip_special(directory: str, names: list[str]) -> list[str]:
@@ -470,7 +520,7 @@ def measure(rig: Rig, result: dict, settle: int, idle: int, hour: int) -> None:
 
 def new_result(sha: str) -> dict:
     return {"notMeasured": {f"requestsPerHour.{tool}": reason for tool, reason in fixtures.UNMEASURED_TOOLS.items()},
-            "samples": {}, "sha": sha}
+            "samples": {}, "sha": sha, "subjectSHA": sha, "workflowSHA": os.environ.get("GITHUB_SHA")}
 
 
 def failed_keys(result: dict) -> list[str]:

@@ -112,6 +112,16 @@ public struct SettingsAbout: Sendable {
         return value
     }
     public var version: String { safeVersion(appVersion) }
+
+    public static func releaseVersion(_ version: String, language: SettingsLanguage) -> String {
+        let safe = SettingsAbout(appVersion: version).version
+        let parts = safe.components(separatedBy: "-beta.")
+        guard parts.count == 2, Int(parts[1]) != nil else { return safe }
+        let base = parts[0].hasSuffix(".0") && parts[0].split(separator: ".").count == 3
+            ? String(parts[0].dropLast(2)) : parts[0]
+        return WireCatalogue.sentence("about.betaVersion", locale: language.rawValue,
+                                      params: ["base": base, "number": parts[1]]) ?? safe
+    }
     private func diagnosticVersion(_ value: String) -> String {
         guard value.utf8.count <= 64, !value.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains),
               let match = value.range(of: #"^v?[0-9]+(?:\.[0-9]+){1,3}(?:-(?:alpha|beta|rc)[0-9]*(?:\.[0-9]+)*)?(?:\+[A-Za-z0-9.-]+)?$"#,
@@ -255,6 +265,7 @@ public struct SettingsPageContext: Sendable {
     public var updateState: SettingsUpdateState = .unavailable
     public var lastUpdateCheckDate: Date?
     public var availableUpdateVersion: String?
+    public var skippedUpdateVersion: String?
     public init() {}
 }
 public struct SubscriptionRowValue: Equatable, Sendable {

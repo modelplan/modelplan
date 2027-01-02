@@ -3,9 +3,10 @@ package rows
 
 import (
 	"fmt"
-	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"slices"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // Outcome is one entry in the closed normative reason table. Every code has a class; a test fails on one without.
@@ -70,6 +71,7 @@ var outcomes = map[Code]Outcome{
 	CodeSavedKeyRefused:                {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyRefused, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key no longer works", ZH: "密钥已失效"}},
 	CodeSavedKeyWaits:                  {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeSavedKeyWaits, Action: ActionOpenSettingsConsent, Text: deliveredText(catalogue.Message{Key: "rows.savedKeyWaits"})},
 	CodeKeySaveUnconfirmed:             {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeKeySaveUnconfirmed, Action: ActionOpenSettingsConsent, Text: Text{EN: "Key save not confirmed", ZH: "密钥保存未确认"}},
+	CodeKeyRemovalUnfinished:           {State: StateNeedsAction, Class: ClassUserMustAct, Code: CodeKeyRemovalUnfinished, Action: ActionOpenSettingsConsent, Text: deliveredText(catalogue.Message{Key: "readerKey.removalCause"})},
 	CodeHTTP403:                        {State: StateFailed, Class: ClassUserMustAct, Code: CodeHTTP403, Action: ActionRefresh, Text: Text{EN: "No permission to read", ZH: "没有读取权限"}},
 	CodeHTTP429:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP429, Action: ActionRefresh, Text: Text{EN: "The provider is limiting requests", ZH: "服务商正在限制请求"}},
 	CodeHTTP5xx:                        {State: StateFailed, Class: ClassNothingToDo, Code: CodeHTTP5xx, Action: ActionRefresh, Text: Text{EN: "The provider is temporarily unavailable", ZH: "服务商暂时不可用"}},
@@ -217,6 +219,7 @@ var signalCodes = map[signalKey]Code{
 	{SignalError, "http_401"}:             CodeHTTP401,
 	{SignalError, "saved_key_refused"}:    CodeSavedKeyRefused,
 	{SignalError, "key_save_unconfirmed"}: CodeKeySaveUnconfirmed,
+	{SignalError, "key_removal_unfinished"}: CodeKeyRemovalUnfinished,
 	{SignalError, "unsupported_login"}:    CodeUnsupportedLogin,
 	// D380: ZCode's Keychain-bound sign-in reports its Keychain state through the error channel.
 	{SignalError, "keychain_unset"}:                     CodeKeychainUnset,

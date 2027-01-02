@@ -130,14 +130,17 @@ extension EngineResetEvent {
     /// announcement is kept 24 h past the end of its window (awaiting confirmation), an undated one 48 h after publication.
     public static let pendingRetention: TimeInterval = 24 * 3600
     public static let undatedRetention: TimeInterval = 48 * 3600
-    public func pendingRetired(at now: Date) -> Bool {
-        guard status == "announced" else { return false }
+    var pendingDeadline: Date? {
+        guard status == "announced" else { return nil }
         // A10: a date-only window ends with that whole day (a date makes no midnight), as the cockpit's pendingBound.
         if let through = scheduledThrough {
             let end = schedulePrecision == "date" ? through.addingTimeInterval(24 * 3600) : through
-            return now >= end.addingTimeInterval(Self.pendingRetention)
+            return end.addingTimeInterval(Self.pendingRetention)
         }
-        return now >= publishedAt.addingTimeInterval(Self.undatedRetention)
+        return publishedAt.addingTimeInterval(Self.undatedRetention)
+    }
+    public func pendingRetired(at now: Date) -> Bool {
+        pendingDeadline.map { now >= $0 } ?? false
     }
 }
 

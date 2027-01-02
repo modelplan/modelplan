@@ -1,11 +1,25 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import CryptoKit
+import ModelPlanDock
+import ModelPlanTEShell
 import ScreenCaptureKit
 import XCTest
+@testable import ModelPlanAppIntegration
 
 @MainActor
 func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
+    func waiting(_ view: NSView) -> Bool {
+        if let widget = view as? DockInstrumentView { return widget.isWaitingForTEPlate }
+        if let card = view as? DockCardView { return card.isWaitingForTEPlate }
+        if let glance = view as? TEGlanceFaceView { return glance.isWaitingForTEPlate }
+        if let body = view as? TEGlanceBodyView { return body.isWaitingForTEPlate }
+        return view.subviews.contains(where: waiting)
+    }
+    try await g1Wait("the finished plate and lamps") {
+        window.displayIfNeeded()
+        return !TECompactPlate.hasPendingLamps && window.contentView.map { !waiting($0) } != false
+    }
     let available = try await SCShareableContent.current
     let subject = try XCTUnwrap(available.windows.first { $0.windowID == window.windowNumber },
                                 "Window \(window.windowNumber) is missing from ScreenCaptureKit's shareable content")

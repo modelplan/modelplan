@@ -140,18 +140,10 @@ import ModelPlanWire
         return view
     }
 
-    static func release(_ version: String, _ t: TESettingsText) -> String {
-        let parts = version.components(separatedBy: "-beta.")
-        guard parts.count == 2, Int(parts[1]) != nil else { return version }
-        let base = parts[0].hasSuffix(".0") && parts[0].split(separator: ".").count == 3
-            ? String(parts[0].dropLast(2)) : parts[0]
-        return base + t(" 测试版 ", " Beta ") + parts[1]
-    }
-
     private func build(_ p: SettingsPreferences, notice: String, command: String) {
         let t = TESettingsText(english: p.language == .english)
         let c = editor.context
-        var version = t("版本 ", "Version ") + Self.release(c.about.version, t)
+        var version = t("版本 ", "Version ") + SettingsAbout.releaseVersion(c.about.version, language: p.language)
         if let build = c.about.buildNumber, !build.isEmpty {
             version += t("（" + build + "）", " (" + build + ")")
         }

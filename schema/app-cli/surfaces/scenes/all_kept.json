@@ -451,6 +451,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "kind": "subscription",
           "memberId": "0000000000000002",
           "rowId": "claude",
@@ -559,6 +563,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -779,7 +787,80 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Can't reach the service",
+              "zh": "连不上服务"
+            },
+            "guidance": {
+              "en": "Check the connection; it retries on its own",
+              "zh": "请检查网络，会自动重试"
+            },
+            "cooldownGuidance": {
+              "en": "Check the connection",
+              "zh": "请检查网络"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 1h ago · cause: Can't reach the service",
+              "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+            },
+            "legendQuota": {
+              "en": "quota left 62%",
+              "zh": "额度剩 62%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Claude Code · Last reading · Remaining 62%",
+              "zh": "Claude Code · 上次读数 · 剩余 62%"
+            },
+            "usedMenuLine": {
+              "en": "Claude Code · Used 38% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Claude Code · 已用 38% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "heldUsedMenuLine": {
+              "en": "Claude Code · Last reading · Used 38%",
+              "zh": "Claude Code · 上次读数 · 已用 38%"
+            },
+            "conclusion": {
+              "en": "5-hour was 62%",
+              "zh": "5时额上次剩 62%"
+            },
+            "basis": {
+              "en": "Can't reach the service · last ok 09:20",
+              "zh": "连不上服务 · 上次成功 09:20"
+            },
+            "menuLine": {
+              "en": "Claude Code · Remaining 62% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Claude Code · 剩余 62% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Claude Code",
               "zh": "Claude Code"
@@ -790,6 +871,26 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "71%",
+                    "zh": "71%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.71,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -829,6 +930,26 @@
                 }
               },
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "62%",
+                    "zh": "62%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.62,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
@@ -986,7 +1107,80 @@
           }
         },
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Can't reach the service",
+              "zh": "连不上服务"
+            },
+            "guidance": {
+              "en": "Check the connection; it retries on its own",
+              "zh": "请检查网络，会自动重试"
+            },
+            "cooldownGuidance": {
+              "en": "Check the connection",
+              "zh": "请检查网络"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 1h ago · cause: Can't reach the service",
+              "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+            },
+            "legendQuota": {
+              "en": "quota left 62%",
+              "zh": "额度剩 62%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 62%",
+              "zh": "Codex · 上次读数 · 剩余 62%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 38% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Codex · 已用 38% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 38%",
+              "zh": "Codex · 上次读数 · 已用 38%"
+            },
+            "conclusion": {
+              "en": "5-hour was 62%",
+              "zh": "5时额上次剩 62%"
+            },
+            "basis": {
+              "en": "Can't reach the service · last ok 09:20",
+              "zh": "连不上服务 · 上次成功 09:20"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 62% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Codex · 剩余 62% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -997,6 +1191,26 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "71%",
+                    "zh": "71%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.71,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -1036,6 +1250,26 @@
                 }
               },
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "62%",
+                    "zh": "62%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.62,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"

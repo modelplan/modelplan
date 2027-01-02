@@ -90,6 +90,34 @@ import XCTest
         guard MTLCreateSystemDefaultDevice() != nil else { throw XCTSkip("no Metal device on this runner") }
     }
 
+    func testOpenDeckReceivesTheLocalizedOfferOnEveryLanguageSwitch() async throws {
+        let owner = try makeOwner()
+        let settings = SettingsApplicationCoordinator(store: owner.settingsStore) { owner.applySettingsAppearance($0) }
+        await settings.reload()
+        try await settings.editor.commit(SettingsB21Edit.language(.english))
+        var reminder = AppUpdateReminder()
+        reminder.automaticChecks = true
+        reminder.observe(.available, offer: .init(buildVersion: "9", displayVersion: "1.0.0-beta.9",
+                                                  summaries: ["en": "One change", "zh": "一项改动"]))
+        let id = try XCTUnwrap(reminder.unreadID)
+        owner.teUpdateAlert = { [weak settings] in
+            guard let language = settings?.editor.snapshot?.preferences.language else { return nil }
+            return reminder.alert(language: language)
+        }
+        let page = owner.makePage(context: try .init(sessionID: UUID(), storeEpoch: "test", generation: 1),
+                                  verified: try cockpit("official"))
+        defer { page.discard() }
+        XCTAssertEqual(page.bridge.teUpdateAlert?.version, "1.0 Beta 9")
+        for language in [SettingsLanguage.chinese, .english] {
+            try await settings.editor.commit(SettingsB21Edit.language(language))
+            let english = language == .english
+            XCTAssertEqual(owner.appearance.locale, english ? .en : .zhCN)
+            XCTAssertEqual(page.bridge.teUpdateAlert, .init(id: id, read: false,
+                                                            version: english ? "1.0 Beta 9" : "1.0 测试版 9",
+                                                            summary: english ? "One change" : "一项改动"))
+        }
+    }
+
     func testD695DeckPageDefaultsToNativeRegardlessOfObsoleteShellSettings() throws {
         try needsMetal()
         let defaults = UserDefaults.standard, key = "teNativeShell"

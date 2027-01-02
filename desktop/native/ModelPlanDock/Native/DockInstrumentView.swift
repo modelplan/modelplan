@@ -29,7 +29,10 @@ enum DockGripInk {
     public var requestedNozzleDiameter: CGFloat?
     public private(set) var appliedGeometryScale: CGFloat = 1
     private var teFace: TEWidgetFace?
-    private let tePlate = TECompactPlate()
+    @_spi(DockResourceChecks) public var tePlate = TECompactPlate()
+    public var isWaitingForTEPlate: Bool { tePlate.hasPendingPicture }
+    public var hasTEWidgetRows: Bool { !failed && teFace?.tiles.subscriptionIDs.isEmpty == false }
+    public var onFirstTERowsDrawn: (() -> Void)?
     /// The screen edge the TE body touches; nil while it floats.
     @_spi(DockResourceChecks) public private(set) var teDockedEdge: DockEdge?
     private var communityRowHeight: CGFloat = 44
@@ -1151,8 +1154,19 @@ enum DockGripInk {
             #if DEBUG
             tePlateForChecks = plate
             #endif
-            teFace.draw(readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
-                      aluminium: plate)
+            // The face rounds its flat body. Extend it to the screen edge just as the docked hull does.
+            if plate == nil, let edge = teDockedSide {
+                TEAluminium.finish(dark: teFace.dark).middle.setFill()
+                hull.divided(atDistance: 9, from: edge).slice.fill()
+            }
+            tePlate.draw(in: self) {
+                teFace.draw(readings: readings, activityTime: teActivityTimeForChecks ?? Date().timeIntervalSince1970,
+                            aluminium: plate)
+            }
+            if !teFace.tiles.subscriptionIDs.isEmpty, let drawn = onFirstTERowsDrawn {
+                onFirstTERowsDrawn = nil
+                drawn()
+            }
             return
         }
         if let image {

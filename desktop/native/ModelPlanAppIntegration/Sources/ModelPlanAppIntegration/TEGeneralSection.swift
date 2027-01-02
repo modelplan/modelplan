@@ -198,7 +198,7 @@ import ModelPlanWire
         let unavailable = t("此版本不能自动更新", "This build cannot update itself")
         return [
             .init(id: "automaticUpdates", title: t("自动检查更新", "Check for updates automatically"),
-                  note: available ? t("找到新版本时，菜单栏标志旁多一个点", "A dot by the menu bar icon means a new version") : unavailable,
+                  note: available ? WireCatalogue.sentence("general.updateNote", locale: p.language.rawValue)! : unavailable,
                   controls: [automatic], enabled: available),
             .init(id: "updateChannel", title: t("更新渠道", "Update channel"),
                   note: available ? t("测试版更早拿到新功能，也可能更早遇到问题", "Beta gets features sooner but may have problems") : unavailable,
@@ -207,15 +207,19 @@ import ModelPlanWire
         ]
     }
 
+    /// The four update states of the prototype, plus the ones that cannot ask.
     enum UpdateRow: Equatable {
-        case latest, notChecked, checking, off, available(String), failed, unavailable
-        static func make(state: SettingsUpdateState, version: String?, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
+        case latest, notChecked, checking, off, available(String), skipped(String), unavailable
+        case failed(available: String?, skipped: String?)
+        static func make(state: SettingsUpdateState, version: String?, skipped: String? = nil, automatic: Bool, serviceAvailable: Bool) -> UpdateRow {
             guard serviceAvailable else { return .unavailable }
             switch state {
             case .available: return .available(version ?? "")
-            case .checking: return .checking
-            case .failed: return .failed
+            case .checking: return version.map { .available($0) } ?? .checking
+            case .failed: return .failed(available: version, skipped: skipped)
+            case .skipped: return .skipped(skipped ?? "")
             case .current: return .latest
+            // A version with no check yet is the offer kept from the last launch.
             case .notChecked: return version.map { .available($0) } ?? (automatic ? .notChecked : .off)
             case .unavailable: return .unavailable
             }
@@ -226,26 +230,31 @@ import ModelPlanWire
         let t = text
         let context = editor.context
         let update = UpdateRow.make(state: context.updateState, version: context.availableUpdateVersion,
-                                    automatic: p.automaticUpdates, serviceAvailable: context.capabilities.updateServiceAvailable)
+                                    skipped: context.skippedUpdateVersion, automatic: p.automaticUpdates,
+                                    serviceAvailable: context.capabilities.updateServiceAvailable)
         let checked = context.updateCheckDateText(language: p.language, automatic: p.automaticUpdates)
         var note: String
         var title = t("检查更新", "Check for Updates")
         switch update {
         case .available(let version):
-            let shown = TEAboutSection.release(SettingsAbout(appVersion: version).version, t)
+            let shown = SettingsAbout.releaseVersion(version, language: p.language)
             note = shown == "unknown" ? t("新版本可安装", "An update is available")
-                : t("新版本 \(shown) 可安装", "Version \(shown) is available")
+                : WireCatalogue.sentence("about.updateAvailable", locale: p.language.rawValue, params: ["version": shown]) ?? shown
+            if !p.automaticUpdates && !checked.isEmpty { note += " · " + checked }
             title = t("安装…", "Install…")
+        case .skipped(let version):
+            let shown = SettingsAbout.releaseVersion(version, language: p.language)
+            note = WireCatalogue.sentence("about.updateSkipped", locale: p.language.rawValue, params: ["version": shown]) ?? shown
         case .checking: note = t("正在检查…", "Checking…")
         case .off: note = t("自动检查已关", "Automatic checks are off")
-        case .failed: note = t("没能检查更新", "Could not check for updates")
+        case .failed(let available, _):
+            note = context.failedUpdateNote(language: p.language, checked: checked)
+            if available != nil { title = t("安装…", "Install…") }
         case .unavailable: note = t("此版本不能自动更新", "This build cannot update itself")
         case .latest: note = t("已是最新", "Up to date")
         case .notChecked: note = checked.isEmpty ? t("尚未检查", "Not checked") : checked
         }
-        let offered: Bool
-        if case .available = update { offered = true } else { offered = false }
-        if !checked.isEmpty && (update == .latest || update == .off || (!p.automaticUpdates && (offered || update == .failed))) {
+        if !checked.isEmpty && (update == .latest || update == .off) {
             note += " · " + checked
         }
         let button = existing ?? TEWindowFrame.makeKey(title, style: .grey, finish: finish)

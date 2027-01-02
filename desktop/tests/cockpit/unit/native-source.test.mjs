@@ -94,14 +94,17 @@ test('the copied count-only capture wait matches the Swift source (#2400)', () =
 });
 
 test('#3820 the first failed sign-in returns the bilingual cause without a last-read date', () => {
+  // The engine words the card: the cause, and a date only for an account that was read before.
+  const engine = readFileSync(new URL('../../../../cli/internal/surfaces/hover.go', import.meta.url), 'utf8');
+  assert.match(engine, /if at == nil \{\s*return rows\.Text\{\}\s*\}\s*value := b\.hoverClock\(\*at\)\s*return localized\(/);
+  for (const language of ['ZH', 'EN']) {
+    assert.ok(engine.includes('catalogue.Message{Key: "hover.lastOk", Params: map[string]any{"value": value.' + language + '}}'));
+  }
+  assert.match(engine, /c\.Conclusion = joined\(" · ", c\.Cause, c\.LastOK\)/);
+  assert.match(engine, /c\.Conclusion = plus\(same\("\? "\), c\.Conclusion\)/);
   const card = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift');
-  assert.match(card, /let lastOK = \(observed \?\? row\.cardFailure\?\.lastSuccessfulReadAt\)\s*\.flatMap/);
-  assert.match(card, /lastOKText = lastOK\.map \{ \(english \? "last ok " : "上次成功 "\) \+ \$0 \}/);
-  const answers = native('ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/StaticDockPreviewHost+CardAnswers.swift');
-  const failure = answers.match(/func teFailureLines\([\s\S]*?\n    \}/)?.[0];
-  assert.ok(failure);
-  assert.match(failure, /let message = cause\.reason\.value\(language\) \+ \(lastOK\.map \{ " · " \+ \$0 \} \?\? ""\)/);
-  assert.match(failure, /return \("\? " \+ message, "", row\.nextStep\)/);
+  assert.match(card, /let lastOK = words\(card\.lastOk\)/);
+  assert.doesNotMatch(card, /lastSuccessfulReadAt|last ok |上次成功/);
 });
 
 test('#3831: the subscription permission cases use the manager’s exact bilingual notices', () => {

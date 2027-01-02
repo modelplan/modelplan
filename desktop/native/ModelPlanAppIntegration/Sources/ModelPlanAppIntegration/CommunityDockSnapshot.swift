@@ -26,7 +26,7 @@ public struct CommunityDockSnapshot: Sendable {
 
     public init(snapshot: JoinedSnapshot?, diagnostics: StoreDiagnostics, now: Date,
                 readerFacts: [CommunityReaderFacts]? = nil, canonicalConsent: ConsentPreview? = nil,
-                language: SettingsLanguage? = nil) {
+                language: SettingsLanguage? = nil, surfaceRows: [WireSurfaceRow] = []) {
         let reasons = CommunityReaderReason.project(snapshot: snapshot, diagnostics: diagnostics, now: now, facts: readerFacts ?? [])
         readerDiagnostics = reasons.readers; emptyDiagnostic = reasons.empty
         guard let snapshot else {
@@ -49,7 +49,10 @@ public struct CommunityDockSnapshot: Sendable {
             let owned = accounts.filter { $0.subscription?.subscriptionRef == id }
             let sources = Array(Set(owned.map(\.source).filter { !$0.isEmpty })).sorted()
             let names = Array(Set(owned.compactMap { account -> String? in
-                let pieces = [account.source, account.plan ?? ""].filter { !$0.isEmpty }
+                let provider = CommunityUnboundDockRows.canonical(account.source)
+                let title = SettingsConnectionTool(rawValue: provider)?.title ??
+                    CommunityReaderStatusPresentation.toolName(provider, english: language != .chinese)
+                let pieces = [title, account.plan ?? ""].filter { !$0.isEmpty }
                 return pieces.isEmpty ? nil : pieces.joined(separator: " · ")
             })).sorted()
             let name = names.isEmpty ? id : names.joined(separator: " / ")
@@ -90,7 +93,8 @@ public struct CommunityDockSnapshot: Sendable {
                 vendor: sources.joined(separator: " / "), toolNames: sources,
                 source: input.dataState == .fresh ? .fresh : input.dataState == .stale ? .stale : .unavailable))
         }
-        let extra = CommunityUnboundDockRows.make(snapshot, diagnostics: diagnostics, now: now, canonicalConsent: canonicalConsent, language: language)
+        let extra = CommunityUnboundDockRows.make(snapshot, diagnostics: diagnostics, now: now,
+            canonicalConsent: canonicalConsent, language: language, surfaceRows: surfaceRows)
         let membershipIDs = Set(adapted.map(\.id))
         let freshMemberships = Set(adapted.filter { $0.dataState == .fresh }.map(\.id))
         let statuses = Dictionary(uniqueKeysWithValues: extra.filter { !freshMemberships.contains($0.input.id) }.map { ($0.input.id, $0) })

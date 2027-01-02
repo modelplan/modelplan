@@ -36,6 +36,16 @@ type builder struct {
 	plain bool
 	// Expiry pictures can stay on screen indefinitely, so they use absolute read times.
 	fixedReadTimes bool
+	// Preview builders keep the clock of the original query.
+	live *builder
+}
+
+// readingClock dates observations and schedules their next age change on the live query.
+func (b *builder) readingClock() *builder {
+	if b.live != nil {
+		return b.live
+	}
+	return b
 }
 
 // reach is how far ahead the strip and the sentence look.
@@ -86,9 +96,9 @@ func build(in Input, withExpiries bool) wire.Surfaces {
 	tiles := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.waiting })
 	widget := wire.Surface{State: stateOf(tiles), Title: text("额度条", "Quota Bar"), Note: updates, Days: []wire.SurfaceDay{}}
 	widget.Unread = b.unread()
-	widget.Rows, tiles = b.widgetRows(tiles)
-	widget.RestRows = []wire.SurfaceRow{}
-	widget.Sentence = tucked(tiles, widget.Rows, widget.Unread)
+	var cells []member
+	widget.Rows, widget.RestRows, cells = b.widgetRows(tiles)
+	widget.Sentence = tucked(cells, widget.Rows, widget.Unread)
 	if state == wire.SurfaceConsent {
 		glance.Days = []wire.SurfaceDay{} // nothing is read, so there is no strip (consent-first-run)
 	}
@@ -187,6 +197,12 @@ func (b *builder) base(m member, showBalance bool, speech *wire.SurfaceSpeech) w
 		Mark: wire.SurfaceMarkNone, Emphasis: wire.SurfaceEmphasisValue, RunningUntil: m.runningUntil, Peak: m.peak, Spoken: b.spoken(m, showBalance, speech)}
 	if m.reading {
 		row.Kind, row.MarkDimmed, row.Emphasis = wire.SurfaceRowReading, true, wire.SurfaceEmphasisNone
+	} else {
+		reason := m.reason()
+		row.Reason = &reason
+	}
+	if m.State == rows.QuotaStateFailed && failure(m).Code == rows.CodeKeyRemovalUnfinished {
+		row.RunningUntil = nil
 	}
 	return row
 }
@@ -435,6 +451,29 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 		row.PlanIsAge = true
 	}
 	row.Tooltip = b.tooltip(m, row)
+	if m.State == rows.QuotaStateFailed {
+		last := failure(m)
+		if last.Code == rows.CodeKeyRemovalUnfinished && last.NextStep != nil {
+			row.Recovery = last.NextStep
+			tooltip := joined(" · ", *row.Tooltip, *last.NextStep)
+			row.Tooltip = &tooltip
+			short, read := b.lastOK(m)
+			row.Detail = short
+			if at := m.readTime(); at != nil && short != (rows.Text{}) {
+				row.Detail = b.timeOrDate(*at)
+			}
+			failureWords := joined(" · ", cause(m), *last.NextStep, read)
+			row.Spoken = plus(m.name, spokenText(
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.EN}},
+				catalogue.Message{Key: "glance.removalSpeech", Params: map[string]any{"failure": failureWords.ZH}},
+			), opensDeck)
+			for _, cell := range []*wire.SurfaceCell{row.Short, row.Long} {
+				if cell != nil {
+					cell.Mark, cell.Emphasis = wire.SurfaceMarkNone, wire.SurfaceEmphasisNone
+				}
+			}
+		}
+	}
 	return row
 }
 
@@ -489,6 +528,7 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 
 // lastOK is the last good read: today its time, else its date, and in the long form both. Empty when it is not known.
 func (b *builder) lastOK(m member) (short, long rows.Text) {
+	b = b.readingClock()
 	at := m.readTime()
 	if at == nil || at.After(b.in.Now) {
 		return rows.Text{}, rows.Text{}
@@ -537,6 +577,13 @@ func planName(m member) rows.Text {
 		return text(name.ZH, name.EN)
 	}
 	return rows.Text{}
+}
+
+func (m member) reason() rows.Text {
+	if m.State == rows.QuotaStateFailed || m.keptAfterFailure() {
+		return cause(m)
+	}
+	return m.row.Reason.Text
 }
 
 // failure is what the last read of a subscription ended with, in the engine's words for its tool (rows/causes.go): the
@@ -663,6 +710,13 @@ func spokenText(en, zh catalogue.Message) rows.Text {
 	return text(chinese, english)
 }
 
+func spokenSentence(sentence rows.Text) rows.Text {
+	return spokenText(
+		catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": sentence.EN}},
+		catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": sentence.ZH}},
+	)
+}
+
 // spoken is the whole row as one sentence for VoiceOver (prototype rowSay); without the main number when b is plain.
 func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech) rows.Text {
 	running, out := runningWords(m), m.name
@@ -673,6 +727,18 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 		return plus(out, text("，等你同意，还没读任何数据", ", waiting for consent, nothing read yet"))
 	case m.headline() != nil:
 		out = plus(out, wordf("，%s", ", %s", m.headline().Text), running)
+	case speech != nil && !m.api() && m.left == nil && speech.Value != (rows.Text{}):
+		if b.plain {
+			out = plus(out, same(" "), speech.State)
+		} else {
+			out = plus(out, same(" "), speech.Value)
+			if m.keptAfterFailure() || m.State == rows.QuotaStateFailed {
+				out = plus(out, spokenSentence(speech.State))
+			}
+		}
+		if speech.NextStep != (rows.Text{}) {
+			out = plus(out, spokenSentence(speech.NextStep))
+		}
 	case m.State == rows.QuotaStateFailed && m.left == nil && !m.api():
 		if speech != nil && speech.NextStep != (rows.Text{}) {
 			// Keep the widget's remedy beside the unreadable state and still name the failure.
@@ -733,10 +799,7 @@ func (b *builder) spoken(m member, showBalance bool, speech *wire.SurfaceSpeech)
 	}
 	if m.old() {
 		if speech != nil {
-			return plus(out, spokenText(
-				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.EN}},
-				catalogue.Message{Key: "widget.spokenLastRead", Params: map[string]any{"lastRead": speech.LastRead.ZH}},
-			))
+			return plus(out, spokenSentence(speech.LastRead))
 		}
 		_, long := b.readAt(m)
 		out = plus(out, wordf("。%s", ". %s", long))
@@ -798,7 +861,7 @@ func expiredNotice(list []member) (heading, detail rows.Text) {
 }
 
 // conclusion is the one sentence (D26 8): the earliest projected run-out in the range, then the earliest return of
-// something used up, then the expiry notice, then whether the readings last (calm), then nothing usable. A fact each time,
+// something used up, then the expiry notice, then whether the readings last (calm), then the remaining verdict. A fact each time,
 // never advice (D757). Its words are the Glance state table's (#3050). A sentence about one subscription says which one.
 func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, updates rows.Text) (sentence, note rows.Text, subject *wire.SurfaceSubject) {
 	about := func(m *member, mark wire.SurfaceMark, rest, note rows.Text) (rows.Text, rows.Text, *wire.SurfaceSubject) {
@@ -912,6 +975,8 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case !slices.ContainsFunc(list, member.current):
 		sentence, note = b.calm(list)
 		return sentence, note, nil
+	case !slices.ContainsFunc(list, member.spentForGood) && slices.ContainsFunc(list, member.currentUsageOnly):
+		return catalogueText(catalogue.Message{Key: "quota.noLimit"}), rows.Text{}, nil
 	}
 	return text("现在都用不了", "Nothing usable right now"), rows.Text{}, nil
 }
@@ -947,6 +1012,14 @@ func (m member) current() bool {
 	return !m.reading && m.known() && !m.old() && m.account.ValueState == rows.ValueStateCurrent
 }
 
+// Only the windows in the current verdict count. A saved amount may outlive its display period.
+func (m member) currentUsageOnly() bool {
+	return m.current() && !m.api() && m.AvailabilityNotice == nil && len(m.Windows) == 1 &&
+		slices.ContainsFunc(m.account.Windows, func(w rows.Window) bool {
+			return w.UsedCredits != nil && m.display(&w) != nil
+		})
+}
+
 // lasts: the engine judged every quota of the plan to last to its reset. No judgement is no evidence.
 func (m member) lasts() bool {
 	plan := m.plan()
@@ -962,9 +1035,9 @@ func (m member) limited() bool {
 }
 
 // calm is the line when nothing runs out and nothing is on its way back within the range. It says that quotas last only
-// for those the engine judged; a wallet, or ZCode's count alone, has no quota of a plan to judge.
+// for those the engine judged. A wallet, an uncapped amount or ZCode's count alone has no quota of a plan to judge.
 func (b *builder) calm(list []member) (sentence, note rows.Text) {
-	plans := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.api() || m.countOnly })
+	plans := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return m.api() || m.countOnly || m.currentUsageOnly() })
 	current := slices.DeleteFunc(slices.Clone(plans), func(m member) bool { return !m.current() })
 	quiet := text("7天内没有已知变化", "No known changes in the next 7 days")
 	if b.monthly {

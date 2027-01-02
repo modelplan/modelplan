@@ -406,6 +406,9 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if w.MCPRemaining != nil && (w.LimitKey != "mcp" || w.RemainingPercent == nil || *w.MCPRemaining < 0) {
 			return fail("MCP remaining")
 		}
+		if w.UsedCredits != nil && (w.Role != RoleMonthly || w.LimitKey != "credits" || w.RemainingPercent != nil || finite(w.UsedCredits, 0, 1e9) == nil) {
+			return fail("usedCredits")
+		}
 		for _, at := range []*time.Time{w.ResetsAt, w.ExpiresAt, w.ObservedAt, w.ValidUntil, w.DisplayUntil, w.NextChangeAt} {
 			if at != nil && !validTime(at) {
 				return fail("window time")
@@ -418,7 +421,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		if !reflect.DeepEqual(until, w.ValidUntil) {
 			return fail("window validity")
 		}
-		current := a.ValueState == ValueStateCurrent && w.RemainingPercent != nil && w.ValidUntil != nil && in.Now.Before(*w.ValidUntil)
+		current := a.ValueState == ValueStateCurrent && w.hasValue() && w.ValidUntil != nil && in.Now.Before(*w.ValidUntil)
 		if w.Current != current {
 			return fail("window current")
 		}
@@ -439,7 +442,7 @@ func validateAccount(in Input, tool string, a Account, declared string, refs map
 		default:
 			return fail("window display end")
 		}
-		if w.DisplayUntil != nil && !in.Now.Before(*w.DisplayUntil) && w.RemainingPercent != nil {
+		if w.DisplayUntil != nil && !in.Now.Before(*w.DisplayUntil) && w.hasValue() {
 			return fail("window shown past its display deadline")
 		}
 		if !reflect.DeepEqual(w.NextChangeAt, windowNextChange(w, in.Now)) {
@@ -601,6 +604,9 @@ func validateSummaryTable(out Projection) error {
 // compiledLabel reports whether this window may carry this label: the compiled one for its role and limit, or a safe
 // name one of the input windows carried.
 func compiledLabel(in Input, w Window, label Text) bool {
+	if w.Role == RoleMonthly && w.LimitKey == "credits" && w.RemainingPercent == nil && label == monthlyCreditsLabel {
+		return true
+	}
 	if windowLabel(w.Role, w.DurationSeconds, w.LimitKey, w.ModelScope, "") == label {
 		return true
 	}

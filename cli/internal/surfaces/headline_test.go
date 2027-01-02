@@ -10,6 +10,56 @@ import (
 	"github.com/modelplan/modelplan/cli/internal/rows"
 )
 
+func TestGlanceMonthlyCreditsWithoutLimit(t *testing.T) {
+	noLimit := text("未报告上限", "No limit reported")
+	for _, tc := range []struct {
+		name string
+		want rows.Text
+	}{
+		{"only", noLimit},
+		{"large", noLimit},
+		{"one", noLimit},
+		{"mixed", text("现在都用不了", "Nothing usable right now")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := sceneNamed(t, "monthly-credits-"+tc.name)
+			g := s.Surfaces.Glance
+			if g.Sentence != tc.want || g.Note != (rows.Text{}) {
+				t.Errorf("sentence %+v, note %+v, want %+v", g.Sentence, g.Note, tc.want)
+			}
+			if row := g.Rows[0]; row.Value != same("—") || row.Lane != nil {
+				t.Errorf("amount without a limit: %+v", row)
+			}
+			verdict := s.Projection.Rows[0].Accounts[0].QuotaDisplay[0]
+			if verdict.Available || verdict.ReadingUsable || verdict.State == rows.QuotaStateUsedUp {
+				t.Errorf("amount counted as a limit: %+v", verdict)
+			}
+			if tc.name == "mixed" {
+				if len(g.Rows) != 2 || s.Projection.Rows[1].Accounts[0].QuotaDisplay[0].State != rows.QuotaStateUsedUp {
+					t.Error("the second subscription must have an exhausted limit")
+				}
+			}
+		})
+	}
+}
+
+func TestGlanceMonthlyCreditsLeaveOtherLimitsToSpeak(t *testing.T) {
+	amount := plan("codex", rows.WindowInput{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(hour)})
+	for _, other := range []sub{lasting("claude"), plan("claude", week(0, day))} {
+		want := at(project(other), now).Glance
+		got := at(project(amount, other), now).Glance
+		if got.Sentence != want.Sentence || got.Note != want.Note {
+			t.Errorf("beside %+v: got %+v / %+v, want %+v / %+v", other, got.Sentence, got.Note, want.Sentence, want.Note)
+		}
+	}
+	p := project(amount)
+	for _, expiry := range at(p, now).GlanceExpiries {
+		if expiry.Glance.Sentence == text("未报告上限", "No limit reported") {
+			t.Errorf("still saying no limit after the reading changed at %s", expiry.At)
+		}
+	}
+}
+
 func TestGlanceSpentPlanBesideFailedWallet(t *testing.T) {
 	plan := sub{tool: "codex", windows: []rows.WindowInput{noReset(week(0, hour))}}
 	failed := wallet
