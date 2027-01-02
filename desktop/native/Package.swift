@@ -13,6 +13,7 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .library(name: "ModelPlanSelection", targets: ["ModelPlanSelection"]),
     .library(name: "ModelPlanCockpitShell", targets: ["ModelPlanCockpitShell"]),
     .library(name: "ModelPlanField", targets: ["ModelPlanField"]),
+    .library(name: "WindowTestObserver", targets: ["WindowTestObserver"]),
     .executable(name: "ModelPlanWindowProbe", targets: ["ModelPlanWindowProbe"]),
     .executable(name: "ModelPlanCommunity", targets: ["ModelPlanCommunity"]),
 ], dependencies: [
@@ -25,11 +26,13 @@ let package = Package(name: "ModelPlanNative", platforms: [.macOS(.v14)], produc
     .package(path: "../../clients/swift/ModelPlanEngineStoreCore"),
 ], targets: [
     .target(name: "ModelPlanCore"),
+    // Only test targets link this product. The observer registers at bundle load.
+    .target(name: "WindowTestObserver", path: "WindowTestObserver"),
     .testTarget(name: "ModelPlanAppCLIContractTests", dependencies: ["ModelPlanCore"], path: "AppCLIContractTests"),
     .target(name: "ModelPlanAssembly", dependencies: ["ModelPlanCore", "ModelPlanSelection", "ModelPlanInstruments"]),
     .testTarget(name: "ModelPlanAssemblyTests", dependencies: ["ModelPlanAssembly"], path: "AssemblyTests"),
     .target(name: "ModelPlanShell", dependencies: ["ModelPlanCore"]),
-    .testTarget(name: "ModelPlanShellTests", dependencies: ["ModelPlanShell"], path: "ShellTests"),
+    .testTarget(name: "ModelPlanShellTests", dependencies: ["ModelPlanShell", "WindowTestObserver"], path: "ShellTests"),
     .executableTarget(name: "ModelPlanFieldProbe", dependencies: ["ModelPlanCore", "ModelPlanShell"], path: "FieldProbe"),
     .target(name: "ModelPlanPrimitives", dependencies: ["ModelPlanCore",
             .product(name: "ModelPlanWire", package: "ModelPlanWire")]),

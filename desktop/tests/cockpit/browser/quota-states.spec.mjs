@@ -217,6 +217,24 @@ function registeredHistory(id) {
   return { data, now, range: '7d', scope: data.subscriptions[0].subscriptionRef, hiddenMembers: [] };
 }
 
+/* ---------- a run-out beside an announced reset (#4668) ---------- */
+
+const THU_1600 = '2026-12-24T16:00:00Z';
+const FRI_1600 = '2026-12-25T16:00:00Z';
+/** A row's words as one sentence. */
+const whole = (id, locale) => ROW.get(id)[locale === 'en' ? 'en' : 'zh'];
+/** An announced reset that ends at `through`, for both subscriptions of the Codex plan. */
+function announcedBy(through) {
+  const event = resetEvent('announced', through);
+  event.schedule = { from: after(-360, through), through, precision: 'window' };
+  return event;
+}
+/** The subscription and forecasts of `early`, with an announced reset before its regular one. */
+const beforeAnnouncement = ([subscription, options], through) =>
+  [subscription, { ...options, resetEvents: [announcedBy(through)] }];
+const hoverAndSpeech = async d => flat((await d.page.locator('[data-role=te-screen] :is([title], [aria-label])')
+  .evaluateAll(all => all.flatMap(element => [element.title, element.getAttribute('aria-label') ?? '']))).join(' '));
+
 /* ---------- the states ---------- */
 
 const CHANGE = 'the change after #2501 (issue #3016)';
@@ -224,6 +242,7 @@ const HIDDEN = 'an open question on #3007: what the window hides is still read, 
 const UNREADABLE = 'nobody yet: since #3007 the engine sends no such place, and the page shows what it is sent';
 const both = pr => ({ en: pr, 'zh-CN': pr });
 const en = pr => ({ en: pr });
+const ANNOUNCED_BESIDE_RUN_OUT = both('#4668');
 /** One statement of the All view's fourth column. */
 const column = (id, make) => check('column 4 says it', async d => {
   await d.open(make());
@@ -1343,6 +1362,41 @@ const STATES = {
   ],
   'quota-model-key-comparison': [
     check('the model comparison on Quota', d => modelKeyComparison(d, 'quota', expect), both('#4646')),
+  ],
+  'all-early-announced-reset': [
+    check('column 4 and its hover name both times', async d => {
+      await d.open(overviewOf(beforeAnnouncement(early(2 * 1440), FRI_1600)));
+      const [statementWords, detail, announced] = words('all-early-announced-reset', d.locale);
+      await d.says(statementWords);
+      await d.says(detail);
+      expect(await hoverAndSpeech(d)).toContain(announced);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'one-early-announced-reset': [
+    check('both times beside the window', async d => {
+      await d.open(opened(...beforeAnnouncement(early(2 * 1440), FRI_1600)));
+      for (const clause of words('one-early-announced-reset', d.locale)) await d.says(clause);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'conclusion-run-out-announced-reset': [
+    check('one line with both times', async d => {
+      await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut, resetEvents: [announcedBy(THU_1600)] }));
+      await d.says(fill(whole('conclusion-run-out-announced-reset', d.locale), 'Codex'), LINE);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'run-out-one-announced-reset': [
+    check('the line without a name', async d => {
+      await d.open(opened(runningOut(),
+        { forecasts: { codex: { week: '2026-12-26T11:30:00Z' } }, resetEvents: [announcedBy(THU_1600)] }));
+      await d.says(whole('run-out-one-announced-reset', d.locale), LINE);
+    }, ANNOUNCED_BESIDE_RUN_OUT),
+  ],
+  'run-out-announced-reset-hover': [
+    check('the full sentence in the hover', async d => {
+      await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut, resetEvents: [announcedBy(THU_1600)] }));
+      expect(await hoverAndSpeech(d))
+        .toContain(fill(whole('run-out-announced-reset-hover', d.locale), 'Codex'));
+    }, ANNOUNCED_BESIDE_RUN_OUT),
   ],
 };
 

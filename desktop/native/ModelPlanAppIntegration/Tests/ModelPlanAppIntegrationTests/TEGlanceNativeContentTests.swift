@@ -21,11 +21,10 @@ import XCTest
     override func setUp() async throws {
         routed = []; unread = []; acknowledged = []; wanted = []; settings = 0; managed = 0; reviewed = []
         surface = try Self.scene("normal")
-    }
-
-    override func tearDown() async throws {
-        for glance in opened { glance.handOffToDeck() }
-        opened = []
+        tearDownOnMain { [self] in
+            for glance in opened { glance.handOffToDeck() }
+            opened = []
+        }
     }
 
     private static func scene(_ name: String) throws -> WireSurface {
@@ -76,9 +75,10 @@ import XCTest
         return (glance, try XCTUnwrap(glance.panel))
     }
 
-    /// Yield the main actor so Glance's queued animation completion can enable input.
+    /// Yield the main actor so Glance's queued animation completion can enable input. A nested run loop
+    /// inside a main-actor job cannot drain that queue. Same allowance as TEGlanceWindowTests.
     private func waitFor(_ phase: TEGlanceWindow.Phase, _ glance: TEGlanceWindow, file: StaticString = #filePath, line: UInt = #line) async throws {
-        let deadline = Date().addingTimeInterval(2)
+        let deadline = Date().addingTimeInterval(15)
         while glance.phase != phase, Date() < deadline { try await Task.sleep(for: .milliseconds(20)) }
         XCTAssertEqual(glance.phase, phase, file: file, line: line)
     }

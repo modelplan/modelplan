@@ -79,6 +79,10 @@ func readGlanceRefs(t *testing.T) []glanceRef {
 		ID: "confirmed-reset-no-time", Scene: sceneNames{},
 		Gaps: map[string]int{"a scene": 4573},
 	})
+	// #4668 has no shared scene until the engine names the announced time beside a run-out.
+	for _, id := range []string{"run-out-announced-reset", "run-out-announced-reset-passed"} {
+		out = append(out, glanceRef{ID: id, Scene: sceneNames{}, Gaps: map[string]int{"a scene": 4668}})
+	}
 	return out
 }
 
@@ -547,6 +551,17 @@ func glanceFacts(t *testing.T) map[string][]glanceFact {
 			})
 		})},
 		"confirmed-reset-no-time": {conclusion(longName(words("confirmed-reset-no-time", "")[0]))},
+		"run-out-announced-reset": {
+			fact("the warning with the announced time under it", func(s scene) bool {
+				want := words("run-out-announced-reset", "")
+				return reads(glance(s).Sentence, want[0]) && reads(glance(s).Note, want[1])
+			}),
+			anyCell("\"!\" on the cell", func(c wire.SurfaceCell) bool { return c.Mark == wire.SurfaceMarkWarning }),
+		},
+		"run-out-announced-reset-passed": {
+			conclusion(words("run-out-announced-reset-passed", "")[0]),
+			anyCell("\"!\" on the cell", func(c wire.SurfaceCell) bool { return c.Mark == wire.SurfaceMarkWarning }),
+		},
 		"confirmed-reset": {
 			conclusion(longName(confirmed)),
 			fact("the newest confirmation's subscription opens on the Deck", func(s scene) bool {

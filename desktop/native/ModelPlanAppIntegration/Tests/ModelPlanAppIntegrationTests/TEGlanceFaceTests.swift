@@ -262,7 +262,7 @@ import XCTest
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        let lines = face.draw(plate: TECompactPlate(), scale: 2)
+        let lines = TECompactPlate.withFinishedPictures { face.draw(plate: TECompactPlate(), scale: 2) }
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         let kept = ProcessInfo.processInfo.environment["MODELPLAN_GLANCE_SCENE_OUTPUT"].map { URL(fileURLWithPath: $0, isDirectory: true) }
         if let folder = folder ?? kept {

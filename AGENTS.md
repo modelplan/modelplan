@@ -42,7 +42,7 @@ Read the task's current issue/comments before editing and report concrete checks
 
 ## Review guidelines
 
-Report defects introduced by the diff, one finding per defect. Mark a finding [P0] for immediate critical harm or [P1] for a material regression. Both need evidence (a changed line, a reachable input or state, and the wrong outcome) and both block the merge. An issue that looks plausible but that you cannot prove from the diff may be reported as [P2]; P2 findings do not block. Leave style to lint.
+Report defects introduced by the diff, one finding per defect. Mark a finding [P0] for immediate critical harm or [P1] for a material regression. Both need evidence (a changed line, a reachable input or state, and the wrong outcome) and both block the merge. An issue that looks plausible but that you cannot prove from the diff may be reported as [P2]; P2 findings do not block. A compile, link or build setting error that the required build of the same head proves or disproves is reported as [P2], never as [P1]. Leave style to lint.
 
 Before reviewing the code, read the PR body. Verify every invariant it states and every row of its path table against the diff, and check that the diff does what the body says it fixes. Name the stated requirement a finding violates.
 
@@ -51,7 +51,7 @@ Before reviewing the code, read the PR body. Verify every invariant it states an
 - Trace duplicates, migrations, cached tokens, units and reset windows through displayed totals. Flag materially wrong quota, cost or model/provider/plan attribution, unsupported shapes producing plausible numbers, and stale readings presented as current.
 - Flag queue admission when required work failed, was cancelled, is missing or unexpectedly skipped on the combined SHA, or approval belongs to an older head. Flag untrusted code gaining secrets or owner-runner access.
 - Identify the supported consumer or stored record broken by a CLI, wire or on-disk format change.
-- Flag a change that makes the merge gate, a required check or the main build red: workflow and gate files (job conditions, path filters, skip rules, required-check names, matrix and partition changes, runner or permission scope), tests the diff breaks without updating, a compile error at the reviewed head, and a PR-body line the gate rejects.
+- Flag a change that makes the merge gate, a required check or the main build red: workflow and gate files (job conditions, path filters, skip rules, required-check names, matrix and partition changes, runner or permission scope), tests the diff breaks without updating, and a PR-body line the gate rejects.
 - Check backward and forward compatibility of readers and stored data: a published map, schema or key added, removed or renamed; strict readers on older data; older readers on newer data; validation that accepts an invalid key or silently ignores a misspelt one. Name the supported consumer that breaks.
 - Check rollout and ordering constraints: a PR body, plan or linked issue that says what must merge or land first, a hold, or a staged release. Flag a diff that violates that order or ships something half-wired.
 - For UI, window, focus, drag, retry and timing code, trace the state machine on the unusual orders: reopen or close while a transition is pending, reversal of a drag, an app switch the user started, a retry that is dropped, two surfaces visible at once. State the sequence that reaches the wrong state.
