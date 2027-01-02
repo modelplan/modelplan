@@ -84,7 +84,7 @@ for (const [name, hours, state] of [['cards later than 48 h', [49, 200], 'comple
       await expect(list(page).locator('li[data-level=grey]')).toContainText('first expires in 2d 1h');
       await expect(list(page).locator('li:not([data-level=grey])')).toHaveCount(0);
     } else {
-      await expect(list(page)).toContainText('No reminders');
+      await expect(list(page)).toContainText('No alerts');
       await expect(list(page).locator('li')).toHaveCount(0);
     }
   });
