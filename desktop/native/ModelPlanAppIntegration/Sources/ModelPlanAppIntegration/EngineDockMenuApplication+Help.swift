@@ -86,8 +86,7 @@ extension EngineDockMenuApplication {
         composition.dock.revealForUser(highlight: highlight)
         return true
     }
-    /// The status menu's Find line. Find moves and saves nothing; while the lifecycle is paused it
-    /// cannot run, so the line gets no action and the menu shows it disabled.
+    /// The status menu's Find line, which runs whenever the Quota Bar is switched on, paused readings too.
     func addingStatusFind(to actions: [SurfaceMenu.Key: () -> Void], offered: Bool) -> [SurfaceMenu.Key: () -> Void] {
         guard offered else { return actions }
         var actions = actions
@@ -99,17 +98,21 @@ extension EngineDockMenuApplication {
     }
     /// D56 Find Quota Gauges, from the status menu, the shortcut or the end of first run. The
     /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
-    /// display dims. Afterwards the normal auto-collapse rules apply again.
+    /// display dims. Afterwards the normal auto-collapse rules apply again. It runs while readings are
+    /// paused too (#4671): a bar that the pause took off screen comes back, stating the pause.
     func findQuotaWidget() {
-        guard !terminating, !lifecyclePaused, composition.dock.canPresentForHelp, settings.editor.snapshot != nil else { return }
+        // Before the first run is done there is no bar to find, paused or not.
+        guard !terminating, !setupActive, !onboardingUnresolved, lifecyclePaused || composition.dock.canPresentForHelp,
+              settings.editor.snapshot != nil else { return }
         spotlight.run(reduceMotion: { [weak self] in
             // The effective setting already folds in the system's Reduce Motion.
             self?.composition.latestSettings?.effective.reduceMotion ?? true
         }, prepare: { [weak self] in
-            guard let self, !self.terminating, !self.lifecyclePaused else { return false }
+            guard let self, !self.terminating else { return false }
+            if self.lifecyclePaused, !self.composition.dock.canPresentForHelp { self.allowDockPresentation(forFind: true) }
             return await self.showDockForHelp(highlight: false)
         }, target: { [weak self] in
-            guard let self, !self.terminating, !self.lifecyclePaused else { return nil }
+            guard let self, !self.terminating else { return nil }
             return self.composition.dock.spotlightTarget
         }, silhouette: { [weak self] target in
             self?.composition.dock.spotlightSilhouette(for: target)

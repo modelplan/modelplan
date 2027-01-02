@@ -1141,10 +1141,10 @@ struct StatusNoticePresentation {
         lifecycleState?.osGateOpen ?? true
     }
 
-    func allowDockPresentation() {
-        // No Quota Gauges before the first run was shown.
-        guard settingsAvailable, !onboardingUnresolved, !setupActive,
-              !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
+    func allowDockPresentation(forFind: Bool = false) {
+        // No Quota Gauges before the first run was shown. Find (#4671) also brings back a paused bar, which shows no reading.
+        guard forFind || settingsAvailable, !onboardingUnresolved, !setupActive,
+              forFind || !lifecycleEverReady || !lifecyclePaused || composition.holdsReading else { return }
         composition.dock.setPresentationAllowed(true)
         interactionBinding?.start()
     }
@@ -1336,8 +1336,8 @@ struct StatusNoticePresentation {
     }
     func performShortcut(_ action: ShortcutAction) {
         guard teStatusInputOwner == nil, NSApp?.keyWindow?.sheetParent == nil, NSApp?.modalWindow == nil else { return }
-        // WP-17: the open-cockpit shortcut keeps its open during the launch pause like every other open entry.
-        guard !terminating, !lifecyclePaused || (action == .openCockpit && inLaunchPause) else { return }
+        // WP-17: the open-cockpit shortcut keeps its open during the launch pause like every other open entry. Find runs in every pause (#4671).
+        guard !terminating, !lifecyclePaused || action == .toggleDock || inLaunchPause else { return }
         switch action {
         case .openCockpit: openDeckEntry()
         // D56: the SET-9-05 widget slot is the Find Quota Gauges shortcut.
@@ -1995,7 +1995,7 @@ struct StatusNoticePresentation {
         }
         return SurfaceMenu.status(hasUpdate: update != nil, quotaBarOn: widgetShown,
                                   recovery: lifecyclePaused ? recovery : nil, problem: problem).items(
-            language: language, actions: addingStatusFind(to: actions, offered: available && widgetShown), checked: [.showQuotaBar: widgetShown], update: update)
+            language: language, actions: addingStatusFind(to: actions, offered: widgetShown), checked: [.showQuotaBar: widgetShown], update: update)
     }
     private func applyMenuNotice(_ notice: DockNotice?, first: Bool) {
         let pulse: CABasicAnimation? = first ? CABasicAnimation(keyPath: "opacity") : nil

@@ -100,16 +100,15 @@ import ModelPlanDock
         }.joined()
     }
 
-    /// Paused, Find cannot run: with the bar switched on its line stays and is disabled.
+    /// Paused, Find still runs: with the bar switched on its line stays and is enabled.
     func testPausedStatusMatchesTheBilingualMenuTable() throws {
         for barOn in [true, false] {
             let surface = SurfaceMenu.status(hasUpdate: false, quotaBarOn: barOn, recovery: EngineRowsText.paused)
-            var disabled: Set<SurfaceMenu.Key> = [.recovery, .refresh, .openDeck, .openGlance, .settings, .help]
-            if barOn { disabled.insert(.findQuotaBar) }
+            let disabled: Set<SurfaceMenu.Key> = [.recovery, .refresh, .openDeck, .openGlance, .settings, .help]
             for language in [SettingsLanguage.english, .chinese] {
                 let component = DockSliverMenu(labels: [:], handlers: [:])
                 component.replace(with: surface.items(language: language, actions: [
-                    .showQuotaBar: {}, .about: {}, .feedback: {}
+                    .showQuotaBar: {}, .findQuotaBar: {}, .about: {}, .feedback: {}
                 ], checked: [.showQuotaBar: barOn]))
                 _ = try Self.checkedRows(component.menu, surface: surface, language: language,
                                          disabled: disabled, tick: barOn ? .showQuotaBar : nil)

@@ -5,6 +5,7 @@ import ModelPlanDock
 import ModelPlanSettings
 import ModelPlanEngineClient
 import ModelPlanEngineStore
+import ModelPlanShell
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
@@ -113,8 +114,9 @@ private actor D56SyntheticEngine: EngineClient {
         return app
     }
 
-    private func start(_ app: EngineDockMenuApplication, reduceMotion: Bool = false, presented: Bool = true) async throws {
-        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(),
+    private func start(_ app: EngineDockMenuApplication, reduceMotion: Bool = false, presented: Bool = true,
+                       locks: NotificationCenter = NotificationCenter()) async throws {
+        app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: locks,
                            displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         try await wait { !app.lifecyclePaused }
         var environment = SettingsEnvironment(); environment.reduceMotion = reduceMotion
@@ -503,6 +505,35 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.dockDisplayID, "second", "the saved display is kept")
         try await wait { app.spotlight.phase == .idle }
         try await wait { dock.edgePresentation?.state == .sliver }
+    }
+
+    /// Find runs while readings are paused: the pause took the bar off screen, and Find brings it back stating the
+    /// pause, with no reading. The line is enabled and the shortcut does the same.
+    func testD56FindRunsWhileReadingsArePaused() async throws {
+        let locks = NotificationCenter(), registrar = D56ShortcutRegistrar()
+        let app = try await make(profile(), registrar: registrar)
+        try await start(app, locks: locks)
+        let editor = app.settingsHost.application.editor
+        try await editor.commit(SettingsB21Edit.shortcut(.toggleDock, ShortcutChord("K", modifiers: [.command, .option])))
+        let dock = app.composition.dock
+        try await wait { dock.edgePresentation?.state == .sliver }
+        locks.post(name: SystemEvents.screenLockedNotification, object: nil)
+        try await wait { app.lifecyclePaused && !dock.presentationPermittedForChecks }
+        XCTAssertFalse(dock.presentationSuspendedForChecks, "the pause took the bar off screen")
+
+        try await chooseFind(app)
+        try await wait { app.spotlight.phase == .shown }
+        XCTAssertTrue(dock.presentationSuspendedForChecks, "on screen and held by the pause")
+        XCTAssertEqual(dock.edgePresentation?.state, .expanded)
+        XCTAssertEqual(try surface(app).shown?.displayID, "primary")
+        XCTAssertEqual(try XCTUnwrap(try dock.emptyCardContent()).rows.map(\.value), ["Readings paused"])
+        XCTAssertEqual(app.composition.presentedContent.snapshot.inputs.count, 0, "no reading comes back")
+        try await wait { app.spotlight.phase == .idle }
+        XCTAssertEqual(app.spotlight.lastEnd, .timeout)
+
+        registrar.onPress?(.toggleDock)
+        try await wait { app.spotlight.phase == .shown }
+        XCTAssertEqual(app.spotlight.shownCount, 2)
     }
 
     func testD56ReduceMotionDimsAndRestoresWithoutFades() async throws {

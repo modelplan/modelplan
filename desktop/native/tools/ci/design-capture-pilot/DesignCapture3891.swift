@@ -258,7 +258,7 @@ extension CommunityCockpitEntryTests {
             // This capture's profile has the Quota Bar on, so both pictures show Find Quota Bar.
             surface = .status(hasUpdate: false, quotaBarOn: true, recovery: paused ? EngineRowsText.paused : nil)
             tick = .showQuotaBar
-            if paused { disabled = [.recovery, .refresh, .openDeck, .openGlance, .findQuotaBar, .settings, .help] }
+            if paused { disabled = [.recovery, .refresh, .openDeck, .openGlance, .settings, .help] }
         case .app:
             menu = try XCTUnwrap(app.applicationMenu.items.first?.submenu)
             surface = .application

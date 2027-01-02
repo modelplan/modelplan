@@ -207,6 +207,26 @@ private actor RestartingEngine: EngineClient {
         XCTAssertEqual(shown(app), [])
     }
 
+    /// #4671: with no reading to hold, the pause takes the bar off screen. The menu's Find line brings it back.
+    func testFindShowsTheBarAfterAnAdvancedFloorClearedItsReadings() async throws {
+        let r = try await start(try twoAccounts()), app = r.app
+        let dock = app.composition.dock
+        await r.engine.lose()
+        await r.engine.relaunch(generation: 2)
+        XCTAssertTrue(app.lifecyclePaused)
+        XCTAssertFalse(dock.presentationPermittedForChecks)
+
+        let menu = try XCTUnwrap(app.liveStatusMenu)
+        func find() -> NSMenuItem? { menu.items.first { $0.accessibilityIdentifier() == "status.findQuotaWidget" } }
+        try await until("the paused menu keeps Find enabled") { find()?.isEnabled == true }
+        let item = try XCTUnwrap(find())
+        menu.performActionForItem(at: menu.index(of: item))
+        try await until("Find dims around the paused bar") { app.spotlight.phase == .shown }
+        XCTAssertTrue(dock.presentationSuspendedForChecks)
+        XCTAssertEqual(members(app), [], "no cleared reading comes back")
+        XCTAssertEqual(shown(app), [])
+    }
+
     func testRevokeWhileAsleep() async throws {
         let r = try await start(try twoAccounts()), app = r.app
         // The child dies as the Mac dozes: the reading is kept, stale, only while the OS gate is open.
