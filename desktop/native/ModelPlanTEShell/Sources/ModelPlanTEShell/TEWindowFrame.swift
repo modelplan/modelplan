@@ -390,16 +390,11 @@ import ModelPlanShellInterface
 
   func tableView(_ tableView: NSTableView, viewFor column: NSTableColumn?, row: Int) -> NSView? {
     let name = titles[parts[row].id] ?? parts[row].id
-    let cell = SettingsSidebarCell()
-    let icon = SettingsSidebarIcon(frame: NSRect(x: 19, y: 7, width: 16, height: 16))
-    icon.image = NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil)
-    icon.setAccessibilityElement(false)
+    let cell = SettingsSidebarCell(symbol: NSImage(systemSymbolName: symbols[row], accessibilityDescription: nil))
     let label = systemLabel(name, size: 13)
     label.frame = NSRect(x: 42, y: 6, width: 114, height: 18)
-    cell.addSubview(icon)
     cell.addSubview(label)
     cell.textField = label
-    cell.imageView = icon
     cell.setAccessibilityLabel(name)
     return cell
   }
@@ -409,20 +404,58 @@ import ModelPlanShellInterface
   }
 }
 
-/// The icon takes the row's colour as it is. Blended with the sidebar's material, the white of a selected row all but
+/// The selected row's icon takes the row's colour as it is. Blended with the sidebar's material, its white all but
 /// vanishes into the highlight in light appearance.
-@MainActor private final class SettingsSidebarIcon: NSImageView {
+@MainActor private final class SettingsSidebarSelectedIcon: NSImageView {
   override var allowsVibrancy: Bool { false }
 }
 
 /// Measured from the top, like the highlight, so the taller row with the group gap keeps them together.
 @MainActor private final class SettingsSidebarCell: NSTableCellView {
   override var isFlipped: Bool { true }
+
+  /// One view for each state, so that neither changes its answer about vibrancy. An unselected row has the system's own.
+  private let plainIcon = NSImageView()
+  private let selectedIcon = SettingsSidebarSelectedIcon()
+
+  init(symbol: NSImage?) {
+    super.init(frame: .zero)
+    for icon in [plainIcon, selectedIcon] {
+      icon.frame = NSRect(x: 19, y: 7, width: 16, height: 16)
+      icon.image = symbol
+      icon.setAccessibilityElement(false)
+      addSubview(icon)
+    }
+    show(selected: false)
+  }
+
+  required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+  func show(selected: Bool) {
+    plainIcon.isHidden = selected
+    selectedIcon.isHidden = !selected
+    imageView = selected ? selectedIcon : plainIcon
+  }
 }
 
 @MainActor final class SettingsSidebarRow: NSTableRowView {
   // With the list's own highlight off, AppKit does not redraw a row whose selection changes.
-  override var isSelected: Bool { didSet { needsDisplay = true } }
+  override var isSelected: Bool {
+    didSet {
+      showSelectionOnIcon()
+      needsDisplay = true
+    }
+  }
+
+  /// A row can be selected before its cell arrives.
+  override func didAddSubview(_ subview: NSView) {
+    super.didAddSubview(subview)
+    showSelectionOnIcon()
+  }
+
+  private func showSelectionOnIcon() {
+    for case let cell as SettingsSidebarCell in subviews { cell.show(selected: isSelected) }
+  }
 
   var showsKeyboardFocus: Bool {
     guard isSelected, let table = superview as? SettingsSidebarTable else { return false }

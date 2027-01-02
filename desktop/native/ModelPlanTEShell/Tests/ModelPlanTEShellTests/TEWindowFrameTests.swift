@@ -223,7 +223,8 @@ final class TEWindowFrameTests: XCTestCase {
       let row = try XCTUnwrap(table.rowView(atRow: index, makeIfNecessary: true) as? SettingsSidebarRow)
       let cell = try XCTUnwrap(table.view(atColumn: 0, row: index, makeIfNecessary: true) as? NSTableCellView)
       row.layoutSubtreeIfNeeded()
-      XCTAssertFalse(try XCTUnwrap(cell.imageView).allowsVibrancy, "row \(index): a selected icon stays readable in light")
+      XCTAssertEqual(try XCTUnwrap(cell.imageView).allowsVibrancy, index != table.selectedRow,
+                     "row \(index): the selected icon alone leaves the vibrancy")
       for view in [try XCTUnwrap(cell.textField) as NSView, try XCTUnwrap(cell.imageView)] {
         XCTAssertEqual(row.convert(view.bounds, from: view).midY, row.selectionRect.midY, accuracy: 0.5, "row \(index)")
       }
@@ -254,12 +255,26 @@ final class TEWindowFrameTests: XCTestCase {
     let rows = try (0..<table.numberOfRows).map {
       try XCTUnwrap(table.rowView(atRow: $0, makeIfNecessary: true) as? SettingsSidebarRow)
     }
+    let cells = try (0..<table.numberOfRows).map {
+      try XCTUnwrap(table.view(atColumn: 0, row: $0, makeIfNecessary: true) as? NSTableCellView)
+    }
+    // The selected icon alone leaves the sidebar's vibrancy. Every other keeps it, also once it loses the selection.
+    func checkIcons(selected: Int) {
+      for (index, cell) in cells.enumerated() {
+        let shown = cell.subviews.compactMap { $0 as? NSImageView }.filter { !$0.isHidden }
+        XCTAssertEqual(shown.count, 1, "row \(index)")
+        XCTAssertEqual(shown.first?.allowsVibrancy, index != selected, "row \(index) with row \(selected) selected")
+        XCTAssertTrue(shown.first === cell.imageView, "row \(index): the row's colour goes to the icon on screen")
+      }
+    }
+    checkIcons(selected: 0)
     func move(from old: Int, to new: Int, _ change: () throws -> Void) rethrows {
       for row in rows { row.needsDisplay = false }
       try change()
       XCTAssertTrue(rows[old].needsDisplay, "the old row \(old) is drawn again")
       XCTAssertTrue(rows[new].needsDisplay, "the new row \(new) is drawn again")
       XCTAssertEqual(rows.indices.filter { rows[$0].isSelected }, [new])
+      checkIcons(selected: new)
     }
     move(from: 0, to: 6) { frame.selectSection("section-diag") }
     move(from: 6, to: 4) { table.selectRowIndexes(IndexSet(integer: 4), byExtendingSelection: false) }
