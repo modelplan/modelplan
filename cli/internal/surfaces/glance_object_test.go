@@ -392,8 +392,9 @@ func TestGlanceTightAnnouncedReset(t *testing.T) {
 		t.Errorf("elapsed midpoint: %+v", line(got))
 	}
 	spent := project(sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}})
-	if got := line(at(spent, now, told(e)).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {
-		t.Errorf("used up: %+v", got)
+	covered := tableFacts(t, "used-up", "", "{名称}", "Codex", "{name}", "Codex")[3]
+	if got := line(at(spent, now, told(e)).Glance); got != covered {
+		t.Errorf("used up: %+v, want %+v", got, covered)
 	}
 	e.Arrivals[0].State = "arrived"
 	if got := line(at(p, now, told(e)).Glance); got != line(at(p, now).Glance) {
@@ -416,7 +417,9 @@ func TestGlanceIdentifiesTheSelectedAnnouncement(t *testing.T) {
 		want   string
 	}{
 		{"earliest", lasting("codex"), []rows.ResetEvent{later, first}, first.ID},
-		{"deadline", sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}}, []rows.ResetEvent{other, tight}, tight.ID},
+		{"deadline", sub{tool: "codex", windows: []rows.WindowInput{tightNoRunOut(week(47, 6*day))}}, []rows.ResetEvent{other, tight}, tight.ID},
+		// #4668: a used-up line says the state of the quota, so it names no announcement that news would retire.
+		{"used-up wait", sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}}, []rows.ResetEvent{other, tight}, ""},
 		{"ordinary return", sub{tool: "codex", windows: []rows.WindowInput{week(0, 2*hour)}}, []rows.ResetEvent{later, first}, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

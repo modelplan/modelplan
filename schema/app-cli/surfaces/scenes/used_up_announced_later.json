@@ -718,23 +718,22 @@
         }
       },
       "sentence": {
-        "en": "Codex back Sun 15:30, announced reset by Fri 16:00",
-        "zh": "Codex 周日 15:30 恢复，官方预告 周五 16:00 前重置"
+        "en": "Codex back Sun 15:30",
+        "zh": "Codex 周日 15:30 恢复"
       },
       "note": {
-        "en": "(if it covers your account)",
-        "zh": "（如果包含你的账号）"
+        "en": "",
+        "zh": ""
       },
       "subject": {
         "memberId": "0000000000000001",
-        "resetEventId": "announced-codex",
         "name": {
           "en": "Codex",
           "zh": "Codex"
         },
         "rest": {
-          "en": " back Sun 15:30, announced reset by Fri 16:00",
-          "zh": " 周日 15:30 恢复，官方预告 周五 16:00 前重置"
+          "en": " back Sun 15:30",
+          "zh": " 周日 15:30 恢复"
         },
         "mark": "none",
         "spoken": {
@@ -971,14 +970,14 @@
             "bands": [
               {
                 "usable": false,
-                "until": "2026-12-18T08:00:00Z",
+                "until": "2026-12-20T07:30:00Z",
                 "time": {
-                  "en": "Fri 16:00",
-                  "zh": "五 16:00"
+                  "en": "Sun 15:30",
+                  "zh": "日 15:30"
                 },
                 "timeShort": {
-                  "en": "Fri 16:00",
-                  "zh": "五 16:00"
+                  "en": "Sun 15:30",
+                  "zh": "日 15:30"
                 }
               },
               {
@@ -1096,14 +1095,14 @@
             "bands": [
               {
                 "usable": false,
-                "until": "2026-12-18T08:00:00Z",
+                "until": "2026-12-20T07:30:00Z",
                 "time": {
-                  "en": "Fri 16:00",
-                  "zh": "五 16:00"
+                  "en": "Sun 15:30",
+                  "zh": "日 15:30"
                 },
                 "timeShort": {
-                  "en": "Fri 16:00",
-                  "zh": "五 16:00"
+                  "en": "Sun 15:30",
+                  "zh": "日 15:30"
                 }
               },
               {

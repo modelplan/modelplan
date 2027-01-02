@@ -1,1 +1,1 @@
-When a reset has been announced and your account's reading shows it has not arrived yet, the Glance keeps the run-out warning and names the announced time under it, the time strip ends the wait there, and a date-only announcement is named by its day.
+When a reset has been announced and your account's reading shows it has not arrived yet, the Glance keeps the run-out warning and names the announced time under it, and a used-up quota counts down to that time once it is at most a day ahead, with the condition that it covers your account.

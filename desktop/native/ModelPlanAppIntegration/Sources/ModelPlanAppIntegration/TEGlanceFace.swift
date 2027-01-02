@@ -33,8 +33,6 @@ import ModelPlanWire
             let key = DockNewsClock.key(eventID: identity.id, status: event.status)
             return !clock.isLive(key, anchor: identity.anchor, at: now)
         }
-        // A used-up quota's return is not news: the strip ends its wait at the announced time these words name, so they stay.
-        if subject.rest.en.contains(WireCatalogue.sentence("glance.conditionalResetSeparator", locale: "en")!) { return false }
         if let id = subject.resetEventId {
             guard let event = events.first(where: { $0.id == id && $0.status == "announced" }) else { return true }
             return retired(event)
@@ -45,6 +43,8 @@ import ModelPlanWire
             let confirmed = events.filter { $0.status == "confirmed" && anchor($0) <= now }
             return confirmed.max { anchor($0) < anchor($1) }.map(retired) ?? false
         }
+        // A used-up quota's line names no announcement: it says the state of the quota, not news, so a look keeps it.
+        if subject.rest.en.hasPrefix(WireCatalogue.sentence("glance.announcedResetBy", locale: "en")!) { return false }
         guard subject.rest.en.contains(WireCatalogue.sentence("glance.announcedReset", locale: "en")!) else { return false }
         let settled = Set(events.compactMap(\.confirms))
         let announced = events.filter {

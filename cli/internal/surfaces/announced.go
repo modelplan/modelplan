@@ -106,13 +106,94 @@ func (b *builder) reset(m member, w *rows.Window) (*time.Time, *rows.ResetEvent)
 	return at, by
 }
 
-// announcedReturn is the announcement that may bring a used-up subscription back before its regular return, and the
-// latest moment it names; nil for a reading that is not current.
-func (b *builder) announcedReturn(m *member) (*time.Time, *rows.ResetEvent) {
-	if !m.current() || m.blocker == nil || m.returnsAt == nil {
-		return nil, nil
+// wait is the reset a used-up window is waited for (#4668): an announced time that is at most a day ahead, and then the
+// announcement it follows, else the regular one. A reading that is not current follows no announcement.
+func (b *builder) wait(m member, w *rows.Window) (*time.Time, *rows.ResetEvent) {
+	if !m.current() {
+		return w.ResetsAt, nil
 	}
-	return b.reset(*m, m.blocker)
+	at, by := b.reset(m, w)
+	if by == nil {
+		return at, nil
+	}
+	b.wake(at.Add(-deadline.Lead))
+	if at.Sub(b.in.Now) > deadline.Lead {
+		return w.ResetsAt, nil
+	}
+	return at, by
+}
+
+// usedUpReturn is when a used-up subscription is back: the last of the waits of what is used up, and the announcement
+// that moved it, nil where it is the regular return. It is unknown while one of them has no reset ahead.
+func (b *builder) usedUpReturn(m member) (*time.Time, *rows.ResetEvent) {
+	if m.blocker == nil || m.returnsAt == nil {
+		return m.returnsAt, nil
+	}
+	var last *time.Time
+	var moved *rows.ResetEvent
+	for _, w := range m.plan() {
+		if *w.RemainingPercent > 0 || w.Full {
+			continue
+		}
+		at, by := b.wait(m, w)
+		if at != nil && (last == nil || at.After(*last)) {
+			last = at
+		}
+		if w == m.blocker {
+			moved = by
+		}
+	}
+	if last == nil || !last.Before(*m.returnsAt) {
+		return m.returnsAt, nil
+	}
+	return last, moved
+}
+
+// announcedWait is the announced time that a used-up subscription waits for, as its line, its hover and its speech
+// write it; false for the regular return. Where another used-up quota resets later by itself, the words still name the
+// announcement, whose condition that return hangs on.
+func (b *builder) announcedWait(m member) (rows.Text, bool) {
+	if _, moved := b.usedUpReturn(m); moved == nil {
+		return rows.Text{}, false
+	}
+	at, by := b.reset(m, m.blocker)
+	return b.latestTime(*at, by), true
+}
+
+// endingAtWait is a used-up window as it is drawn: a copy that ends at its wait where that is an announced time, and
+// the announcement it follows; else the window itself.
+func (b *builder) endingAtWait(m member, w *rows.Window) (*rows.Window, *rows.ResetEvent) {
+	if w == nil || w.RemainingPercent == nil || *w.RemainingPercent > 0 || w.Full || w.OneTime {
+		return w, nil
+	}
+	at, by := b.wait(m, w)
+	if by == nil {
+		return w, nil
+	}
+	moved := *w
+	moved.ResetsAt = at
+	return &moved, by
+}
+
+// counted is a used-up member as its Glance row counts it: where an announced reset moves its return, its cells, its
+// needle and its words count to the same time as its lane. Otherwise every time stays regular, because the row's hover
+// and speech would say no condition.
+func (b *builder) counted(m member) member {
+	until, moved := b.usedUpReturn(m)
+	if moved == nil {
+		return m
+	}
+	m.returnsAt = until
+	window, _ := b.endingAtWait(m, m.window)
+	short, long := window, window
+	if m.short != m.window {
+		short, _ = b.endingAtWait(m, m.short)
+	}
+	if m.long != m.window {
+		long, _ = b.endingAtWait(m, m.long)
+	}
+	m.window, m.short, m.long = window, short, long
+	return m
 }
 
 // latestTime is the latest moment an announcement names, as the sentence writes it; of a date only the day.

@@ -289,7 +289,7 @@ func (b *builder) outages(m member) []outage {
 	list := []outage{}
 	var blocked *time.Time // until when a used-up quota blocks the subscription
 	if m.blocker != nil {
-		until, by := b.usedUpUntil(m)
+		until, by := b.usedUpReturn(m)
 		list = append(list, outage{until: until, by: by})
 		if until == nil {
 			return list
@@ -333,24 +333,6 @@ func (b *builder) runOutOutage(m member, w *rows.Window, from *time.Time) outage
 		return outage{from: from, until: at, by: by}
 	}
 	return outage{from: from, until: w.ResetsAt}
-}
-
-// usedUpUntil is when a used-up subscription is back on the strip. The one whose announced time the conclusion names
-// waits for the last of the effective resets of what is used up (#4668); any other keeps its regular return, as read,
-// so that no lane writes an announced time without its condition.
-func (b *builder) usedUpUntil(m member) (until *time.Time, by *rows.ResetEvent) {
-	if m.id != b.announcedBack {
-		return m.returnsAt, nil
-	}
-	for _, w := range m.plan() {
-		if *w.RemainingPercent > 0 || w.Full {
-			continue
-		}
-		if at, announced := b.reset(m, w); at != nil && (until == nil || at.After(*until)) {
-			until, by = at, announced
-		}
-	}
-	return until, by
 }
 
 // days label the strip: "now" at its left edge, then each following day at its local noon. Thirty days name their Mondays.

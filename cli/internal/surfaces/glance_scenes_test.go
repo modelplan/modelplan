@@ -142,17 +142,23 @@ func tableScenes() []scene {
 		{Name: "run_out_announced_window", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedRange("codex", friday1600-day, friday1600)}},
 		{Name: "run_out_announced_date", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedDate("codex", announcedFriday)}},
 		{Name: "run_out_announced_passed", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedPassed("codex")}},
-		// Used up while an announcement moves the reset: the sentence names Claude with the announced time, and its lane waits
-		// for its five-hour reset, which is the later one. Codex beside it keeps its regular return.
+		// Used up with an announced reset within a day: the sentence names Codex with the announced time and its condition,
+		// and its lane ends there. Claude's five hours reset later by themselves, so its lane waits for those.
 		{Name: "used_up_announced", input: []sub{
 			{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(0, 6*day)}},
 			{tool: "claude", windows: []rows.WindowInput{five(0, 2*hour), week(0, 6*day)}}},
 			ResetEvents: []rows.ResetEvent{toldOf("codex", hour), toldOf("claude", hour)}},
-		// The announced time is days ahead: only the subscription the sentence names ends its wait there.
+		// The announced time is more than a day ahead: the sentence, the rows and the lanes keep the regular returns, and the
+		// announcement is its mark on the strip. Once with a used-up subscription as the subject of the sentence, once beside
+		// another's run-out.
 		{Name: "used_up_announced_later", input: []sub{
 			{tool: "codex", windows: []rows.WindowInput{five(62, 3*hour), week(0, friday1530+2*day)}},
 			{tool: "claude", windows: []rows.WindowInput{five(80, 3*hour), week(0, friday1530+3*day)}}},
 			ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600), toldOf("claude", friday1600)}},
+		{Name: "used_up_announced_later_beside", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{five(62, 3*hour), week(0, friday1530+2*day)}},
+			{tool: "claude", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(71, 4*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},
 		// A wait from a near run-out to an announced time, wide enough for the lane to write it.
 		{Name: "run_out_announced_gap", input: []sub{{tool: "codex", windows: []rows.WindowInput{runsOut(week(20, friday1530+2*day), 5*hour)}},
 			lasting("claude")}, ResetEvents: []rows.ResetEvent{toldOf("codex", friday1600)}},

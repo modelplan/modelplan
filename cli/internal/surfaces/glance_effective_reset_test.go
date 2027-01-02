@@ -136,22 +136,26 @@ func TestStripEndsAtTheEffectiveReset(t *testing.T) {
 	runsOutAt, regular := now.Add(friday1530), now.Add(friday1530+2*day)
 	spent := week(0, friday1530+2*day)
 	dated := announcedDate("claude", announcedFriday)
+	today := time.Date(2026, 12, 15, 0, 0, 0, 0, time.FixedZone("local", 8*3600)).UTC()
+	const back, covered = "Claude Code back Sun 15:30", "Claude Code announced reset by "
 	for _, c := range []struct {
 		name   string
 		window rows.WindowInput
 		events []rows.ResetEvent
 		ends   []time.Time
 		said   string // the word where the subscription is back
-		// by is the announced time a used-up quota's sentence gives beside its regular return, as it must to end there.
-		by string
+		// line is the sentence of a used-up quota, which names the time that its lane ends at.
+		line string
 	}{
 		{"run-out, no announcement", earlyWeek, nil, []time.Time{runsOutAt, regular}, "Sun 15:30", ""},
 		{"run-out before the announced reset", earlyWeek, []rows.ResetEvent{toldOf("claude", friday1600)}, []time.Time{runsOutAt, now.Add(friday1600)}, "Fri 16:00", ""},
 		{"run-out after the announced reset stays", earlyWeek, []rows.ResetEvent{toldOf("claude", friday1600-day)}, []time.Time{runsOutAt, regular}, "Sun 15:30", ""},
 		{"run-out, announced date", earlyWeek, []rows.ResetEvent{dated}, []time.Time{runsOutAt, announcedFriday.Add(day)}, "Fri", ""},
-		{"used up, no announcement", spent, nil, []time.Time{regular}, "Sun 15:30", ""},
-		{"used up, announced reset", spent, []rows.ResetEvent{toldOf("claude", friday1600)}, []time.Time{now.Add(friday1600)}, "Fri 16:00", "Fri 16:00"},
-		{"used up, announced date", spent, []rows.ResetEvent{dated}, []time.Time{announcedFriday.Add(day)}, "Fri", "Fri"},
+		{"used up, no announcement", spent, nil, []time.Time{regular}, "Sun 15:30", back},
+		{"used up, announced more than a day ahead", spent, []rows.ResetEvent{toldOf("claude", friday1600)}, []time.Time{regular}, "Sun 15:30", back},
+		{"used up, announced date more than a day ahead", spent, []rows.ResetEvent{dated}, []time.Time{regular}, "Sun 15:30", back},
+		{"used up, announced within a day", spent, []rows.ResetEvent{toldOf("claude", 20*hour)}, []time.Time{now.Add(20 * hour)}, "Wed 06:30", covered + "Wed 06:30"},
+		{"used up, announced date that ends within a day", spent, []rows.ResetEvent{announcedDate("claude", today)}, []time.Time{today.Add(day)}, "today", covered + "today"},
 	} {
 		claude := sub{tool: "claude", windows: []rows.WindowInput{c.window}}
 		// One subscription draws a lane for each window; two draw a lane for each subscription.
@@ -161,12 +165,15 @@ func TestStripEndsAtTheEffectiveReset(t *testing.T) {
 			if !slices.EqualFunc(ends, c.ends, time.Time.Equal) || len(said) == 0 || said[len(said)-1] != c.said {
 				t.Errorf("%s, lane of %s: %v %v, want %v ending %q", c.name, form, ends, said, c.ends, c.said)
 			}
-			if c.by == "" {
+			if c.line == "" {
 				continue
 			}
-			want := "Claude Code back Sun 15:30, announced reset by " + c.by
-			if glance.Sentence.EN != want || glance.Note.EN != "(if it covers your account)" {
-				t.Errorf("%s, sentence over the lane of %s: %q %q, want %q with its condition", c.name, form, glance.Sentence.EN, glance.Note.EN, want)
+			note := ""
+			if strings.HasPrefix(c.line, covered) {
+				note = "(if it covers your account)"
+			}
+			if glance.Sentence.EN != c.line || glance.Note.EN != note || glance.Subject.ResetEventID != nil {
+				t.Errorf("%s, sentence over the lane of %s: %q %q, want %q %q", c.name, form, glance.Sentence.EN, glance.Note.EN, c.line, note)
 			}
 		}
 	}
@@ -177,7 +184,8 @@ func claudeEnds(glance wire.Surface) ([]time.Time, []string) {
 	return bandEnds(lanes[slices.IndexFunc(lanes, func(l wire.SurfaceStripLane) bool { return l.RowID == "claude" })].Lane)
 }
 
-// A used-up wait ends at an announced time only under a sentence that names that time with its condition (#4668).
+// A used-up wait ends at an announced time only when that is at most a day ahead, whichever subscription the sentence is
+// about, and a line about it names that time with its condition (#4668).
 func TestUsedUpReturnAndStripNameTheSameTimes(t *testing.T) {
 	week6 := sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}}
 	kept := week6
@@ -187,7 +195,10 @@ func TestUsedUpReturnAndStripNameTheSameTimes(t *testing.T) {
 	unknown := sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day), noReturn}}
 	month20 := sub{tool: "claude", windows: []rows.WindowInput{month(0, 20*day)}}
 	spentCodex := sub{tool: "codex", windows: []rows.WindowInput{week(0, 2*day)}}
+	soonCodex := sub{tool: "codex", windows: []rows.WindowInput{week(0, 10*hour)}}
 	bothSpent := sub{tool: "claude", windows: []rows.WindowInput{week(0, 2*day), month(0, 20*day)}}
+	announced := text("Claude Code 官方预告 周三 06:30 前重置", "Claude Code announced reset by Wed 06:30")
+	regular := text("Claude Code 周一 10:30 恢复", "Claude Code back Mon 10:30")
 	for _, c := range []struct {
 		name      string
 		subs      []sub
@@ -195,28 +206,25 @@ func TestUsedUpReturnAndStripNameTheSameTimes(t *testing.T) {
 		sentence  rows.Text
 		ends      []time.Duration // of Claude's lane inside the strip
 	}{
-		{"named, more than a day ahead", []sub{week6, lasting("codex")}, 3 * day,
-			text("Claude Code 周一 10:30 恢复，官方预告 周五 10:30 前重置", "Claude Code back Mon 10:30, announced reset by Fri 10:30"), []time.Duration{3 * day}},
-		{"beside a used-up one that is back first", []sub{week6, spentCodex}, 3 * day,
-			text("Codex 周四 10:30 恢复", "Codex back Thu 10:30"), []time.Duration{6 * day}},
+		{"more than a day ahead", []sub{week6, lasting("codex")}, 3 * day, regular, []time.Duration{6 * day}},
+		{"within a day", []sub{week6, lasting("codex")}, 20 * hour, announced, []time.Duration{20 * hour}},
+		{"announced, and back before another used-up one", []sub{week6, spentCodex}, 20 * hour, announced, []time.Duration{20 * hour}},
+		{"beside a used-up one that is back first", []sub{week6, soonCodex}, 20 * hour,
+			text("Codex 20:30 恢复", "Codex back 20:30"), []time.Duration{20 * hour}},
 		{"beside a run-out, more than a day ahead", []sub{week6, runOutBeside[0]}, 3 * day, rows.Text{}, []time.Duration{6 * day}},
-		{"beside a run-out, within a day", []sub{week6, runOutBeside[0]}, hour, rows.Text{}, []time.Duration{6 * day}},
-		{"a kept reading names no announcement", []sub{kept, lasting("codex")}, 3 * day,
-			text("Claude Code 周一 10:30 恢复", "Claude Code back Mon 10:30"), []time.Duration{6 * day}},
-		// The month's return is unknown, so no sentence names a return; the week's lane keeps its own.
-		{"the only one, with an unknown return", []sub{unknown}, 3 * day, rows.Text{}, []time.Duration{6 * day}},
-		{"back past the strip, announced inside it", []sub{month20, lasting("codex")}, 3 * day,
-			text("Claude Code 1月4日 10:30 恢复，官方预告 周五 10:30 前重置", "Claude Code back Jan 4 10:30, announced reset by Fri 10:30"), []time.Duration{3 * day}},
-		{"back and announced past the strip, beside a calm sentence", []sub{month20, lasting("codex")}, 10 * day, rows.Text{}, nil},
+		{"beside a run-out, within a day", []sub{week6, runOutBeside[0]}, hour, rows.Text{}, []time.Duration{hour}},
+		{"a kept reading follows no announcement", []sub{kept, lasting("codex")}, 20 * hour, regular, []time.Duration{6 * day}},
+		// The month's return is unknown, so no line names a return and the announcement is news; the week's own row and
+		// lane keep its wait.
+		{"the only one, with an unknown return", []sub{unknown}, 20 * hour,
+			text("Claude Code 官方公告 周三 06:30 重置", "Claude Code announced reset Wed 06:30"), []time.Duration{20 * hour}},
+		{"back past the strip, announced within a day", []sub{month20, lasting("codex")}, 20 * hour, announced, []time.Duration{20 * hour}},
+		{"back past the strip, announced further ahead", []sub{month20, lasting("codex")}, 3 * day, rows.Text{}, nil},
 		// Its first lane is the week's, which resets before the announced time.
 		{"the only one, back and announced past the strip", []sub{bothSpent}, 10 * day,
-			text("Claude Code 1月4日 10:30 恢复，官方预告 12月25日 10:30 前重置", "Claude Code back Jan 4 10:30, announced reset by Dec 25 10:30"),
-			[]time.Duration{2 * day}},
-		{"back past the strip, announced within a day", []sub{month20, lasting("codex")}, 20 * hour,
-			text("Claude Code 1月4日 10:30 恢复，官方预告 周三 06:30 前重置", "Claude Code back Jan 4 10:30, announced reset by Wed 06:30"), []time.Duration{20 * hour}},
+			text("Claude Code 1月4日 10:30 恢复", "Claude Code back Jan 4 10:30"), []time.Duration{2 * day}},
 	} {
-		event := toldOf("claude", c.announced)
-		glance := at(project(c.subs...), now, told(event)).Glance
+		glance := at(project(c.subs...), now, told(toldOf("claude", c.announced))).Glance
 		ends, _ := claudeEnds(glance)
 		want := []time.Time{}
 		for _, after := range c.ends {
@@ -225,59 +233,79 @@ func TestUsedUpReturnAndStripNameTheSameTimes(t *testing.T) {
 		if !slices.EqualFunc(ends, want, time.Time.Equal) {
 			t.Errorf("%s: waits end %v, want %v", c.name, ends, want)
 		}
-		if c.sentence == (rows.Text{}) {
-			if glance.Note.EN == "(if it covers your account)" {
-				t.Errorf("%s: %q", c.name, glance.Sentence.EN)
-			}
-			continue
-		}
-		if glance.Sentence != c.sentence {
+		named := c.sentence == announced
+		if c.sentence != (rows.Text{}) && glance.Sentence != c.sentence {
 			t.Errorf("%s: %+v, want %+v", c.name, glance.Sentence, c.sentence)
 		}
-		named := strings.Contains(c.sentence.EN, "announced reset")
 		if covered := glance.Note.EN == "(if it covers your account)"; covered != named ||
-			(glance.Subject.ResetEventID != nil) != named {
-			t.Errorf("%s: note %q, event %v", c.name, glance.Note.EN, glance.Subject.ResetEventID)
+			c.sentence == (rows.Text{}) && strings.Contains(glance.Sentence.EN, "announced") ||
+			named && glance.Subject.ResetEventID != nil {
+			t.Errorf("%s: %q, note %q", c.name, glance.Sentence.EN, glance.Note.EN)
 		}
 	}
 }
 
-// The sentence can move to or from a used-up subscription while an answer waits; its lane moves with it.
-func TestGlanceExpiryMovesTheAnnouncedWaitWithTheSentence(t *testing.T) {
-	short := five(42, time.Minute)
+// The row has no room for the condition, so its hover and speech say it whenever a cell counts to an announced time.
+func TestGlanceRowSaysTheConditionOfAnAnnouncedWait(t *testing.T) {
+	said := text("Claude Code 官方预告 周三 06:30 前重置（如果包含你的账号）", "Claude Code announced reset by Wed 06:30 (if it covers your account)")
+	holds := func(got *rows.Text, want rows.Text) bool {
+		return got != nil && strings.Contains(got.EN, want.EN) && strings.Contains(got.ZH, want.ZH)
+	}
+	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}}
+	// One subscription is drawn by window: the row of the week carries the wait, its condition in the hover.
+	near := at(project(claude), now, told(toldOf("claude", 20*hour))).Glance.Single.Windows[0]
+	if near.Detail.EN != "back in 20h" || !holds(near.Tooltip, said) {
+		t.Errorf("one subscription, within a day: %q, %+v", near.Detail.EN, near.Tooltip)
+	}
+	far := at(project(claude), now, told(toldOf("claude", 30*hour))).Glance.Single.Windows[0]
+	if far.Detail.EN != "back in 6d" || far.Tooltip == nil || strings.Contains(far.Tooltip.EN, "announced") {
+		t.Errorf("one subscription, further ahead: %q, %+v", far.Detail.EN, far.Tooltip)
+	}
+	// The five hours reset by themselves after the announced time: the subscription is back then, and still only if the
+	// announcement covers this account.
+	both := sub{tool: "claude", windows: []rows.WindowInput{five(0, 2*hour), week(0, 6*day)}}
+	row := drawnRow(t, at(project(both, lasting("codex")), now, told(toldOf("claude", hour))).Glance, "claude")
+	by := text("Claude Code 官方预告 11:30 前重置（如果包含你的账号）", "Claude Code announced reset by 11:30 (if it covers your account)")
+	if row.Short.Detail.EN != "back in 2h" || row.Long.Detail.EN != "back in 1h" || row.Detail.EN != "back in 2h" ||
+		!holds(row.Tooltip, by) || !holds(&row.Spoken, by) {
+		t.Errorf("the five-hour reset is the last: %q %q %q, %+v, %+v", row.Short.Detail.EN, row.Long.Detail.EN, row.Detail.EN, row.Tooltip, row.Spoken)
+	}
+	// A month whose period began after the announcement cannot say that the reset has not arrived: its own return stands,
+	// and no cell counts to the announced time, which the hover and the speech would not say.
+	monthly := sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day), month(0, 30*day-hour/2)}}
+	row = drawnRow(t, at(project(monthly, lasting("codex")), now, told(toldOf("claude", 20*hour))).Glance, "claude")
+	plain := drawnRow(t, at(project(monthly, lasting("codex")), now).Glance, "claude")
+	if row.Long.Detail != plain.Long.Detail || row.Spoken != plain.Spoken || *row.Tooltip != *plain.Tooltip {
+		t.Errorf("the announcement does not bring it back: %+v, %+v, want %+v, %+v", row.Long.Detail, row.Spoken, plain.Long.Detail, plain.Spoken)
+	}
+}
+
+// An announced reset comes within a day while an answer waits: the row and its lane move with it.
+func TestGlanceExpiryBringsTheAnnouncedWaitWithinADay(t *testing.T) {
+	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}}
+	codex := sub{tool: "codex", windows: []rows.WindowInput{runsOut(five(42, time.Minute), 30*time.Second)}}
+	announced := day + 20*time.Second
+	reply := BuildQuery(Input{Projection: project(claude, codex), Now: now, Zone: time.UTC, Params: params(),
+		ResetEvents: []rows.ResetEvent{toldOf("claude", announced)}})
+	if len(reply.GlanceExpiries) == 0 {
+		t.Fatal("no expiry")
+	}
 	for _, c := range []struct {
-		name          string
-		claude, codex sub
-		before, after []time.Duration
+		name   string
+		glance wire.Surface
+		ends   time.Duration
+		said   bool
 	}{
-		{"to the used-up one", sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}},
-			sub{tool: "codex", windows: []rows.WindowInput{runsOut(short, 30*time.Second)}},
-			[]time.Duration{6 * day}, []time.Duration{3 * day}},
-		{"away from it", sub{tool: "claude", windows: []rows.WindowInput{month(0, 20*day)}},
-			sub{tool: "codex", windows: []rows.WindowInput{short}},
-			[]time.Duration{3 * day}, nil},
+		{"before", reply.Glance, 6 * day, false},
+		{"after", reply.GlanceExpiries[0].Glance, announced, true},
 	} {
-		reply := BuildQuery(Input{Projection: project(c.claude, c.codex), Now: now, Zone: time.UTC, Params: params(),
-			ResetEvents: []rows.ResetEvent{toldOf("claude", 3*day)}})
-		if len(reply.GlanceExpiries) == 0 {
-			t.Fatalf("%s: no expiry", c.name)
-		}
-		after := reply.GlanceExpiries[0].Glance
-		for when, want := range map[string][]time.Duration{"before": c.before, "after": c.after} {
-			glance := reply.Glance
-			if when == "after" {
-				glance = after
-			}
-			times := []time.Time{}
-			for _, d := range want {
-				times = append(times, now.Add(d))
-			}
-			i := slices.IndexFunc(glance.Rows, func(r wire.SurfaceRow) bool { return r.RowID == "claude" })
-			strip, _ := claudeEnds(glance)
-			own, _ := bandEnds(*glance.Rows[i].Lane)
-			if !slices.EqualFunc(strip, times, time.Time.Equal) || !slices.EqualFunc(own, times, time.Time.Equal) {
-				t.Errorf("%s, %s: %q, strip %v, row %v, want %v", c.name, when, glance.Sentence.EN, strip, own, times)
-			}
+		row := drawnRow(t, c.glance, "claude")
+		strip, _ := claudeEnds(c.glance)
+		own, _ := bandEnds(*row.Lane)
+		want := []time.Time{now.Add(c.ends)}
+		if !slices.EqualFunc(strip, want, time.Time.Equal) || !slices.EqualFunc(own, want, time.Time.Equal) ||
+			strings.Contains(row.Spoken.EN, "announced reset by") != c.said || strings.Contains(row.Tooltip.EN, "announced reset by") != c.said {
+			t.Errorf("%s: strip %v, row %v, %q, want %v", c.name, strip, own, row.Spoken.EN, want)
 		}
 	}
 }
@@ -336,9 +364,10 @@ func TestGlanceTightAnnouncedResetOfEveryProvider(t *testing.T) {
 			}
 		}
 	}
-	// A used-up subscription says both its return and the announced time.
+	// A used-up subscription says the announced time in place of its regular return.
 	spent := project(sub{tool: "claude", windows: []rows.WindowInput{week(0, 6*day)}})
-	if got := line(at(spent, now, told(toldOf("claude", soon))).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {
+	want := tableFacts(t, "used-up", "", "{名称}", "Claude Code", "{name}", "Claude Code")[3]
+	if got := line(at(spent, now, told(toldOf("claude", soon))).Glance); got != want {
 		t.Errorf("used up: %+v", got)
 	}
 }

@@ -38,9 +38,6 @@ type builder struct {
 	fixedReadTimes bool
 	// Preview builders keep the clock of the original query.
 	live *builder
-	// announcedBack is the used-up subscription whose return the conclusion gives with an announced time and its
-	// condition. Only its wait on the strip ends at that time (#4668), so the conclusion is written before the lanes.
-	announcedBack string
 }
 
 // readingClock dates observations and schedules their next age change on the live query.
@@ -391,10 +388,16 @@ func (m member) balance() bool {
 }
 
 func (b *builder) glanceRow(m member) wire.SurfaceRow {
-	row := b.base(m, m.balance(), nil)
+	shown := b.counted(m)
+	row := b.base(shown, m.balance(), nil)
 	row.Plan, row.Lane = planLine(m), b.lane(m)
 	if m.window != nil {
 		row.Label, _ = m.words(*m.window)
+	}
+	if by, ok := b.announcedWait(m); ok {
+		// The cell and the lane have no room for the condition, so the speech opens with it (#4668).
+		rest := rows.Text{ZH: strings.TrimPrefix(row.Spoken.ZH, m.name.ZH), EN: strings.TrimPrefix(row.Spoken.EN, m.name.EN)}
+		row.Spoken = plus(announcedByLine(m.name, by), rest)
 	}
 	row.Spoken = plus(row.Spoken, b.keptSaid(m), opensDeck)
 	var spend rows.Text
@@ -422,10 +425,10 @@ func (b *builder) glanceRow(m member) wire.SurfaceRow {
 	case m.left == nil:
 		row.Value, row.Emphasis = same("—"), wire.SurfaceEmphasisNone
 	default:
-		row.Value, row.Unit, row.Detail = b.reading(m.window)
-		row.Bar, row.Short, row.Long = b.bar(m.window), b.cell(m, m.short), b.cell(m, m.long)
+		row.Value, row.Unit, row.Detail = b.reading(shown.window)
+		row.Bar, row.Short, row.Long = b.bar(shown.window), b.cell(shown, shown.short), b.cell(shown, shown.long)
 		if m.displayUsedUp() {
-			row.Detail = b.usedBack(m.returnsAt)
+			row.Detail = b.usedBack(shown.returnsAt)
 		}
 		if row.Unit == (rows.Text{}) {
 			row.Emphasis = wire.SurfaceEmphasisDetail
@@ -487,6 +490,7 @@ var opensDeck = text("，按回车打开完整面板并选中", ", Return opens 
 func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 	var out rows.Text
 	_, read := b.lastOK(m)
+	by, announced := b.announcedWait(m)
 	switch {
 	case m.reading:
 		return nil
@@ -501,14 +505,18 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		}
 	case m.api() && row.Detail == todayText:
 		out = text("今天 · 按量付费，没有额度", "today · pay as you go, no quota")
-	case m.overage() && !m.old():
+	case m.overage() && !m.old() && !announced:
 		out = row.Detail
 	case m.displayUsedUp() && m.returnsAt == nil:
 		// A cell can have room for "—" alone (CR-4412b), so the whole sentence is here for any number of rows. An old
 		// reading's age is left out of it: read says when that was.
 		out = joined(" · ", plus(m.name, b.usedUpSaid(m), runningWords(m)), read)
 	case m.ReadingUsable && m.returnsAt != nil && !m.old():
-		out = joined(" · ", b.returns(&m), read)
+		back := b.returns(&m)
+		if announced {
+			back = announcedByLine(m.name, by)
+		}
+		out = joined(" · ", back, read)
 	default:
 		out = joined(" · ", m.name, read)
 	}
@@ -527,6 +535,14 @@ func (b *builder) tooltip(m member, row wire.SurfaceRow) *rows.Text {
 		out = joined(" · ", out, peakUnavailable)
 	}
 	return &out
+}
+
+// announcedByLine is the line of a used-up subscription that waits for an announced reset, with its condition, as the
+// hover and the speech say it.
+func announcedByLine(name, by rows.Text) rows.Text {
+	said := localized(catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.ZH}},
+		catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.EN}})
+	return plus(name, same(" "), said)
 }
 
 // lastOK is the last good read: today its time, else its date, and in the long form both. Empty when it is not known.
@@ -871,19 +887,14 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return plus(m.name, rest), note, &wire.SurfaceSubject{MemberID: m.id, Name: m.name, Rest: rest, Mark: mark, Spoken: plus(m.name, opensDeck)}
 	}
 	ifCovered := text("（如果包含你的账号）", "(if it covers your account)")
-	// returning says when a used-up subscription is back, and beside it the announced time that may bring it back
-	// sooner, however far ahead (#4668).
-	b.announcedBack = ""
+	announcedRest := func(by rows.Text) rows.Text { return wordf(" 官方预告 %s 前重置", " announced reset by %s", by) }
+	// returning says when a used-up subscription is back. An announced reset that counts for it takes the place of the
+	// regular return (#4668); the line then says the state of the quota, so it names no event that news would retire.
 	returning := func(m *member) (rows.Text, rows.Text, *wire.SurfaceSubject) {
-		at, by := b.announcedReturn(m)
-		if by == nil {
-			return about(m, wire.SurfaceMarkNone, b.backAt(m), rows.Text{})
+		if by, ok := b.announcedWait(*m); ok {
+			return about(m, wire.SurfaceMarkNone, announcedRest(by), ifCovered)
 		}
-		b.announcedBack = m.id
-		rest := plus(b.backAt(m), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.latestTime(*at, by)))
-		sentence, note, subject := about(m, wire.SurfaceMarkNone, rest, ifCovered)
-		subject.ResetEventID = &by.ID
-		return sentence, note, subject
+		return about(m, wire.SurfaceMarkNone, b.backAt(m), rows.Text{})
 	}
 	within := func(at *time.Time) bool {
 		if at == nil || !at.After(b.in.Now) {
@@ -893,6 +904,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return at.Sub(b.in.Now) <= b.reach()
 	}
 	var runOut, back, farBack *member
+	var backAt, farBackAt *time.Time
 	for i := range list {
 		m := &list[i]
 		if m.risk() && within(m.runsOutAt) && (runOut == nil || m.runsOutAt.Before(*runOut.runsOutAt)) {
@@ -901,15 +913,19 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		if !m.ReadingUsable || m.returnsAt == nil {
 			continue
 		}
-		if within(m.returnsAt) && (back == nil || m.returnsAt.Before(*back.returnsAt)) {
-			back = m
+		at, _ := b.usedUpReturn(*m)
+		if within(at) && (back == nil || at.Before(*backAt)) {
+			back, backAt = m, at
 		}
-		if farBack == nil || m.returnsAt.Before(*farBack.returnsAt) {
-			farBack = m
+		if farBack == nil || at.Before(*farBackAt) {
+			farBack, farBackAt = m, at
 		}
 	}
 	long := func(m *member, w *rows.Window) rows.Text { _, words := m.words(*w); return words }
-	told, news := b.nextAnnouncement(list)
+	// A used-up subscription with a known return is said by that return: news of a reset is only its mark (#4668).
+	told, news := b.nextAnnouncement(slices.DeleteFunc(slices.Clone(list), func(m member) bool {
+		return m.blocker != nil && m.returnsAt != nil
+	}))
 	// Keep the usual subject priority. A nearer conditional reset belongs
 	// to the same subscription as the projected run-out or return.
 	first := runOut
@@ -942,7 +958,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		if farBack == nil {
 			return rows.Text{}
 		}
-		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBack.returnsAt).ZH, b.span(farBack.returnsAt).EN))
+		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBackAt).ZH, b.span(farBackAt).EN))
 	}
 	switch {
 	case announcedBy != nil:
@@ -957,8 +973,7 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case dueBy != nil && priority.blocker != nil && priority.returnsAt != nil:
 		return returning(priority)
 	case dueBy != nil:
-		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.latestTime(*due, dueBy))
-		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, ifCovered)
+		sentence, note, subject = about(priority, wire.SurfaceMarkNone, announcedRest(b.latestTime(*due, dueBy)), ifCovered)
 		subject.ResetEventID = &dueBy.ID
 		return sentence, note, subject
 	case runOut != nil:
@@ -969,10 +984,6 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case expired != (rows.Text{}):
 		return expired, updates, nil
 	case told != nil:
-		// A used-up subscription still says when it is back; the announcement stands beside that.
-		if _, by := b.announcedReturn(told); by != nil {
-			return returning(told)
-		}
 		sentence, note, subject = about(told, wire.SurfaceMarkNone, wordf(" 官方公告 %s 重置", " announced reset %s", b.announcedTime(news)), text("（待确认）", "(unconfirmed)"))
 		subject.ResetEventID = &news.id
 		return sentence, note, subject

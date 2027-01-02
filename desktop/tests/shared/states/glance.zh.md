@@ -515,7 +515,6 @@
 - 放不下时：Lane label 68 px (ellipsis); lane x 104-330. A segment end time is left out when the segment is too short.
 - 出处：design v5; #4716
 - 引擎场景：normal
-- 代码与设计不同处：A used-up wait ends at the regular return also when an announced reset is at most 24 hours ahead (#4668). [differs: engine]
 
 ## 42. peak-known-one
 

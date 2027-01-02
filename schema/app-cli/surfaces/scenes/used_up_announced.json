@@ -728,28 +728,27 @@
         }
       },
       "sentence": {
-        "en": "Claude Code back Mon 10:30, announced reset by 11:30",
-        "zh": "Claude Code 周一 10:30 恢复，官方预告 11:30 前重置"
+        "en": "Codex announced reset by 11:30",
+        "zh": "Codex 官方预告 11:30 前重置"
       },
       "note": {
         "en": "(if it covers your account)",
         "zh": "（如果包含你的账号）"
       },
       "subject": {
-        "memberId": "0000000000000002",
-        "resetEventId": "announced-claude",
+        "memberId": "0000000000000001",
         "name": {
-          "en": "Claude Code",
-          "zh": "Claude Code"
+          "en": "Codex",
+          "zh": "Codex"
         },
         "rest": {
-          "en": " back Mon 10:30, announced reset by 11:30",
-          "zh": " 周一 10:30 恢复，官方预告 11:30 前重置"
+          "en": " announced reset by 11:30",
+          "zh": " 官方预告 11:30 前重置"
         },
         "mark": "none",
         "spoken": {
-          "en": "Claude Code, Return opens the Deck on it",
-          "zh": "Claude Code，按回车打开完整面板并选中"
+          "en": "Codex, Return opens the Deck on it",
+          "zh": "Codex，按回车打开完整面板并选中"
         }
       },
       "rows": [
@@ -788,14 +787,14 @@
             "zh": ""
           },
           "detail": {
-            "en": "back in 6d",
-            "zh": "6天后恢复"
+            "en": "back in 2h",
+            "zh": "2时后恢复"
           },
           "mark": "none",
           "emphasis": "detail",
           "bar": {
             "lit": 0,
-            "needle": 0.8571
+            "needle": 0.006
           },
           "short": {
             "value": {
@@ -831,24 +830,24 @@
               "zh": ""
             },
             "detail": {
-              "en": "back in 6d",
-              "zh": "6天后恢复"
+              "en": "back in 1h",
+              "zh": "1时后恢复"
             },
             "detailShort": {
-              "en": "6d",
-              "zh": "6天"
+              "en": "1h",
+              "zh": "1时"
             },
             "mark": "none",
             "emphasis": "detail",
             "bar": {
               "lit": 0,
-              "needle": 0.8571
+              "needle": 0.006
             }
           },
           "peak": false,
           "spoken": {
-            "en": "Claude Code, weekly quota used up, back in 6d, Return opens the Deck on it",
-            "zh": "Claude Code，周额度用完，6天后恢复，按回车打开完整面板并选中"
+            "en": "Claude Code announced reset by 11:30 (if it covers your account), weekly quota used up, back in 2h, Return opens the Deck on it",
+            "zh": "Claude Code 官方预告 11:30 前重置（如果包含你的账号），周额度用完，2时后恢复，按回车打开完整面板并选中"
           },
           "lane": {
             "bands": [
@@ -876,8 +875,8 @@
             ]
           },
           "tooltip": {
-            "en": "Claude Code back Mon 10:30 · last ok 10:29",
-            "zh": "Claude Code 周一 10:30 恢复 · 上次成功 10:29"
+            "en": "Claude Code announced reset by 11:30 (if it covers your account) · last ok 10:29",
+            "zh": "Claude Code 官方预告 11:30 前重置（如果包含你的账号） · 上次成功 10:29"
           }
         },
         {
@@ -915,14 +914,14 @@
             "zh": ""
           },
           "detail": {
-            "en": "back in 6d",
-            "zh": "6天后恢复"
+            "en": "back in 1h",
+            "zh": "1时后恢复"
           },
           "mark": "none",
           "emphasis": "detail",
           "bar": {
             "lit": 0,
-            "needle": 0.8571
+            "needle": 0.006
           },
           "short": {
             "value": {
@@ -958,37 +957,61 @@
               "zh": ""
             },
             "detail": {
-              "en": "back in 6d",
-              "zh": "6天后恢复"
+              "en": "back in 1h",
+              "zh": "1时后恢复"
             },
             "detailShort": {
-              "en": "6d",
-              "zh": "6天"
+              "en": "1h",
+              "zh": "1时"
             },
             "mark": "none",
             "emphasis": "detail",
             "bar": {
               "lit": 0,
-              "needle": 0.8571
+              "needle": 0.006
             }
           },
           "peak": false,
           "spoken": {
-            "en": "Codex, weekly quota used up, back in 6d, Return opens the Deck on it",
-            "zh": "Codex，周额度用完，6天后恢复，按回车打开完整面板并选中"
+            "en": "Codex announced reset by 11:30 (if it covers your account), weekly quota used up, back in 1h, Return opens the Deck on it",
+            "zh": "Codex 官方预告 11:30 前重置（如果包含你的账号），周额度用完，1时后恢复，按回车打开完整面板并选中"
           },
           "lane": {
             "bands": [
               {
                 "usable": false,
-                "until": "2026-12-21T02:30:00Z",
+                "until": "2026-12-15T03:30:00Z",
                 "time": {
-                  "en": "Mon 10:30",
-                  "zh": "一 10:30"
+                  "en": "11:30",
+                  "zh": "11:30"
                 },
                 "timeShort": {
-                  "en": "Mon 10:30",
-                  "zh": "一 10:30"
+                  "en": "11:30",
+                  "zh": "11:30"
+                }
+              },
+              {
+                "usable": true,
+                "until": "2026-12-15T04:30:00Z",
+                "time": {
+                  "en": "12:30",
+                  "zh": "12:30"
+                },
+                "timeShort": {
+                  "en": "12:30",
+                  "zh": "12:30"
+                }
+              },
+              {
+                "usable": false,
+                "until": "2026-12-15T06:30:00Z",
+                "time": {
+                  "en": "14:30",
+                  "zh": "14:30"
+                },
+                "timeShort": {
+                  "en": "14:30",
+                  "zh": "14:30"
                 }
               },
               {
@@ -1003,8 +1026,8 @@
             ]
           },
           "tooltip": {
-            "en": "Codex back Mon 10:30 · last ok 10:29",
-            "zh": "Codex 周一 10:30 恢复 · 上次成功 10:29"
+            "en": "Codex announced reset by 11:30 (if it covers your account) · last ok 10:29",
+            "zh": "Codex 官方预告 11:30 前重置（如果包含你的账号） · 上次成功 10:29"
           }
         }
       ],
@@ -1106,14 +1129,38 @@
             "bands": [
               {
                 "usable": false,
-                "until": "2026-12-21T02:30:00Z",
+                "until": "2026-12-15T03:30:00Z",
                 "time": {
-                  "en": "Mon 10:30",
-                  "zh": "一 10:30"
+                  "en": "11:30",
+                  "zh": "11:30"
                 },
                 "timeShort": {
-                  "en": "Mon 10:30",
-                  "zh": "一 10:30"
+                  "en": "11:30",
+                  "zh": "11:30"
+                }
+              },
+              {
+                "usable": true,
+                "until": "2026-12-15T04:30:00Z",
+                "time": {
+                  "en": "12:30",
+                  "zh": "12:30"
+                },
+                "timeShort": {
+                  "en": "12:30",
+                  "zh": "12:30"
+                }
+              },
+              {
+                "usable": false,
+                "until": "2026-12-15T06:30:00Z",
+                "time": {
+                  "en": "14:30",
+                  "zh": "14:30"
+                },
+                "timeShort": {
+                  "en": "14:30",
+                  "zh": "14:30"
                 }
               },
               {
@@ -1266,8 +1313,8 @@
                   "zh": ""
                 },
                 "detail": {
-                  "en": "back in 6d",
-                  "zh": "6天后恢复"
+                  "en": "back in 1h",
+                  "zh": "1时后恢复"
                 },
                 "period": {
                   "en": "every 7d",
@@ -1285,11 +1332,11 @@
                 "emphasis": "detail",
                 "bar": {
                   "lit": 0,
-                  "needle": 0.8571
+                  "needle": 0.006
                 },
                 "tooltip": {
-                  "en": "last ok 10:29",
-                  "zh": "上次成功 10:29"
+                  "en": "Claude Code announced reset by 11:30 (if it covers your account) · last ok 10:29",
+                  "zh": "Claude Code 官方预告 11:30 前重置（如果包含你的账号） · 上次成功 10:29"
                 }
               },
               {
@@ -1590,8 +1637,8 @@
                   "zh": ""
                 },
                 "detail": {
-                  "en": "back in 6d",
-                  "zh": "6天后恢复"
+                  "en": "back in 1h",
+                  "zh": "1时后恢复"
                 },
                 "period": {
                   "en": "every 7d",
@@ -1609,11 +1656,11 @@
                 "emphasis": "detail",
                 "bar": {
                   "lit": 0,
-                  "needle": 0.8571
+                  "needle": 0.006
                 },
                 "tooltip": {
-                  "en": "last ok 10:29",
-                  "zh": "上次成功 10:29"
+                  "en": "Codex announced reset by 11:30 (if it covers your account) · last ok 10:29",
+                  "zh": "Codex 官方预告 11:30 前重置（如果包含你的账号） · 上次成功 10:29"
                 }
               },
               {

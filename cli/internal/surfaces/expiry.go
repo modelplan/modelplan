@@ -68,7 +68,11 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 	}
 	slices.SortFunc(times, time.Time.Compare)
 	var out []wire.SurfaceGlanceExpiry
-	named := b.announcedBack
+	// A used-up wait that an announced reset starts or stops counting for is drawn again, with its lane (#4668).
+	announced := make([]bool, visible)
+	for i := range announced {
+		_, announced[i] = b.announcedWait(list[i])
+	}
 	for _, at := range times {
 		later := *b
 		later.in.Now = at
@@ -87,13 +91,9 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 			}
 		}
 		glance.Columns = later.columns(list[:visible])
-		// The conclusion comes first: it says whose wait ends at an announced time, and the lanes follow it.
-		expired, updates := expiredNotice(list)
-		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
-		glance.NoteDrops = glance.Note == paceBasis
 		for i, m := range list[:visible] {
-			if later.announcedBack != named && (m.id == named || m.id == later.announcedBack) {
-				changed[i] = true
+			if _, ok := later.announcedWait(m); ok != announced[i] {
+				changed[i], announced[i] = true, ok
 			}
 			if changed[i] || m.old() {
 				glance.Rows[i] = later.glanceRow(m)
@@ -105,7 +105,9 @@ func (b *builder) glanceExpiries(glance wire.Surface, list []member, visible int
 		if restChanged {
 			glance.Rows[visible] = later.glanceRest(list[visible:])
 		}
-		named = later.announcedBack
+		expired, updates := expiredNotice(list)
+		glance.Sentence, glance.Note, glance.Subject = later.conclusion(list, glance.State, expired, updates)
+		glance.NoteDrops = glance.Note == paceBasis
 		if len(list) == 1 || b.dense {
 			glance.Single, glance.PeakLegend, glance.LanesRest = nil, nil, nil
 			later.shape(&glance, list)
