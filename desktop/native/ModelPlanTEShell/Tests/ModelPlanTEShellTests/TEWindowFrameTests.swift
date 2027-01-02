@@ -264,6 +264,8 @@ final class TEWindowFrameTests: XCTestCase {
         let shown = cell.subviews.compactMap { $0 as? NSImageView }.filter { !$0.isHidden }
         XCTAssertEqual(shown.count, 1, "row \(index)")
         XCTAssertEqual(shown.first?.allowsVibrancy, index != selected, "row \(index) with row \(selected) selected")
+        // The selected icon's image carries its colour; the others stay templates for the sidebar to tint.
+        XCTAssertEqual(shown.first?.image?.isTemplate, index != selected, "row \(index) with row \(selected) selected")
         XCTAssertTrue(shown.first === cell.imageView, "row \(index): the row's colour goes to the icon on screen")
       }
     }

@@ -1474,10 +1474,31 @@ private actor SettingsSceneEngine: EngineClient {
             XCTFail("\(file): ScreenCaptureKit: \(error)")
             return []
         }
-        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), file)
+        let picture = NSBitmapImageRep(cgImage: image)
+        let png = try XCTUnwrap(picture.representation(using: .png, properties: [:]), file)
         try png.write(to: folder.appendingPathComponent(file))
+        try checkSelectedIcon(of: table, in: window, picture: picture, file: file)
         return [["file": file, "section": "section-widget",
                  "windowSizePoints": ["width": Double(window.frame.width), "height": Double(window.frame.height)]]]
+    }
+
+    /// The approved design draws the selected row's icon white in light and in dark. Its white pixels are counted in the
+    /// picture itself, inside the icon's own box, where only the highlight and the icon are drawn.
+    private func checkSelectedIcon(of table: NSTableView, in window: NSWindow, picture: NSBitmapImageRep,
+                                   file: String) throws {
+        let cell = try XCTUnwrap(table.view(atColumn: 0, row: table.selectedRow, makeIfNecessary: false) as? NSTableCellView, file)
+        let icon = try XCTUnwrap(cell.imageView, file)
+        // The window's own coordinates start at its lower left corner, the picture's rows at the top.
+        let box = icon.convert(icon.bounds, to: nil)
+        let scale = CGFloat(picture.pixelsWide) / window.frame.width
+        var white = 0
+        for y in Int((window.frame.height - box.maxY) * scale)..<Int((window.frame.height - box.minY) * scale) {
+            for x in Int(box.minX * scale)..<Int(box.maxX * scale) {
+                guard let pixel = picture.colorAt(x: x, y: y)?.usingColorSpace(.sRGB) else { continue }
+                if min(pixel.redComponent, pixel.greenComponent, pixel.blueComponent) > 0.8 { white += 1 }
+            }
+        }
+        XCTAssertGreaterThanOrEqual(white, 8, "\(file): the selected sidebar icon is not white")
     }
 
     /// #4058: scroll Subscriptions to its end, where the read access card closes.

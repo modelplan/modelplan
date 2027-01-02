@@ -417,19 +417,33 @@ import ModelPlanShellInterface
   /// One view for each state, so that neither changes its answer about vibrancy. An unselected row has the system's own.
   private let plainIcon = NSImageView()
   private let selectedIcon = SettingsSidebarSelectedIcon()
+  private let symbol: NSImage?
+  private var selectedColor: NSColor?
 
   init(symbol: NSImage?) {
+    self.symbol = symbol
     super.init(frame: .zero)
     for icon in [plainIcon, selectedIcon] {
       icon.frame = NSRect(x: 19, y: 7, width: 16, height: 16)
-      icon.image = symbol
       icon.setAccessibilityElement(false)
       addSubview(icon)
     }
+    plainIcon.image = symbol
+    colorSelectedIcon(.selectedMenuItemTextColor)
     show(selected: false)
   }
 
   required init?(coder: NSCoder) { fatalError("init(coder:) is unsupported") }
+
+  /// A view without vibrancy draws a template symbol black whatever its tint, so the selected icon's image carries the
+  /// row's colour itself.
+  func colorSelectedIcon(_ color: NSColor) {
+    guard color != selectedColor else { return }
+    selectedColor = color
+    let image = symbol?.withSymbolConfiguration(.init(paletteColors: [color]))
+    image?.isTemplate = false
+    selectedIcon.image = image
+  }
 
   func show(selected: Bool) {
     plainIcon.isHidden = selected
@@ -484,6 +498,7 @@ import ModelPlanShellInterface
     let color: NSColor = isSelected ? (active ? .selectedMenuItemTextColor : .unemphasizedSelectedTextColor) : .labelColor
     cell.textField?.textColor = color
     cell.imageView?.contentTintColor = color
+    if isSelected { (cell as? SettingsSidebarCell)?.colorSelectedIcon(color) }
   }
 }
 
