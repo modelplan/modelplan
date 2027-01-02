@@ -445,6 +445,8 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion { display:flex; gap:0; white-space:nowrap; overflow:hidden }
 .te-deck .te-run-out-conclusion i { flex:none; width:12px; height:8px; margin-right:4px; color:var(--te-muted) }
 .te-deck .te-run-out-conclusion b { min-width:0; margin-right:4px; overflow:hidden; text-overflow:ellipsis }
+/* A flex row drops the space after the linked name: it takes the 3 pt that stand before "›". */
+.te-deck .te-run-out-conclusion .te-lead-name { margin-right:3px }
 .te-deck .te-run-out-conclusion :is([data-role=deck-run-out],[data-snapshot-role=deck-run-out]) { flex:none; color:var(--te-muted) }
 .te-deck :is(.te-lower,.te-snapshot-lower) h2.te-run-out-conclusion small { flex:none; margin-left:0; white-space:pre }
 .te-deck .te-time { top:4px; position:relative; height:auto; min-height:31px; margin-left:-22px; padding:3px 0 3px 22px;
@@ -560,7 +562,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-tape-event-mark::before { content:attr(data-mark) }
 .te-deck .te-quota-conclusion [data-estimate=true] { color:var(--te-muted) }
 .te-deck .te-quota-conclusion .te-tape-event-name {
-  min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
+  display:inline-block; min-width:0; max-width:45%; padding:0; margin:0; border:0; background:none; color:inherit;
   font:inherit; vertical-align:bottom; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
 }
 .te-deck .te-quota-conclusion .te-lead-name { display:inline-flex; vertical-align:bottom; max-width:45% }
@@ -1080,6 +1082,19 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-home-window-row > span:has(+ .te-home-window-note > small:empty) .te-value > small { right:auto; width:184px }
 .te-deck .te-quota-history { grid-column:2 / 5 }
 .te-deck .te-quota-history b { font-size:14px; font-weight:600 }
+/* #4205: a cell too narrow for one line runs on to the row's second line, on the row's two baselines. */
+.te-deck .te-quota-history.te-two-lines { font:500 11px/22px var(--te-font); padding-top:5px }
+.te-deck .te-quota-history.te-two-lines > :is(b,small) { position:static; display:inline; white-space:normal; overflow:visible }
+.te-deck .te-quota-history.te-two-lines > b { font-size:14px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines > small { font-size:11px; line-height:22px }
+.te-deck .te-quota-history.te-two-lines :is(span[title], .te-time-words) { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small { white-space:nowrap }
+.te-deck .te-quota-history.te-two-lines > small + small::before { content:'· ' }
+.te-deck .te-quota-history.te-two-lines:has(> b) { font-size:14px; padding-top:4px }
+.te-deck .te-quota-history.te-three-lines { line-height:14px; padding-top:3px }
+.te-deck .te-quota-history.te-three-lines > small { line-height:14px }
+.te-deck .te-quota-history.te-three-lines > small + small { display:block }
+.te-deck .te-quota-history.te-three-lines > small + small::before { content:none }
 .te-deck .te-home-window-label b { font-size:14px; font-weight:700 }
 .te-deck .te-home-window-label small { font:500 11px/14px var(--te-font) }
 .te-deck .te-home-line-one, .te-deck .te-home-line-two {

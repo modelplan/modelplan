@@ -16,6 +16,10 @@ export function quotaPictureLabels(locale) {
     used: first('all-used-up'), model, models: first('all-models-used-up'),
     modelReturn: words('all-models-used-up')[1], unknownModel: english ? 'Model quota used up' : model,
     failedToday: first('today-failed'), lateDay: first('days-late'),
+    // The state table's own row for these words lands with #4703.
+    failedLate: english ? 'Used 12% of the weekly quota, 09:10 to 14:00' : '09:10 至 14:00 用了周额度的 12%',
+    allLate: ['12/27', '12/28', '12/29'].map((date, index) => english ?
+      `Dec ${date.slice(3)} ${[6, 9, 21][index]}% since 14:00` : `${date} 14:00 起 ${[6, 9, 21][index]}%`),
     reset: first('all-just-reset').split(' / ')[0], wait: words('used-up')[2],
     paid: first('all-paid-use'), returnLine: first('line-paid-use').replace('07:29', '12:00'),
     basis: first('conclusion-run-out').match(/[（(]([^）)]+)[）)]$/)[1],
@@ -100,20 +104,24 @@ export function quotaPicture(state, clock) {
   if (state === 'reserve') return quotaCapture(clock, { codex: 1 });
   if (state === 'show-used') return quotaCapture(clock);
   if (state === 'history') return historyPictures(clock);
-  if (state === 'days-late' || state === 'today-failed') {
-    const failed = state === 'today-failed';
+  if (['days-late', 'days-all-late', 'today-failed', 'today-failed-late'].includes(state)) {
+    const failed = state.startsWith('today-failed');
     const day = offset => localDay(clock, offset);
-    const atTwo = offset => new Date(day(offset) + 'T14:00:00').toISOString();
+    const localTime = (offset, time) => new Date(`${day(offset)}T${time}:00`).toISOString();
+    // A day first read late says from when it counts; every other day is complete.
+    const read = (late, offset, time = '14:00') => late ? { state: 'since', since: localTime(offset, time) } :
+      { state: 'complete' };
     const subscription = plan('codex', [win('week', { left: 52, reset: week })],
-      failed ? { observed: atTwo(0), failure: 'http_401' } : {});
+      failed ? { observed: localTime(0, '14:00'), failure: 'http_401' } : {});
     const data = delivery([subscription]);
     const display = data.projection.rows[0].accounts[0].quotaDisplay[0];
     if (!failed) display.windows[0].conclusion = display.conclusion = { state: 'lasts', windowId: 'week', returnsAt: week };
+    const all = state === 'days-all-late';
     data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: 'week', kind: 'weekly', usedPercent: 48, days: [
-      { day: day(-3), state: 'complete', usedPercent: 6 },
-      { day: day(-2), usedPercent: 9, ...(failed ? { state: 'complete' } : { state: 'since', since: atTwo(-2) }) },
-      { day: day(-1), state: 'complete', usedPercent: 21 },
-      { day: day(0), today: true, state: 'complete', usedPercent: 12 },
+      { day: day(-3), usedPercent: 6, ...read(all, -3) },
+      { day: day(-2), usedPercent: 9, ...read(all || state === 'days-late', -2) },
+      { day: day(-1), usedPercent: 21, ...read(all, -1) },
+      { day: day(0), today: true, usedPercent: 12, ...read(state === 'today-failed-late', 0, '09:10') },
     ] }];
     return data;
   }
@@ -196,7 +204,8 @@ function historyPictures(clock) {
   result.history.quotaDays = plans.map(({ ref }, index) => ({
     subscriptionRef: ref, kind: 'weekly', windowId: 'week', usedPercent: 36, days: [
       { day: localDay(clock, -3), state: 'complete', usedPercent: 6 },
-      { day: localDay(clock, -2), state: 'complete', usedPercent: 21 },
+      // With one day incomplete, the parts listed beside it stay under the total.
+      { day: localDay(clock, -2), state: 'complete', usedPercent: index === 3 ? 15 : 21 },
       { day: localDay(clock, -1), ...(index === 3 ? { state: 'not_enough_readings' } : { state: 'complete', usedPercent: 9 }) },
       { day: localDay(clock), today: true, ...today[index] },
     ],

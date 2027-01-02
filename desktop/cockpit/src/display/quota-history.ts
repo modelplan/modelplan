@@ -94,7 +94,11 @@ export function projectQuotaHistory(c: QuotaDisplayContext, row: QuotaRow) {
     const observed = Date.parse(window.wire.observedAt ?? '');
     const now = row.history.now;
     if (today.usedPercent == null || !(observed <= now) || startOfDay(observed) !== startOfDay(now)) return { weeks: verdict };
-    const text = words.quotaTodayFailed(locale, { quota, used: String(today.usedPercent), time: hhmm(observed) });
+    const figure = { quota, used: String(today.usedPercent), time: hhmm(observed) };
+    // A day first read late counts from that reading: "as of" would pass its share off as the whole day's.
+    const text = today.state === 'since' && today.since ?
+      words.quotaTodayFailedSince(locale, { ...figure, since: hhmm(Date.parse(today.since)) }) :
+      words.quotaTodayFailed(locale, figure);
     return { weeks: verdict, today: { label: teRangeNames[locale].today, text, title: text, muted: true } };
   }
   if (window.stale || row.stale) return { weeks: verdict };

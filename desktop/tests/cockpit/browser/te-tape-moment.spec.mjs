@@ -45,13 +45,13 @@ const LOCALES = [
     back: { one: 'Week resets', all: 'Codex week resets', billed: '5-hour resets (now pay as you go)' },
     used: { one: 'Used up, resets Fri 15:30', oneFull: 'Weekly used up, resets Fri 15:30', all: 'Codex used up until Fri 15:30',
       allFull: 'Codex weekly used up, resets Fri 15:30' },
-    expected: { one: 'Codex likely used up until Sun 10:40', oneFull: 'Codex likely used up until Sun 10:40',
+    expected: { one: 'Codex likely out until Sun 10:40', oneFull: 'Codex likely used up until Sun 10:40',
       all: 'Codex likely out until Sun 10:40', allFull: 'Codex likely used up until Sun 10:40' },
     model: { used: 'Fable used up, resets Fri 15:30', usedFull: 'Fable used up, resets Fri 15:30',
       other: 'Other model used up until Fri 15:30', otherFull: 'Other model used up, resets Fri 15:30', otherClock: '12:40',
       likely: 'Fable likely out until Sun 10:40', likelyFull: 'Fable likely used up until Sun 10:40',
       long: /^Son[\w ]*… used up until Fri 15:30$/ },
-    ranked: { drawn: 'Codex likely used up until Sun 10:40', full: 'Codex likely used up until Sun 10:40' },
+    ranked: { drawn: 'Codex likely out until Sun 10:40', full: 'Codex likely used up until Sun 10:40' },
     peakAll: 'Claude Code peak hours 10:00–18:00', peakPlate: null,
     // The hours fit by a point or two here, and English tentative hours may go: either is right.
     tentativeName: /^Claude[A-Za-z ]*…$|^Claude Code$/, tentativeDrawn: /^Claude Code peak 10:00–18:00 \(tentative\)$/,
@@ -67,13 +67,13 @@ const LOCALES = [
     back: { one: '周额度恢复', all: 'Codex 周额度恢复', billed: '5 小时额度恢复（现在按量付费）' },
     used: { one: '周额度已用完，周五 15:30 恢复', oneFull: '周额度已用完，周五 15:30 恢复', all: 'Codex 已用完，周五 15:30 恢复',
       allFull: 'Codex 周额度已用完，周五 15:30 恢复' },
-    expected: { one: 'Codex 预计已用完，周日 10:40 恢复（估算）', oneFull: 'Codex 预计已用完，周日 10:40 恢复（估算）',
+    expected: { one: 'Codex 预计周日 10:40 才恢复', oneFull: 'Codex 预计已用完，周日 10:40 恢复（估算）',
       all: 'Codex 预计周日 10:40 才恢复', allFull: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
     model: { used: 'Fable额度已用完，周五 15:30 恢复', usedFull: 'Fable额度已用完，周五 15:30 恢复',
       other: '其他模型 周五 15:30 才恢复', otherFull: '其他模型额度已用完，周五 15:30 恢复', otherClock: '周四 12:40',
       likely: 'Fable 预计周日 10:40 才恢复', likelyFull: '预计 Fable额度已用完，周日 10:40 恢复',
       long: /^Son[\w ]*… 周五 15:30 才恢复$/ },
-    ranked: { drawn: 'Codex 预计已用完，周日 10:40 恢复（估算）', full: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
+    ranked: { drawn: 'Codex 预计周日 10:40 才恢复', full: 'Codex 预计已用完，周日 10:40 恢复（估算）' },
     peakAll: 'Claude Code 高峰时段 10:00–18:00', peakPlate: '12:40', tentativeName: 'Claude Code', tentativeDrawn: 'Claude Code 高峰时段 10:00–18:00（暂定）',
     tentativeFull: 'Claude Code 高峰时段 10:00–18:00（暂定）',
     openTentative: { drawn: 'Claude Code 高峰时段 周二 10:00 起（暂定）', full: 'Claude Code 高峰时段 周二 10:00 起（暂定）' }, longDate: '12月31日 22:40', paged: '1月9日 10:40',
@@ -586,8 +586,8 @@ for (const range of ['7d', '30d']) {
     const day = chainedRun ? ['Mon', '周一'] : ['Sun', '周日'];
     NEIGHBOURS.push({ id: `likely used up, plan, ${view}, ${range}`, at: inRange(range, 48),
       what: () => chainedRun ? scene(chained(), { range, forecasts: chain, ...scope }) : scene(usual(), { forecasts, ...scope }),
-      en: ['Codex', all ? `likely out until ${day[0]} 10:40` : `likely used up until ${day[0]} 10:40`],
-      zh: ['Codex', all ? `预计${day[1]} 10:40 才恢复` : `预计已用完，${day[1]} 10:40 恢复（估算）`] });
+      // #4205: one line holds the shorter wording on one subscription's page too; the full words stay in the hover.
+      en: ['Codex', `likely out until ${day[0]} 10:40`], zh: ['Codex', `预计${day[1]} 10:40 才恢复`] });
     // A model's own limit has a lane, and so a fact, only in its subscription's view.
     NEIGHBOURS.push({ id: `used up, one model, ${view}, ${range}`, at: inRange(range, 26),
       what: () => withModel(scene(all ? usual() : [sub('codex')], { range, ...scope }), 'Fable'),

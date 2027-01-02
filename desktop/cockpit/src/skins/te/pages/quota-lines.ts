@@ -37,6 +37,14 @@ export function fitQuotaLines(top: HTMLElement) {
     line.style.fontSize = '';
     if (cut(line)) line.style.fontSize = '10px';
   }
+  // #4205: nothing of today or the recent days is cut. A cell too narrow for one line takes both lines of its row.
+  for (const cell of top.querySelectorAll<HTMLElement>(':is([data-role=quota-today], [data-role=quota-days]) .te-quota-history')) {
+    cell.classList.remove('te-two-lines', 'te-three-lines');
+    if (!cut(cell.firstElementChild!)) continue;
+    cell.classList.add('te-two-lines');
+    // The total since the reset follows the last day. With no room for it there, it has a line of its own.
+    if (cell.offsetHeight > 50) cell.classList.add('te-three-lines');
+  }
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;
@@ -142,8 +150,13 @@ function fitMoment(heading: HTMLElement, state: HTMLElement, name: HTMLElement |
         for (let letters = Array.from(model).length - 1; letters >= 3 && over(); letters--) state.textContent = cut(model, letters) + rest;
       },
     ]) {
-      if (!over()) return;
+      if (!over()) break;
       giveUp();
+    }
+    // The word gave way first. A shorter form after it can leave room for it again, and then it stands.
+    if (word.hidden && !over()) {
+      word.hidden = false;
+      if (over()) word.hidden = true;
     }
   };
   fit(state.title, state.dataset.compact!, state.dataset.tight!);

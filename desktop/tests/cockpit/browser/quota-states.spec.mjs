@@ -517,6 +517,10 @@ const STATES = {
     }),
   ],
   'conclusion-run-out': [
+    check('the same room on both sides of "›"', async d => {
+      await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
+      await evenChevron(d.page);
+    }),
     check('name, window, estimated time and basis', async d => {
       await d.open(scene([runningOut(), sub('claude')], { forecasts: runOut }));
       await d.says(fill(words('conclusion-run-out', d.locale)[0], 'Codex'), LINE);
@@ -541,6 +545,10 @@ const STATES = {
     }),
   ],
   'run-out-long-name': [
+    check('the same room on both sides of "›"', async d => {
+      await d.open(longRunOut());
+      await evenChevron(d.page);
+    }),
     check('name, window and time; the basis in the hover', async d => {
       await d.open(longRunOut());
       await d.says(words('run-out-long-name', d.locale)[0], LINE);
@@ -551,6 +559,11 @@ const STATES = {
     }),
   ],
   'preview-used-up': [
+    check('the line is one line high', async d => {
+      await previewUsedUp(d);
+      await d.says(d.locale === 'en' ? 'Codex likely' : 'Codex 预计', LINE);
+      await oneLine(d.page);
+    }),
     check('only the covered window speaks', async d => {
       await previewUsedUp(d);
       await d.says(words('all-used-up', d.locale)[0], windowNote('week'));
@@ -587,7 +600,9 @@ const STATES = {
     }),
     check('the line says what is likely then', async d => {
       await previewUsedUp(d);
-      await d.says(words('preview-used-up', d.locale)[0], LINE);
+      // The row's words are wider than one line (#4205): the line says them in the fitting's shortest form.
+      await d.says(d.locale === 'en' ? 'Preview Fri 21:00 · Codex likely out until Sun 21:00' :
+        '预演 周五 21:00 · Codex 预计周日 21:00 才恢复', LINE);
       await expect(d.page.locator(LINE)).toHaveAttribute('title', words('preview-used-up', d.locale)[0]);
     }),
   ],
@@ -1401,6 +1416,27 @@ const STATES = {
 };
 
 const LONG_NAME = 'Synthetic subscription with a very long display name';
+const HISTORY_CELL = kind => `[data-role=quota-${kind}] .te-quota-history`;
+/** Whether a Today or days cell draws all of its words: none past its sides or under its row, and no line cut. */
+const uncut = cell => cell.evaluate(node => {
+  const box = node.getBoundingClientRect(), row = node.closest('[role=row]').getBoundingClientRect();
+  const words = document.createRange();
+  words.selectNodeContents(node);
+  return [...node.querySelectorAll('*')].every(part => part.scrollWidth <= part.clientWidth) &&
+    [...words.getClientRects()].every(part => part.right <= box.right + .5 && part.bottom <= row.bottom + .5);
+});
+/** The line over the time strip stands on one line of its 20 pt. */
+const oneLine = async page => expect((await page.locator(LINE).boundingBox()).height).toBeLessThan(28);
+/** The room before and behind the "›" after a linked name is the same. */
+async function evenChevron(page) {
+  const [before, behind] = await page.locator(LINE).evaluate(line => {
+    const box = selector => line.querySelector(selector).getBoundingClientRect();
+    const sign = box('.te-lead-name > [aria-hidden]');
+    return [sign.left - box('.te-tape-event-name').right, box('[data-role=deck-run-out]').left - sign.right];
+  });
+  expect(before).toBeGreaterThan(2);
+  expect(behind).toBeCloseTo(before, 0);
+}
 function one() {
   return scene([sub('codex', { windows: [win('five', { left: 90 }), win('week', { left: 10 })] }), sub('claude')],
     { history: true, scope: 'codex', resetCards: { codex: 1 } });
@@ -1638,6 +1674,50 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
   });
 }
 
+// #4205: a day first read late says more than its share. Nothing of it is cut, in either finish.
+for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (const locale of LOCALES) {
+  test(`#4205 days first read late are whole (${finish}, ${locale})`, async ({ page }) => {
+    const d = deck(page, locale);
+    await page.setViewportSize({ width: 580, height: 528 });
+    const open = async what => {
+      await d.open({ ...what, theme });
+      if (what.scope === 'all') await page.locator('[data-role=te-subscription]').first().click();
+      await expect(page.locator('[data-role=te-deck]')).toHaveAttribute('data-finish', finish);
+      await page.evaluate(() => document.fonts.ready);
+    };
+    const picture = (state, now) => open({ data: teEdgeFixture('quota-4205-' + state, now), now, range: '7d',
+      scope: 'all', hiddenMembers: [] });
+    const labels = quotaPictureLabels(locale);
+    await picture('days-all-late', '2026-12-30T10:00:00Z');
+    for (const day of [...labels.allLate, words('days-used', locale).at(-1)]) await d.says(day, historyRow('days'));
+    expect(await uncut(page.locator(HISTORY_CELL('days')))).toBe(true);
+
+    // A late first reading, then a failed read: the share counts from that reading, up to the kept one.
+    await picture('today-failed-late', '2026-12-30T14:05:00Z');
+    const today = page.locator(`${HISTORY_CELL('today')} > b`);
+    await expect(today).toHaveText(labels.failedLate);
+    await expect(today).toHaveClass(/te-muted/);
+    expect(await uncut(page.locator(HISTORY_CELL('today')))).toBe(true);
+
+    // The longest Today line of a good read: a monthly quota, three digits and a late start.
+    await open(quotaHistoryScene({ kind: 'month',
+      today: { state: 'since', usedPercent: 100, since: '2026-12-29T09:10:00Z' } }));
+    await expect(today).toHaveText(locale === 'en' ? 'Used 100% of the monthly quota since 09:10' :
+      '09:10 起用了月额度的 100%');
+    expect(await uncut(page.locator(HISTORY_CELL('today')))).toBe(true);
+
+    // The widest days: each first read late and one of them the whole total, which then has no room beside it.
+    const widest = quotaHistoryScene();
+    const [facts] = widest.data.history.quotaDays;
+    facts.usedPercent = 100;
+    facts.days.slice(0, 3).forEach((day, index) => Object.assign(day,
+      { state: 'since', since: day.day + 'T23:58:00Z', usedPercent: index === 2 ? 100 : 0 }));
+    await open(widest);
+    await d.says(words('days-used', locale).at(-1).replace('48', '100'), historyRow('days'));
+    expect(await uncut(page.locator(HISTORY_CELL('days')))).toBe(true);
+  });
+}
+
 // #4205: the Mac opens the same deliveries from All. Check the state reached by each picture.
 for (const locale of LOCALES) {
   const now = '2026-12-30T10:00:00Z';
@@ -1757,13 +1837,14 @@ for (const locale of LOCALES) {
     await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
     await d.reads(windowNote('week:opus'), '');
     for (let step = 0; step < 4; ++step) await page.keyboard.press('Shift+ArrowRight');
-    await d.says(locale === 'en' ? 'likely used up until' : '预计已用完', LINE);
     const labels = quotaPictureLabels(locale);
+    await d.says(labels.compactLikely, LINE);
     const heading = page.locator(LINE);
     await expect(heading).toHaveAttribute('title', new RegExp(escaped(labels.shortName + ' ' + labels.likely)));
     await expect(heading.locator('.te-tape-event-name')).toHaveText(labels.shortName);
     const fact = heading.locator('[data-role=tape-state]');
     await expect(fact).toBeVisible();
+    await oneLine(page);
     expect([labels.likely, labels.compactLikely]).toContain(await fact.textContent());
     await d.says(words('all-used-up', locale)[0], WINDOW_VERDICT);
     await d.reads(windowNote('week:opus'), '');

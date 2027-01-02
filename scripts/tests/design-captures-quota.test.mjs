@@ -33,12 +33,14 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
     'deck-quota-one-incomplete', 'deck-quota-one-incomplete-nothing', 'deck-quota-one-incomplete-no-reading',
     'deck-quota-one-incomplete-past', 'deck-quota-one-show-used', 'deck-quota-one-reserve',
     'deck-quota-one-reserve-end', 'deck-quota-one-api-spend', 'deck-quota-preview-left', 'deck-quota-preview',
-    'deck-quota-one-days-late', 'deck-quota-one-today-failed', 'deck-quota-all-model-unknown',
+    'deck-quota-one-days-late', 'deck-quota-one-days-all-late', 'deck-quota-one-today-failed',
+    'deck-quota-one-today-failed-late', 'deck-quota-all-model-unknown',
   ]);
   const morning = new Date(2026, 11, 30, 10).toISOString();
   const states = [...harness.matchAll(/draw\("([\w-]+)"(?:, at: failedAt)?\)/g)].map(match => match[1]);
   assert.deepEqual(states, ['used-up', 'models', 'paid', 'forecast', 'forecast-claude', 'monthly',
-    'history', 'show-used', 'reserve', 'api-spend', 'preview', 'days-late', 'today-failed', 'model-unknown']);
+    'history', 'show-used', 'reserve', 'api-spend', 'preview', 'days-late', 'days-all-late', 'today-failed',
+    'today-failed-late', 'model-unknown']);
   for (const locale of ['en-US', 'zh-CN']) {
     const labels = quotaPictureLabels(locale);
     for (const [, key] of harness.matchAll(/labels\.(\w+)/g)) assert.ok(labels[key], key);
@@ -46,10 +48,17 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
     assert.equal(labels.longName, teEdgeFixture('quota-4205-forecast-claude', morning).projection.rows[0].name.en);
   }
   for (const state of states) {
-    const clock = state === 'today-failed' ? new Date(2026, 11, 30, 14, 5).toISOString() : morning;
+    const clock = state.startsWith('today-failed') ? new Date(2026, 11, 30, 14, 5).toISOString() : morning;
     const data = teEdgeFixture('quota-4205-' + state, clock);
     assert.ok(conforms(JSON.parse(JSON.stringify(data)), { $ref: '#/$defs/CockpitData' }, definitions), state);
     assert.ok(data.history.usage, state);
+    // The days listed beside a total never come to more than it, also where one of them is incomplete.
+    for (const { days, usedPercent } of data.history.quotaDays ?? []) {
+      assert.ok(days.reduce((sum, day) => sum + (day.usedPercent ?? 0), 0) <= usedPercent, state);
+    }
+    const late = data.history.quotaDays?.[0]?.days.map(day => day.state === 'since');
+    if (state === 'days-all-late') assert.deepEqual(late, [true, true, true, false], state);
+    if (state === 'today-failed-late') assert.deepEqual(late, [false, false, false, true], state);
     for (const [index, row] of data.projection.rows.entries()) {
       const account = row.accounts[0];
       assert.deepEqual(data.subscriptions[index].accounts[0].account, account, state);
@@ -59,7 +68,7 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
         assert.equal(current.state, 'failed', state);
         assert.equal(current.windows.length, 0, state);
         assert.equal(current.conclusion, undefined, state);
-      } else if (state === 'today-failed') {
+      } else if (state.startsWith('today-failed')) {
         assert.equal(current.state, 'failed');
         assert.equal(current.windows[0].state, 'failed');
         assert.equal(account.windows[0].observedAt, new Date(2026, 11, 30, 14).toISOString());
