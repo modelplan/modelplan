@@ -9476,7 +9476,8 @@ test("size: over 10 handwritten files the body says why they are together", () =
   refused(sized(many(11)), /^11 handwritten files, over 10: add the line "Why together: <reason, at least 30 characters>"/);
   assert.equal(sized(many(11), { body: SIZE_WHY }).state, R.SUCCESS);
   assert.equal(sized(many(11), { body: `**Why together:** ${"x".repeat(30)}` }).state, R.SUCCESS);
-  for (const body of [`Why together: ${"x".repeat(29)}`, "Why together: <reason, at least 30 characters>", `<!-- ${SIZE_WHY} -->`, `\`\`\`\n${SIZE_WHY}\n\`\`\``]) {
+  for (const body of [`Why together: ${"x".repeat(29)}`, "Why together: <reason, at least 30 characters>", "Why together: `<reason, at least 30 characters>`",
+    "Why together: <reason, at least 30 characters>.", `    ${SIZE_WHY}`, `<!-- ${SIZE_WHY} -->`, `\`\`\`\n${SIZE_WHY}\n\`\`\``]) {
     refused(sized(many(11), { body }), /over 10/);
   }
 });

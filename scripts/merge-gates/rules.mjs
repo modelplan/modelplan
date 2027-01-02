@@ -1324,13 +1324,13 @@ export function reviewedNotes(body, key, connectorOnly = false) {
 export const SIZE_SINCE = "2027-01-02T12:00:00Z";
 export const WHY_OVER = 10, LARGE_OVER = 30, WHY_MIN = 30;
 export const LARGE_LABEL = "large-ok";
-const WHY_LINE = /^\s*\*{0,2}Why together(?::\*{0,2}|\*{0,2}:)\s*(.*?)[\s*]*$/i;
+const WHY_LINE = /^ {0,3}\*{0,2}Why together(?::\*{0,2}|\*{0,2}:)\s*(.*?)[\s*]*$/i;
 const WHY_ADD = `add the line "Why together: <reason, at least ${WHY_MIN} characters>"`;
 
-// A reason of WHY_MIN characters, outside comments and code; the placeholder of the message is none.
+// A reason of WHY_MIN characters, outside comments and code; marks and anything in angle brackets (the placeholder) are none.
 const whyTogether = (body) => lines(visible(body)).some((line) => {
-  const reason = WHY_LINE.exec(line)?.[1] ?? "";
-  return [...reason].length >= WHY_MIN && !/^<[^>]*>$/.test(reason);
+  const reason = (WHY_LINE.exec(line)?.[1] ?? "").replace(/[`*]/g, "").replace(/<[^>]*>/g, "").trim();
+  return [...reason].length >= WHY_MIN;
 });
 
 // What the body or labels still lack for the size of this file list, else null. complete: false when the list is cut off,
