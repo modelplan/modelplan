@@ -132,7 +132,7 @@ const STATES = {
       await d.page.locator('[data-role=te-model-key]').first().press('Enter');
       const row = table.find(entry => entry.id === 'models-no-score');
       await expect(d.page.locator('[data-role=te-no-score]')).toHaveText(d.locale === 'en' ? row.en : row.zh, { timeout: 1000 });
-    }, both('#4062')),
+    }),
   ],
 };
 
