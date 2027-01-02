@@ -50,7 +50,7 @@ STARTUP_STAGES = re.compile(
     r"compact-(?:plate|plate-wait|lamp-wait)-(?:start|end)|"
     r"metal\.(?:deck\.bgra8Unorm|compact\.rgba8Unorm)\."
     r"(?:device\.[01]|(?:library|pipeline|tile\.rgba16Float\.pipeline)-(?:start|end))|"
-    r"sink\.\d+\.\d+")
+    r"sink\.\d+\.\d+-(?:start|end)")
 COMPARISON_LAUNCHES = 3
 FRESH = re.compile(r"^(\S+) .*\breader tool=codex state=fresh\b")
 RETRY = re.compile(r"\[retry\] ((?:pressed|held) reason=[a-z-]+|queued|task|dropped stopped|"
@@ -156,12 +156,10 @@ def startup_trace(lines: list[str], requests: list[float]) -> dict[str, int]:
     if "engine-spawn" not in stages:
         return {}
     trace = {name: at - stages["engine-spawn"] for name, at in stages.items() if STARTUP_STAGES.fullmatch(name)}
-    for line in lines:
-        match = STAGE.search(line)
-        if match and match[1].startswith("sink.") and match[1] in trace:
-            duration = re.search(r"\bdurationMs=(\d+)\b", line)
-            if duration:
-                trace[match[1] + ".durationMs"] = int(duration[1])
+    for name in [name for name in trace if name.startswith("sink.") and name.endswith("-start")]:
+        sink = name.removesuffix("-start")
+        if sink + "-end" in trace:
+            trace[sink + ".durationMs"] = trace[sink + "-end"] - trace[name]
     for line in reversed(lines):
         match = STAGE.search(line)
         if match and match[1] == "engine-spawn":

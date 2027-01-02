@@ -211,8 +211,9 @@ class LogTests(unittest.TestCase):
         for i, stage in enumerate(("metal.deck.bgra8Unorm.library-start", "metal.deck.bgra8Unorm.library-end",
                                    "metal.compact.rgba8Unorm.tile.rgba16Float.pipeline-end", "hidden-prewarm-end",
                                    "compact-plate-wait-end", "codex-decoded", "codex-handoff", "codex-store-entry",
-                                   "codex-store-applied", "sink.2.1", "codex-widget-drawn", "private-account")):
-            lines.append(f"timing launch stage={stage} uptimeMs={5100 + i} sinceStartMs=100 durationMs=14")
+                                   "codex-store-applied", "sink.2.1-start", "codex-widget-drawn", "private-account")):
+            lines.append(f"timing launch stage={stage} uptimeMs={5100 + i} sinceStartMs=100")
+        lines.append("timing launch stage=sink.2.1-end uptimeMs=5123 sinceStartMs=100")
         trace = perf.startup_trace(lines, [])
         self.assertEqual(trace["metal.deck.bgra8Unorm.library-end"], 101)
         self.assertEqual(trace["metal.compact.rgba8Unorm.tile.rgba16Float.pipeline-end"], 102)

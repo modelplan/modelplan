@@ -232,10 +232,10 @@ public final class TEShellRenderer {
               destinationBytesPerRow: w * 4, destinationBytesPerImage: w * h * 4)
     blit.endEncoding()
     cb.commit()
-    let wait = compact?.first == -1 ? "compact-lamp-wait" : "compact-plate-wait"
-    trace?("\(wait)-start")
+    let lamp = compact?.first == -1
+    trace?(lamp ? "compact-lamp-wait-start" : "compact-plate-wait-start")
     cb.waitUntilCompleted()
-    trace?("\(wait)-end")
+    trace?(lamp ? "compact-lamp-wait-end" : "compact-plate-wait-end")
     if let e = cb.error { throw TEShellError.encode(String(describing: e)) }
     let bytes = [UInt8](UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: UInt8.self), count: w * h * 4))
     return TEShellImage(width: w, height: h, rgba: bytes)

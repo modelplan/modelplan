@@ -83,13 +83,10 @@ public typealias EngineStoreFeatureFailure = ModelPlanEngineStoreCore.EngineStor
         }
         if tracing { startupDelivery += 1 }
         for (index, sink) in liveSinks().enumerated() {
-            let start = tracing ? ProcessInfo.processInfo.systemUptime : 0
+            if tracing { launchTiming.mark("sink.\(startupDelivery).\(index + 1)-start") }
             (sink as? any EngineStoreEventSink)?.acceptedEvent(event)
             sink.apply(snapshot)
-            if tracing {
-                let elapsed = (ProcessInfo.processInfo.systemUptime - start) * 1000
-                launchTiming.mark("sink.\(startupDelivery).\(index + 1)", detail: "durationMs=\(Int(elapsed.rounded()))")
-            }
+            if tracing { launchTiming.mark("sink.\(startupDelivery).\(index + 1)-end") }
         }
         if fresh {
             startupComplete = true
