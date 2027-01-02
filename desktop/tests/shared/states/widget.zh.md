@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（77 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（78 个状态）
 
 ## 1. tile-current-s-m
 
@@ -937,6 +937,18 @@
 - 不能出现：The line while the Quota Bar is off; this line in the Deck, in Glance and in the Quota Bar's own menu
 - 出处：#4671; #3303
 - 代码与设计不同处：no scene yet; the menu bar icon's menu has no such line. [differs: native]
+
+## 78. card-run-out-announced-reset
+
+- 中文字样：! 周额度预计提前约 2 天用完；4天7时后重置；官方预告 周五 16:00 前重置
+- 英文字样：! May run out ~2d early; resets in 4d 7h; Announced reset by Fri 16:00
+- 情形：Fresh window runs out before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" and the headline of card-run-out with the time to the regular reset; after windows and reserve the announced line of card-announced-reset in its short form, links below. The line has no room for "(if it covers your account)", which the spoken label carries
+- 操作：Hover card P12
+- 不能出现："lasts to its reset", the announcement in place of the warning
+- 放不下时：Card 240 pt; line 212 pt (197 with a badge). The announced time and the links are never cut.
+- 出处：#4668
+- 代码与设计不同处：no scene yet; the card has the old headline and the old announcement words. [differs: engine, native]
 
 ## 动效（movements）
 
