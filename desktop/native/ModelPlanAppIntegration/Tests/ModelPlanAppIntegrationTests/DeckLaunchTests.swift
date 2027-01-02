@@ -248,18 +248,26 @@ import XCTest
     }
 
     func testAPressDuringTheRiseCountsWhenTheButtonStandsAndGoingBackDropsIt() throws {
-        try withDeck { deck, knob, host in
+        let clock = TEManualClock()
+        try withDeck(clock: clock) { deck, knob, host in
             deck.launch.canLaunch = true
             deck.launch.pictureReady = true
             deck.apply(frame(nil))
             deck.apply(frame())
             XCTAssertTrue(knob.accessibilityPerformPress())
             XCTAssertEqual(host.presses, 0)
+            clock.advance(421)
             wait("the kept press") { host.presses == 1 }
             deck.apply(frame(nil))
+            // Reversing immediately would leave the button standing, so the next press would count at once.
+            clock.advance(321)
+            wait("the knob before the second rise") { deck.metal.launchPrint == 1 }
             deck.apply(frame())
+            clock.advance(300)
             XCTAssertTrue(knob.accessibilityPerformPress())
+            XCTAssertEqual(host.presses, 1, "the second press is still waiting")
             deck.apply(frame(nil))
+            clock.advance(500)
             wait("the knob") { deck.metal.launchPrint == 1 }
             XCTAssertEqual(host.presses, 1)
         }
