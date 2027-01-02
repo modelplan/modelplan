@@ -56,12 +56,20 @@ const usageNoticeReady = `(() => {
 })()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
+// #4574: the sentence for records made while the app wasn't running, alone and before the count of another reason.
+const absentLine = /Recorded while the app wasn't running, so not counted to an account\.|App 没运行时的记录，没算进账号。/;
+const othersLine = /1 more session for another reason\.|另有 1 个会话属于其他原因。/;
+const reads = (selector, ...lines) => lines.map(line => `${line}.test(document.querySelector('${selector}')?.textContent)`).join(' && ');
 export const unconfirmedScenes = {
   'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
     " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
     " && /1 ZCode session\\.|1 个 ZCode 会话。/.test(document.querySelector('[data-role=te-usage-unbound]')?.textContent)" },
   'usage-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 6), ready: usageNoticeReady },
   'usage-unconfirmed-only': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0), ready: usageNoticeReady },
+  'usage-unconfirmed-app-not-running': { keys: ['key-sub-1', 'key-page-usage'],
+    shown: `${shownColumns(6, 6)} && ${reads('[data-role=te-usage-unbound]', absentLine)}`, ready: usageNoticeReady },
+  'usage-unconfirmed-two-reasons': { keys: ['key-sub-1', 'key-page-usage'],
+    shown: `${shownColumns(6, 6)} && ${reads('[data-role=te-usage-unbound]', absentLine, othersLine)}`, ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
@@ -69,6 +77,8 @@ export const unconfirmedScenes = {
     shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
   'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
+  'where-unconfirmed-app-not-running': { keys: ['key-sub-1', 'key-page-where'],
+    shown: `${shownRows(2, 2)} && ${reads('[data-role=te-screen]', absentLine)}` },
   'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
 };
@@ -103,6 +113,10 @@ function unconfirmedRecords(data, scenario, at, seed) {
     // Background review runs and imports belong to no listed session.
     'usage-unconfirmed-all': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
       unbound(codex, 0, [400, 0, 300, 0, 500, 0, 200]), unbound(claude, 0, [2000, 1500, 0, 0, 1000, 0, 0], 'imported_without_session')],
+    'usage-unconfirmed-app-not-running': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'app_not_running')],
+    'usage-unconfirmed-two-reasons': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 0, 0, 0, 0], 'app_not_running'),
+      unbound(codex, 1, [0, 0, 0, 3000, 300, 0, 400], 'signed_out_at_read')],
+    'where-unconfirmed-app-not-running': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running')],
     'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
     'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
     'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],

@@ -266,7 +266,7 @@ struct StatusNoticePresentation {
     var memberRefreshInFlight = Set<String>()
     var unavailableMemberRefreshes = Set<String>()
     private var providerReadHistory = ProviderReadHistory()
-    private let diagnosticsSessionCounts = DiagnosticsSessionCounts()
+    let diagnosticsSessionCounts = DiagnosticsSessionCounts()
     public var memberRefreshAdapter: (any DockMemberRefreshAdapting)? {
         didSet {
             composition.dock.ringRefreshAvailable = memberRefreshAdapter != nil
@@ -736,15 +736,6 @@ struct StatusNoticePresentation {
     }
     var currentSettingsContext: SettingsPageContext { settings.editor.context }
     /// Checks drive the app's own Settings coordinator (the one the Dock catalogue reports to).
-    func updateHistoryDiagnostics(_ bindings: [WireCockpitUsageBinding]) {
-        let counts = TEDiagnosticsSection.sessionCounts(bindings)
-        diagnosticsSessionCounts.set(counts)
-        var context = settings.editor.context
-        guard context.unconfirmedSessions != counts else { return }
-        context.unconfirmedSessions = counts
-        settings.update(context: context)
-    }
-
     var settingsCoordinatorForChecks: SettingsApplicationCoordinator { settings }
     private var pendingDesktopNotice: (WireDesktopNoticeForm, String, String?)?
 

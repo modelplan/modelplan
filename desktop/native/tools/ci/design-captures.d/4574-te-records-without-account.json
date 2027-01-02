@@ -1,0 +1,37 @@
+{
+  "id": "4574-te-records-without-account",
+  "surfaces": [
+    "desktop/native/ModelPlanCockpitWeb/Sources/"
+  ],
+  "filter": "G1SettingsJourneys/testHostedDesignCaptureStates",
+  "states": [
+    "usage-unconfirmed-app-not-running",
+    "usage-unconfirmed-two-reasons",
+    "where-unconfirmed-app-not-running"
+  ],
+  "harnessFiles": [
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/G1SettingsJourneys.swift",
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture2487.swift"
+  ],
+  "swiftFlags": [
+    "-DMODELPLAN_TEST_ONLY_SPI"
+  ],
+  "npmBuild": true,
+  "outputs": [
+    "manifest.json",
+    "usage-unconfirmed-app-not-running-silver-en-US.png",
+    "usage-unconfirmed-app-not-running-silver-zh-CN.png",
+    "usage-unconfirmed-app-not-running-black-en-US.png",
+    "usage-unconfirmed-app-not-running-black-zh-CN.png",
+    "usage-unconfirmed-two-reasons-silver-en-US.png",
+    "usage-unconfirmed-two-reasons-silver-zh-CN.png",
+    "usage-unconfirmed-two-reasons-black-en-US.png",
+    "usage-unconfirmed-two-reasons-black-zh-CN.png",
+    "where-unconfirmed-app-not-running-silver-en-US.png",
+    "where-unconfirmed-app-not-running-silver-zh-CN.png",
+    "where-unconfirmed-app-not-running-black-en-US.png",
+    "where-unconfirmed-app-not-running-black-zh-CN.png"
+  ],
+  "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
+}
