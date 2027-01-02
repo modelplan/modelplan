@@ -614,6 +614,18 @@ import ModelPlanWire
         }
     }
 
+    /// #4671: Find moves nothing. A bar whose display is gone already rests on the main display, so the
+    /// shortcut's note says that it shows where the bar is, not that it puts it back.
+    func testTheFindShortcutNoteSaysItShowsWhereTheBarIs() async throws {
+        let editor = try await editor()
+        for (language, note) in [(SettingsLanguage.chinese, "额度条被挡住或找不到时，指出它在哪里"),
+                                 (.english, "Shows where it is when covered or lost")] {
+            try await speak(editor, language)
+            let notes = shown(TEGeneralSection(editor: editor, finish: .silver))
+            XCTAssertTrue(notes.contains(note), "\(notes)")
+        }
+    }
+
     func testPageWordsAreTrueForWhatTheyDescribe() async throws {
         let editor = try await editor()
         try await editor.commit(SettingsB21Edit.autoHide(true))

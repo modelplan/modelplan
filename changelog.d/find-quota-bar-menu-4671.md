@@ -1,0 +1,1 @@
+Find Quota Bar is back in the menu bar icon's menu, directly below Show Quota Bar while the Quota Bar is switched on: a collapsed bar slides out and the rest of its display dims for a moment. The note of its shortcut in Settings now says that it shows where the bar is.

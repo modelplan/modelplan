@@ -6,13 +6,13 @@ import ModelPlanSettings
 enum SurfaceMenu {
     case deck(moved: Bool)
     case widget
-    case status(hasUpdate: Bool, recovery: SettingsText? = nil, problem: DockMenuPresentationItem? = nil)
+    case status(hasUpdate: Bool, quotaBarOn: Bool = false, recovery: SettingsText? = nil, problem: DockMenuPresentationItem? = nil)
     case application
     case dockIcon(deckOpen: Bool)
 
     enum Key {
         case problem, update, recovery, refresh, openDeck, openGlance, putBack, close, size, autoCollapse, hideQuotaBar
-        case showQuotaBar, settings, about, help, feedback, quit, separator, closeDeck
+        case showQuotaBar, findQuotaBar, settings, about, help, feedback, quit, separator, closeDeck
 
         var text: SettingsText? {
             switch self {
@@ -27,6 +27,7 @@ enum SurfaceMenu {
             case .autoCollapse: return EngineRowsText.autoCollapse
             case .hideQuotaBar: return EngineRowsText.hideQuotaWidget
             case .showQuotaBar: return EngineRowsText.showQuotaWidget
+            case .findQuotaBar: return EngineRowsText.findQuotaWidget
             case .settings: return EngineRowsText.settings
             case .about: return EngineRowsText.about
             case .help: return EngineRowsText.help
@@ -46,13 +47,13 @@ enum SurfaceMenu {
             return [.about, .settings, .close, .separator, .quit]
         case .dockIcon(let deckOpen):
             return deckOpen ? [.closeDeck] : []
-        case .status(let hasUpdate, let recovery, let problem):
+        case .status(let hasUpdate, let quotaBarOn, let recovery, let problem):
             var rows: [Key] = recovery == nil && problem != nil ? [.problem] : []
             if hasUpdate { rows += [.update, .separator] }
             if recovery != nil { rows += [.recovery, .refresh, .separator] }
-            return rows + [
-                .openDeck, .openGlance, .showQuotaBar, .separator, .settings, .about, .help, .feedback, .separator, .quit
-            ]
+            rows += [.openDeck, .openGlance, .showQuotaBar]
+            if quotaBarOn { rows.append(.findQuotaBar) }
+            return rows + [.separator, .settings, .about, .help, .feedback, .separator, .quit]
         }
     }
 
@@ -61,8 +62,8 @@ enum SurfaceMenu {
                           update: DockMenuPresentationItem? = nil) -> [DockMenuPresentationItem] {
         keys.map { key in
             if key == .update, let update { return update }
-            if key == .problem, case .status(_, _, let problem?) = self { return problem }
-            if key == .recovery, case .status(_, let recovery, _) = self {
+            if key == .problem, case .status(_, _, _, let problem?) = self { return problem }
+            if key == .recovery, case .status(_, _, let recovery, _) = self {
                 return .init(title: recovery?.value(language))
             }
             let title = key.text?.value(language)
@@ -86,6 +87,7 @@ enum SurfaceMenu {
                 case .openDeck: id = "status.openDeck"
                 case .openGlance: id = "status.openGlance"; shortcut = "\r"
                 case .showQuotaBar: id = "status.showQuotaWidget"
+                case .findQuotaBar: id = "status.findQuotaWidget"
                 case .settings: shortcut = ","
                 case .help: id = "status.help"
                 case .feedback: id = "status.sendFeedback"

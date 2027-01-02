@@ -86,7 +86,7 @@ extension EngineDockMenuApplication {
         composition.dock.revealForUser(highlight: highlight)
         return true
     }
-    /// D56 Find Quota Gauges, from the shortcut or the end of first run. The
+    /// D56 Find Quota Gauges, from the status menu, the shortcut or the end of first run. The
     /// widget is turned on if it is off (as Help does), slides out if collapsed, and the rest of its
     /// display dims. Afterwards the normal auto-collapse rules apply again.
     func findQuotaWidget() {

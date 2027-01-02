@@ -8,6 +8,12 @@ import ModelPlanEngineStore
 import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
+/// The displays the host reads, so a test can unplug one while the app runs.
+@MainActor private final class D56Displays {
+    var plugged: [DockDisplayArea]
+    init(_ plugged: [DockDisplayArea]) { self.plugged = plugged }
+}
+
 private actor D56SyntheticEngine: EngineClient {
     nonisolated func isCurrent(_ context: EngineDeliveryContext) -> Bool { true }
     let store: EngineStore, rows: WireRowsSnapshot
@@ -49,7 +55,8 @@ private actor D56SyntheticEngine: EngineClient {
     func unregisterAll() { registered = [:] }
 }
 
-/// D56 (owner 2026-11-08) through the normal entry, without windows. D114 (owner 2026-11-10) then made
+/// D56 (owner 2026-11-08) through the normal entry, without windows. The Find journeys choose the real line of the
+/// menu bar icon's menu (#4671). D114 (owner 2026-11-10) then made
 /// auto-collapse off by default: a fresh profile starts with the Quota Gauges expanded and a saved
 /// choice either way is kept. The Find journeys below start from a saved "on" (collapsed widget); Find Quota Gauges from the status menu,
 /// the shortcut and the end of first run slides the widget out, dims only the widget's display,
@@ -76,7 +83,7 @@ private actor D56SyntheticEngine: EngineClient {
     /// `firstRunDone` skips first run, as a returning user. The pointer rests away from every edge.
     /// The Find journeys need a collapsed widget, so the profile is saved with auto-collapse on; pass
     /// `freshDefault: true` to leave the setting untouched (D114: a new profile starts expanded).
-    private func make(_ root: URL, displays: [DockDisplayArea]? = nil, firstRunDone: Bool = true,
+    private func make(_ root: URL, displays: [DockDisplayArea]? = nil, unplugging: D56Displays? = nil, firstRunDone: Bool = true,
                       freshDefault: Bool = false,
                       surface given: D56QuietSurface? = nil, registrar: D56ShortcutRegistrar? = nil,
                       edit: ((inout SettingsPreferences) -> Void)? = nil) async throws -> EngineDockMenuApplication {
@@ -94,7 +101,7 @@ private actor D56SyntheticEngine: EngineClient {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"), applicationVersion: "synthetic",
                                                             allowedEnvironment: [:], offline: true, readOnly: true),
             settingsStore: store, createsNativePanels: false, bundleURL: root.appendingPathComponent("Synthetic.app"),
-            dockEnvironment: { .init(displays: screens, layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
+            dockEnvironment: { .init(displays: unplugging?.plugged ?? screens, layouts: [], primaryDisplayID: "primary", pointer: CGPoint(x: 600, y: 450)) },
             makeClient: { _, store in D56SyntheticEngine(store: store, rows: fixture) },
             makeSettingsSurface: { _ in surface }, activateSettings: {})
         app.makeFirstRunSurface = { _ in surface }
@@ -123,8 +130,18 @@ private actor D56SyntheticEngine: EngineClient {
         XCTAssertTrue(predicate(), "Expected state did not arrive within \(seconds) s", file: file, line: line)
     }
 
-    private func chooseFind(_ app: EngineDockMenuApplication) async throws {
-        app.findQuotaWidget()
+    private func findItem(_ app: EngineDockMenuApplication, title: String = "Find Quota Bar") -> NSMenuItem? {
+        app.liveStatusMenu?.items.first { $0.title == title }
+    }
+
+    /// Chooses the menu bar icon menu's real Find Quota Bar line.
+    private func chooseFind(_ app: EngineDockMenuApplication, title: String = "Find Quota Bar",
+                            file: StaticString = #filePath, line: UInt = #line) async throws {
+        try await wait(file: file, line: line) { self.findItem(app, title: title)?.isEnabled == true }
+        let item = try XCTUnwrap(findItem(app, title: title), "no \(title) line", file: file, line: line)
+        XCTAssertEqual(item.accessibilityIdentifier(), "status.findQuotaWidget", file: file, line: line)
+        _ = try XCTUnwrap(item.target as? NSObject, file: file, line: line)
+            .perform(try XCTUnwrap(item.action, file: file, line: line), with: item)
     }
 
     private func surface(_ app: EngineDockMenuApplication) throws -> DetachedQuotaWidgetSpotlightSurface {
@@ -376,8 +393,11 @@ private actor D56SyntheticEngine: EngineClient {
         try await wait { dock.edgePresentation?.state == .sliver }
         let menu = try XCTUnwrap(app.liveStatusMenu).items.filter { !$0.isSeparatorItem }.map(\.title)
         XCTAssertTrue(menu.contains("Show Quota Bar"))
-        XCTAssertFalse(menu.contains("Find Quota Bar"))
+        XCTAssertEqual(menu.firstIndex(of: "Find Quota Bar"), menu.firstIndex(of: "Show Quota Bar").map { $0 + 1 },
+                       "#4671: directly below Show Quota Bar")
         XCTAssertFalse(dock.menu().items.contains { $0.title == "Find Quota Bar" }, "MENU-11: the widget menu is unchanged")
+        XCTAssertFalse(app.applicationMenu.items.contains { $0.submenu?.items.contains { $0.title == "Find Quota Bar" } == true },
+                       "the application menu is unchanged")
         try await chooseFind(app)
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(dock.edgePresentation?.state, .expanded, "the collapsed widget slides out")
@@ -420,15 +440,69 @@ private actor D56SyntheticEngine: EngineClient {
     }
 
     func testD56FindTurnsAHiddenWidgetOn() async throws {
-        let app = try await make(profile()) { $0.showDock = false }
+        let registrar = D56ShortcutRegistrar()
+        let app = try await make(profile(), registrar: registrar) { $0.showDock = false }
         try await start(app, presented: false)
         try await wait { app.composition.dock.edgePresentation?.state == .suppressed(.userHidden) }
         XCTAssertEqual(app.composition.dock.edgePresentation?.state, .suppressed(.userHidden))
-        try await chooseFind(app)
+        XCTAssertNotNil(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" })
+        XCTAssertNil(findItem(app), "#4671: no Find line while the Quota Bar is off")
+        // The shortcut still finds a bar that is switched off, and turns it on.
+        let editor = app.settingsHost.application.editor
+        try await editor.commit(SettingsB21Edit.shortcut(.toggleDock, ShortcutChord("K", modifiers: [.command, .option])))
+        registrar.onPress?(.toggleDock)
         try await wait { app.spotlight.phase == .shown }
         XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.showDock, true)
         XCTAssertEqual(app.composition.dock.edgePresentation?.state, .expanded)
         XCTAssertEqual(app.liveStatusMenu?.items.first { $0.title == "Show Quota Bar" }?.state, .on)
+        XCTAssertNotNil(findItem(app), "switched on again, the line is back")
+    }
+
+    /// A floating bar never collapses (auto-collapse does not apply to it): Find dims around it where it is, and it
+    /// stays there afterwards.
+    func testD56StatusMenuFindsAFloatingBarAndLeavesItWhereItIs() async throws {
+        let spot = SettingsDockFloating(x: 700, ratio: 0.5)
+        let app = try await make(profile()) { $0.dockFloating = true; $0.dockFloatingSpot = spot }
+        try await start(app)
+        let dock = app.composition.dock
+        try await wait { dock.edgePresentation?.state == .expanded && dock.edgePresentation?.placement?.floating != nil }
+        let resting = try XCTUnwrap(dock.edgePresentation?.paintedFrame)
+        try await chooseFind(app)
+        try await wait { app.spotlight.phase == .shown }
+        let target = try XCTUnwrap(try surface(app).shown)
+        XCTAssertEqual(target.displayID, "primary")
+        XCTAssertTrue(resting.insetBy(dx: -0.5, dy: -0.5).contains(target.widget), "the clearing is around the floating bar")
+        try await wait { app.spotlight.phase == .idle }
+        XCTAssertEqual(app.spotlight.lastEnd, .timeout)
+        XCTAssertFalse(dock.spotlightHold)
+        try await Task.sleep(for: .seconds(1))
+        XCTAssertEqual(dock.edgePresentation?.state, .expanded, "its usual rule: a floating bar stays out")
+        XCTAssertEqual(dock.edgePresentation?.paintedFrame, resting, "Find moves nothing")
+        XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.dockFloatingSpot, spot)
+        XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.autoHide, true)
+    }
+
+    /// The display the bar was on is unplugged: the bar rests on the main display (the saved display is kept), and
+    /// Find shows it there.
+    func testD56StatusMenuFindsABarWhoseDisplayWasUnplugged() async throws {
+        let displays = D56Displays([primary, second])
+        let app = try await make(profile(), unplugging: displays) { $0.dockDisplayID = "second"; $0.dockEdge = .right }
+        try await start(app)
+        let dock = app.composition.dock
+        try await wait { dock.edgePresentation?.placement?.displayID == "second" }
+        displays.plugged = [primary]
+        NotificationCenter.default.post(name: NSApplication.didChangeScreenParametersNotification, object: nil)
+        dock.refreshPresence()
+        try await wait { dock.edgePresentation?.placement?.displayID == "primary" }
+        try await chooseFind(app)
+        try await wait { app.spotlight.phase == .shown }
+        let target = try XCTUnwrap(try surface(app).shown)
+        XCTAssertEqual(target.displayID, "primary")
+        XCTAssertEqual(target.display, primary.frame)
+        XCTAssertTrue(primary.frame.contains(target.widget), "the bar is on the display that is still there")
+        XCTAssertEqual(app.settingsHost.application.editor.snapshot?.preferences.dockDisplayID, "second", "the saved display is kept")
+        try await wait { app.spotlight.phase == .idle }
+        try await wait { dock.edgePresentation?.state == .sliver }
     }
 
     func testD56ReduceMotionDimsAndRestoresWithoutFades() async throws {
@@ -466,6 +540,7 @@ private actor D56SyntheticEngine: EngineClient {
         try await chooseShowQuotaWidget(app, checked: true)
         try await wait { app.spotlight.phase == .idle }
         XCTAssertEqual(app.spotlight.lastEnd, .withdrawn, "never dims around a widget that is gone")
+        XCTAssertNil(findItem(app), "#4671: the line leaves with the Quota Bar")
     }
 
     // MARK: First run

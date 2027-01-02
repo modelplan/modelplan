@@ -1987,14 +1987,21 @@ struct StatusNoticePresentation {
                 Task { @MainActor [weak self] in await self?.setDockShown(!widgetShown) }
             }
         }
+        // Find moves and saves nothing; while the lifecycle is paused it cannot run, so the line is disabled.
+        if available && widgetShown {
+            actions[.findQuotaBar] = { [weak self] in
+                guard let self, self.teStatusInputOwner == nil else { return }
+                self.findQuotaWidget()
+            }
+        }
         if settingsAvailable {
             actions[.settings] = { [weak self] in if self?.teStatusInputOwner == nil { self?.settingsHost.action() } }
         }
         if available {
             actions[.help] = { [weak self] in self?.showMenuHelp(fromStatusMenu: true) }
         }
-        return SurfaceMenu.status(hasUpdate: update != nil, recovery: lifecyclePaused ? recovery : nil,
-                                  problem: problem).items(
+        return SurfaceMenu.status(hasUpdate: update != nil, quotaBarOn: widgetShown,
+                                  recovery: lifecyclePaused ? recovery : nil, problem: problem).items(
             language: language, actions: actions, checked: [.showQuotaBar: widgetShown], update: update)
     }
     private func applyMenuNotice(_ notice: DockNotice?, first: Bool) {
