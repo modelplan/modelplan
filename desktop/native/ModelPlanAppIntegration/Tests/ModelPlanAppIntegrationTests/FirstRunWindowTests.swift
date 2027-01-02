@@ -27,6 +27,10 @@ import ModelPlanWire
         /// The presses on the offer, and the installer's answer to the confirmed one.
         var presses: [(tool: String, step: String)] = []
         var answer: WirePluginInstallStatus? = nil
+        /// The installer has not answered the confirmed press yet.
+        var holds = false
+        /// An answer that the wire refuses: no installer can send it, so the page is handed its sentence.
+        var refused: WirePluginInstallStatus? = nil
         /// The sentences of the offer's lines, English and Chinese.
         var lines: [(String, String)] = []
     }
@@ -35,9 +39,10 @@ import ModelPlanWire
     private static let claudeNote = ("Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.",
                                      "让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。")
     private static let ends = ["codex", "claude"]
+    private static let fourEnds = ["codex", "claude", "cursor", "kiro"]
     private static let signInFiles = ["cursor": "~/Library/Application Support/Cursor/User/globalStorage/state.vscdb",
                                       "grok": "~/.grok/auth.json", "kimi": "~/.kimi-code/credentials/kimi-code.json"]
-    private static let scenes = [
+    private static let scenes: [Scene] = [
         Scene(name: "list", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=codex]"),
         Scene(name: "consent", focus: "codex", engine: .ready, tools: true, shows: "[data-first-consent=codex]"),
         Scene(name: "none", focus: nil, engine: .ready, tools: false, shows: "[data-role=te-no-tool]"),
@@ -72,6 +77,27 @@ import ModelPlanWire
               allowed: ends, absent: true, presses: [("codex", "install"), ("codex", "confirm")], answer: .failed,
               lines: [("The plugin installation did not finish. Check the target tool and try again.",
                        "插件安装未完成，请检查目标工具后重试。"), claudeNote]),
+        Scene(name: "offer-sending", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=claude-code][data-keys=\"0\"]",
+              allowed: ends, absent: true, presses: [("claude-code", "install"), ("claude-code", "confirm")], holds: true,
+              lines: [codexNote, ("Sending the plugin request…", "正在提交插件请求…")]),
+        Scene(name: "offer-instructions", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=codex] button",
+              allowed: ends, absent: true, presses: [("codex", "install"), ("codex", "confirm")], answer: .instructions,
+              lines: [("Set up the plugin by hand in that tool.", "需要在那个工具里手动设置插件。"), claudeNote]),
+        Scene(name: "offer-planned", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=codex] button",
+              allowed: ends, absent: true, presses: [("codex", "install"), ("codex", "confirm")], answer: .planned,
+              lines: [("Follow that tool's instructions to finish installing.", "按那个工具的说明完成安装。"), claudeNote]),
+        Scene(name: "offer-unverified", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=codex] button",
+              allowed: ends, absent: true, presses: [("codex", "install"), ("codex", "confirm")],
+              lines: [("Could not confirm the plugin was installed. Check in that tool.", "确认不了装没装上，请在那个工具里看一下。"),
+                      claudeNote]),
+        Scene(name: "offer-unknown", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=codex] button",
+              allowed: ends, absent: true, refused: .unknown("synthetic"),
+              lines: [("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"), claudeNote]),
+        // The question under a list that is longer than its place on the page.
+        Scene(name: "offer-confirm-full-list", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=plugin-confirm]",
+              allowed: fourEnds, absent: true, presses: [("claude-code", "install")],
+              lines: [codexNote, ("Confirm installing the plugin for Claude Code? This does not grant reading permissions.",
+                                  "确认安装 Claude Code 插件？这不会授予读取权限。")]),
         Scene(name: "end-nothing-allowed", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=done]"),
         Scene(name: "sources", focus: nil, engine: .ready, tools: true, shows: "[data-first-row=antigravity] small:last-child"),
     ]
@@ -150,6 +176,23 @@ import ModelPlanWire
         entry.acceptedPluginResult(requestID: .string("synthetic-plugin"), result: try WirePluginInstallResult(
             schemaVersion: 1, tool: WirePluginTool(rawValue: tool), status: status, commands: [["one"], ["two"]],
             completed: status == .installed ? 2 : 0, docs: "https://example.invalid"))
+    }
+
+    /// The wire refuses an answer whose status it does not know, so no answer can bring the page to that sentence. The
+    /// app's own page state, with the line's words for such a status, is handed to the window.
+    private func hand(_ status: WirePluginInstallStatus, to panel: TEAuxiliaryPanel, host: SettingsWindowHost,
+                      entry: ScopeConsentEntry, editor: SettingsEditor, english: Bool, web: WKWebView, file: String) async throws {
+        XCTAssertThrowsError(try WirePluginInstallResult(schemaVersion: 1, tool: .codex, status: status, commands: [["one"], ["two"]],
+                                                         completed: 0, docs: "https://example.invalid"), file)
+        try await wait(for: ".te-first-offer", in: web, file)
+        let management = TEManagedSubscriptions(entry: entry, editor: editor, focus: nil, firstRun: true)
+        management.pluginOffer = newOffer(entry)
+        var state = try XCTUnwrap(host.firstRunSnapshot(management), file)
+        var offers = try XCTUnwrap(state["firstRunOffers"] as? [[String: Any]], file)
+        XCTAssertEqual(offers.first?["tool"] as? String, "codex", file)
+        offers[0]["text"] = PluginWords.result(.codex, status).value(english ? .english : .chinese)
+        state["firstRunOffers"] = offers
+        panel.update(state)
     }
 
     /// The offer's sentences as the scene names them, and the foot of the page: nothing outside the glass, cut or overlapping.
@@ -302,7 +345,9 @@ import ModelPlanWire
                     }
                     let failure: EngineClientError? = scene.name == "not-saved"
                         ? .rpc(code: -32020, context: try WireErrorContext(sessionId: "synthetic")) : nil
-                    let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: failure, pluginAnswers: true)
+                    let client = SettingsJourneyClient(store: EngineStore(), rows: rows, grantError: failure, pluginAnswers: true,
+                                                       holdsPlugin: scene.holds)
+                    defer { client.finishPlugin() }
                     let entry = ScopeConsentEntry(client: client, ready: { true }, makeGrant: { intent in
                         try .init(requestId: intent.requestID, expectStoreEpoch: "synthetic", expectGeneration: 1, consentTextVersion: 17,
                                   allow: intent.allowIDs, deny: intent.denyIDs, forget: intent.forgetIDs, keychain: nil)
@@ -326,7 +371,9 @@ import ModelPlanWire
                         ]))
                     } else if !scene.allowed.isEmpty {
                         let paths = ["codex": ("codex.runtime_usage", "runtime_rpc"),
-                                     "claude": ("claude.account_usage.saved_login", "saved_login_api")]
+                                     "claude": ("claude.account_usage.saved_login", "saved_login_api"),
+                                     "cursor": ("cursor.account_usage.saved_login", "saved_login_api"),
+                                     "kiro": ("kiro.runtime_usage", "runtime_rpc")]
                         entry.controller.receiveAcceptedFacts(try facts(tools: true, only: try scene.allowed.map { tool -> (String, String, String, String) in
                             let path = try XCTUnwrap(paths[tool], file)
                             return (path.0, tool, path.1, "allowed")
@@ -391,6 +438,10 @@ import ModelPlanWire
                     if !scene.presses.isEmpty {
                         try await press(scene, panel: try XCTUnwrap(panel, file), entry: entry, client: client, web: web, file: file)
                     }
+                    if let status = scene.refused {
+                        try await hand(status, to: try XCTUnwrap(panel, file), host: host, entry: entry, editor: settings.editor,
+                                       english: english, web: web, file: file)
+                    }
                     try await wait(for: scene.shows, in: web, file)
                     // #3761: beside the offer the footer keeps only its sentence about upload.
                     XCTAssertEqual(footer.stringValue, scene.absent
@@ -402,7 +453,22 @@ import ModelPlanWire
                         try await checkEnd(scene, in: web, english: english, file: file)
                         let heading = try await web.callAsyncJavaScript("return document.querySelector('.te-first-foot h2').textContent",
                                                                         arguments: [:], in: nil, contentWorld: .page) as? String
-                        XCTAssertEqual(heading, english ? "2 sign-ins allowed" : "已允许读取 2 个订阅", file)
+                        let count = scene.allowed.count
+                        XCTAssertEqual(heading, english ? "\(count) sign-ins allowed" : "已允许读取 \(count) 个订阅", file)
+                    }
+                    if scene.allowed == Self.fourEnds {
+                        let named = try await web.callAsyncJavaScript(
+                            "return [...document.querySelectorAll('[data-first-row]')].map(row => row.querySelectorAll('small').length)",
+                            arguments: [:], in: nil, contentWorld: .page) as? [Int]
+                        XCTAssertEqual(named, [2, 2, 2, 2], "four tools, each with its name and two lines: " + file)
+                    }
+                    if scene.holds {
+                        let sent = await client.pluginRequestCount()
+                        XCTAssertEqual(sent, 1, file)
+                        let disabled = try await web.callAsyncJavaScript(
+                            "return document.querySelector('[data-first-offer=codex] button').disabled",
+                            arguments: [:], in: nil, contentWorld: .page) as? Bool
+                        XCTAssertEqual(disabled, true, "no second installation while one is out: " + file)
                     }
                     if scene.name == "sources" {
                         let sources = try await web.callAsyncJavaScript("""

@@ -25,11 +25,14 @@ actor SettingsJourneyClient: EngineClient {
     private(set) var pluginRequests: [WirePluginInstallParams] = []
     func pluginRequestCount() -> Int { pluginRequests.count }
     private let pluginAnswers: Bool
+    private let holdsPlugin: Bool
+    private let installation = AsyncStream<Void>.makeStream()
+    nonisolated func finishPlugin() { installation.continuation.finish() }
     init(store: EngineStore, rows: WireRowsSnapshot, grantError: EngineClientError? = nil,
-         checkError: EngineClientError? = .unsupportedCapability, pluginAnswers: Bool = false) {
+         checkError: EngineClientError? = .unsupportedCapability, pluginAnswers: Bool = false, holdsPlugin: Bool = false) {
         self.store = store; self.rows = rows; self.grantError = grantError
         self.checkError = checkError
-        self.pluginAnswers = pluginAnswers
+        self.pluginAnswers = pluginAnswers; self.holdsPlugin = holdsPlugin
     }
     func start() async throws -> EngineDeliveryContext {
         await store.consume(.connection(.ready(context)))
@@ -59,6 +62,8 @@ actor SettingsJourneyClient: EngineClient {
     func pluginInstall(_ request: WirePluginInstallParams, timeout: Duration?) async throws -> EngineRequestCompletion {
         pluginRequests.append(request)
         guard pluginAnswers else { throw EngineClientError.unsupportedCapability }
+        // Hold the request open until the test ends the installation.
+        if holdsPlugin { for await _ in installation.stream {} }
         return .init(requestID: .string("synthetic-plugin"))
     }
     func diagnostics(timeout: Duration?) async throws -> EngineRequestCompletion { throw EngineClientError.unsupportedCapability }
