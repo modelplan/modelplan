@@ -1064,6 +1064,13 @@ class Script(unittest.TestCase):
         self.assertIn("isDisjoint(with: [.maskCommand, .maskControl, .maskAlternate, .maskShift])", key)
         self.assertIn('fail("modifier still set after shortcut")', key)
 
+    def test_the_usage_recording_reaches_the_window_server_before_screen_capture(self):
+        # Without a window-server connection the helper aborts with CGS_REQUIRE_INIT (#4713).
+        source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
+        record = source.split("func recordKeyPress(", 1)[1].split("let arguments = ", 1)[0]
+        code = "\n".join(line.split("//", 1)[0] for line in record.splitlines())
+        self.assertRegex(code, r"(?s)_ = CGMainDisplayID\(\).*SCShareableContent\.")
+
     def test_mouse_events_do_not_inherit_session_modifiers(self):
         source = (ROOT / "walkthrough_input.swift").read_text(encoding="utf-8")
         post = source.split("func post(", 1)[1].split("func glide(", 1)[0]

@@ -104,7 +104,7 @@ final class SubscriptionCapabilitiesTests: XCTestCase {
         let s = status("antigravity", scopes: [], code: "runtime_missing", stale: true)
         XCTAssertEqual(s.cells[0].mark, .half)
         XCTAssertEqual(s.cells[0].word.chinese, "读数过期")
-        XCTAssertEqual(s.cells[0].tableWord, SettingsText("Stale", "读数过期"))
+        XCTAssertEqual(s.cells[0].tableWord, SettingsText("Old reading", "读数过期"))
         XCTAssertEqual(s.cells[0].word.english, "Reading is old")
         XCTAssertEqual(s.line?.english.hasPrefix("Quota: reading is old"), true)
         XCTAssertNil(s.fix, "nothing to press: it reads once the app is open")
