@@ -68,6 +68,8 @@ type usageRecord struct {
 	// live. It assigns a response that is newer than its session's last finished turn.
 	Account  string `json:"account,omitempty"`
 	Response bool   `json:"response,omitempty"`
+	// Explicit Codex identity on an ordinary token_count (not a fallback key).
+	Identified bool `json:"identified,omitempty"`
 	// Own: the rollout proves its own thread recorded this Codex response, so it is no fork's
 	// replay. Absent when unproven, and in records written before ownership was read.
 	Own bool `json:"own,omitempty"`
@@ -526,6 +528,7 @@ func accountingRows(cache string) ([]PerfRow, map[string]bool) {
 // SessionResponse is one counted response and the model and source it ran under, kept per session log
 // (the log's file key, as PerfSession.Key) for pricing a session (D470 3).
 type SessionResponse struct {
+	RequestKey    string `json:"-"` // hashed explicit identity only
 	Source, Model string
 	GrantEpoch    *GrantEpoch
 	sidechain     bool // a side conversation's: no timing row holds it
@@ -552,11 +555,15 @@ func accountingRowsBySession(cache string) ([]PerfRow, map[string]bool, map[stri
 	counted, sources := countedResponses(l, LoadCleared(cache))
 	bySession := map[string][]SessionResponse{}
 	for _, v := range counted {
+		request := v.Compacted
+		if v.Response || v.Identified || v.source == toolid.ClaudeCodeSource && v.Replay != "" && !v.Requestless {
+			request = v.Key
+		}
 		log := v.file
 		if v.transcript != "" {
 			log = v.transcript
 		}
-		bySession[log] = append(bySession[log], SessionResponse{Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain || v.transcript != "",
+		bySession[log] = append(bySession[log], SessionResponse{RequestKey: request, Source: v.source, Model: v.Model, GrantEpoch: v.epoch, sidechain: v.Sidechain || v.transcript != "",
 			untimed: v.source == toolid.ClaudeCodeSource && !v.timed, agent: v.transcript != "", account: v.Account,
 			Response: Response{At: v.At, Tier: responseTier(v.Tier), Buckets: v.usageBuckets}})
 	}
@@ -1228,6 +1235,7 @@ func (p *accountingParser) lineDoc(_, _ int64, b, doc []byte) {
 		}
 	} else {
 		identified := e.Payload.ResponseID != ""
+		record.Identified = identified
 		if pending, ok := p.pending[p.latest]; ok {
 			matches := pending.usageBuckets == buckets
 			if totals, ok := p.pendingTotals[p.latest]; ok && e.Payload.Info != nil && e.Payload.Info.Total != nil {
