@@ -52,7 +52,8 @@ func bandTimes(l wire.SurfaceLane) []string {
 
 func announcedReset(tool string, after time.Duration) rows.ResetEvent {
 	at := now.Add(after)
-	return rows.ResetEvent{Version: 1, ID: "announced-" + tool, RowID: tool, Status: "announced", Kind: "direct_reset", PublishedAt: now.Add(-hour),
+	return rows.ResetEvent{Version: 1, ID: "announced-" + tool, Provider: map[string]string{"codex": "openai", "claude": "anthropic", "grok": "xai", "antigravity": "google"}[tool],
+		RowID: tool, Status: "announced", Kind: "direct_reset", PublishedAt: now.Add(-hour),
 		Schedule: &rows.ResetSchedule{Precision: "deadline", From: at, Through: at}, ExpiresAt: at.Add(day)}
 }
 
@@ -328,7 +329,6 @@ func TestGlanceTableStrip(t *testing.T) {
 
 func tightAnnouncement() rows.ResetEvent {
 	e := announcedReset("codex", 20*hour)
-	e.Provider = "openai"
 	e.Schedule.Precision = "window"
 	e.Schedule.From = now.Add(12 * hour)
 	e.Arrivals = []rows.ResetArrival{{SubscriptionRef: "0000000000000001", State: "not_arrived"}}
@@ -339,8 +339,8 @@ func TestGlanceTightAnnouncementUsesOnlyItsOwnReturn(t *testing.T) {
 	codex := sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}}
 	claude := sub{tool: "claude", windows: []rows.WindowInput{week(0, 2*hour)}}
 	glance := at(project(codex, claude), now, told(tightAnnouncement())).Glance
-	want := tableFacts(t, "tight-announced-reset", "", "{名称}", "Codex", "{name}", "Codex")[0]
-	if got := line(glance); got != want {
+	want, note := runOutAnnounced(t, "Codex", "5", "Wed 06:30", "周三 06:30")
+	if got := glance.Sentence; got != want || glance.Note != note {
 		t.Fatalf("Codex conclusion with Claude returning in two hours: got %+v, want %+v", got, want)
 	}
 }
@@ -355,15 +355,26 @@ func TestGlanceTightAnnouncedReset(t *testing.T) {
 			w = runsOut(w, time.Duration(hours)*hour)
 		}
 		p := project(sub{tool: "codex", windows: []rows.WindowInput{w}})
-		if got := line(at(p, now, told(tightAnnouncement())).Glance); got != want {
-			t.Errorf("%d hours: got %+v, want %+v", hours, got, want)
+		glance := at(p, now, told(tightAnnouncement())).Glance
+		if hours == 0 {
+			if got := line(glance); got != want {
+				t.Errorf("tight without a run-out: got %+v, want %+v", got, want)
+			}
+			continue
+		}
+		// #4668: a projected run-out keeps its warning and names both.
+		days := map[int]string{20: "5", 17: "5", 9: "6"}[hours]
+		sentence, note := runOutAnnounced(t, "Codex", days, "Wed 06:30", "周三 06:30")
+		if glance.Sentence != sentence || glance.Note != note || glance.Subject.Mark != wire.SurfaceMarkWarning {
+			t.Errorf("%d hours: got %+v / %+v, want %+v / %+v", hours, glance.Sentence, glance.Note, sentence, note)
 		}
 	}
 	p := project(sub{tool: "codex", windows: []rows.WindowInput{runsOut(week(47, 6*day), 17*hour)}})
 	e := tightAnnouncement()
 	e.Schedule.From = now.Add(-22 * hour)
-	if got := line(at(p, now, told(e)).Glance); got != want {
-		t.Errorf("elapsed midpoint: %+v", got)
+	sentence, note := runOutAnnounced(t, "Codex", "5", "Wed 06:30", "周三 06:30")
+	if got := at(p, now, told(e)).Glance; got.Sentence != sentence || got.Note != note {
+		t.Errorf("elapsed midpoint: %+v", line(got))
 	}
 	spent := project(sub{tool: "codex", windows: []rows.WindowInput{week(0, 6*day)}})
 	if got := line(at(spent, now, told(e)).Glance); !strings.Contains(got.EN, "back Mon 10:30, announced reset by Wed 06:30") {

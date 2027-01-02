@@ -718,7 +718,7 @@
 - 不能出现：the announcement in place of the warning, the calm sentence
 - 放不下时：Warning line 300 px (x 30-330), name max 140 px (ellipsis). The announcement has its own grey 11 pt line below and stays whole.
 - 出处：#4668
-- 代码与设计不同处：no scene yet; the line names the run-out alone. [differs: engine]
+- 引擎场景：run_out_announced
 
 ## 59. run-out-announced-reset-passed
 

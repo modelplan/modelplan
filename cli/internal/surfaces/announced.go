@@ -15,17 +15,12 @@ type announcement struct {
 	id       string
 	at       time.Time
 	dateOnly bool
-	through  time.Time
 	arrival  rows.ResetArrival
 }
 
 // announcements are those of this subscription within the strip's range, the earliest first. A confirmation that names an
 // announcement replaces it, and a banked reset is no reset of a lane.
 func (b *builder) announcements(m member) []announcement {
-	return b.scheduled(m, false)
-}
-
-func (b *builder) scheduled(m member, deadlines bool) []announcement {
 	out := []announcement{}
 	if !m.hasQuota() {
 		return out
@@ -52,11 +47,8 @@ func (b *builder) scheduled(m member, deadlines bool) []announcement {
 				}
 			}
 		}
-		if !next.dateOnly && e.Provider == "openai" && e.Kind == "direct_reset" {
-			next.through = e.Schedule.Through
-		}
 		today := next.dateOnly && !next.at.After(b.in.Now)
-		if deadlines || today || b.inRange(&next.at) {
+		if today || b.inRange(&next.at) {
 			out = append(out, next)
 		}
 	}
@@ -103,11 +95,30 @@ func (b *builder) nextAnnouncement(list []member) (whose *member, next announcem
 	return whose, next
 }
 
-// A lane marks the middle of a range. The conclusion uses its deadline,
+// reset is the window's effective reset (#4668) and the announcement it follows, nil where it is the regular one. It
+// wakes the caller when the announced one passes or lapses.
+func (b *builder) reset(m member, w *rows.Window) (*time.Time, *rows.ResetEvent) {
+	at, by := deadline.Window(b.in.Now, m.row.ID, m.account, *w, b.in.ResetEvents)
+	if by != nil {
+		b.wake(*at)
+		b.wake(by.ExpiresAt)
+	}
+	return at, by
+}
+
+// latestTime is the latest moment an announcement names, as the sentence writes it; of a date only the day.
+func (b *builder) latestTime(at time.Time, by *rows.ResetEvent) rows.Text {
+	if by.Schedule.Precision == "date" {
+		return b.announcedTime(announcement{at: at.AddDate(0, 0, -1), dateOnly: true})
+	}
+	return b.glanceTime(at, false)
+}
+
+// A lane marks the middle of a range. The conclusion uses the latest moment,
 // including when the midpoint is already past.
-func (b *builder) tightDeadline(m *member) announcement {
+func (b *builder) tightDeadline(m *member) (*time.Time, *rows.ResetEvent) {
 	if !m.current() {
-		return announcement{}
+		return nil, nil
 	}
 	w := m.window
 	if m.blocker != nil {
@@ -115,23 +126,18 @@ func (b *builder) tightDeadline(m *member) announcement {
 	} else if m.risk() {
 		w = m.forecast
 	}
-	if w == nil || w.DurationSeconds == nil || *w.DurationSeconds <= 5*3600 ||
-		(m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight")) {
-		return announcement{}
+	if w == nil || m.blocker == nil && (w.Forecast == nil || w.Forecast.Pace != "tight") {
+		return nil, nil
 	}
-	var earliest announcement
-	for _, a := range b.scheduled(*m, true) {
-		if a.through.IsZero() {
-			continue
-		}
-		b.wake(a.through.Add(-deadline.Lead))
-		if deadline.Upcoming(b.in.Now, a.through, w.ResetsAt, a.arrival.State) &&
-			(earliest.through.IsZero() || a.through.Before(earliest.through)) {
-			earliest = a
-		}
+	at, by := b.reset(*m, w)
+	if by == nil {
+		return nil, nil
 	}
-	b.wake(earliest.through)
-	return earliest
+	b.wake(at.Add(-deadline.Lead))
+	if at.Sub(b.in.Now) > deadline.Lead {
+		return nil, nil
+	}
+	return at, by
 }
 
 // announcedTime is the time of an announcement; of a date only the day.

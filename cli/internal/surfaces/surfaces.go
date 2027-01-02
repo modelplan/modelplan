@@ -899,15 +899,22 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		first = back
 	}
 	var priority *member
-	var deadline announcement
+	var due *time.Time
+	var dueBy *rows.ResetEvent
 	for i := range list {
 		m := &list[i]
 		if first != nil && first != m {
 			continue
 		}
-		if t := b.tightDeadline(m); !t.through.IsZero() && (deadline.through.IsZero() || t.through.Before(deadline.through)) {
-			priority, deadline = m, t
+		if at, by := b.tightDeadline(m); by != nil && (dueBy == nil || at.Before(*due)) {
+			priority, due, dueBy = m, at, by
 		}
+	}
+	// #4668: a projected run-out stays a warning beside an announced reset of the same window, and names both.
+	var announced *time.Time
+	var announcedBy *rows.ResetEvent
+	if runOut != nil {
+		announced, announcedBy = b.reset(*runOut, runOut.forecast)
 	}
 	reset, confirmed := b.confirmedReset(list)
 	metered := slices.DeleteFunc(slices.Clone(list), func(m member) bool { return !m.api() || !m.Available })
@@ -920,13 +927,19 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 		return wordf("最早恢复的是 %s：%s", "%s is back first, in %s", farBack.name, text(b.after(farBack.returnsAt).ZH, b.span(farBack.returnsAt).EN))
 	}
 	switch {
-	case !deadline.through.IsZero():
-		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", b.glanceTime(deadline.through, false))
+	case announcedBy != nil:
+		// No ResetEventID: the warning is the quota's own, and stays when the news of the announcement retires.
+		gap := earlyBy(runOut.forecast.ResetsAt.Sub(*runOut.runsOutAt))
+		return about(runOut, wire.SurfaceMarkWarning, wordf(" 预计提前%s用完", " may run out %s early", gap),
+			wordf("官方预告 %s 前重置（如果包含你的账号）", "announced reset by %s (if it covers your account)", b.latestTime(*announced, announcedBy)))
+	case dueBy != nil:
+		by := b.latestTime(*due, dueBy)
+		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", by)
 		if priority == back {
-			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", b.glanceTime(deadline.through, false)))
+			rest = plus(b.backAt(priority), wordf("，官方预告 %s 前重置", ", announced reset by %s", by))
 		}
 		sentence, note, subject = about(priority, wire.SurfaceMarkNone, rest, text("（如果包含你的账号）", "(if it covers your account)"))
-		subject.ResetEventID = &deadline.id
+		subject.ResetEventID = &dueBy.ID
 		return sentence, note, subject
 	case runOut != nil:
 		sentence, note, subject = about(runOut, wire.SurfaceMarkWarning, wordf(" %s约 %s 用完", " %s runs out ~%s", forecastQuota(long(runOut, runOut.forecast)), b.glanceTime(*runOut.runsOutAt, true)), rows.Text{})
@@ -989,6 +1002,19 @@ var (
 	readingLine = text("正在读取额度…", "Reading quotas…")
 	readingNote = text("ModelPlan 会自动重试", "ModelPlan retries on its own")
 )
+
+// earlyBy is how long before its reset a window runs out: ~2d, ~18h, ~20m, rounded as rows.EarlyGap.
+func earlyBy(gap time.Duration) rows.Text {
+	minutes, hours := max(1, int(math.Round(gap.Minutes()))), int(math.Round(gap.Hours()))
+	n, zh, en := int(math.Round(gap.Hours()/24)), "天", "d"
+	switch {
+	case minutes < 60:
+		n, zh, en = minutes, "分钟", "m"
+	case hours < 24:
+		n, zh, en = hours, "小时", "h"
+	}
+	return text("约 "+strconv.Itoa(n)+" "+zh, "~"+strconv.Itoa(n)+en)
+}
 
 // returns says when a used-up subscription is back.
 func (b *builder) returns(m *member) rows.Text {
