@@ -7,16 +7,6 @@ import ScreenCaptureKit
 import XCTest
 @testable import ModelPlanAppIntegration
 
-@MainActor extension NSView {
-    func drawForPicture() {
-        TECompactPlate.withFinishedPictures { draw(bounds) }
-    }
-
-    func cacheForPicture(in rect: NSRect, to bitmap: NSBitmapImageRep) {
-        TECompactPlate.withFinishedPictures { cacheDisplay(in: rect, to: bitmap) }
-    }
-}
-
 @MainActor
 func captureSingleWindow(_ window: NSWindow, scale: CGFloat) async throws -> CGImage {
     func waiting(_ view: NSView) -> Bool {

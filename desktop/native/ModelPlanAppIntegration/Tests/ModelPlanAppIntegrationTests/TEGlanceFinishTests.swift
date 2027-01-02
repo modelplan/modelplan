@@ -24,7 +24,7 @@ import ModelPlanTEShell
             NSGraphicsContext.saveGraphicsState()
             defer { NSGraphicsContext.restoreGraphicsState() }
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
-            body.drawForPicture()
+            TECompactPlate.withFinishedPictures { body.draw(bounds) }
             let actual = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
             // The fifth point below a key is y=49, the shaded lip just above the glass
             // at y=50. Keep that lip in both images so only the key cast differs.

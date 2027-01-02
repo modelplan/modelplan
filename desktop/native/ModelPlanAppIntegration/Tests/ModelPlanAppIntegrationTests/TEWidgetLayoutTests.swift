@@ -67,7 +67,7 @@ final class TEWidgetLayoutTests: XCTestCase {
                 NSGraphicsContext.saveGraphicsState()
                 defer { NSGraphicsContext.restoreGraphicsState() }
                 NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                view.drawForPicture()
+                TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
                 let raster = try sRGBBytes(XCTUnwrap(context.makeImage()))
                 func luminance(_ x: Int, _ y: Int, in source: [UInt8]? = nil) -> Double {
                     let pixels = source ?? raster
@@ -135,7 +135,7 @@ final class TEWidgetLayoutTests: XCTestCase {
                         NSGraphicsContext.saveGraphicsState()
                         defer { NSGraphicsContext.restoreGraphicsState() }
                         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-                        view.drawForPicture()
+                        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
                         return try sRGBBytes(XCTUnwrap(context.makeImage()))
                     }
                     let with = try pixels(mark), without = try pixels(nil), width = Int(key.width) * scale

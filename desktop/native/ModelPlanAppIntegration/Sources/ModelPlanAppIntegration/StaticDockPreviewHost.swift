@@ -166,7 +166,6 @@ struct DockHelpInteraction: Equatable {
     public private(set) var isWidgetShown = false
     /// The resource sampler's widget cadence follows `isWidgetShown` (the community delegate owns `visibilityChanged`).
     public var widgetShownChanged: ((Bool) -> Void)?
-    var onFirstWidgetRowsDrawn: (() -> Void)?
     private func reportVisibility(_ visible: Bool, expanded: Bool = false) {
         reportWidgetShown(sliver.widgetShown(visible: visible, expanded: expanded, panel: panel))
         guard visible != isVisible else { return }
@@ -737,7 +736,7 @@ struct DockHelpInteraction: Equatable {
     private var lastDisplayChoices: [SettingsDisplayChoice] = []
     private var edgeGeometries: [DockEdge: StaticDockGeometry] = [:]
     private var edgeViews: [DockEdge: DockInstrumentView] = [:]
-    private let alternateViews = [DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero)]
+    let alternateViews = [DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero)]
     func ownsDockMenu(_ menu: NSMenu) -> Bool {
         if menu.delegate === self { return true }
         return (menu.delegate as? DockSliverMenu)?.owner === self
@@ -761,7 +760,7 @@ struct DockHelpInteraction: Equatable {
     var detachedOverflowForChecks: DockOverflowTrayView? { createsNativePanels ? nil : overflowTray }
     private let overflowScroll = NSScrollView(frame: .zero)
     private var overflowPanel: NSPanel?
-    private var interactionView: DockInstrumentView {
+    var interactionView: DockInstrumentView {
         let orientation = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
         return edgeViews[orientation] ?? dockView
     }
@@ -1802,14 +1801,6 @@ struct DockHelpInteraction: Equatable {
             view.appearanceMenuBarExclusion = display.map { max(0, $0.frame.maxY - $0.usableFrame.maxY) } ?? 0
         }
         func applyTE(_ view: DockInstrumentView, _ oriented: SettingsPreferences) throws -> StaticDockGeometry {
-            if onFirstWidgetRowsDrawn != nil {
-                view.onFirstTERowsDrawn = { [weak self, weak view] in
-                    guard let self, let view, view.window != nil, view === self.interactionView else { return }
-                    let drawn = self.onFirstWidgetRowsDrawn
-                    self.onFirstWidgetRowsDrawn = nil
-                    drawn?()
-                }
-            }
             let side: CGFloat = oriented.size == .small ? 48 : oriented.size == .large ? 64 : 56
             let horizontal = oriented.dockEdge == .top || oriented.dockEdge == .bottom
             // The native readings follow the tiles: at the previewed instant, and dimmed after ten minutes. An old reading

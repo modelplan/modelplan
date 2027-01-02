@@ -91,7 +91,7 @@ import XCTest
             draw()
             return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         }
-        let shown = try twoTimes { view.drawForPicture() }
+        let shown = try twoTimes { TECompactPlate.withFinishedPictures { view.draw(view.bounds) } }
         let plate = try XCTUnwrap(TECompactPlate.withFinishedPictures {
             TECompactPlate().image(.widget(dockedTo: nil), size: body.size, radius: 9, dark: false, scale: 2,
             keys: [layout.topKey.offsetBy(dx: -body.minX, dy: -body.minY)],
@@ -136,7 +136,7 @@ import XCTest
         if let plate {
             plate.draw(in: view.bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
-            view.drawForPicture()
+            TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         }
         let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
         return try XCTUnwrap(bitmap.colorAt(x: Int(point.x), y: Int(point.y))?.usingColorSpace(.sRGB))
@@ -209,7 +209,7 @@ import XCTest
             context.scaleBy(x: 2, y: -2)
             NSGraphicsContext.saveGraphicsState()
             NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-            view.drawForPicture()
+            TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
             NSGraphicsContext.restoreGraphicsState()
             let bitmap = NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
             // Points from the key's top right corner; the lamp is 3 pt wide from (maxX - 9, minY + 7.5).

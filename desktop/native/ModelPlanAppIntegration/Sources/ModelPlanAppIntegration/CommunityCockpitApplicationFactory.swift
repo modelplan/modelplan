@@ -207,8 +207,12 @@ import ModelPlanTEWindowLayout
             let prewarms = true
             #endif
             if prewarms {
-                application.composition.dock.onFirstWidgetRowsDrawn = { [weak owner] in
-                    owner?.widgetRowsDrawn()
+                let dock = application.composition.dock
+                for view in [dock.dockView] + dock.alternateViews {
+                    view.onFirstTERowsDrawn = { [weak owner, weak dock, weak view] in
+                        guard let view, view.window != nil, view === dock?.interactionView else { return }
+                        owner?.widgetRowsDrawn()
+                    }
                 }
                 application.releaseCockpitPrewarm = { [weak owner] in owner?.releasePrewarm() }
                 owner.startPrewarm(applied: { [weak application] in application?.composition.latestSettings })

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT
 import AppKit
+import ModelPlanTEShell
 import CoreText
 import ImageIO
 import XCTest
@@ -83,7 +84,7 @@ import ModelPlanWire
     private func write(card view: DockCardView, _ name: String) throws {
         view.appearance = NSAppearance(named: .darkAqua)
         guard let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheForPicture(in: view.bounds, to: rep)
+        TECompactPlate.withFinishedPictures { view.cacheDisplay(in: view.bounds, to: rep) }
         if let image = rep.cgImage { try write(image, name) }
     }
 
@@ -96,7 +97,7 @@ import ModelPlanWire
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.drawForPicture()
+        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         return try XCTUnwrap(context.makeImage())
     }
 
@@ -736,7 +737,7 @@ import ModelPlanWire
                     bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
                     colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
                 bitmap.size = bounds.size
-                host.card.cacheForPicture(in: bounds, to: bitmap)
+                TECompactPlate.withFinishedPictures { host.card.cacheDisplay(in: bounds, to: bitmap) }
                 panel = try XCTUnwrap(bitmap.cgImage)
             }
             view.teActivityTimeForChecks = time
