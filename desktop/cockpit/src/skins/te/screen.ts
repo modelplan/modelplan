@@ -14,7 +14,7 @@ import { readersOffMessage } from '../../display/quota-conclusion.js';
 import { fitMomentTitle, fitQuotaConclusion, fitQuotaLines, keepWindowScroll } from './pages/quota-lines.js';
 import { keepTape } from './pages/quota-tape.js';
 import { placeUsageColumns } from './pages/usage.js';
-import { keepSessions } from './pages/where.js';
+import { fitWhereHeadline, keepSessions } from './pages/where.js';
 import { animateReadings, changeReadingContext } from './readings.js';
 import { fitRowPosition, rail } from './row-range.js';
 import { fitModelsHeader } from './models-entry.js';
@@ -229,6 +229,7 @@ function paintLower(c: TE, lowerHTML: string) {
   const fitLower = () => {
     fitModelsLower(c);
     fitQuotaConclusion(c);
+    fitWhereHeadline(c.lower);
   };
   fitLower();
   tape.refreshLegend();

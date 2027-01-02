@@ -522,7 +522,7 @@ function pendingPublication() {
 }
 
 test('#4062 both chart views name used models without a point and link only the published successor', () => {
-  for (const [locale, message] of [['en', 'No current score. Its usage still counts.'], ['zh-CN', '暂无当前评分，用量照常统计。']]) {
+  for (const [locale, message] of [['en', 'No score yet; usage still counts'], ['zh-CN', '暂无分数，用量照常统计']]) {
     for (const threeD of [false, true]) {
       const from = pendingPublication();
       const { header, lower, top } = rendered('', { from, locale, threeD, lit: 'old' });

@@ -20,7 +20,7 @@ export function keepWindowScroll(top: HTMLElement) {
 /** Whether a line's text is wider than its box. scrollWidth and clientWidth are whole pixels: less than a pixel of overflow
  *  passes them and is still drawn with an ellipsis. Both widths are read in fractions and as drawn, so a scaled Deck compares
  *  like with like. The measured lines have no padding or border: the box is the room for the text. */
-function cut(line: Element) {
+export function cut(line: Element) {
   const text = document.createRange();
   text.selectNodeContents(line);
   // A thousandth of a pixel is arithmetic noise; a line exactly as wide as its box fits.

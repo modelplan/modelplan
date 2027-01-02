@@ -100,13 +100,15 @@ for (const [locale, words] of languages) {
 
   test(`#4682 a headline with the day of the records leaves the note a line of its own (${locale})`, () => {
     const data = fixture({ bindings: [binding()], sessions: [session('u1', null)] });
-    const note = locale === 'en' ? '1 more with an unknown account' : '另有 1 个会话账号不明';
+    const note = locale === 'en' ? '1 with an unknown account' : '其中 1 个会话账号不明';
     // Counted yesterday: the headline says the date, and the note stands at the foot.
     const kept = whereHTML(data, [codex], [codex], undefined, '30d', { locale, showProjectNames: true }, now - 86_400_000, now, () => '');
     assert.match(kept.lower, /data-role="te-where-retained"/);
     assert.match(kept.lower, new RegExp(`<p class="te-muted te-where-unknown" data-role="te-where-account"[^>]*>${note}</p>`));
-    // Counted today, the note takes the headline's right edge.
-    assert.match(where(data, undefined, locale).lower, new RegExp(`>${note}</small></h2>`));
+    // Counted today, the note takes the headline's right edge, and the foot layout rides along for a long headline.
+    const drawn = where(data, undefined, locale).lower;
+    assert.match(drawn, new RegExp(`>${note}</small></h2>`));
+    assert.match(drawn, new RegExp(`<template>.*<p class="te-muted te-where-unknown"[^>]*>${note}</p>.*</template>`, 's'));
   });
 
   test(`#3293 a tool without a confirmed subscription still lists its unconfirmed sessions on Where (${locale})`, () => {

@@ -1742,7 +1742,7 @@ extension G1SettingsJourneys {
                 column.querySelector('small')?.textContent.startsWith('\(vs)H · '))
             """)
         images.append(try await image("deck-models-current-h-preview-xh"))
-        let sentence = locale == "en-US" ? "No current score. Its usage still counts." : "暂无当前评分，用量照常统计。"
+        let sentence = locale == "en-US" ? "No score yet; usage still counts" : "暂无分数，用量照常统计"
         let missingScore = "document.querySelector('[data-role=te-no-score]')?.textContent === '\(sentence)'"
         fixture = try test.edgeData("models-unscored-levels", clock: clock)
         coordinator.refresh()
@@ -1785,8 +1785,11 @@ extension G1SettingsJourneys {
         let newer = "document.querySelector('.te-lower button[data-act^=\"chart-model:\"]')?.textContent === 'Astra 6.3'"
         let earlierScore = "!!document.querySelector('.te-earlier-scores [stroke-dasharray]') && document.querySelector('.te-lower').textContent.includes('2026-10-01')"
         try await renderScore(scoreScene, "successor")
-        try await waitDOM(newer)
+        try await waitDOM("\(newer) && \(missingScore)")
         images.append(try await image("deck-models-successor"))
+        try await renderScore(scoreScene, "successor", threeD: true)
+        try await waitDOM("\(chart)?.dataset.view === 'wireframe' && \(newer) && \(missingScore)")
+        images.append(try await image("deck-models-successor-3d"))
         try await renderScore(scoreScene, "earlier-score")
         try await waitDOM(earlierScore)
         images.append(try await image("deck-models-earlier-score"))

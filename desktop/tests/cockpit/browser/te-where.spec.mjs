@@ -1152,7 +1152,7 @@ test('#2044: unassigned sessions count towards the visible range and can be reac
   await expect(page.locator('[data-role=te-where-position]')).toHaveText('1–4 / 6');
   // The account note stands under the list, not over a row.
   await expect(page.locator('[data-role=te-where-more]')).toHaveCount(0);
-  await expect(page.locator('[data-role=te-where-account]')).toHaveText('3 more with an unknown account');
+  await expect(page.locator('[data-role=te-where-account]')).toHaveText('3 with an unknown account');
   await page.keyboard.press('End');
   await expectInList(sessions, rows.last());
   await expect(rows.last()).toBeFocused();

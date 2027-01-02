@@ -277,7 +277,7 @@ for (const [locale, hidden, connected, action, today, empty, unassigned] of [
     await page.keyboard.press('Meta+3');
     await expect(page.locator('.te-where-session [data-role=reading-number]')).toHaveText(['8K', '4K']);
     await expect(page.locator('.te-where-tool')).toHaveText(['Qwen', 'Qwen']);
-    await expect(page.locator('[data-role=te-where-account]')).toHaveText(locale === 'en' ? '2 more with an unknown account' : '另有 2 个会话账号不明');
+    await expect(page.locator('[data-role=te-where-account]')).toHaveText(locale === 'en' ? '2 with an unknown account' : '其中 2 个会话账号不明');
     await expect(page.locator('.te-where-projects strong')).toHaveText('12K');
   });
 

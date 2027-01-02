@@ -295,7 +295,22 @@ func TestGlanceTableStrip(t *testing.T) {
 	if d.At != nil {
 		t.Errorf("the line of now has a time: %v", d.At)
 	}
-	glanceRow(t, "strip").holds(d.Label == today, "the line of now: %+v, want %+v", d.Label, today)
+	table := glanceRow(t, "strip")
+	table.holds(d.Label == today, "the line of now: %+v, want %+v", d.Label, today)
+	// #4716: a used-up wait ends at an announced reset at most 24 hours ahead, and writes that time.
+	blocked := sub{tool: "codex", windows: []rows.WindowInput{week(0, thursday1242)}}
+	lane := func(change ...func(*Input)) wire.SurfaceLane {
+		return *drawnRow(t, at(project(blocked, lasting("claude")), now, change...).Glance, "codex").Lane
+	}
+	written := tableFacts(t, "strip", "")[1]
+	soon := lane(told(codexAnnouncement(20 * hour))).Bands[0]
+	table.holds(!soon.Usable && soon.Until != nil && soon.Until.Equal(now.Add(20*hour)) && soon.Time != nil && *soon.Time == written,
+		"announced within a day: %q, want the wait to end at %+v", bandTimes(lane(told(codexAnnouncement(20*hour)))), written)
+	// Further ahead the wait is the regular one and the announcement only its mark. This holds today, whatever the mark says.
+	later, plain := lane(told(codexAnnouncement(30*hour))), lane()
+	if !slices.Equal(bandTimes(later), bandTimes(plain)) || len(later.Announced) != 1 || !later.Announced[0].Equal(now.Add(30*hour)) {
+		t.Errorf("announced further than a day ahead: %q with marks %v, want %q with its mark", bandTimes(later), later.Announced, bandTimes(plain))
+	}
 	want := map[string][]string{
 		"codex":  {"12:30 | 12:30 | 12:30 | 12:30", "-"},
 		"claude": {"五 15:30 | 五 15:30 | Fri 15:30 | Fri 15:30", "六 10:30 | 六 10:30 | Sat 10:30 | Sat 10:30", "-"},

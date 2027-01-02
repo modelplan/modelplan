@@ -541,7 +541,7 @@ public extension SettingsPageContext {
         let raw = parts[0]
         switch SubscriptionSourceState(rawValue: raw) {
         case .fresh: return SettingsWords.text("Current", "最新", language)
-        case .stale: return SettingsWords.text("Stale", "读数过期", language)
+        case .stale: return SettingsWords.text("Old reading", "读数过期", language)
         case .denied: return SettingsWords.text("Access denied", "访问被拒绝", language)
         case .readerDisabled: return SettingsWords.text("Reader disabled", "读取已关闭", language)
         default: return SettingsWords.text("Unavailable", "不可用", language)

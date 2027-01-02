@@ -698,6 +698,10 @@ func readAccountSnapshot(cache string) *accountSnap {
 		for i := range snap.Windows {
 			w := &snap.Windows[i]
 			if w.Kind == "monthly" && w.Limit == "credits" && w.UsedPercent == nil && w.LimitUSD == nil && w.UsedCredits == nil {
+				// With no recorded reset the amount may be last month's: it waits for a new read.
+				if w.ResetsAt == nil {
+					w.UsedUSD = nil
+				}
 				w.UsedCredits, w.UsedUSD = finite(w.UsedUSD, 0, 1e9), nil
 			}
 		}

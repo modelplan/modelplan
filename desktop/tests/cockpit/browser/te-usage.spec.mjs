@@ -1317,7 +1317,7 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
 for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
   const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') ||
-    /-(app-not-running|two-reasons|one-session)$/.test(scene) ? ['day', 'night'] : ['night'];
+    /-(app-not-running|two-reasons|one-session|foot-note|older-history)$/.test(scene) ? ['day', 'night'] : ['night'];
   for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
     expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
@@ -1384,14 +1384,25 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
       const list = page.locator('[data-role=te-where-sessions]');
       await expect(line).toContainText(locale === 'en' ? 'with an unknown account' : '账号不明');
       expect(await list.evaluate(node => node.scrollTop)).toBe(0);
-      // Four listed sessions: the note stands under the list, at the right of the headline and over the projects.
+      // Four listed sessions: the note stands under the list, at the right of the headline and over the projects. In
+      // English the records' words do not fit beside the headline, so there it has a line of its own under the projects.
+      const atFoot = scene === 'where-unconfirmed-full-records' && locale === 'en';
       const [notice, glass, sessions, heading, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
-        list.boundingBox(), page.locator('.te-where-projects h2').boundingBox(), page.locator('.te-where-projects li').first().boundingBox()]);
+        list.boundingBox(), page.locator('.te-where-projects h2').boundingBox(),
+        page.locator('.te-where-projects li').nth(atFoot ? -1 : 0).boundingBox()]);
       expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
-      expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y + 0.5);
+      if (atFoot) expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height - 0.5);
+      else expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y + 0.5);
       expect(Math.abs(notice.x + notice.width - heading.x - heading.width)).toBeLessThanOrEqual(2);
       expect(notice.x + notice.width).toBeLessThanOrEqual(glass.x + glass.width);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
+    }
+    if (scene === 'where-unconfirmed-foot-note') {
+      // The note has its own line under the project lines, at the right.
+      const [notice, heading, last] = await Promise.all([page.locator('[data-role=te-where-account]').boundingBox(),
+        page.locator('.te-where-projects h2').boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
+      expect(notice.y).toBeGreaterThanOrEqual(last.y + last.height - 0.5);
+      expect(Math.abs(notice.x + notice.width - heading.x - heading.width)).toBeLessThanOrEqual(2);
     }
     const finish = theme === 'day' ? 'silver' : 'black';
     const language = locale === 'en' ? 'en-US' : locale;

@@ -10,7 +10,9 @@
     "where-unconfirmed-app-not-running",
     "where-unconfirmed-one-session",
     "where-unconfirmed-two-reasons",
-    "usage-unconfirmed-all-app-not-running"
+    "usage-unconfirmed-all-app-not-running",
+    "where-unconfirmed-foot-note",
+    "where-unconfirmed-older-history"
   ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
@@ -46,7 +48,15 @@
     "usage-unconfirmed-all-app-not-running-silver-en-US.png",
     "usage-unconfirmed-all-app-not-running-silver-zh-CN.png",
     "usage-unconfirmed-all-app-not-running-black-en-US.png",
-    "usage-unconfirmed-all-app-not-running-black-zh-CN.png"
+    "usage-unconfirmed-all-app-not-running-black-zh-CN.png",
+    "where-unconfirmed-foot-note-silver-en-US.png",
+    "where-unconfirmed-foot-note-silver-zh-CN.png",
+    "where-unconfirmed-foot-note-black-en-US.png",
+    "where-unconfirmed-foot-note-black-zh-CN.png",
+    "where-unconfirmed-older-history-silver-en-US.png",
+    "where-unconfirmed-older-history-silver-zh-CN.png",
+    "where-unconfirmed-older-history-black-en-US.png",
+    "where-unconfirmed-older-history-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }
