@@ -17,9 +17,12 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
   const harness = readFileSync(new URL('../../' + file, import.meta.url), 'utf8');
   assert.ok(harness.includes('func ' + scene.filter.split('/')[1] + '()'));
   assert.match(harness, /edgeDeck\(capture, area: "quota-verdict".*\s+freezeClock: true\)/);
+  assert.match(harness, /initialRange: \.sevenDays,\s+showUsed: state == "show-used"/);
   const shared = scene.harnessFiles.find(path => path.endsWith('DesignCapture2487.swift'));
   const deck = readFileSync(new URL('../../' + shared, import.meta.url), 'utf8');
   assert.match(deck, /let fixedClock = freezeClock \|\|/);
+  assert.match(deck, /coordinator\.rangeState\?\.select\(initialRange\)/);
+  assert.match(deck, /showUsedPercent: area == "quota-counted-used" \|\| showUsed/);
   assert.match(deck, /DateComponents\(year: 2026, month: 12, day: 30, hour: 10\)/);
   assert.match(deck, /page\.verificationNoWindowClock = \{ milliseconds \}/);
   const pictures = [...harness.matchAll(/page\.image\("([\w-]+)"\)/g)].map(match => match[1]);
@@ -30,18 +33,20 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
     'deck-quota-one-incomplete', 'deck-quota-one-incomplete-nothing', 'deck-quota-one-incomplete-no-reading',
     'deck-quota-one-incomplete-past', 'deck-quota-one-show-used', 'deck-quota-one-reserve',
     'deck-quota-one-reserve-end', 'deck-quota-one-api-spend', 'deck-quota-preview-left', 'deck-quota-preview',
+    'deck-quota-one-days-late', 'deck-quota-one-today-failed', 'deck-quota-all-model-unknown',
   ]);
-  const clock = new Date(2026, 11, 30, 10).toISOString();
-  const states = [...harness.matchAll(/draw\("([\w-]+)"\)/g)].map(match => match[1]);
+  const morning = new Date(2026, 11, 30, 10).toISOString();
+  const states = [...harness.matchAll(/draw\("([\w-]+)"(?:, at: failedAt)?\)/g)].map(match => match[1]);
   assert.deepEqual(states, ['used-up', 'models', 'paid', 'forecast', 'forecast-claude', 'monthly',
-    'history', 'show-used', 'reserve', 'api-spend', 'preview']);
+    'history', 'show-used', 'reserve', 'api-spend', 'preview', 'days-late', 'today-failed', 'model-unknown']);
   for (const locale of ['en-US', 'zh-CN']) {
     const labels = quotaPictureLabels(locale);
     for (const [, key] of harness.matchAll(/labels\.(\w+)/g)) assert.ok(labels[key], key);
-    assert.equal(labels.shortName, teEdgeFixture('quota-4205-forecast', clock).projection.rows[0].name.en);
-    assert.equal(labels.longName, teEdgeFixture('quota-4205-forecast-claude', clock).projection.rows[0].name.en);
+    assert.equal(labels.shortName, teEdgeFixture('quota-4205-forecast', morning).projection.rows[0].name.en);
+    assert.equal(labels.longName, teEdgeFixture('quota-4205-forecast-claude', morning).projection.rows[0].name.en);
   }
   for (const state of states) {
+    const clock = state === 'today-failed' ? new Date(2026, 11, 30, 14, 5).toISOString() : morning;
     const data = teEdgeFixture('quota-4205-' + state, clock);
     assert.ok(conforms(JSON.parse(JSON.stringify(data)), { $ref: '#/$defs/CockpitData' }, definitions), state);
     assert.ok(data.history.usage, state);
@@ -54,6 +59,11 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
         assert.equal(current.state, 'failed', state);
         assert.equal(current.windows.length, 0, state);
         assert.equal(current.conclusion, undefined, state);
+      } else if (state === 'today-failed') {
+        assert.equal(current.state, 'failed');
+        assert.equal(current.windows[0].state, 'failed');
+        assert.equal(account.windows[0].observedAt, new Date(2026, 11, 30, 14).toISOString());
+        assert.equal(data.history.quotaDays[0].days.at(-1).usedPercent, 12);
       } else if (state === 'api-spend') {
         assert.equal(account.kind, 'api');
         assert.equal(account.credits, null);

@@ -13,7 +13,9 @@ export function quotaPictureLabels(locale) {
   return {
     shortName: sub('codex').name, longName: sub('claude').name,
     five: words('current-one')[1].split(' / ')[0], day: words('days-used').at(-2).split(' 6%')[0],
-    used: first('all-used-up'), model, models: english ? '2 models used up' : model,
+    used: first('all-used-up'), model, models: first('all-models-used-up'),
+    modelReturn: words('all-models-used-up')[1], unknownModel: english ? 'Model quota used up' : model,
+    failedToday: first('today-failed'), lateDay: first('days-late'),
     reset: first('all-just-reset').split(' / ')[0], wait: words('used-up')[2],
     paid: first('all-paid-use'), returnLine: first('line-paid-use').replace('07:29', '12:00'),
     basis: first('conclusion-run-out').match(/[（(]([^）)]+)[）)]$/)[1],
@@ -93,6 +95,23 @@ export function quotaPicture(state, clock) {
   if (state === 'reserve') return quotaCapture(clock, { codex: 1 });
   if (state === 'show-used') return quotaCapture(clock);
   if (state === 'history') return historyPictures(clock);
+  if (state === 'days-late' || state === 'today-failed') {
+    const failed = state === 'today-failed';
+    const day = offset => localDay(clock, offset);
+    const atTwo = offset => new Date(day(offset) + 'T14:00:00').toISOString();
+    const subscription = plan('codex', [win('week', { left: 52, reset: week })],
+      failed ? { observed: atTwo(0), failure: 'http_401' } : {});
+    const data = delivery([subscription]);
+    const display = data.projection.rows[0].accounts[0].quotaDisplay[0];
+    if (!failed) display.windows[0].conclusion = display.conclusion = { state: 'lasts', windowId: 'week', returnsAt: week };
+    data.history.quotaDays = [{ subscriptionRef: subscription.ref, windowId: 'week', kind: 'weekly', usedPercent: 48, days: [
+      { day: day(-3), state: 'complete', usedPercent: 6 },
+      { day: day(-2), usedPercent: 9, ...(failed ? { state: 'complete' } : { state: 'since', since: atTwo(-2) }) },
+      { day: day(-1), state: 'complete', usedPercent: 21 },
+      { day: day(0), today: true, state: 'complete', usedPercent: 12 },
+    ] }];
+    return data;
+  }
   if (state === 'api-spend') {
     const data = delivery([plan('gemini', [], { api: true })]);
     const usage = data.history.subscriptions.find(item => item.subscriptionRef === data.subscriptions[0].subscriptionRef).usage;
@@ -105,9 +124,10 @@ export function quotaPicture(state, clock) {
     display.windows[0].conclusion = display.conclusion = { state: 'cannot_tell', reason: 'too_few_readings', windowId: 'month' };
     return data;
   }
-  if (state === 'used-up' || state === 'models') {
-    const exhausted = [win('week', { left: 0, reset: five, model: 'opus' })];
-    if (state === 'models') exhausted.push(win('week', { left: 0, reset: five, model: 'sonnet' }));
+  if (state === 'used-up' || state === 'models' || state === 'model-unknown') {
+    const first = state === 'model-unknown' ? 'unknown' : 'opus';
+    const exhausted = [win('week', { left: 0, reset: five, model: first })];
+    if (state === 'models') exhausted.push(win('week', { left: 0, reset: at(240), model: 'sonnet' }));
     const data = delivery([
       plan('codex', [win('five', { left: 0, reset: five })]),
       plan('claude', [win('week', { reset: week }), ...exhausted]),
@@ -116,8 +136,13 @@ export function quotaPicture(state, clock) {
     ]);
     const [used, model, fresh] = data.projection.rows.map(row => row.accounts[0].quotaDisplay[0]);
     used.windows[0].conclusion = used.conclusion = { state: 'used_up', windowId: 'five', returnsAt: five };
-    model.conclusion = { state: 'model_used_up', modelCount: exhausted.length, windowId: 'week:opus', returnsAt: five };
-    model.windows.find(window => window.id === 'week:opus').conclusion = model.conclusion;
+    const last = exhausted.at(-1);
+    model.conclusion = { state: 'model_used_up', windowId: 'week:' + last.model, returnsAt: last.reset };
+    if (state !== 'model-unknown') model.conclusion.modelCount = exhausted.length;
+    for (const window of exhausted) {
+      const windowId = 'week:' + window.model;
+      model.windows.find(item => item.id === windowId).conclusion = { state: 'model_used_up', windowId, returnsAt: window.reset };
+    }
     fresh.windows[0].conclusion = fresh.conclusion = { state: 'cannot_tell', reason: 'just_reset', windowId: 'week' };
     return data;
   }
@@ -131,7 +156,9 @@ export function quotaPicture(state, clock) {
     const id = state === 'forecast-claude' ? 'claude' : 'codex';
     const runsOutAt = at(state === 'preview' ? 12 * 60 : 2 * 1440 + (id === 'claude' ? 660 : 330));
     const returnsAt = after(18 * 60, runsOutAt);
-    const data = delivery([plan(id, [win('week', { left: 12, reset: returnsAt })])], { [id]: { week: runsOutAt } });
+    const windows = [win('week', { left: 12, reset: returnsAt })];
+    if (state === 'preview') windows.push(win('week', { left: 1, reset: week, model: 'opus' }));
+    const data = delivery([plan(id, windows)], { [id]: { week: runsOutAt } });
     const account = data.projection.rows[0].accounts[0], display = account.quotaDisplay[0];
     display.windows[0].conclusion = display.conclusion = { state: 'runs_out', windowId: 'week',
       returnsAt, runsOutAt, span: { count: 18, unit: 'hours' } };

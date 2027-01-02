@@ -4,6 +4,7 @@ import * as words from '../../generated/catalogue.js';
 import { hhmm, monthDay, startOfDay } from '../calendar-time.js';
 import { teRangeNames } from '../strings/te/common.js';
 import type { QuotaDisplayContext } from './quota-context.js';
+import { keptAfterFailure } from './events.js';
 import { planWide, type QuotaRow } from './quota.js';
 
 type Locale = QuotaDisplayContext['appearance']['locale'];
@@ -15,7 +16,7 @@ export function quotaHistoryFacts(data: WireCockpitData, ref: string | null | un
   const days = history.quotaDays?.find(entry => entry.subscriptionRef === ref);
   const today = days?.days.at(-1);
   const weeks = history.cycles?.find(group => group.subscriptionRef === ref && group.kind === 'weekly')?.pastQuotaWeeks;
-  return { days: today?.today && startOfDay(now) === Date.parse(today.day + 'T00:00:00') ? days : undefined, weeks };
+  return { now, days: today?.today && startOfDay(now) === Date.parse(today.day + 'T00:00:00') ? days : undefined, weeks };
 }
 
 function todayLine(locale: Locale, quota: string, day: WireCockpitQuotaDay) {
@@ -47,10 +48,12 @@ function recentDays(locale: Locale, quota: string, facts: WireCockpitQuotaDays) 
       return { date, text: words.quotaDayIncomplete(locale), title: words.quotaDayIncompleteTitle(locale, { date }) };
     }
     const used = String(day.usedPercent);
-    const title = day.state === 'since' && day.since ?
-      words.quotaDaySinceTitle(locale, { date, used, quota, time: hhmm(Date.parse(day.since)) }) :
-      words.quotaDayUsedTitle(locale, { date, used, quota });
-    return { date, text: used + '%', title };
+    if (day.state === 'since' && day.since) {
+      const time = hhmm(Date.parse(day.since));
+      return { date, text: words.quotaDaySince(locale, { used, time }),
+        title: words.quotaDaySinceTitle(locale, { date, used, quota, time }) };
+    }
+    return { date, text: used + '%', title: words.quotaDayUsedTitle(locale, { date, used, quota }) };
   });
   return { label: words.quotaDays(locale), caption: locale === 'en' ? words.quotaRecentDays(locale) : '',
     title: words.quotaDaysTitle(locale, { quota }), items, total: words.quotaDaysTotal(locale, { used: String(facts.usedPercent) }) };
@@ -85,7 +88,15 @@ export function projectQuotaHistory(c: QuotaDisplayContext, row: QuotaRow) {
   const verdict = weeks && weekly && pastWeeks(locale, weekly.wire.id, weeks);
   const window = days && row.windows.find(w => w.wire.id === days.windowId && w.wire.role === days.kind && w.remaining != null);
   const today = days?.days.at(-1);
-  if (!days || !today || !window || window.stale || row.stale) return { weeks: verdict };
+  if (!row.history || !days || !today || !window) return { weeks: verdict };
   const quota = days.kind === 'weekly' ? words.quotaWeekly(locale) : words.quotaMonthly(locale);
+  if (row.failed || keptAfterFailure(row)) {
+    const observed = Date.parse(window.wire.observedAt ?? '');
+    const now = row.history.now;
+    if (today.usedPercent == null || !(observed <= now) || startOfDay(observed) !== startOfDay(now)) return { weeks: verdict };
+    const text = words.quotaTodayFailed(locale, { quota, used: String(today.usedPercent), time: hhmm(observed) });
+    return { weeks: verdict, today: { label: teRangeNames[locale].today, text, title: text, muted: true } };
+  }
+  if (window.stale || row.stale) return { weeks: verdict };
   return { weeks: verdict, today: todayLine(locale, quota, today), days: recentDays(locale, quota, days) };
 }

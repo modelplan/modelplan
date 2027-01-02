@@ -51,7 +51,13 @@ export function quotaVerdict(c: QuotaDisplayContext, row: QuotaRow, now: number,
       const text = answer.payAsYouGo ? words.quotaPaid(locale) :
         answer.state !== 'model_used_up' ? words.quotaUsedUp(locale) :
         answer.modelCount ? words.quotaModelsUsed(locale, { count: answer.modelCount }) : words.quotaModelUsed(locale);
-      const left = Date.parse(answer.returnsAt ?? '') - now - c.countdownOffset;
+      let returnsAt = Date.parse(answer.returnsAt ?? '');
+      // The engine gives the last return. All shows when the first exhausted model comes back.
+      if (!single && !c.tapeOffset && answer.state === 'model_used_up' && (answer.modelCount ?? 0) > 1) {
+        const resets = row.windows.filter(w => !w.stale && w.remaining === 0 && w.wire.modelScope?.models?.length && w.reset > instant);
+        if (resets.length) returnsAt = Math.min(...resets.map(w => w.reset));
+      }
+      const left = returnsAt - now - c.countdownOffset;
       const time = left > 0 ? teSpelledDuration(c.since(left / 60000)) : '';
       return line(text, !single && time ? words.quotaReturn(locale, { time }) : '');
     }

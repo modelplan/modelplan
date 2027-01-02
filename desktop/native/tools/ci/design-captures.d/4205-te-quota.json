@@ -97,7 +97,19 @@
     "deck-quota-preview-silver-en-US.png",
     "deck-quota-preview-silver-zh-CN.png",
     "deck-quota-preview-black-en-US.png",
-    "deck-quota-preview-black-zh-CN.png"
+    "deck-quota-preview-black-zh-CN.png",
+    "deck-quota-one-days-late-silver-en-US.png",
+    "deck-quota-one-days-late-silver-zh-CN.png",
+    "deck-quota-one-days-late-black-en-US.png",
+    "deck-quota-one-days-late-black-zh-CN.png",
+    "deck-quota-one-today-failed-silver-en-US.png",
+    "deck-quota-one-today-failed-silver-zh-CN.png",
+    "deck-quota-one-today-failed-black-en-US.png",
+    "deck-quota-one-today-failed-black-zh-CN.png",
+    "deck-quota-all-model-unknown-silver-en-US.png",
+    "deck-quota-all-model-unknown-silver-zh-CN.png",
+    "deck-quota-all-model-unknown-black-en-US.png",
+    "deck-quota-all-model-unknown-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

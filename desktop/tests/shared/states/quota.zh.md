@@ -72,7 +72,6 @@
 - 操作：Subscription › P10
 - 不能出现：the other statements
 - 出处：#4205, #4674
-- 代码与设计不同处：There is no column "Will it last?" (#4205).
 
 ## 8. all-paid-use
 
@@ -203,7 +202,6 @@
 - 操作：none
 - 不能出现：a figure that reads as current
 - 出处：#4205, #4674
-- 代码与设计不同处：The page has no share of the quota for today (#4205).
 
 ## 21. today-nothing
 
@@ -254,7 +252,6 @@
 - 操作：none
 - 不能出现：a bare share for that day
 - 出处：#4205, #4674
-- 代码与设计不同处：The page has no row of days (#4205).
 
 ## 26. days-incomplete
 
@@ -376,7 +373,6 @@
 - 操作：none
 - 不能出现：the calm sentence
 - 出处：#4205
-- 代码与设计不同处：The preview line does not say this (#4205).
 
 ## 38. preview-quota-left
 
@@ -387,7 +383,6 @@
 - 操作：none
 - 不能出现：a used-up sentence
 - 出处：#4205
-- 代码与设计不同处：The preview line does not say this (#4205).
 
 ## 39. line-paid-use
 

@@ -168,8 +168,10 @@ async function noTokenRows(d) {
 }
 /** Moves the time strip forward by `steps` of three hours, from the keyboard. */
 async function preview(d, now, steps, forecasts, weekReset) {
+  // An exhausted model would itself trigger a used-up line. Keep it for the used-up case only.
+  const model = win('week', { left: forecasts.codex?.week ? 0 : 1, reset: weekReset, model: 'opus' });
   const at = sub('codex', { observed: after(-1, now), windows: [win('five', { reset: after(120, now) }),
-    win('week', { left: 12, reset: weekReset }), win('week', { left: 0, reset: weekReset, model: 'opus' })] });
+    win('week', { left: 12, reset: weekReset }), model] });
   const what = scene([at], { now, forecasts, scope: 'codex' });
   const runsOutAt = forecasts.codex?.week;
   if (runsOutAt) {
@@ -207,6 +209,7 @@ const late = { state: 'since', usedPercent: 12, since: '2026-12-29T09:10:00Z' };
 const recent = { state: 'complete', usedPercent: 12 };
 const historyRow = kind => `[data-role=quota-${kind}]`;
 const windowNote = id => `.te-window-row:has([data-reading$=":${id}"]) .te-home-window-note`;
+const livePace = locale => locale === 'en' ? 'Above even pace' : '比匀速用得快';
 
 function registeredHistory(id) {
   const now = id === 'today-failed' ? '2026-12-30T14:05:00Z' : '2026-12-30T10:00:00Z';
@@ -232,8 +235,8 @@ const beside = (id, make) => check('the window says it', async d => {
   await d.open(make());
   await statement(d, id, WINDOW_VERDICT);
 });
-const shows = (id, options) => check('the row says it', async d => {
-  await d.open(options ? quotaHistoryScene(options) : registeredHistory(id));
+const shows = (id, options, make = quotaHistoryScene) => check('the row says it', async d => {
+  await d.open(make(options));
   const row = historyRow(id.split('-')[0]);
   await d.count(row, 1);
   for (const clause of words(id, d.locale)) await d.says(clause, row);
@@ -305,13 +308,13 @@ const STATES = {
       await d.never('1 model used up');
     }),
   ],
-  'all-paid-use': [column('all-paid-use', () => withVerdict(scene([overage()]), { ...used, payAsYouGo: true }))],
-  'all-just-reset': justReset('all-just-reset', overview),
-  'all-cannot-tell': [column('all-cannot-tell', () => withVerdict(scene([sub('codex')]), unknown))],
   'all-models-used-up': [column('all-models-used-up', () => withVerdict(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' }),
       win('week', { left: 0, reset: THU_1242, model: 'sonnet' })] })]),
     { state: 'model_used_up', modelCount: 2, windowId: 'week:sonnet', returnsAt: THU_1242 }))],
+  'all-paid-use': [column('all-paid-use', () => withVerdict(scene([overage()]), { ...used, payAsYouGo: true }))],
+  'all-just-reset': justReset('all-just-reset', overview),
+  'all-cannot-tell': [column('all-cannot-tell', () => withVerdict(scene([sub('codex')]), unknown))],
   'all-unreadable': [
     check('the row keeps its reason', async d => {
       await d.open(unreadable());
@@ -393,7 +396,7 @@ const STATES = {
       await d.count(historyRow('days'), 1);
     }),
   ],
-  'today-failed': [shows('today-failed'),
+  'today-failed': [shows('today-failed', 'today-failed', registeredHistory),
     check('only a retained figure from today has the muted last-read time', async d => {
       const what = registeredHistory('today-failed');
       await d.open(what);
@@ -419,7 +422,7 @@ const STATES = {
       await expect(row.locator('.te-bar')).toHaveCount(0);
     }),
   ],
-  'days-late': [shows('days-late'),
+  'days-late': [shows('days-late', 'days-late', registeredHistory),
     check('only the late day carries its starting time', async d => {
       await d.open(registeredHistory('days-late'));
       const items = `${historyRow('days')} [title]`;
@@ -534,6 +537,8 @@ const STATES = {
       await d.says(words('all-used-up', d.locale)[0], windowNote('week'));
       await d.reads(windowNote('week:opus'), '');
       await d.reads(windowNote('five'), '');
+      await d.page.keyboard.press('Escape');
+      await d.says(words('used-up', d.locale)[2], windowNote('week:opus'));
     }),
     check('the preview changes the forecast but keeps the live figures', async d => {
       const what = quotaHistoryScene({ showUsed: true, today: late });
@@ -573,7 +578,7 @@ const STATES = {
       await d.count(WINDOW_VERDICT, 3);
       expect(await d.texts(WINDOW_VERDICT)).toEqual(['', '', '']);
       await d.page.keyboard.press('Escape');
-      await d.says(words('used-up', d.locale)[2], windowNote('week:opus'));
+      await d.reads(windowNote('week:opus'), livePace(d.locale));
     }),
     check('the strip stands at the previewed moment', async d => {
       await previewQuotaLeft(d);
@@ -1582,13 +1587,25 @@ for (const [theme, finish] of [['day', 'silver'], ['night', 'black']]) for (cons
 // #4205: the Mac opens the same deliveries from All. Check the state reached by each picture.
 for (const locale of LOCALES) {
   const now = '2026-12-30T10:00:00Z';
-  async function picture(page, state) {
+  async function picture(page, state, clock = now) {
     const d = deck(page, locale);
     await page.setViewportSize({ width: 580, height: 528 });
-    await d.open({ now, data: teEdgeFixture('quota-4205-' + state, now), range: '7d', scope: 'all',
+    await d.open({ now: clock, data: teEdgeFixture('quota-4205-' + state, clock), range: '7d', scope: 'all',
       hiddenMembers: [], showUsed: state === 'show-used' });
     return d;
   }
+
+  test(`#4205 capture late and failed readings (${locale})`, async ({ page }) => {
+    for (const [state, clock, row] of [['days-late', now, 'days'], ['today-failed', '2026-12-30T14:05:00Z', 'today']]) {
+      const d = await picture(page, state, clock);
+      await page.locator('[data-role=te-subscription]').first().click();
+      await d.says(words(state, locale)[0], historyRow(row));
+      const line = page.locator(`${historyRow(row)} .te-quota-history .te-home-line-one`);
+      await expect(line).toBeVisible();
+      expect(await line.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
+      if (state === 'today-failed') await expect(line).toHaveClass(/te-muted/);
+    }
+  });
 
   test(`#4205 capture used-up and billed (${locale})`, async ({ page }) => {
     const d = await picture(page, 'used-up');
@@ -1612,6 +1629,8 @@ for (const locale of LOCALES) {
     await picture(page, 'model-unknown');
     await d.says(locale === 'en' ? 'Model quota used up' : words('all-model-used-up', locale)[0], VERDICT);
     await d.says(words('all-model-used-up', locale)[1], `${ROWS}:has-text("Claude Code") ${VERDICT}`);
+    const model = page.locator(`${ROWS}:has-text("Claude Code") ${VERDICT} .te-home-line-one`);
+    expect(await model.evaluate(node => node.scrollWidth <= node.clientWidth)).toBe(true);
   });
 
   test(`#4205 capture forecasts and monthly quota (${locale})`, async ({ page }) => {
@@ -1673,7 +1692,7 @@ for (const locale of LOCALES) {
     const d = await picture(page, 'preview');
     await page.locator('[data-role=te-subscription]').first().click();
     await d.count(WINDOW_VERDICT, 2);
-    await d.says(words('used-up', locale)[2], windowNote('week:opus'));
+    await d.reads(windowNote('week:opus'), livePace(locale));
     await page.locator('[data-role=quota-tape]').focus();
     await page.keyboard.press('Shift+ArrowRight');
     await d.says(locale === 'en' ? 'quota left' : '有额度', LINE);
@@ -1686,7 +1705,7 @@ for (const locale of LOCALES) {
     await d.reads('[data-role=reading-number]', '12%');
     await page.keyboard.press('Escape');
     await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
-    await d.says(words('used-up', locale)[2], windowNote('week:opus'));
+    await d.reads(windowNote('week:opus'), livePace(locale));
   });
 }
 

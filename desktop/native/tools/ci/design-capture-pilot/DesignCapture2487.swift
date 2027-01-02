@@ -581,6 +581,7 @@ extension G1SettingsJourneys {
                   quotaRows: ((String, [[String: Any]]) throws -> [[String: Any]])? = nil,
                   detectedTools: [CockpitDetectedTool]? = nil, sendAppearance: Bool = true,
                   onFailure: EdgeDeckFailure? = nil, fixedNow: Date? = nil, freezeClock: Bool = false,
+                  initialRange: CockpitRange? = nil, showUsed: Bool = false,
                   steps: EdgeDeckSteps? = nil) async throws -> [[String: Any]] {
         let dateReset = area.hasPrefix("date-reset-")
         let fixedClock = freezeClock || fixedNow != nil || dateReset || area == "usage-kept" || area == "usage-unbound-name"
@@ -616,7 +617,7 @@ extension G1SettingsJourneys {
         owner.verifiedBundle = bundle
         owner.appearance = .init(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
                                  profile: .full, reduceMotion: reduceMotion ?? !motion,
-                                 showUsedPercent: area == "quota-counted-used" || area == "quota-4205-show-used",
+                                 showUsedPercent: area == "quota-counted-used" || showUsed,
                                  size: .percent100, skin: dark ? .teBlack : .teSilver,
                                  // A hosted Mac has Reduce Motion on, which the page follows. A motion scene
                                  // says what Settings says when a person chose motion (#2608).
@@ -657,9 +658,9 @@ extension G1SettingsJourneys {
         } else if area == "unsubscribed-counts" || area.hasPrefix("keys-") {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(.today)
-        } else if area.hasPrefix("quota-4205-") {
+        } else if let initialRange {
             coordinator.rangeState = CockpitRangeState()
-            coordinator.rangeState?.select(.sevenDays)
+            coordinator.rangeState?.select(initialRange)
         } else if dateReset {
             coordinator.rangeState = CockpitRangeState()
             coordinator.rangeState?.select(area == "date-reset-today-30d" ? .thirtyDays : .sevenDays)

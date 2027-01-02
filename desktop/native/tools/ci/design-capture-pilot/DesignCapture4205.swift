@@ -10,15 +10,17 @@ private struct QuotaPictureLabels: Decodable {
     let five, day, used, model, models, reset, wait, paid, returnLine, basis: String
     let month, period, incomplete, nothing, missing, today, past, none, one, all, some: String
     let showUsed, available, early, likely: String
+    let modelReturn, unknownModel, failedToday, lateDay: String
 }
 
 extension G1SettingsJourneys {
     func testHostedDesignCapture4205() async throws {
         try await edgeCaptures("quota-verdict") { capture, suffix, locale, dark in
             let labels = try JSONDecoder().decode(QuotaPictureLabels.self, from: edgeOutput(["quota-4205-labels", locale]))
-            func draw(_ state: String, _ steps: @escaping EdgeDeckSteps) async throws -> [[String: Any]] {
+            func draw(_ state: String, at: Date? = nil, _ steps: @escaping EdgeDeckSteps) async throws -> [[String: Any]] {
                 try await edgeDeck(capture, area: "quota-4205-" + state, suffix: suffix, locale: locale, dark: dark,
-                                   freezeClock: true, steps: steps)
+                                   fixedNow: at, freezeClock: true, initialRange: .sevenDays,
+                                   showUsed: state == "show-used", steps: steps)
             }
             var images = try await edgeDeck(capture, area: "quota-verdict", suffix: suffix, locale: locale, dark: dark,
                                freezeClock: true) { page in
@@ -55,7 +57,10 @@ extension G1SettingsJourneys {
                 return [all, try await page.image("deck-quota-one-used-up")]
             }
             images += try await draw("models") { page in
-                try await page.waitDOM("[...document.querySelectorAll('[data-role=quota-verdict]')].some(cell => cell.textContent.includes('\(labels.models)'))")
+                try await page.waitDOM("""
+                    [...document.querySelectorAll('[data-role=quota-verdict]')].some(cell =>
+                      cell.textContent.includes('\(labels.models)') && cell.textContent.includes('\(labels.modelReturn)'))
+                    """)
                 return [try await page.image("deck-quota-all-used-up-models")]
             }
             images += try await draw("paid") { page in
@@ -161,16 +166,36 @@ extension G1SettingsJourneys {
                 try await stepQuotaTape(page, count: 1)
                 try await page.waitDOM("""
                     document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.available)')
-                    && document.querySelector('.te-home-window-note')?.textContent.includes('\(labels.early)')
+                    && document.querySelector('.te-window-row:has([data-reading$=":week"]) .te-home-window-note')?.textContent.includes('\(labels.early)')
+                    && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
                     """)
                 let left = try await page.image("deck-quota-preview-left")
                 try await stepQuotaTape(page, count: 4)
                 try await page.waitDOM("""
                     document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.likely)')
-                    && document.querySelector('.te-home-window-note')?.textContent.includes('\(labels.used)')
-                    && document.querySelector('[data-role=reading-number]')?.textContent === '12%'
+                    && document.querySelector('.te-window-row:has([data-reading$=":week"]) .te-home-window-note')?.textContent.includes('\(labels.used)')
+                    && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
+                    && document.querySelector('.te-window-row:has([data-reading$=":week"]) [data-role=reading-number]')?.textContent === '12%'
                     """)
                 return [left, try await page.image("deck-quota-preview")]
+            }
+            images += try await draw("days-late") { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("document.querySelector('[data-role=quota-days]')?.textContent.includes('\(labels.lateDay)')")
+                return [try await page.image("deck-quota-one-days-late")]
+            }
+            let failedAt = try XCTUnwrap(Calendar.current.date(from: DateComponents(year: 2026, month: 12, day: 30, hour: 14, minute: 5)))
+            images += try await draw("today-failed", at: failedAt) { page in
+                try await page.press("key-sub-1")
+                try await page.waitDOM("document.querySelector('[data-role=quota-today] .te-muted')?.textContent === '\(labels.failedToday)'")
+                return [try await page.image("deck-quota-one-today-failed")]
+            }
+            images += try await draw("model-unknown") { page in
+                try await page.waitDOM("""
+                    [...document.querySelectorAll('[data-role=quota-verdict]')].some(cell =>
+                      cell.textContent.includes('\(labels.unknownModel)') && cell.textContent.includes('\(labels.modelReturn)'))
+                    """)
+                return [try await page.image("deck-quota-all-model-unknown")]
             }
             return images
         }

@@ -32,6 +32,11 @@ export function fitQuotaLines(top: HTMLElement) {
     line.textContent = line.dataset.full!;
     if (cut(line)) line.textContent = line.dataset.short!;
   }
+  // Keep the full verdict in the fixed fourth column, including the words for an unknown model count.
+  for (const line of top.querySelectorAll<HTMLElement>('[data-role=quota-verdict] .te-home-line-one.te-home-fact')) {
+    line.style.fontSize = '';
+    if (cut(line)) line.style.fontSize = '10px';
+  }
   // The time has a fixed place. Shorten it only if the name would be cut, including after the fonts load.
   for (const time of top.querySelectorAll<HTMLElement>('.te-label-time[data-spelled]')) {
     const name = time.previousElementSibling!;

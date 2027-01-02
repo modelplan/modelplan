@@ -188,7 +188,9 @@ export function projectWindow(c: QuotaDisplayContext, window: QuotaWindow, row: 
   const label = c.local(window.wire.label);
   const credits = monthlyCredits(c, window, now);
   const verdict = quotaVerdict(c, row, now, window.wire.id);
-  const pace = credits || (verdict?.text ?? (row.display.conclusion && planWide(window) ? '' : windowNote(c, window, row, now)));
+  const covered = !c.tapeOffset || verdict;
+  const fallback = covered && !(row.display.conclusion && planWide(window)) ? windowNote(c, window, row, now) : '';
+  const pace = credits || (verdict?.text ?? fallback);
   const [note, basis = ''] = pace.split(/ ?[（(]/);
   return { name: count ?? quotaWindowName(window, c.appearance.locale),
     verdict, muted: !!(count || credits) && (row.stale || window.stale),
@@ -220,10 +222,11 @@ function singleWindows(c: QuotaDisplayContext, row: QuotaRow, now: number, reser
   const deadline = expiry ? words.reserveExpires.replace('{when}', c.since((expiry - now) / 60_000)) : '';
   const tightest = displayedWindow(row);
   const history = projectQuotaHistory(c, row);
-  const windows = detailWindows(row).map(window => ({
-    ...projectWindow(c, window, row, now, window === tightest),
-    weeks: history.weeks?.windowId === window.wire.id ? history.weeks : undefined,
-  }));
+  const windows = detailWindows(row).map(window => {
+    const projected = projectWindow(c, window, row, now, window === tightest);
+    const showWeeks = history.weeks?.windowId === window.wire.id && (!c.tapeOffset || projected.verdict);
+    return { ...projected, weeks: showWeeks ? history.weeks : undefined };
+  });
   const wallet = row.display.balance;
   const spend = apiSpend(c, row, now);
   return { windows, history, spend, label: words.windows,
