@@ -146,10 +146,11 @@ export function firstRunPanel(post: (message: string) => void) {
       link(words.done, 'done', '', true, unmarked(words.done));
     const lines = !first && count ? offers : [];
     confirming = lines.find(line => line.keys.some(key => key.step === 'cancel'))?.tool ?? '';
+    // The main key stands before the offer lines: beside an offer it shares the heading's row, so the add key stays in the list.
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
       <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>
       <div class="te-first-foot"><h2>${heading}</h2>
-      ${lines.map(offer).join('')}${way}</div>`;
+      ${way}${lines.map(offer).join('')}</div>`;
   }
 
   function consent(words: Words, locale: Locale, tool: Tool) {

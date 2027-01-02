@@ -563,8 +563,9 @@ const offered = {
 for (const [locale, words] of Object.entries(offered)) {
   for (const theme of ['day', 'night']) {
     test(`#3761 the end offers each plugin in the host's words and asks for one step per press (${locale}, ${theme})`, async ({ page }) => {
+      // Four rows of three lines each: with the block under the list they are what the page has to hold.
       const all = [['codex', 'Codex'], ['claude', 'Claude Code'], ['kiro', 'Kiro'], ['antigravity', 'Antigravity']]
-        .map(([id, name]) => tool(id, name, { quotaConsent: 'allowed' }));
+        .map(([id, name]) => tool(id, name, { quotaConsent: 'allowed', activeRoute: 'local', location: name + ' on this Mac' }));
       const install = (tool, spoken) => ({ step: 'install', label: words.install, spoken, enabled: true });
       const lines = [{ tool: 'codex', text: words.codex, keys: [install('codex', words.codexName)] },
         { tool: 'claude-code', text: words.claude, keys: [install('claude-code', words.claudeName)] }];
@@ -573,6 +574,7 @@ for (const [locale, words] of Object.entries(offered)) {
       const line = id => page.locator(`[data-first-offer=${id}]`);
       await expect(line('codex').locator('p')).toHaveText(words.codex);
       await expect(line('claude-code').locator('p')).toHaveText(words.claude);
+      for (const { id } of all) await expect(page.locator(`[data-first-row=${id}] .te-first-name > *`)).toHaveCount(3);
       // Open Deck stays the main key; Install is a second key, named for its own tool.
       await expect(page.locator('[data-primary]')).toHaveText([words.openDeck]);
       await page.getByRole('button', { name: words.codexName, exact: true }).click();
@@ -592,9 +594,12 @@ for (const [locale, words] of Object.entries(offered)) {
           cut: inside.filter(node => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight + 1).length,
           overlapping: boxes.filter((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length,
           listCovered: document.querySelector('.te-first-list').getBoundingClientRect().bottom > boxes[0].top,
+          // The list shrinks to make room for that block; the key under its rows stays whole inside it.
+          addCut: (list => add => add.top < list.top || add.bottom > list.bottom)(
+            document.querySelector('.te-first-list').getBoundingClientRect())(document.querySelector('.te-first-add').getBoundingClientRect()),
         };
       });
-      const clean = { outside: 0, cut: 0, overlapping: 0, listCovered: false };
+      const clean = { outside: 0, cut: 0, overlapping: 0, listCovered: false, addCut: false };
       expect(await whole()).toEqual(clean);
       const asked = [lines[0], { tool: 'claude-code', text: words.question, keys: [
         { step: 'confirm', label: words.confirm, enabled: true }, { step: 'cancel', label: words.cancel, enabled: true }] }];

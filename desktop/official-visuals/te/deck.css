@@ -1185,11 +1185,13 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-first-foot { flex:none; padding:10px 14px 12px }
 .te-first-foot h2, .te-first-consent h2 { margin:0 0 6px; font:700 14px/18px var(--te-font) }
 .te-first-foot h2 { margin-bottom:12px }
-/* #3761: the plugin offer, one line per tool above the main key; a question's two keys take their own row. The lines
-   stand close, so that the list above keeps four tools whole. */
-.te-first-foot:has(.te-first-offer) { padding-top:8px }
-.te-first-foot:has(.te-first-offer) h2 { margin-bottom:6px }
-.te-first-offer { display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 8px }
+/* #3761: the plugin offer, one line per tool; a question's two keys take their own row. The main key shares the
+   heading's row and the lines stand close, so that the list above keeps four tools and the add key whole. */
+.te-first-foot:has(.te-first-offer) { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
+  column-gap:10px; padding-top:6px }
+.te-first-foot:has(.te-first-offer) > :is(h2, button) { margin:0 0 6px }
+.te-first-offer { grid-column:1 / -1; display:flex; flex-wrap:wrap; align-items:center; gap:4px 10px; margin:0 0 6px }
+.te-first-offer:last-child { margin-bottom:0 }
 .te-first-offer p { flex:1 1 220px; min-width:0; margin:0; white-space:normal }
 .te-first-offer[data-keys="2"] p { flex-basis:100% }
 .te-first-consent { overflow:auto }

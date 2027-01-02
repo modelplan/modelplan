@@ -93,7 +93,9 @@ import ModelPlanWire
         Scene(name: "offer-unknown", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=codex] button",
               allowed: ends, absent: true, refused: .unknown("synthetic"),
               lines: [("The plugin result is not recognized. Check the target tool.", "无法识别插件结果，请在目标工具中检查。"), claudeNote]),
-        // The question under a list that is longer than its place on the page.
+        // Four listed tools fill the list's place: neither the two offers nor the question under them may cut the add key.
+        Scene(name: "offer-full-list", focus: nil, engine: .ready, tools: true, shows: "[data-first-offer=claude-code] button",
+              allowed: fourEnds, absent: true, lines: [codexNote, claudeNote]),
         Scene(name: "offer-confirm-full-list", focus: nil, engine: .ready, tools: true, shows: "[data-first-action=plugin-confirm]",
               allowed: fourEnds, absent: true, presses: [("claude-code", "install")],
               lines: [codexNote, ("Confirm installing the plugin for Claude Code? This does not grant reading permissions.",
@@ -211,6 +213,13 @@ import ModelPlanWire
             """
         let faults = try await web.callAsyncJavaScript(script, arguments: [:], in: nil, contentWorld: .page) as? Int
         XCTAssertEqual(faults, 0, "the end of the page is cut or overlaps: " + file)
+        // The list shrinks to make room for the block under it; the key under its rows stays whole inside it.
+        let keyWhole = try await web.callAsyncJavaScript("""
+            const list = document.querySelector('.te-first-list').getBoundingClientRect();
+            const add = document.querySelector('.te-first-add').getBoundingClientRect();
+            return add.height > 0 && add.top >= list.top && add.bottom <= list.bottom;
+            """, arguments: [:], in: nil, contentWorld: .page) as? Bool
+        XCTAssertEqual(keyWhole, true, "the list cuts the add key: " + file)
     }
 
     /// The whole window, title bar included, at 2x. The web view draws in another process, so its own picture is laid in.
