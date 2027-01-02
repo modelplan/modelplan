@@ -373,14 +373,14 @@ const states = {
     looking: 'Looking for sign-ins on this Mac', failed: 'ModelPlan could not look for sign-ins', nothing: 'Nothing was read.', again: 'Try again',
     one: 'Found 1 sign-in; we ask before reading it', two: 'Found 2 sign-ins; we ask about each one before reading',
     twoReading: 'Found 2 sign-ins; we ask about each one', before: /before/, titleReading: 'Claude Code · Already read by default', noCount: 'No quota to show',
-    unread: 'Allowed · no reading yet', done: 'Done ⏎', doneSpoken: 'Done', allowed: 'Allowed', allowedOne: '1 sign-in allowed', allowedFour: '4 sign-ins allowed',
+    unread: 'Allowed · no reading yet', done: 'Done ⏎', doneSpoken: 'Done', openDeck: 'Open Deck ⏎', openDeckSpoken: 'Open Deck', allowed: 'Allowed', allowedOne: '1 sign-in allowed', allowedFour: '4 sign-ins allowed',
     ask: /\bask/i, notSaved: 'Not saved · try again', failedRow: 'Can’t read', network: 'Can’t reach the service',
     cause: 'Never read successfully; automatic reading is paused. Last try: the provider service is unavailable. No subscription any more?' },
   'zh-CN': { waiting: '找到登录 · 等你同意', reading: /读取中/, none: '这里没有额度可读', byDefault: '默认已在读 · 由你决定',
     looking: '正在这台 Mac 上找登录', failed: '没能查找这台 Mac 上的登录', nothing: '什么都没读。', again: '重试',
     one: '找到 1 个订阅的登录，读之前先问你', two: '找到 2 个订阅的登录，读之前先逐个问你',
     twoReading: '找到 2 个订阅的登录，逐个问你', before: /读之前/, titleReading: 'Claude Code · 默认已在读', noCount: '没有额度可以显示',
-    unread: '已允许 · 还没读到', done: '完成 ⏎', doneSpoken: '完成', allowed: '已允许', allowedOne: '已允许读取 1 个订阅', allowedFour: '已允许读取 4 个订阅',
+    unread: '已允许 · 还没读到', done: '完成 ⏎', doneSpoken: '完成', openDeck: '打开完整面板 ⏎', openDeckSpoken: '打开完整面板', allowed: '已允许', allowedOne: '已允许读取 1 个订阅', allowedFour: '已允许读取 4 个订阅',
     ask: /问/, notSaved: '没能保存 · 请再试一次', failedRow: '读不到', network: '连不上服务',
     cause: '从未读取成功，已暂停自动读取。上次尝试：服务商暂时不可用。订阅已经停了？' },
 };
@@ -413,7 +413,7 @@ for (const [locale, words] of Object.entries(states)) {
     await expect(page.locator('[data-primary]')).toBeEnabled();
   });
 
-  test(`#2976 when nothing waits the heading asks nothing and Done finishes (${locale})`, async ({ page }) => {
+  test(`#3391 when nothing waits and a sign-in is allowed, the main key opens the Deck (${locale})`, async ({ page }) => {
     const allowed = (id, name, extra) => tool(id, name, { quotaConsent: 'allowed', ...extra });
     const four = [allowed('codex', 'Codex', { plan: 'Pro 100' }), allowed('zai', 'ZCode', { status: 'failed', actions: ['retry'] }),
       allowed('antigravity', 'Antigravity'), allowed('kiro', 'Kiro', { last: '14:20' })];
@@ -426,17 +426,17 @@ for (const [locale, words] of Object.entries(states)) {
     await expect(line(page, 'codex')).toHaveText(words.allowed);
     await expect(line(page, 'kiro')).toHaveText(words.allowed);
     await expect(line(page, 'antigravity')).toHaveText(words.unread);
-    await expect(page.locator('[data-primary]')).toHaveText([words.done]);
+    await expect(page.locator('[data-primary]')).toHaveText([words.openDeck]);
     expect(await page.locator('.te-first').evaluate(node => [node.scrollWidth - node.clientWidth, node.scrollHeight - node.clientHeight])).toEqual([0, 0]);
     await page.keyboard.press('Enter');
-    await page.getByRole('button', { name: words.doneSpoken, exact: true }).click();
-    expect(await sent(page)).toEqual([{ action: 'close' }, { action: 'close' }]);
+    await page.getByRole('button', { name: words.openDeckSpoken, exact: true }).click();
+    expect(await sent(page)).toEqual([{ action: 'firstRunDeck' }, { action: 'firstRunDeck' }]);
     await push(page, base(locale, 'night', { subscriptionTools: four.slice(0, 1) }));
     await expect(heading).toHaveText(words.allowedOne);
     // One tool waits: the page asks again, and its key is that tool's consent.
     await push(page, base(locale, 'night', { subscriptionTools: [two()[0], four[1]] }));
     await expect(heading).toHaveText(words.two);
-    await expect(page.locator('[data-primary]')).not.toHaveText([words.done]);
+    await expect(page.locator('[data-primary]')).not.toHaveText([words.openDeck]);
   });
 
   test(`#2976 an allow that was not saved is said on its row (${locale})`, async ({ page }) => {
@@ -543,4 +543,84 @@ for (const [locale, words] of Object.entries(states)) {
     await push(page, state({ firstRunEngine: 'ready', subscriptionTools: two() }));
     await expect(page.locator('[data-first-consent]')).toHaveAttribute('data-first-consent', 'claude');
   });
+}
+
+// #3761: the plugin offer at the end. The host words each line; these are the sentences the state table settles.
+const offered = {
+  en: { openDeck: 'Open Deck ⏎', install: 'Install', confirm: 'Confirm plugin installation', cancel: 'Cancel',
+    codex: 'Codex can warn you before your quota runs out, and suggest a stronger model when there is room.',
+    claude: 'Claude Code can warn you before your quota runs out, and suggest a stronger model when there is room.',
+    codexName: 'Install Codex plugin', claudeName: 'Install Claude Code plugin',
+    question: 'Confirm installing the plugin for Claude Code? This does not grant reading permissions.',
+    longest: 'The plugin installation did not finish. Check the target tool and try again.' },
+  'zh-CN': { openDeck: '打开完整面板 ⏎', install: '安装', confirm: '确认安装插件', cancel: '取消',
+    codex: '让 Codex 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。',
+    claude: '让 Claude Code 自己知道额度：快用完时提醒，宽裕时建议用更强的模型。',
+    codexName: '安装 Codex 插件', claudeName: '安装 Claude Code 插件',
+    question: '确认安装 Claude Code 插件？这不会授予读取权限。',
+    longest: '插件安装未完成，请检查目标工具后重试。' },
+};
+for (const [locale, words] of Object.entries(offered)) {
+  for (const theme of ['day', 'night']) {
+    test(`#3761 the end offers each plugin in the host's words and asks for one step per press (${locale}, ${theme})`, async ({ page }) => {
+      const all = [['codex', 'Codex'], ['claude', 'Claude Code'], ['kiro', 'Kiro'], ['antigravity', 'Antigravity']]
+        .map(([id, name]) => tool(id, name, { quotaConsent: 'allowed' }));
+      const install = (tool, spoken) => ({ step: 'install', label: words.install, spoken, enabled: true });
+      const lines = [{ tool: 'codex', text: words.codex, keys: [install('codex', words.codexName)] },
+        { tool: 'claude-code', text: words.claude, keys: [install('claude-code', words.claudeName)] }];
+      const state = (offers, tools = all) => base(locale, theme, { subscriptionTools: tools, firstRunOffers: offers });
+      await open(page, state(lines));
+      const line = id => page.locator(`[data-first-offer=${id}]`);
+      await expect(line('codex').locator('p')).toHaveText(words.codex);
+      await expect(line('claude-code').locator('p')).toHaveText(words.claude);
+      // Open Deck stays the main key; Install is a second key, named for its own tool.
+      await expect(page.locator('[data-primary]')).toHaveText([words.openDeck]);
+      await page.getByRole('button', { name: words.codexName, exact: true }).click();
+      await page.getByRole('button', { name: words.claudeName, exact: true }).click();
+      const step = (key, value) => ({ action: 'firstRunPlugin', key, value });
+      expect(await sent(page)).toEqual([step('codex', 'install'), step('claude-code', 'install')]);
+      // Going on needs no press on the offer.
+      await page.locator('body').click({ position: { x: 1, y: 1 } });
+      await page.keyboard.press('Enter');
+      expect((await sent(page)).at(-1)).toEqual({ action: 'firstRunDeck' });
+      // Every text and key is inside the glass, whole and apart, with the question and with the longest sentence.
+      const whole = async () => page.evaluate(() => {
+        const inside = [...document.querySelectorAll('.te-first-foot h2, .te-first-offer p, .te-first-foot button')];
+        const boxes = inside.map(node => node.getBoundingClientRect());
+        return {
+          outside: boxes.filter(box => box.left < 0 || box.top < 0 || box.right > 512 || box.bottom > 352).length,
+          cut: inside.filter(node => node.scrollWidth > node.clientWidth || node.scrollHeight > node.clientHeight + 1).length,
+          overlapping: boxes.filter((a, i) => boxes.some((b, j) => j > i && a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom)).length,
+          listCovered: document.querySelector('.te-first-list').getBoundingClientRect().bottom > boxes[0].top,
+        };
+      });
+      const clean = { outside: 0, cut: 0, overlapping: 0, listCovered: false };
+      expect(await whole()).toEqual(clean);
+      const asked = [lines[0], { tool: 'claude-code', text: words.question, keys: [
+        { step: 'confirm', label: words.confirm, enabled: true }, { step: 'cancel', label: words.cancel, enabled: true }] }];
+      await push(page, state(asked));
+      await expect(line('claude-code').locator('p')).toHaveText(words.question);
+      await expect(line('claude-code').getByRole('button')).toHaveText([words.confirm, words.cancel]);
+      expect(await whole()).toEqual(clean);
+      // Escape answers the question with Cancel and leaves the page open; the confirming key sends its own step.
+      await page.evaluate(() => { window.sent.length = 0; });
+      await page.keyboard.press('Escape');
+      await line('claude-code').getByRole('button', { name: words.confirm, exact: true }).click();
+      expect(await sent(page)).toEqual([step('claude-code', 'cancel'), step('claude-code', 'confirm')]);
+      const failed = lines.map(entry => ({ ...entry, text: words.longest }));
+      await push(page, state(failed));
+      await expect(line('codex').locator('p')).toHaveText(words.longest);
+      expect(await whole()).toEqual(clean);
+      // Without a question, Escape closes the page as before.
+      await page.evaluate(() => { window.sent.length = 0; });
+      await page.keyboard.press('Escape');
+      expect(await sent(page)).toEqual([{ action: 'close' }]);
+      // While a tool waits there is no offer, whatever the host sent.
+      await push(page, state(lines, [...all, tool('cursor', 'Cursor', { attached: false, status: 'waiting', actions: ['allow'] })]));
+      await expect(page.locator('[data-first-offer]')).toHaveCount(0);
+      for (const bad of [[{ ...lines[0], tool: 'kiro' }], [{ ...lines[0], keys: [{ ...lines[0].keys[0], step: 'run' }] }], 'codex']) {
+        expect(await page.evaluate(value => window.modelPlanTEPanel.receive(value), state(bad))).toBe(false);
+      }
+    });
+  }
 }

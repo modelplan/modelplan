@@ -1080,6 +1080,7 @@ struct StatusNoticePresentation {
             firstRunFlow?.onSetupClosed = { [weak self] in self?.firstRunPresentationChanged() }
             settingsHost.firstRunEngine = { [weak self] in self?.firstRunEngine ?? .looking }
             settingsHost.onFirstRunRetry = { [weak self] in self?.lifecycleCoordinator?.retryPending() }
+            settingsHost.onFirstRunOpenDeck = { [weak self] in self?.openDeckEntry() }
             scopeConsentEntry.controller.onRetryTool = { [weak self] tool in self?.retryReading(tool) }
         }
         updateSystemAccessibility(SettingsWindowController.systemEnvironment())

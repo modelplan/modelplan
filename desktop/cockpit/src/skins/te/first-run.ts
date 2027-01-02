@@ -3,6 +3,7 @@
 // read before that tool's own consent, one press changes that one provider, and there is no "allow all". The host draws the
 // window body; this page is the inside of the black glass only. The allow key asks for that one tool's consent and names
 // no other.
+import { generalOpenDeckKey } from '../../../generated/catalogue.js';
 import { providerCatalogue } from '../../../generated/providers.js';
 import { teCommonWords, teCopy } from '../../strings/te/common.js';
 import { teConsentWords } from '../../strings/te/consent.js';
@@ -41,6 +42,9 @@ export function firstRunPanel(post: (message: string) => void) {
   /** The host's request that last opened a tool's consent. Later snapshots repeat it; it opens the consent once. */
   let taken = '';
   let listed: readonly Tool[] = [];
+  /** The plugin whose installation the page asks about; Escape answers "Cancel". */
+  let confirming = '';
+  const plugin = (tool: string, step: string) => post(JSON.stringify({ action: 'firstRunPlugin', key: tool, value: step }));
   const send = (key: string, value: string) => post(JSON.stringify({ action: 'manage', key, value }));
   const fill = (text: string, vars: Record<string, string | number>) =>
     Object.entries(vars).reduce((out, [key, value]) => out.replace('{' + key + '}', () => String(value)), text);
@@ -110,7 +114,12 @@ export function firstRunPanel(post: (message: string) => void) {
     return `<div class="te-first-row-page" data-first-row="${html(tool.id)}">${open}${repair}</div>`;
   }
 
-  function list(words: Words, locale: Locale, tools: readonly Tool[]) {
+  /** #3761: one line per tool. The host names the line's words and keys; a press asks it for that one step. */
+  const offer = (line: NonNullable<TESubscriptionSnapshot['firstRunOffers']>[number]) =>
+    `<div class="te-first-offer" data-first-offer="${line.tool}" data-keys="${line.keys.length}"><p>${html(line.text)}</p>${
+      line.keys.map(key => link(key.label, 'plugin-' + key.step, line.tool, false, key.spoken ?? key.label, key.enabled)).join('')}</div>`;
+
+  function list(words: Words, locale: Locale, tools: readonly Tool[], offers: NonNullable<TESubscriptionSnapshot['firstRunOffers']>) {
     const here = firstRunFound(tools);
     listed = here;
     if (!here.length) {
@@ -128,11 +137,17 @@ export function firstRunPanel(post: (message: string) => void) {
     const heading = !count ? (here.some(savedKeyWaits) ? teSubscriptionWords[locale].waiting : words.emptyUnread) :
       !first ? count === 1 ? words.allowedOne : fill(words.allowedTitle, { n: count }) : count === 1 ? read ? words.foundOneReading : words.foundOne :
       fill(read ? words.foundTitleReading : words.foundTitle, { n: count });
+    // The end: no tool waits. With a sign-in to show, the way on is the Deck; without one, the page only closes.
+    const openDeck = generalOpenDeckKey(locale);
+    const way = first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) :
+      count ? link(openDeck, 'deck', '', true, openDeck.replace(' ⏎', '')) :
+      link(words.done, 'done', '', true, words.done.replace(' ⏎', ''));
+    const lines = !first && count ? offers : [];
+    confirming = lines.find(line => line.keys.some(key => key.step === 'cancel'))?.tool ?? '';
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
       <button type="button" class="te-first-add" data-first-action="connect-key">${html(words.addSubscription)}</button></div>
       <div class="te-first-foot"><h2>${heading}</h2>
-      ${first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) :
-        link(words.done, 'done', '', true, words.done.replace(' ⏎', ''))}</div>`;
+      ${lines.map(offer).join('')}${way}</div>`;
   }
 
   function consent(words: Words, locale: Locale, tool: Tool) {
@@ -167,7 +182,7 @@ export function firstRunPanel(post: (message: string) => void) {
       const screen = (body: string) => `<div class="te-sub-manage-screen te-first" data-role="te-first-run">${body}</div>`;
       const engine = state.firstRunEngine ?? (tools.length ? 'ready' : 'looking');
       // The tool the page was opened for is taken once the list is in, not before.
-      if (engine !== 'ready') { asking = ''; listed = []; return screen(engineNote(words, engine)); }
+      if (engine !== 'ready') { asking = ''; listed = []; confirming = ''; return screen(engineNote(words, engine)); }
       // Asking again for the same tool is a new request, also after "Not now".
       const focus = state.subscriptionFocus ?? '';
       const request = (state.subscriptionFocusRequest ?? '') + ' ' + focus;
@@ -175,11 +190,14 @@ export function firstRunPanel(post: (message: string) => void) {
       const tool = firstRunFound(tools).find(item => item.id === asking && waiting(item));
       // A consent the host no longer asks for is closed, so it cannot come back on a later snapshot.
       if (!tool) asking = '';
-      const body = tool ? consent(words, locale, tool) : list(words, locale, tools);
+      confirming = '';
+      const body = tool ? consent(words, locale, tool) : list(words, locale, tools, state.firstRunOffers ?? []);
       return screen(body);
     },
-    /** Escape on an open consent does what "Not now" does; false when the list is showing. */
+    /** Escape on an open consent does what "Not now" does, and on a plugin's question what "Cancel" does; false when
+        neither is open. */
     back() {
+      if (!asking && confirming) { plugin(confirming, 'cancel'); confirming = ''; return true; }
       if (!asking) return false;
       asking = '';
       return true;
@@ -188,6 +206,8 @@ export function firstRunPanel(post: (message: string) => void) {
       const action = button.dataset.firstAction ?? '', id = button.dataset.firstId ?? '';
       if (action === 'connect-key') { post(JSON.stringify({ action: 'firstRunSubscriptions' })); return; }
       if (action === 'done') { post(JSON.stringify({ action: 'close' })); return; }
+      if (action === 'deck') { post(JSON.stringify({ action: 'firstRunDeck' })); return; }
+      if (action.startsWith('plugin-')) { plugin(id, action.slice('plugin-'.length)); return; }
       if (action === 'engine-retry') { post(JSON.stringify({ action: 'firstRunRetry' })); return; }
       if (action === 'ask') { if (listed.some(tool => tool.id === id && askable(tool))) asking = id; return; }
       if (action === 'back') { asking = ''; return; }

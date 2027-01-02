@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import ModelPlanSettings
+import ModelPlanWire
 import ModelPlanCockpitWeb
 import ModelPlanShell
 
@@ -113,6 +114,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     var firstRunEngine: (@MainActor () -> FirstRunEngine)?
     /// "Try again" on the page after a failed start: starts the engine again.
     var onFirstRunRetry: (@MainActor () -> Void)?
+    /// "Open Deck" at the end of the page, once the page is closed.
+    var onFirstRunOpenDeck: (@MainActor () -> Void)?
+    /// #3761: whether a tool's plugin is installed. Nothing reads that yet, so the app cannot tell and offers no plugin.
+    var firstRunPluginInstalled: @MainActor (WirePluginTool) -> Bool? = { _ in nil }
 
     private func teSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
         let editor = application.editor
@@ -137,7 +142,11 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
     /// What the first-run page is told, over the same accepted facts and engine state that the menu bar has.
     func firstRunSnapshot(_ subscriptions: TEManagedSubscriptions?) -> [String: Any]? {
         guard var state = teSnapshot(subscriptions) else { return nil }
-        if let engine = firstRunEngine?() { state["firstRunEngine"] = engine.rawValue }
+        if let engine = firstRunEngine?() {
+            state["firstRunEngine"] = engine.rawValue
+            // Without its list the page draws no offer, so the footer must not be cut for one.
+            if engine != .ready { state["firstRunOffers"] = nil }
+        }
         return state
     }
 
@@ -163,6 +172,12 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         case .manage(let tool, let action): subscriptions?.perform(tool: tool, action: action, window: window)
         case .subscriptions: Task { await present(paneID: "subscriptions", origin: .userInitiated) }
         case .retryEngine: onFirstRunRetry?()
+        case .openDeck:
+            closeFirstRun()
+            onFirstRunOpenDeck?()
+        case .plugin(let tool, let step):
+            subscriptions?.pluginOffer?.perform(id: tool, step: step)
+            refreshFirstRun()
         }
     }
 
@@ -179,6 +194,7 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         panel.onIntent = { [weak self] in self?.updateTE($0, panel: self?.firstRunPanel, subscriptions: self?.firstRunSubscriptions) }
         panel.onClose = { [weak self] window in
             guard let self else { return }
+            self.firstRunSubscriptions?.pluginOffer?.close()
             self.firstRunSubscriptions = nil
             self.presence.apply(closing: window)
             self.onFirstRunClosed?()
@@ -186,6 +202,10 @@ public enum SettingsPresentationOrigin: Sendable { case userInitiated, restorati
         let management = TEManagedSubscriptions(entry: entry, editor: application.editor, focus: focus, firstRun: true)
         management.refresh = { [weak self] in self?.refreshFirstRun() }
         management.checkForUpdates = { [weak self] in self?.checkTEUpdates?() }
+        // A page that is brought to the front again keeps its offer. A new page offers only on the first run's first showing.
+        management.pluginOffer = firstRunSubscriptions?.pluginOffer ?? FirstRunPluginOffer(
+            controller: entry.controller, eligible: application.editor.snapshot?.preferences.onboarding.completed == false,
+            installed: { [weak self] in self?.firstRunPluginInstalled($0) })
         firstRunSubscriptions = management
         observeTE(entry)
         guard let state = firstRunSnapshot(management), panel.show(state: state), let window = panel.window else {
