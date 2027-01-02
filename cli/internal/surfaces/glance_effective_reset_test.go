@@ -164,6 +164,38 @@ func TestStripEndsAtTheEffectiveReset(t *testing.T) {
 	}
 }
 
+// A subscription waits for the last effective reset of what is used up, and only a run-out inside that wait is left out.
+// The week is used up in each case: it resets in six days, and an announcement moves that.
+func TestStripBlocksUntilTheLastEffectiveReset(t *testing.T) {
+	spent := week(0, 6*day)
+	for _, c := range []struct {
+		name      string
+		windows   []rows.WindowInput
+		announced time.Duration
+		ends      []time.Duration
+	}{
+		{"the five-hour reset is the last", []rows.WindowInput{five(0, 2*hour), spent}, hour, []time.Duration{2 * hour}},
+		{"a run-out inside that wait", []rows.WindowInput{five(0, 2*hour), spent, runsOut(month(40, 20*day), 90*time.Minute)}, hour,
+			[]time.Duration{2 * hour}},
+		{"a run-out after the announced reset", []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), spent}, hour,
+			[]time.Duration{hour, 2 * hour, 4 * hour}},
+		{"a run-out before the announced reset", []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), spent}, 3 * hour,
+			[]time.Duration{3 * hour}},
+	} {
+		want := []time.Time{}
+		for _, after := range c.ends {
+			want = append(want, now.Add(after))
+		}
+		p := project(sub{tool: "claude", windows: c.windows}, lasting("codex"))
+		lanes := *at(p, now, told(toldOf("claude", c.announced))).Glance.Lanes
+		lane := lanes[slices.IndexFunc(lanes, func(l wire.SurfaceStripLane) bool { return l.RowID == "claude" })].Lane
+		ends, _ := bandEnds(lane)
+		if !slices.EqualFunc(ends, want, time.Time.Equal) || lane.Bands[0].Usable || !lane.Bands[len(lane.Bands)-1].Usable {
+			t.Errorf("%s: %+v, want waits ending %v", c.name, lane.Bands, want)
+		}
+	}
+}
+
 // tight-announced-reset is said of every provider with an announcement, at the latest moment it names.
 func TestGlanceTightAnnouncedResetOfEveryProvider(t *testing.T) {
 	const soon = 20 * time.Hour

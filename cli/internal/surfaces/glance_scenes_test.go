@@ -142,6 +142,12 @@ func tableScenes() []scene {
 		{Name: "run_out_announced_window", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedRange("codex", friday1600-day, friday1600)}},
 		{Name: "run_out_announced_date", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedDate("codex", announcedFriday)}},
 		{Name: "run_out_announced_passed", input: runOutBeside, ResetEvents: []rows.ResetEvent{announcedPassed("codex")}},
+		// Used up while an announcement moves the reset: Codex runs out again after the announced time, and Claude waits for
+		// its five-hour reset, which is the later one.
+		{Name: "used_up_announced", input: []sub{
+			{tool: "codex", windows: []rows.WindowInput{runsOut(five(20, 4*hour), 2*hour), week(0, 6*day)}},
+			{tool: "claude", windows: []rows.WindowInput{five(0, 2*hour), week(0, 6*day)}}},
+			ResetEvents: []rows.ResetEvent{toldOf("codex", hour), toldOf("claude", hour)}},
 		{Name: "announced", input: two, ResetEvents: []rows.ResetEvent{reset("announced", "announced", now.Add(friday2042))}},
 		{Name: "announced_claude", input: two, ResetEvents: []rows.ResetEvent{func() rows.ResetEvent {
 			e := reset("announced", "announced", now.Add(29*hour))

@@ -287,12 +287,14 @@ func (b *builder) outages(m member) []outage {
 		return nil
 	}
 	list := []outage{}
+	var blocked *time.Time // until when a used-up quota blocks the subscription
 	if m.blocker != nil {
 		until, by := b.usedUpUntil(m)
 		list = append(list, outage{until: until, by: by})
 		if until == nil {
 			return list
 		}
+		blocked = until
 	}
 	for _, d := range m.Windows {
 		i := slices.IndexFunc(m.account.Windows, func(w rows.Window) bool { return w.ID == d.ID })
@@ -300,7 +302,7 @@ func (b *builder) outages(m member) []outage {
 			continue
 		}
 		// Nothing is spent while another limit blocks the subscription, so a run-out inside that time does not happen.
-		if m.blocker != nil && d.RunsOutAt.Before(*m.returnsAt) {
+		if blocked != nil && d.RunsOutAt.Before(*blocked) {
 			continue
 		}
 		list = append(list, b.runOutOutage(m, &m.account.Windows[i], d.RunsOutAt))
@@ -334,7 +336,8 @@ func (b *builder) runOutOutage(m member, w *rows.Window, from *time.Time) outage
 }
 
 // usedUpUntil is when a used-up subscription is back on the strip: the last of the effective resets of what is used up,
-// nil if one of them is unknown.
+// whether or not an announcement moved that one; nil if one of them is unknown. A headline names its window outside the
+// plan's, so there is none to reckon and the return stays as read.
 func (b *builder) usedUpUntil(m member) (until *time.Time, by *rows.ResetEvent) {
 	if m.returnsAt == nil {
 		return nil, nil
@@ -347,7 +350,7 @@ func (b *builder) usedUpUntil(m member) (until *time.Time, by *rows.ResetEvent) 
 			until, by = at, announced
 		}
 	}
-	if by == nil {
+	if until == nil {
 		return m.returnsAt, nil
 	}
 	return until, by
