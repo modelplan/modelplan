@@ -452,6 +452,8 @@ struct WidgetTableRow: Decodable {
             // The monthly amount and unfinished removal have no shared scenes yet.
             "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
+            // A line of the menu bar icon's menu is not a picture of a tile or a card.
+            "menu-find-quota-bar",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
