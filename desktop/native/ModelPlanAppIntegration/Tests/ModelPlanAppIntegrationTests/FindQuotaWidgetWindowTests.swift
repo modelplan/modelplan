@@ -42,6 +42,7 @@ import XCTest
         let target = try target()
         let surface = QuotaWidgetSpotlightWindowSurface()
         surface.show(target, fadeIn: 0.2)
+        defer { surface.hide(fadeOut: 0) }
         let window = try XCTUnwrap(surface.window)
         XCTAssertTrue(window.isVisible)
         XCTAssertLessThan(window.alphaValue, 1, "starts transparent and fades in")
