@@ -81,7 +81,7 @@ test('D63 a subscription scope separates its recorded sessions from sessions wit
   await open(page, '7d');
   await page.getByRole('button', { name: '1 · Codex' }).click();
   await expect.poll(() => listed(page)).toEqual([LIVE, OLDER, UNBOUND]);
-  await expect(page.locator('.te-where-unconfirmed')).toContainText('1 session without an account');
+  await expect(page.locator('.te-where-unconfirmed')).toHaveText('1 more with an unknown account');
   const scope = page.getByRole('table', { name: 'Where · Codex' });
   await expect(scope.locator('[data-reading-owner=unbound]')).toHaveAttribute('data-reading', 'where:7d:' + UNBOUND);
   await page.locator('[data-role=te-all]').click();

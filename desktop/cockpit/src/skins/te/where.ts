@@ -44,7 +44,7 @@ export const whereHTML = standaloneWhere(renderWhere);
 
 export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) => string) {
   const { range, selected, listedRows, permission,
-    shownProjects, remainder, moreProjects, accountLine, localLine, waitingLine, emptyProjects,
+    shownProjects, remainder, moreProjects, headNote, footNote, footListed, localLine, waitingLine, emptyProjects,
     overflow, fixedNotice, listText, activity, showsDate, conclusion, listedSubtotal, scrollScope,
     scopeLabel, noticeOnly } = appearance;
   const waiting = permission.notice, waitingHTML = historyNoticeHTML(permission);
@@ -67,9 +67,8 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
         ${session.current ? `data-reading-value="${session.tokens}" data-reading-unit="${html(formatTokens.formatToParts(session.tokens).find(part => part.type === 'compact')?.value ?? '')}"` : ''}><span data-role="reading-number">${tokenHTML(session.tokens)}</span></strong></div>`;
   };
   const sessions = listedRows.map(renderSession).join('');
-  const group = appearance.group ? `<div class="te-where-unconfirmed" role="heading" aria-level="3">
-    <b>${html(appearance.group.label)}</b><br>
-    ${html(appearance.group.reason)}</div>${appearance.group.sessions.map(renderSession).join('')}` : '';
+  const group = appearance.group ? `<div class="te-where-unconfirmed" role="heading" aria-level="3" data-role="te-where-unknown"
+    title="${html(appearance.group.full)}">${html(appearance.group.line)}</div>${appearance.group.sessions.map(renderSession).join('')}` : '';
   // The waiting tools come first in a notice and keep their own markup.
   const noticeHTML = (text: string) => waiting && text.startsWith(waiting) ? waitingHTML + html(text.slice(waiting.length)) : html(text);
   const projects = shownProjects.map(project =>
@@ -87,16 +86,23 @@ export function renderWhere(appearance: WherePageModel, brand: (row: QuotaRow) =
   // The lines under the projects stack up from the glass's foot, the waiting tools last.
   const notes = [
     moreProjects ? `<p class="te-muted">${words.moreProjects}</p>` : '',
-    accountLine ? `<p class="te-muted" data-role="te-where-account" title="${html(accountLine.full)}">${html(accountLine.line)}</p>` : '',
+    footNote ? `<p class="te-muted te-where-unknown" data-role="te-where-account" title="${html(footNote.full)}">${html(footNote.line)}</p>` : '',
+    footListed ? `<p class="te-muted te-where-unknown" aria-hidden="true">${html(words.listed)}</p>` : '',
     localLine ? `<p class="te-muted" data-role="te-where-local">${html(words.localUnattributed)}</p>` : '',
     waitingLine ? `<p class="te-muted" data-role="te-where-waiting">${waitingHTML}</p>` : '',
   ].join('');
+  // The note takes the headline's right edge from the activity and provenance words; those keep it when there is no note.
+  // It stays whole: a headline too long to stand beside it is the one that takes the ellipsis.
+  const answer = headNote ? `<span title="${html(conclusion)}">${html(conclusion)}</span>` : html(conclusion);
+  const remark = headNote ?
+    `<small data-role="te-where-account" title="${html(headNote.full)}">${html(headNote.line)}</small>` :
+    `<small>${retainedLabel}${html(activity)}${subtotalLabel}</small>`;
   return {
     scopeLabel,
     top: `<div class="te-where-sessions" data-role="te-where-sessions" role="rowgroup" data-scope="${html(scrollScope)}"${overflow ? ' tabindex="0"' : ''}>${sessions}${group}
       ${listText ? `<p class="te-muted${sessions ? '' : ' te-where-empty'}">${noticeHTML(listText)}</p>` : ''}${floating}</div>`,
     lower: `<section class="te-where-projects" data-role="te-where-projects">
-      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${html(conclusion)} <small>${retainedLabel}${html(activity)}${subtotalLabel}</small></h2>
+      <h2${listedSubtotal ? ` aria-description="${words.listed}"` : ''}>${answer} ${remark}</h2>
       ${projects.length ? `<ul>${projects.join('')}</ul>` : emptyProjects ?
         `<p class="te-muted">${typeof emptyProjects === 'string' ? emptyProjects : waitingHTML}</p>` : ''}
       ${notes ? `<div class="te-where-notes">${notes}</div>` : ''}</section>`,

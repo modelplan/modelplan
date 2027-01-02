@@ -50,7 +50,9 @@ for (const [locale, line] of [
     data.history.usage.recent30d.bindings.push(unbound('claude-code', 'before_cutoff'));
     assert.equal(notice(page(data, claude, locale)), `${line} · ${excluded}`);
     assert.equal(notice(page(data, zcode, locale)), `${line} · ${excluded}`);
-    assert.equal(notice(page(data, undefined, locale)), `${line} · ${locale === "en" ? "The records lack a single verified account." : "无法确认记录属于同一个已验证的账号。"}`);
+    // With equal counts a fixed order of the reasons decides which sentence leads (usage.json).
+    assert.equal(notice(page(data, undefined, locale)), `${line} · ${locale === 'en' ? 'Two accounts used the same session. 1 more session for another reason.'
+      : '同一会话使用过两个账号。另有 1 个会话属于其他原因。'}`);
     assert.match(page(data, undefined, locale), /data-reading="usage:30d:unbound:claude-code"/);
   });
 }

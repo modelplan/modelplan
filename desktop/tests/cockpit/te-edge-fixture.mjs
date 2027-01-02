@@ -54,12 +54,35 @@ const usageNoticeReady = `(() => {
     box.top >= clip.top && box.bottom <= clip.bottom && box.left >= clip.left && box.right <= clip.right &&
     notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
 })()`;
+// All sets the notice above the unassigned rows, as one plain line: scroll to the end and read both whole.
+const usageAllReady = `(() => {
+  const list = document.querySelector('[data-role=te-usage-rows]');
+  const glass = list?.closest('.te-top');
+  const notice = list?.querySelector('[data-role=te-usage-unbound]');
+  if (!glass?.clientHeight || !notice?.textContent.trim()) return false;
+  const end = glass.scrollHeight - glass.clientHeight;
+  if (end > 0 && (glass.scrollTop <= 0 || Math.abs(end - glass.scrollTop) >= 2)) {
+    glass.scrollTop = glass.scrollHeight;
+    return false;
+  }
+  const box = notice.getBoundingClientRect();
+  const clip = glass.getBoundingClientRect();
+  return box.width > 0 && box.height > 0 && box.top >= clip.top && box.bottom <= clip.bottom &&
+    notice.scrollWidth <= notice.clientWidth && notice.scrollHeight <= notice.clientHeight;
+})()`;
 const shownRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
   `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 1`;
 // #4574: the sentence for records made while the app wasn't running, alone and before the count of another reason.
 const absentLine = /Recorded while the app wasn't running, so not counted to an account\.|App 没运行时的记录，没算进账号。/;
 const othersLine = /1 more session for another reason\.|另有 1 个会话属于其他原因。/;
 const reads = (selector, ...lines) => lines.map(line => `${line}.test(document.querySelector('${selector}')?.textContent)`).join(' && ');
+// #4682: Where says how many sessions have an unknown account; why stands in the hover only.
+const hovers = (selector, ...lines) => lines.map(line => `${line}.test(document.querySelector('${selector}')?.title)`).join(' && ');
+const countLine = count => new RegExp(`^(${count} more with an unknown account|另有 ${count} 个会话账号不明)$`);
+// All has no heading above the unconfirmed sessions: the note stands at the right of the headline.
+const allRows = (unconfirmed, own) => `${all('[data-reading-owner=unbound]')} === ${unconfirmed} && ` +
+  `${all('[data-reading-owner]:not([data-reading-owner=unbound])')} === ${own} && ${all('.te-where-unconfirmed')} === 0`;
+const headlineNote = '[data-role=te-where-projects] h2 [data-role=te-where-account]';
 export const unconfirmedScenes = {
   'usage-unconfirmed-zcode-key': { keys: ['key-sub-1', 'key-page-usage'], shown: shownColumns(6, 0) +
     " && document.querySelector('.te-screen-title')?.textContent.includes('ZCode')" +
@@ -72,13 +95,20 @@ export const unconfirmedScenes = {
     shown: `${shownColumns(6, 6)} && ${reads('[data-role=te-usage-unbound]', absentLine, othersLine)}`, ready: usageNoticeReady },
   'usage-unconfirmed-all': { keys: ['key-page-usage'],
     shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 2 && ${all('.te-usage-bars')} === 1` },
+  'usage-unconfirmed-all-app-not-running': { keys: ['key-page-usage'],
+    shown: `${all('[data-reading^="usage:7d:unbound:"]')} === 1 && ${reads('[data-role=te-usage-unbound]', absentLine)}`,
+    ready: usageAllReady },
   'where-unconfirmed-only': { keys: ['key-sub-1', 'key-page-where'], shown: shownRows(3, 0) },
   'where-unconfirmed-mixed': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 2)} && document.querySelector('[data-role=te-where-position]')?.textContent === '1–3 / 4'` },
   'where-unconfirmed-full-sessions': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(2, 4)} && ${all('[data-role=te-where-account]')} === 1` },
   'where-unconfirmed-app-not-running': { keys: ['key-sub-1', 'key-page-where'],
-    shown: `${shownRows(2, 2)} && ${reads('[data-role=te-screen]', absentLine)}` },
+    shown: `${shownRows(2, 2)} && ${reads('.te-where-unconfirmed', countLine(2))} && ${hovers('.te-where-unconfirmed', absentLine)}` },
+  'where-unconfirmed-one-session': { keys: ['key-page-where'],
+    shown: `${allRows(1, 2)} && ${reads(headlineNote, countLine(1))} && ${hovers(headlineNote, absentLine)}` },
+  'where-unconfirmed-two-reasons': { keys: ['key-page-where'],
+    shown: `${allRows(3, 2)} && ${reads(headlineNote, countLine(3))} && ${hovers(headlineNote, absentLine, othersLine)}` },
   'where-unconfirmed-full-records': { keys: ['key-sub-1', 'key-page-where'],
     shown: `${shownRows(0, 4)} && ${all('[data-role=te-where-account]')} === 1` },
 };
@@ -116,7 +146,12 @@ function unconfirmedRecords(data, scenario, at, seed) {
     'usage-unconfirmed-app-not-running': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'app_not_running')],
     'usage-unconfirmed-two-reasons': [bound(codex, 2, own), unbound(codex, 2, [3000, 2000, 1000, 0, 0, 0, 0], 'app_not_running'),
       unbound(codex, 1, [0, 0, 0, 3000, 300, 0, 400], 'signed_out_at_read')],
+    'usage-unconfirmed-all-app-not-running': [bound(codex, 2, own), bound(claude, 1, [1000, 0, 2000, 1500, 0, 2500, 600]),
+      unbound(codex, 2, [3000, 2000, 1000, 3000, 300, 0, 400], 'app_not_running')],
     'where-unconfirmed-app-not-running': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running')],
+    'where-unconfirmed-one-session': [bound(codex, 2, onToday(700)), unbound(codex, 1, onToday(350), 'app_not_running')],
+    'where-unconfirmed-two-reasons': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'app_not_running'),
+      unbound(codex, 1, onToday(100), 'signed_out_at_read')],
     'where-unconfirmed-only': [unbound(codex, 3, onToday(900), 'signed_out_at_read')],
     'where-unconfirmed-mixed': [bound(codex, 2, onToday(700)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
     'where-unconfirmed-full-sessions': [bound(codex, 4, onToday(1000)), unbound(codex, 2, onToday(500), 'signed_out_at_read')],
@@ -132,6 +167,8 @@ function unconfirmedRecords(data, scenario, at, seed) {
   const listed = !scenario.startsWith('where-') ? [] : scenario === 'where-unconfirmed-only' ?
     [[null, 'Workshop', 500, true], [null, 'Field notes', 300], [null, 'Atlas', 100]] :
     [[codex.ref, 'Workshop', 450], [codex.ref, 'Field notes', 250], [null, 'Atlas', 350, true], [null, 'Orchard', 150]];
+  if (scenario === 'where-unconfirmed-one-session') listed.pop();
+  if (scenario === 'where-unconfirmed-two-reasons') listed.push([null, 'Library', 100]);
   if (scenario.startsWith('where-unconfirmed-full-')) {
     listed.splice(2, scenario === 'where-unconfirmed-full-records' ? 2 : 0,
       [codex.ref, 'Studio', 200], [codex.ref, 'Library', 100]);

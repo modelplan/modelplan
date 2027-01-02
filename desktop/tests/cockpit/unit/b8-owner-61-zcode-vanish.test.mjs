@@ -109,7 +109,7 @@ for (const provider of ['zcode', 'codex']) for (const variant of ['bound', 'unbo
         assert.match(accountUsage.top, /Records without an account/);
         assert.doesNotMatch(accountUsage.top, /data-reading-value="9300"/);
         assert.match(allWhere.top, /data-reading-owner="unbound"/);
-        assert.match(accountWhere.top, /1 session without an account/);
+        assert.match(accountWhere.top, /1 more with an unknown account/);
         assert.match(accountWhere.top, /data-reading-owner="unbound"/);
         assert.match(accountWhere.top, /data-reading-value="9300"/);
       } else {

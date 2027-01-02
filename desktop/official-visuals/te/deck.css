@@ -841,6 +841,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 /* #2501/#2709: the full lines under the projects, stacked from the foot of the glass. */
 .te-deck .te-where-projects .te-where-notes { position:absolute; left:30px; top:32px; width:412px; height:80px; display:flex; flex-direction:column; justify-content:flex-end; gap:2px; pointer-events:none }
 .te-deck .te-where-projects .te-where-notes > p { margin:0; line-height:14px; white-space:nowrap; pointer-events:auto }
+.te-deck .te-where-projects .te-where-notes > .te-where-unknown { align-self:flex-end }
 .te-deck .te-lock-hint { animation:te-lock-hint 3090ms linear both }
 @keyframes te-lock-hint { 0%,100% { opacity:0 } 2.912621%,97.087379% { opacity:1 } }
 .te-deck[data-reduce-motion=true] .te-lock-hint { animation:none }
@@ -849,7 +850,7 @@ html:has(.te-deck:not(.te-panel)), body:has(> .te-deck:not(.te-panel)), .te-deck
 .te-deck .te-where-sessions { height:193px; margin-left:-30px; padding-left:30px; overflow-y:auto; overscroll-behavior:contain; scroll-snap-type:y mandatory }
 .te-deck .te-where-sessions:focus-visible { outline:1px solid var(--te-ink); outline-offset:-1px }
 .te-deck .te-where-session { scroll-snap-align:start }
-.te-deck .te-where-unconfirmed { height:48px; box-sizing:border-box; padding-top:9px; line-height:14px; color:var(--te-muted); scroll-snap-align:start }
+.te-deck .te-where-unconfirmed { height:48px; box-sizing:border-box; padding-top:9px; line-height:14px; color:var(--te-muted); text-align:right; scroll-snap-align:start }
 /* A clipped cell is a scroll box: under the deck's `overscroll-behavior: none` it would keep the wheel from the list. */
 .te-deck .te-where-sessions * { overscroll-behavior:auto }
 /* The last six points of the glass are outside the reading grid. */
@@ -1289,6 +1290,8 @@ button.te-first-open:enabled::after { content:"›"; grid-column:3; font:700 18p
 .te-deck[data-form=deck] :is(.te-lower,.te-snapshot-lower) > :is([data-role=te-quota-gap],.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 {
   align-items:baseline; margin:-3px 1px 5px 0; font:700 14px/20px var(--te-font); white-space:nowrap }
 .te-deck[data-form=deck] :is(.te-usage-chart,.te-snapshot-usage-chart,.te-where-projects) > h2 > small { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=deck] .te-where-projects > h2 > span { min-width:0; overflow:hidden; text-overflow:ellipsis }
+.te-deck[data-form=deck] .te-where-projects > h2 > small[data-role=te-where-account] { flex:none; text-overflow:clip }
 /* Nothing in the glass shows a system scroll bar; the reminder list keeps its own thin mark. */
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions) { scrollbar-width:none }
 .te-deck[data-form=deck] .te-screen :is(.te-top,.te-snapshot-top,.te-lower:not(:has([data-role=te-reminder-list])),.te-snapshot-lower,.te-home-window-scroll,.te-where-sessions)::-webkit-scrollbar { display:none }

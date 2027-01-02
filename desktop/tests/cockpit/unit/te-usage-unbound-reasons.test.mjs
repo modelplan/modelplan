@@ -63,15 +63,32 @@ for (const [locale, absent, one, two, general, signedOut, space] of [
     const mostly = line([unbound('app_not_running', 2), unbound('two_accounts')], locale, member);
     assert.ok(mostly.includes(page(absent)) && mostly.includes(one), mostly);
     for (const [bindings, n] of [[[unbound('two_accounts', 2), unbound('app_not_running')], 3],
-      [[unbound('two_accounts'), unbound('app_not_running')], 2], [[unbound('before_cutoff')], 1]]) {
+      [[unbound('before_cutoff')], 1]]) {
       const shown = line(bindings, locale, member);
       assert.ok(shown.includes(excluded(n)) && !shown.includes(page(absent)), shown);
     }
   });
 
-  test(`#4574 two reasons equally frequent keep the general sentence (${locale})`, () => {
-    assert.equal(unconfirmedReason(locale, [unbound('app_not_running'), unbound('signed_out_at_read')]), general);
+  // usage.json: with equal counts the app not running leads; otherwise a fixed order of the reason codes decides.
+  test(`#4682 two reasons equally frequent: one leads in either input order, then the count (${locale})`, () => {
+    for (const [first, second, lead] of [['app_not_running', 'signed_out_at_read', absent],
+      ['app_not_running', 'two_accounts', absent], ['signed_out_at_read', 'two_accounts', signedOut],
+      ['signed_out_at_read', 'a_later_reason', signedOut]]) {
+      for (const pair of [[first, second], [second, first]]) {
+        const bindings = pair.map(reason => unbound(reason, 2));
+        assert.equal(unconfirmedReason(locale, bindings), lead + space + two, pair.join(' '));
+        const shown = line(bindings, locale);
+        assert.ok(shown.includes(page(lead)) && shown.includes(two) && !shown.includes(general), shown);
+      }
+    }
     assert.equal(unconfirmedReason(locale, [unbound('signed_out_at_read')]), signedOut);
+  });
+
+  test(`#4682 a chosen account with equal counts: the app not running leads and takes the left-out count's place (${locale})`, () => {
+    for (const bindings of [[unbound('two_accounts'), unbound('app_not_running')], [unbound('app_not_running'), unbound('two_accounts')]]) {
+      const shown = line(bindings, locale, member);
+      assert.ok(shown.includes(page(absent)) && shown.includes(one) && !/could not be verified|无法确认归属/.test(shown), shown);
+    }
   });
 }
 

@@ -7,7 +7,10 @@
   "states": [
     "usage-unconfirmed-app-not-running",
     "usage-unconfirmed-two-reasons",
-    "where-unconfirmed-app-not-running"
+    "where-unconfirmed-app-not-running",
+    "where-unconfirmed-one-session",
+    "where-unconfirmed-two-reasons",
+    "usage-unconfirmed-all-app-not-running"
   ],
   "harnessFiles": [
     "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/HostedDesignCapture.swift",
@@ -31,7 +34,19 @@
     "where-unconfirmed-app-not-running-silver-en-US.png",
     "where-unconfirmed-app-not-running-silver-zh-CN.png",
     "where-unconfirmed-app-not-running-black-en-US.png",
-    "where-unconfirmed-app-not-running-black-zh-CN.png"
+    "where-unconfirmed-app-not-running-black-zh-CN.png",
+    "where-unconfirmed-one-session-silver-en-US.png",
+    "where-unconfirmed-one-session-silver-zh-CN.png",
+    "where-unconfirmed-one-session-black-en-US.png",
+    "where-unconfirmed-one-session-black-zh-CN.png",
+    "where-unconfirmed-two-reasons-silver-en-US.png",
+    "where-unconfirmed-two-reasons-silver-zh-CN.png",
+    "where-unconfirmed-two-reasons-black-en-US.png",
+    "where-unconfirmed-two-reasons-black-zh-CN.png",
+    "usage-unconfirmed-all-app-not-running-silver-en-US.png",
+    "usage-unconfirmed-all-app-not-running-silver-zh-CN.png",
+    "usage-unconfirmed-all-app-not-running-black-en-US.png",
+    "usage-unconfirmed-all-app-not-running-black-zh-CN.png"
   ],
   "verifier": "desktop/native/tools/ci/design-capture-pilot/verify2487.py"
 }

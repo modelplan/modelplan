@@ -1304,7 +1304,7 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
     await expect(page.locator('[data-role=te-usage-bar]')).toHaveCount(mixed ? 3 : 0);
     await page.screenshot({ path: info.outputPath('usage.png'), animations: 'disabled' });
     await page.locator('[data-role=te-page-key]').nth(2).click();
-    await expect(page.locator('.te-where-unconfirmed')).toContainText(locale === 'en' ? '1 session without an account' : '没对上账号 · 1 个会话');
+    await expect(page.locator('.te-where-unconfirmed')).toHaveText(locale === 'en' ? '1 more with an unknown account' : '另有 1 个会话账号不明');
     await expect(page.locator('[data-reading-owner=unbound]')).toHaveCount(1);
     await expect(page.locator('.te-where-session')).toHaveCount(mixed ? 2 : 1);
     await expect(page.locator('.te-where-projects h2')).toContainText(locale === 'en' ?
@@ -1316,8 +1316,8 @@ for (const locale of ['en', 'zh-CN']) for (const mixed of [false, true]) {
 
 // #3293: the states the native capture pictures. On a Mac its harness presses these keys and waits for these words.
 for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes)) for (const locale of ['en', 'zh-CN']) {
-  const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') || scene.endsWith('-app-not-running') ?
-    ['day', 'night'] : ['night'];
+  const themes = scene.startsWith('usage-') || scene.startsWith('where-unconfirmed-full-') ||
+    /-(app-not-running|two-reasons|one-session)$/.test(scene) ? ['day', 'night'] : ['night'];
   for (const theme of themes) test(`#3293: the capture state ${scene} shows what its harness waits for, ${locale}, ${theme}`, async ({ page }, info) => {
     const receive = await openUsage(page, teEdgeFixture(scene, now.toISOString()));
     expect(await receive('appearance', { ...appearance, locale, theme, reduceMotion: true })).toBe(true);
@@ -1360,7 +1360,7 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
       expect(size[2]).toBeLessThanOrEqual(size[3]);
     }
     // The same wait the native capture makes before it takes the picture.
-    if (scene === 'usage-unconfirmed-app-not-running' || scene === 'usage-unconfirmed-two-reasons')
+    if (/^usage-.*-(app-not-running|two-reasons)$/.test(scene))
       await expect.poll(() => page.evaluate(ready)).toBe(true);
     if (scene === 'usage-unconfirmed-mixed') {
       const amounts = page.locator('.te-usage-amount');
@@ -1382,13 +1382,15 @@ for (const [scene, { keys, shown, ready }] of Object.entries(unconfirmedScenes))
     if (scene.startsWith('where-unconfirmed-full-')) {
       const line = page.locator('[data-role=te-where-account]');
       const list = page.locator('[data-role=te-where-sessions]');
-      await expect(line).toContainText(locale === 'en' ? 'without an account' : '没对上账号');
+      await expect(line).toContainText(locale === 'en' ? 'with an unknown account' : '账号不明');
       expect(await list.evaluate(node => node.scrollTop)).toBe(0);
-      const [notice, glass, sessions, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
-        list.boundingBox(), page.locator('.te-where-projects li').last().boundingBox()]);
+      // Four listed sessions: the note stands under the list, at the right of the headline and over the projects.
+      const [notice, glass, sessions, heading, projects] = await Promise.all([line.boundingBox(), page.locator('.te-screen').boundingBox(),
+        list.boundingBox(), page.locator('.te-where-projects h2').boundingBox(), page.locator('.te-where-projects li').first().boundingBox()]);
       expect(notice.y).toBeGreaterThanOrEqual(sessions.y + sessions.height);
-      expect(notice.y).toBeGreaterThanOrEqual(projects.y + projects.height);
-      expect(notice.y + notice.height).toBeLessThanOrEqual(glass.y + glass.height);
+      expect(notice.y + notice.height).toBeLessThanOrEqual(projects.y + 0.5);
+      expect(Math.abs(notice.x + notice.width - heading.x - heading.width)).toBeLessThanOrEqual(2);
+      expect(notice.x + notice.width).toBeLessThanOrEqual(glass.x + glass.width);
       expect(await line.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(0);
     }
     const finish = theme === 'day' ? 'silver' : 'black';

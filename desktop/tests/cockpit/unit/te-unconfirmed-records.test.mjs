@@ -27,10 +27,11 @@ const where = (data, selected, locale, rows = [codex]) =>
 const pageText = page => page.top + page.lower;
 
 const languages = [
-  ['en', { records: 'Records without an account', sessionClaim: /sessions? without an account|[1-9]\d* sessions?\b/i,
+  ['en', { records: 'Records without an account', whereRecords: 'More records with an unknown account',
+    sessionClaim: /sessions? without an account|[1-9]\d* more with an unknown account|[1-9]\d* sessions?\b/i,
     noProjects: 'No projects recorded', noConfirmedProjects: 'No confirmed projects', idle: 'All idle', running: 'Running',
     noUse: 'No confirmed use', notInTotal: '500 tokens · not in total', empty: 'No sessions recorded' }],
-  ['zh-CN', { records: '没对上账号的记录', sessionClaim: /没对上账号 · [^<]*会话|[1-9]\d* 个会话/,
+  ['zh-CN', { records: '没对上账号的记录', whereRecords: '另有记录账号不明', sessionClaim: /没对上账号 · [^<]*会话|[1-9]\d* 个会话/,
     noProjects: '没有项目记录', noConfirmedProjects: '没有已确认的项目', idle: '都空闲', running: '运行中',
     noUse: '没有已确认的用量', notInTotal: '500 token · 未计入合计', empty: '没有会话记录' }],
 ];
@@ -41,8 +42,9 @@ for (const [locale, words] of languages) {
     ['background reviews', { reason: undefined, sessions: 0 }]]) {
     test(`#3293 ${kind} only: Usage and Where claim no session without an account (${locale})`, () => {
       const data = fixture({ bindings: [binding(over)] });
-      for (const selected of [codex, undefined]) for (const page of [usage(data, selected, locale), where(data, selected, locale)]) {
-        assert.ok(pageText(page).includes(words.records), 'the records are named');
+      for (const selected of [codex, undefined]) for (const [page, records] of [[usage(data, selected, locale), words.records],
+        [where(data, selected, locale), words.whereRecords]]) {
+        assert.ok(pageText(page).includes(records), 'the records are named');
         assert.doesNotMatch(pageText(page), words.sessionClaim);
       }
     });
@@ -71,7 +73,7 @@ for (const [locale, words] of languages) {
         assert.doesNotMatch(page.top, /data-role="te-where-position"/);
       }
       const line = /data-role="te-where-account"[^>]*>([^<]+)/.exec(page.lower)?.[1];
-      const expected = sessions ? (locale === 'en' ? '2 sessions without an account' : '没对上账号 · 2 个会话') : words.records;
+      const expected = sessions ? (locale === 'en' ? '2 more with an unknown account' : '另有 2 个会话账号不明') : words.whereRecords;
       assert.equal(line, expected);
       assert.ok(page.lower.includes(locale === 'en' ? '4 sessions' : '4 个会话'));
     });

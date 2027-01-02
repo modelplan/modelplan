@@ -7,7 +7,11 @@ import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
 import { historyRunningUntil } from '../session-activity.js';
 import { teDuration, teRangeNames } from '../strings/te/common.js';
-import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
+import { joinSentences, teWhereWords, unconfirmedReason } from '../strings/te/where.js';
+import {
+  whereQuotaUnaffected, whereUnknownRecords, whereUnknownRecordsSentence, whereUnknownSessions, whereUnknownSessionsAtLeast,
+  whereUnknownSessionsSentence,
+} from '../../generated/catalogue.js';
 import { PAGE_SIZE, type QuotaRow } from './quota.js';
 import { publishedModelLookup } from './models.js';
 import { planLabel, retainedDate } from './messages.js';
@@ -163,28 +167,28 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     sessionNotice = countUnknown ? words.sessionsMayBeUnlisted : omitted === 0 ? '' :
       (omitted === 1 ? words.oneSessionNotListed : words.sessionsNotListed).replace('{n}', String(omitted));
   }
-  // #2501: what the 100 wide box at the list's foot can hold; the account sentences need the full line under the projects.
+  // #2501: what the 100 wide box at the list's foot can hold.
   const listClause = sessionNotice;
-  let accountNotice: { line: string; full: string } | undefined;
   // #2610: with an account selected, only history from its tool's sources concerns it.
   const unconfirmedCount = unbound.reduce((sum, binding) => sum + binding.sessions, 0);
-  // Imports and background reviews have no listed session: without a session count the label names records.
-  const unboundLabel = (n: number, atLeast = false) => {
-    if (!n) return words.unboundHistory;
-    if (atLeast) return words.unboundAtLeast(n);
-    const label = n === 1 ? words.unboundOne : words.unboundCount;
-    return label.replace('{n}', String(n));
+  // The note on sessions with an unknown account (where.json, where-unknown-account-note): their count, and on hover a
+  // whole sentence with the reason. Imports and background reviews have no listed session: their note names records.
+  const unknownNote = (count: number, atLeast = false) => {
+    const { locale } = appearance;
+    const line = !count ? whereUnknownRecords(locale) :
+      (atLeast ? whereUnknownSessionsAtLeast : whereUnknownSessions)(locale, { count });
+    const sentence = count ? whereUnknownSessionsSentence(locale, { count }) : whereUnknownRecordsSentence(locale);
+    const reason = unbound.length ? unconfirmedReason(locale, unbound) : '';
+    return { line, full: joinSentences(locale, [sentence, reason, whereQuotaUnaffected(locale)]) };
   };
-  const group = selected && unbound.length ? {
-    label: unboundLabel(unconfirmedCount), reason: unconfirmedReason(appearance.locale, unbound),
+  let unknown: { line: string; full: string } | undefined;
+  let group = selected && unbound.length ? {
+    ...unknownNote(unconfirmedCount),
     sessions: unconfirmed.map(projectSession).filter(row => row !== undefined),
   } : undefined;
   if (group && unconfirmedCount > unconfirmed.length) sessionNotice = words.moreSessions;
   if (unbound.length) {
-    const line = unboundLabel(unconfirmedCount);
-    const notice = [line, unconfirmedReason(appearance.locale, unbound)].join(' · ');
-    accountNotice = { line, full: notice };
-    if (!group) sessionNotice = [sessionNotice, notice].filter(Boolean).join(' · ');
+    unknown = unknownNote(unconfirmedCount);
   } else if (!usage?.bindings && dated && !legacyCapped && !sessions && sessionCount === 0) {
     const bindings = usageSourceBindings(data, rows);
     const zcodeOwner = zcodeHistorySource ? bindings.owner(zcodeHistorySource) : null;
@@ -192,7 +196,9 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
       .some(entry => entry.source === zcodeHistorySource && entry.pricedTokens + entry.unpricedTokens > 0)) {
       const unbound = usage?.sessions.filter(session =>
         session.source === zcodeHistorySource && session.subscriptionRef === null && session.tokens.total > 0).length ?? 0;
-      sessionNotice = unboundLabel(unbound, !!usage?.otherSessions.count);
+      // Older history has no session to list: the note stands alone where the sessions would.
+      group = { ...unknownNote(unbound, !!usage?.otherSessions.count), sessions: [] };
+      sessionNotice = '';
     } else if (!sessionNotice && usageModelRows(bindings, range).some(entry => {
       const ref = bindings.owner(entry.source);
       return ref && belongs(ref) && (!pagedAll || visibleRefs.has(ref)) &&
@@ -241,10 +247,17 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
   // The no-project bucket occupies a row even when the heading counts zero projects.
   const hasProjectRows = projectReadings.length > 0 || otherProjects;
   const waitingLine = !!waiting && filled && (hasProjectRows || legacyCapped || !!historyNotice);
-  const accountLine = filled ? accountNotice : undefined;
+  // With a chosen account the heading above the unconfirmed sessions is the note; the lower half repeats it when four
+  // listed sessions push the heading out of view. It stands at the right of the headline, as in the approved Where page.
+  // A headline that says a date or a listed count has no room, so the note then takes a line of its own at the foot, as the
+  // provenance of listed subtotals does when the note holds the headline.
+  const note = group && !filled ? undefined : unknown ?? group;
+  const headNote = !!note && !showsDate && !otherSessions;
+  const footNote = headNote ? undefined : note;
+  const footListed = headNote && listedSubtotal;
   const localLine = localCounts && filled;
   const moreProjects = otherProjects && partial;
-  const lines = 5 - [moreProjects, accountLine, waitingLine, localLine].filter(Boolean).length;
+  const lines = 5 - [moreProjects, footNote || footListed, waitingLine, localLine].filter(Boolean).length;
   const shownProjects = projectReadings.length > lines || unlistedProjects ? projectReadings.slice(0, lines - 1) : projectReadings;
   const rest = projectReadings.slice(shownProjects.length);
   const restCount = countProjects(rest) + unlistedProjects;
@@ -274,10 +287,10 @@ export function projectWhere(data: WireCockpitData | undefined, rows: readonly Q
     offerHistory, shownProjects: shownProjects.map(project => ({ ...project, sessionLabel: count(project.sessions) })),
     remainder: remainder && { ...remainder, sessionLabel: remainder.totals ? count(remainder.totals.sessions) : '' },
     plan: overflow ? undefined : planLabel(appearance.locale, selected),
-    date: showsDate ? retainedDate(appearance.locale, new Date(deliveredAt)) : undefined, moreProjects, accountLine, localLine, waitingLine,
+    date: showsDate ? retainedDate(appearance.locale, new Date(deliveredAt)) : undefined, moreProjects, headNote: headNote ? note : undefined, footNote, footListed, localLine, waitingLine,
     overflow, fixedNotice, listText, emptyProjects,
     range, locale: appearance.locale, deliveredAt, selected, noticeOnly, modelNames, listedRows, group, sessionNotice, listClause,
-    permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, accountNotice, legacyCapped,
+    permission, projectReadings, otherProjects, partial, unlistedProjects, projectTotal, unknown, legacyCapped,
     localCounts, noRecords, historyNotice, activity, showsDate, conclusion, listedSubtotal, currentDay, scrollScope,
     sessionCount, unconfirmedCount, bindingBasis: usage?.bindings ? 'session' : 'current-source',
     omittedSessions: scopedRanking ? Math.max(0, sessionCount - sessionList.length) :
