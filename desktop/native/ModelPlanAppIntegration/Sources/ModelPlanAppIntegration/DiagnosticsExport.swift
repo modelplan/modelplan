@@ -197,10 +197,12 @@ public enum DiagnosticsBundle {
         let tools = Set(GeneratedProviders.catalogue.providers.map(\.en))
         let lines = counts.keys.filter(tools.contains).sorted().flatMap { tool in
             TEDiagnosticsSection.sessionReasons.compactMap { reason in
-                counts[tool]?[reason].map { "\(tool) \(reason)=\($0)" }
+                counts[tool]?[reason].map { "\(tool) \(reason): \($0)" }
             }
         }
-        return lines.isEmpty ? "no counts\n" : lines.joined(separator: "\n") + "\n"
+        var text = ""
+        for line in lines.isEmpty ? ["none"] : lines { print(line, to: &text) }
+        return text
     }
 
     static func readme(generated: String) -> String {
@@ -217,9 +219,9 @@ public enum DiagnosticsBundle {
         \(doctorName)  `modelplan doctor readers --json`: reader states, program kinds and fixed error codes only
         \(sessionsName)
                            sessions of the last 30 days without an account, one line per tool and reason:
-                           "<tool> <reason>=<number>", the reason being signed_out_at_read, before_cutoff,
+                           "<tool> <reason>: <number>", the reason being signed_out_at_read, before_cutoff,
                            app_not_running, two_accounts, imported_without_session or other.
-                           "no counts": none, or the app had not read them when the file was made
+                           "none": no such session, or the app had not read them when the file was made
 
         Never included: API keys, tokens, cookies, prompt or reply text, account emails or ids.
         Every file was passed through a redaction step that replaces anything shaped like a key, token,

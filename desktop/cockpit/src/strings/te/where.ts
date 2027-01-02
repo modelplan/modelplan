@@ -44,21 +44,22 @@ const sessionsByReason = (bindings: readonly UnboundBinding[]) => {
 
 // True when more sessions were recorded while the app wasn't running than for any other reason.
 export function appNotRunningLeads(bindings: readonly UnboundBinding[]) {
-  const sessions = sessionsByReason(bindings), absent = sessions.get('app_not_running') ?? 0;
-  return absent > 0 && [...sessions].every(([reason, count]) => reason === 'app_not_running' || count < absent);
+  const sessions = [...sessionsByReason(bindings)];
+  const absent = sessions.find(([reason]) => reason === 'app_not_running')?.[1] ?? 0;
+  return absent > 0 && sessions.every(([reason, count]) => reason === 'app_not_running' || count < absent);
 }
 
 // The line for records without an account: the most frequent reason's sentence, then how many sessions have another.
 export function unconfirmedReason(locale: keyof typeof teWhereWords, bindings: readonly UnboundBinding[]) {
   const words = teWhereWords[locale];
-  const sentence = (reason?: string) => reason === 'app_not_running' ? usageExcludedAppNotRunning(locale) :
+  const wording = (reason?: string) => reason === 'app_not_running' ? usageExcludedAppNotRunning(locale) :
     words.bindingReasons[reason as keyof typeof words.bindingReasons] || words.mixedReasons;
   const sessions = sessionsByReason(bindings);
-  if (sessions.size === 1) return sentence(bindings[0]!.reason);
+  if (sessions.size === 1) return wording(bindings[0]!.reason);
   const ranked = [...sessions].filter(([, count]) => count > 0).sort((a, b) => b[1] - a[1]);
   // No session to count, or two reasons equally frequent: nothing says which sentence leads.
   if (!ranked.length || ranked[0]![1] === ranked[1]?.[1]) return words.mixedReasons;
-  const lead = sentence(ranked[0]![0]);
+  const lead = wording(ranked[0]![0]);
   const others = ranked.slice(1).reduce((sum, [, count]) => sum + count, 0);
   return others ? lead + (locale === 'en' ? ' ' : '') + usageExcludedOtherReasons(locale, { count: others }) : lead;
 }

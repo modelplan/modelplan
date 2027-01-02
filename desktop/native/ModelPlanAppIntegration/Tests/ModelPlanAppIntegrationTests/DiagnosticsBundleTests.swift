@@ -279,16 +279,16 @@ final class DiagnosticsBundleTests: XCTestCase {
         let versions = try read("versions.txt")
         for line in ["app=1.2.3", "cli=0.5.61", "macOS=15.1", "readers=<omitted>", "arch="] { XCTAssertTrue(versions.contains(line), line) }
         XCTAssertEqual(try read("sessions-without-account.txt"), """
-        Codex signed_out_at_read=1
-        Codex before_cutoff=2
-        Codex app_not_running=3
-        Codex two_accounts=4
-        Codex imported_without_session=5
-        Codex other=6
+        Codex signed_out_at_read: 1
+        Codex before_cutoff: 2
+        Codex app_not_running: 3
+        Codex two_accounts: 4
+        Codex imported_without_session: 5
+        Codex other: 6
 
         """, "redaction keeps the counts; only fixed names pass")
         let readme = try read("README.txt")
-        for named in ["sessions-without-account.txt", "\"<tool> <reason>=<number>\""] + TEDiagnosticsSection.sessionReasons {
+        for named in ["sessions-without-account.txt", "\"<tool> <reason>: <number>\""] + TEDiagnosticsSection.sessionReasons {
             XCTAssertTrue(readme.contains(named), "\(named) not named:\n\(readme)")
         }
         XCTAssertTrue(readme.contains("Never included"))
