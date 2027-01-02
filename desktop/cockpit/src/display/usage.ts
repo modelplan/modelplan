@@ -6,7 +6,7 @@ import type { CockpitRange } from '../range.js';
 import { sessionTool } from '../session-binding.js';
 import { glmKeyRowID } from '../provider-facts.js';
 import { teCopy, teRangeNames } from '../strings/te/common.js';
-import { teWhereWords, unconfirmedReason } from '../strings/te/where.js';
+import { appNotRunningLeads, teWhereWords, unconfirmedReason } from '../strings/te/where.js';
 import { teUsageWords } from '../strings/te/usage.js';
 import { teHomeQuotaWords } from '../strings/te/quota.js';
 import { planLabel, retainedDate, memberName } from './messages.js';
@@ -429,9 +429,10 @@ export function projectUsage(data: WireCockpitData | undefined, rows: readonly Q
   const excluded = bindingRows?.filter(binding => binding.subscriptionRef === null && concerns(binding.source)) ?? [];
   const excludedSessions = excluded.reduce((sum, binding) => sum + binding.sessions, 0);
   let reason = unboundBySource.size ? unconfirmedReason(locale, excluded) : '';
+  // For a chosen account the line counts the sessions left out, unless the app not running is what left most out.
   if (selected?.account && excludedSessions) {
-    reason = selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api'
-      ? usageExcludedKeySessions(locale, { count: excludedSessions }) : usageExcludedSessions(locale, { count: excludedSessions });
+    if (selected.row.id === glmKeyRowID && selected.account.route === 'api_key_api') reason = usageExcludedKeySessions(locale, { count: excludedSessions });
+    else if (!appNotRunningLeads(excluded)) reason = usageExcludedSessions(locale, { count: excludedSessions });
   }
   const chartTools = new Set(rows
     .filter(row => !row.consent && row.account).map(row => row.row.id));

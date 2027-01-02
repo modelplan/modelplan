@@ -76,17 +76,17 @@ func beforeObserveOpen(source string) {
 	}
 }
 
+// appProcess is the process that started this engine: the app (tests stand in another one).
+var appProcess = os.Getppid
+
 // observeForAppIn discovers the logs from the app-server's shared history inventory and skips
 // an observer whose logs and ledgers are as its last clean pass left them (D397).
 func observeForAppIn(st *store.Store, inventory *logindex.Inventory) func(time.Time) []appserver.ObserveResult {
 	memo := &observeMemo{}
-	var since time.Time // the first pass of this engine
+	heartbeat := &speed.AppRun{App: appProcess()}
 	return func(now time.Time) []appserver.ObserveResult {
-		if since.IsZero() {
-			since = now
-		}
 		// Before the logs are read, so this pass already knows how long no engine ran. A failure leaves it unknown.
-		_ = speed.NoteAppRunning(st.Dir, since, now)
+		_ = heartbeat.Note(st.Dir, now)
 		ticket := inventory.Ticket() // before the consent it goes with: a later withdrawal voids it
 		x := observeIndex{inventory: inventory, fence: consent.Capture().Fence(), ticket: ticket, memo: memo}
 		codex := quota.CodexHome()

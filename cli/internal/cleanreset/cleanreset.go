@@ -129,7 +129,7 @@ var observedFiles = []string{
 
 var observedVariable = regexp.MustCompile(`^(qwen-usage-v1-[0-9a-f]{64}\.json|\.(tmp|cycles|speed|advice|advice-error|history|qwen-usage|keys)-[0-9]+)$`)
 var blackboxFile = regexp.MustCompile(`^(enabled|last\.json|daily-health\.json|rounds-[0-9]{8}\.jsonl|preview-[0-9a-f]{16}\.json|\.tmp-[0-9]+)$`)
-var diagnosticsTemp = regexp.MustCompile(`^\.tmp-observe-[0-9]+$`)
+var diagnosticsTemp = regexp.MustCompile(`^\.(tmp-observe|speed)-[0-9]+$`)
 var keychainTemp = regexp.MustCompile(`^\.keychain-state-[0-9]+$`)
 
 func knownCachePath(path string, mode fs.FileMode) bool {
@@ -151,7 +151,7 @@ func knownCachePath(path string, mode fs.FileMode) bool {
 	case "objects":
 		return objectFile.MatchString(nodeTemp.ReplaceAllString(name, "")) || temporaryFile.MatchString(name)
 	case "diagnostics":
-		return name == "observe-decisions.json" || diagnosticsTemp.MatchString(name)
+		return name == "observe-decisions.json" || name == "app-runs.json" || diagnosticsTemp.MatchString(name)
 	case "codexbar":
 		return name == "fetch-result" || temporaryFile.MatchString(name)
 	case "observed/keychain":
