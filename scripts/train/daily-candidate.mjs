@@ -6,10 +6,10 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { client } from "../merge-gates/github.mjs";
 import { onHostedMac } from "../merge-gates/hosted.mjs";
 import { main as busy } from "./busy.mjs";
-import { buildCheck, fullProof, gitTools, owedKeys, readGreen, verify } from "./train.mjs";
+import { buildCheck, fullProof, gitTools, latestPerSha, owedKeys, readGreen, verify } from "./train.mjs";
 import { commitRoutes, REGISTRY } from "./candidate-routes.mjs";
-import { reserveCandidate } from "./requeue.mjs";
-import { checkOpenWork, checkReleaseStop, releaseStopOn } from "./release-stop.mjs";
+import { reserveCandidate, WORKFLOW_API } from "./requeue.mjs";
+import { checkOpenWork, releaseStopOn } from "./release-stop.mjs";
 
 const shaPattern = /^[a-f0-9]{40}$/;
 const versionPattern = /^1\.0\.0-beta\.8$/;
@@ -32,11 +32,18 @@ function jobPassed(run, jobs, name, step) {
     job.steps?.filter(s => s.name === step && passed(s)).length === 1;
 }
 
-export async function proofFor(gh, sha, walkId, git = gitTools()) {
+// A private draft may owe the performance report alone. The readiness clock
+// and publication still require full proof at the exact train attempt.
+function privateTrain(train) {
+  return train?.state === "pass" && owedKeys(train).join() === "perf";
+}
+
+export async function proofFor(gh, sha, walkId, git = gitTools(), privateDraft = false) {
   const result = await buildCheck({ gh, git, sha, walkthroughRun: walkId });
-  if (!result.ok || !fullProof(result.train.train) || String(result.walkthrough.id) !== String(walkId)) return null;
-  const train = trainAttempt(result);
-  const proof = [train, result.walkthrough.id + "-" + result.walkthrough.attempt].join(".");
+  const train = result.train.train;
+  if (!result.ok || !(fullProof(train) || (privateDraft && privateTrain(train))) ||
+      String(result.walkthrough.id) !== String(walkId)) return null;
+  const proof = [trainAttempt(result), result.walkthrough.id + "-" + result.walkthrough.attempt].join(".");
   return proofPattern.test(proof) ? proof : null;
 }
 
@@ -120,63 +127,121 @@ async function deliveryRuns(gh, history) {
   }).sort((a, b) => history.indexOf(a.sha) - history.indexOf(b.sha) || b.run.id - a.run.id);
 }
 
-export async function candidate(gh, deliveries, { checkTree = treeProblems, git = gitTools() } = {}) {
+export async function candidate(gh, deliveries, { checkTree = treeProblems, git = gitTools(), privateDraft = false } = {}) {
   for (const { run, sha, version, proof } of deliveries) {
     const notes = {};
     if (!passed(run) || !proofPattern.test(proof) || checkTree(sha, version, notes).length) continue;
     const jobs = await gh.runJobs(run);
     if (!jobPassed(run, jobs, "sign", "Deliver the signed release candidate to a private draft (owner only)")) continue;
+    // A delivered draft stays delivered when a newer train runs at its commit.
+    // Only a complete candidate must still match the current proof.
     const [, , , walk] = proofPattern.exec(proof);
-    if (await proofFor(gh, sha, walk, git) !== proof) continue;
+    if (!privateDraft && await proofFor(gh, sha, walk, git) !== proof) continue;
     const current = await gh.get(runPath(run.id));
     if (passed(current) && current.head_sha === run.head_sha && current.display_title === run.display_title && attempt(current) === attempt(run)) return { sha, version, proof, delivery: attempt(run), notes };
   }
   return null;
 }
 
-async function snapshot(gh, env) {
-  const history = git("rev-list", "--first-parent", env.GITHUB_SHA).split("\n");
+// Read green first. Main can advance during the walkthrough and signing.
+// Fetch only the pinned object, leaving the workflow's checkout in place.
+export async function mainHistory(gh, read = git) {
   const sha = await readGreen(gh);
+  const tip = (await gh.get("/git/ref/heads/main"))?.object?.sha;
+  if (!shaPattern.test(tip)) throw Error("Main tip unavailable");
+  try {
+    read("cat-file", "-e", tip + "^{commit}");
+  } catch {
+    read("fetch", "--no-tags", "--no-recurse-submodules", "origin", tip);
+  }
+  const history = read("rev-list", "--first-parent", tip).split("\n");
+  return { history, tip, sha: shaPattern.test(sha) && history.includes(sha) ? sha : null };
+}
+
+async function snapshot(gh, env) {
+  const { history, tip, sha } = await mainHistory(gh);
   const deliveries = await deliveryRuns(gh, history);
   const ready = await candidate(gh, deliveries);
   const base = await published(gh, history);
-  const oldest = changes(base, env.GITHUB_SHA).at(-1);
-  if (!shaPattern.test(sha) || !history.includes(sha)) {
-    return { sha: null, ready, oldest, missing: ["train", "walkthrough", "performance", "notes en", "notes zh", "release candidate"] };
+  const oldest = changes(base, tip).at(-1);
+  const newer = deliveries.filter(d => !ready || history.indexOf(d.sha) < history.indexOf(ready.sha));
+  const packaged = await candidate(gh, newer, { privateDraft: true }) ?? ready;
+  const pending = changes(packaged?.sha ?? base, tip);
+  const state = { sha, history, ready, packaged, oldest, deliveries, base, pending };
+  if (!sha) {
+    return { ...state, missing: ["green commit on main"] };
   }
   const missing = treeProblems(sha, env.VERSION);
   const evidence = missing.length ? { missing } : await trainEvidence(gh, sha, env);
-  return { sha, ready, oldest, deliveries, base, ...evidence };
+  return { ...state, ...evidence };
 }
 
 export async function trainEvidence(gh, sha, env, git = gitTools()) {
-  const train = await verify({ gh, git, sha });
+  const train = await verify({ gh, git, sha, allowOwed: true });
   const verdict = train.train.train;
-  const perf = verdict.legs.find(leg => leg.key === "perf");
-  // Only the successful ordinary plan can defer performance without a job.
-  // A failed or incomplete measurement must stay visible in the record.
-  const ordinary = verdict.state === "pass" && perf?.deferred && perf.id === null &&
-    owedKeys(verdict).join() === "perf" && train.green === sha;
-  const missing = [];
-  if (releaseStopOn(env.RELEASE_STOP)) {
-    const options = { gh, git, sha, version: env.VERSION, proof: async () => train };
-    const stop = ordinary ? await checkOpenWork(options) : await checkReleaseStop(options);
-    missing.push(...stop.problems);
+  const performanceOnly = train.ok && privateTrain(verdict);
+  // Open release work bars every commit. A train problem bars only this one.
+  const open = releaseStopOn(env.RELEASE_STOP) ? (await checkOpenWork({ gh, version: env.VERSION })).problems : [];
+  const missing = [...open];
+  if (!train.ok || (!performanceOnly && !fullProof(verdict))) {
+    missing.push("full train", ...verdict.reasons, ...verdict.failed.map(f => f.key + ": " + f.why), ...train.owed);
   }
-  const request = ordinary && !missing.length ? trainAttempt(train) : undefined;
-  if (!train.ok) missing.push("full train", ...train.owed);
-  return { train, missing, ordinary: request };
+  return { train, missing, open, publicationOwed: performanceOnly ? train.owed : [] };
+}
+
+// The newest commit from the private draft to green whose train passed completely,
+// or else whether a train on that line is still queued or running.
+async function trainsSince(gh, git, from, to, history) {
+  const runs = latestPerSha(await gh.all(WORKFLOW_API + "/runs?branch=main", "workflow_runs", 1000));
+  const line = history.slice(history.indexOf(to), history.indexOf(from) + 1);
+  for (const sha of line) {
+    if (runs.get(sha)?.status === "completed" && (await verify({ gh, git, sha })).ok) return { proven: sha };
+  }
+  return { active: line.some(sha => runs.has(sha) && runs.get(sha).status !== "completed") };
 }
 
 export async function planCandidate(gh, state, { git = gitTools(), changed = changes } = {}) {
-  const { sha, ready, missing, deliveries, base, ordinary } = state;
-  const previous = ready?.sha ?? base;
-  if (!sha || (missing.length && !ordinary) || (previous && !git.isAncestor(previous, sha)) ||
-      !changed(previous, sha).length || deliveries.some(d => d.sha === sha && d.run.status !== "completed")) return {};
-  if ((await busy("busy", {}, { gh })).busy) return {};
-  if (ordinary) return { request: sha, ordinary };
-  const checks = await reusableChecks(gh, sha, git);
-  return { sha, walk: checks.walk ?? "" };
+  const { sha, history, packaged, ready, missing, open, train, deliveries, base } = state;
+  const previous = packaged?.sha ?? ready?.sha ?? base;
+  if (!sha) return {};
+  if (previous && !git.isAncestor(previous, sha)) {
+    if (!missing.length) missing.push("green train at or after the last package");
+    return {};
+  }
+  let target = sha, expectedTrain;
+  if (changed(previous, sha).length > 0) {
+    if (missing.length) return {};
+  } else {
+    // The private draft holds the app at green. Only full proof is left, and any
+    // commit from the draft to green can give it, also after process-only merges.
+    if (!packaged || (ready && !changed(ready.sha, sha).length)) return {};
+    // There is no train evidence while release inputs are missing.
+    if (!train || open.length) return {};
+    const { proven, active } = await trainsSince(gh, git, packaged.sha, sha, history);
+    if (proven) {
+      target = proven;
+    } else if (active) {
+      missing.push("main train queued or running");
+      return {};
+    } else {
+      const { run, attempt } = train.train.train;
+      if (!run) return {};
+      expectedTrain = run + "-" + attempt;
+    }
+  }
+  if (deliveries.some(d => d.sha === target && d.run.status !== "completed")) {
+    missing.push("private delivery already in progress");
+    return {};
+  }
+  if ((await busy("busy", {}, { gh })).busy) {
+    missing.push("main train queued or running");
+    return {};
+  }
+  // A new train supersedes the accepted attempt. Request it only after a
+  // private draft exists, never while it is being prepared or signed.
+  if (expectedTrain) return { request: sha, ordinary: expectedTrain };
+  const checks = await reusableChecks(gh, target, git);
+  return { sha: target, walk: checks.walk ?? "" };
 }
 
 export async function requestProof(gh, sha, expectedTrain, git = gitTools()) {
@@ -201,13 +266,28 @@ export async function waitFor(gh, id, limit, report = console.error, pause = sle
   return false;
 }
 
-export function record({ sha, ready, oldest, missing }, now) {
+export function packageFailure(state, { TARGET, DELIVERY, FAILED_STAGE, PENDING } = {}) {
+  const { packaged, pending, missing } = state;
+  if (FAILED_STAGE) missing.push("failed job " + FAILED_STAGE);
+  const undelivered = TARGET && (!packaged || packaged.sha !== TARGET || packaged.delivery.split("-")[0] !== DELIVERY);
+  const waiting = !TARGET && PENDING === "true" && pending.length > 0;
+  if (undelivered) {
+    missing.push("private draft for " + TARGET);
+  } else if (waiting && !missing.length) {
+    missing.push("green train covering the new app changes");
+  }
+  return !!(FAILED_STAGE || undelivered || waiting);
+}
+
+export function record({ sha, ready, packaged, oldest, missing, publicationOwed = [] }, now) {
   const time = ready ? Number(git("show", "-s", "--format=%ct", ready.sha)) * 1000 : null;
   const age = stamp => stamp ? Math.floor((now - stamp) / hour) + "h" : "none";
   const name = ready ? "readiness-" + ready.sha + "-" + time : "readiness-none";
-  const data = { at: now, green: sha, candidate: ready, candidateAge: age(time), missing, oldest, oldestAge: age(oldest?.time) };
+  const data = { at: now, green: sha, candidate: ready, packaged, publicationOwed, candidateAge: age(time), missing, oldest, oldestAge: age(oldest?.time) };
   const summary = ["## Daily readiness", "Green " + (sha ?? "none"), "Candidate " + (ready?.sha ?? "none") + " (" + age(time) + ")",
     "Missing at green " + (missing.join(", ") || "none"), "Oldest unpublished app change " + (oldest?.sha ?? "none") + " (" + age(oldest?.time) + ")"];
+  if (packaged) summary.push("Private draft " + packaged.sha + " (delivery " + packaged.delivery + ")");
+  if (publicationOwed.length) summary.push("Still owed for publication " + publicationOwed.join(", "));
   return { name, data, summary: summary.join("\n\n") };
 }
 
@@ -222,7 +302,7 @@ async function main(mode, env) {
     return;
   }
   if (mode === "check") {
-    const proof = await proofFor(gh, env.EXPECTED_SHA, env.WALKTHROUGH_RUN);
+    const proof = await proofFor(gh, env.EXPECTED_SHA, env.WALKTHROUGH_RUN, gitTools(), true);
     if (!proof || proof !== env.DAILY_PROOF || env.OWNER_TEST !== "false" || !versionPattern.test(env.VERSION)) throw Error("Daily evidence changed");
     const [train, walk] = proof.split(".");
     out("train", train.replace("-", "/"));
@@ -231,37 +311,45 @@ async function main(mode, env) {
   }
   if (mode === "verify") {
     if (!await waitFor(gh, env.WALK, 3 * hour)) throw Error("Walkthrough incomplete");
-    const proof = await proofFor(gh, env.SHA, env.WALK);
+    const proof = await proofFor(gh, env.SHA, env.WALK, gitTools(), true);
     if (!proof || treeProblems(env.SHA, env.VERSION).length) throw Error("Missing daily evidence");
     out("proof", proof);
     return;
   }
-  if (mode === "record" && env.DELIVERY) await waitFor(gh, env.DELIVERY, 4 * hour);
+  const deliveryFailed = mode === "record" && env.DELIVERY && !await waitFor(gh, env.DELIVERY, 4 * hour);
   const state = await snapshot(gh, env);
-  const { sha, ready, missing, train, deliveries, base } = state;
+  const { sha, ready, missing, train, publicationOwed } = state;
   if (mode === "plan") {
-    if (missing.length) appendFileSync(env.GITHUB_STEP_SUMMARY, "Missing at green " + missing.join(", ") + "\n");
     const plan = await planCandidate(gh, state);
+    if (missing.length) appendFileSync(env.GITHUB_STEP_SUMMARY, "Missing at green " + missing.join(", ") + "\n");
+    if (publicationOwed?.length) appendFileSync(env.GITHUB_STEP_SUMMARY, "Still owed for publication " + publicationOwed.join(", ") + "\n");
+    if (state.pending.length) out("pending", "true");
     for (const [key, value] of Object.entries(plan)) out(key, value);
     return;
   }
   if (mode !== "record") throw Error("Unknown mode");
-  if (sha && ready?.sha !== sha && train?.ok && !missing.length) {
+  if (deliveryFailed) missing.push("delivery " + env.DELIVERY + " failed or timed out");
+  if (sha && ready?.sha !== sha && train?.ok && !missing.length && state.packaged?.sha !== sha) {
     const checks = await reusableChecks(gh, sha);
     const walk = env.WALK || checks.walk;
     const check = walk && await buildCheck({ gh, git: gitTools(), sha, walkthroughRun: walk });
     if (!check?.walkthrough || check.problems.some(p => p.includes("walkthrough"))) missing.push("walkthrough");
     missing.push("release candidate");
   }
+  const failed = packageFailure(state, env);
   const result = record(state, Date.now());
   writeFileSync("readiness.json", JSON.stringify(result.data, null, 2));
   appendFileSync(env.GITHUB_STEP_SUMMARY, result.summary + "\n");
   out("name", result.name);
+  if (failed) {
+    console.error("::error::Missing " + missing.join(", "));
+    out("failed", "true");
+  }
 }
 
 if (import.meta.url === "file://" + process.argv[1]) {
   main(process.argv[2], process.env).catch(() => {
-    console.error("Daily candidate evidence unavailable or incomplete");
+    console.error("::error::Daily candidate " + process.argv[2] + " evidence unavailable or incomplete");
     process.exitCode = 1;
   });
 }
