@@ -1,0 +1,27 @@
+{
+  "id": "4671-te-find-paused-bar",
+  "surfaces": [],
+  "filter": "DesignCapture4671/testHostedDesignCapture4671FindPausedBar",
+  "harnessFiles": [
+    "desktop/native/tools/ci/design-capture-pilot/DesignCapture4671.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/DesignCapture3051.swift",
+    "desktop/native/ModelPlanAppIntegration/Tests/ModelPlanAppIntegrationTests/SurfaceScenes.swift"
+  ],
+  "swiftFlags": [],
+  "npmBuild": false,
+  "outputs": [
+    "find-paused-dimmed-silver-en.png",
+    "find-paused-after-silver-en.png",
+    "find-paused-bar-silver-en.png",
+    "find-paused-dimmed-silver-zh.png",
+    "find-paused-after-silver-zh.png",
+    "find-paused-bar-silver-zh.png",
+    "find-paused-dimmed-black-en.png",
+    "find-paused-after-black-en.png",
+    "find-paused-bar-black-en.png",
+    "find-paused-dimmed-black-zh.png",
+    "find-paused-after-black-zh.png",
+    "find-paused-bar-black-zh.png"
+  ],
+  "verifier": null
+}
