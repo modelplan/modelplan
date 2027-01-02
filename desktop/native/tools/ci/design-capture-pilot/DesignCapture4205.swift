@@ -178,6 +178,11 @@ extension G1SettingsJourneys {
                     && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
                     """)
                 let left = try await page.image("deck-quota-preview-left")
+                // Each preview picture counts only while the page is still in the preview after it.
+                try await page.waitDOM("""
+                    !!document.querySelector('.te-quota-conclusion [data-role=tape-preview-word]')
+                    && document.querySelector('.te-quota-conclusion')?.textContent.includes('\(labels.available)')
+                    """)
                 try await self.stepQuotaTape(page, count: 4)
                 try await page.waitDOM("""
                     document.querySelector('.te-quota-conclusion')?.title.includes('\(labels.likely)')
@@ -188,7 +193,9 @@ extension G1SettingsJourneys {
                     && document.querySelector('.te-window-row:has([data-reading$=":week:opus"]) .te-home-window-note')?.textContent.trim() === ''
                     && document.querySelector('.te-window-row:has([data-reading$=":week"]) [data-role=reading-number]')?.textContent === '12%'
                     """)
-                return [left, try await page.image("deck-quota-preview")]
+                let used = try await page.image("deck-quota-preview")
+                try await page.waitDOM("document.querySelector('.te-quota-conclusion')?.title.includes('\(labels.likely)')")
+                return [left, used]
             }
             images += try await draw("days-late") { page in
                 try await page.press("key-sub-1")

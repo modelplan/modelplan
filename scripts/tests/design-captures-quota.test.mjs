@@ -79,6 +79,28 @@ test('#4205 pictures both Quota views in both finishes and languages', () => {
     ['silver', 'black'].flatMap(finish => ['en-US', 'zh-CN'].map(locale => `${name}-${finish}-${locale}.png`)))]);
 });
 
+test('#4205 a picture leaves the tape in its preview', async () => {
+  const read = path => readFileSync(new URL('../../desktop/' + path, import.meta.url), 'utf8');
+  // The script the Mac runs before each picture, to let the page come to rest.
+  const script = /callAsyncJavaScript\("(await document\.fonts\.ready;[^"]*)"/
+    .exec(read('native/tools/ci/design-capture-pilot/DesignCapture2487.swift'))[1].replace('\\(held)', 'false');
+  const idle = Number(/\bRETURN = ([\d_]+)/.exec(read('cockpit/src/skins/te/tape-input.ts'))[1].replaceAll('_', ''));
+  const animation = (endTime, finished) => ({ effect: { getComputedTiming: () => ({ endTime }) }, finished });
+  let drawn = false;
+  const never = new Promise(() => {});
+  const document = { fonts: { ready: Promise.resolve() }, getAnimations: () => [
+    animation(220, new Promise(done => setImmediate(() => { drawn = true; done(); }))),
+    animation(idle, never),
+    animation(Infinity, never),
+  ] };
+  const settle = new (Object.getPrototypeOf(async () => {}).constructor)('document', script);
+  let late;
+  const waited = new Promise(done => { late = setTimeout(done, 1000, 'waited for the return to now'); });
+  assert.equal(await Promise.race([settle(document), waited]), true);
+  clearTimeout(late);
+  assert.ok(drawn, 'a drawing animation is still waited for');
+});
+
 test('#4205 the engine response carries an hour forecast, paid use, a late reading and past weeks', () => {
   const clock = new Date(2026, 11, 30, 10);
   const data = teEdgeFixture('quota-verdict', clock.toISOString());

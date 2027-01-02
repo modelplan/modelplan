@@ -980,7 +980,8 @@ extension G1SettingsJourneys {
             try await waitDOM("document.documentElement.lang === '\(locale == "en-US" ? "en" : "zh-CN")'")
         }
         let held = motion ? "a.playState === 'paused' && a.effect?.target?.matches('.te-dot')" : "false"
-        _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && Number.isFinite(a.effect?.getComputedTiming().endTime)).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
+        // A timer of a minute or more draws nothing. The tape's return to now is one: waiting for it ends the preview.
+        _ = try await web.callAsyncJavaScript("await document.fonts.ready; await Promise.allSettled(document.getAnimations().filter(a => !(\(held)) && a.effect?.getComputedTiming().endTime < 60000).map(a => a.finished)); return true", arguments: [:], in: nil, contentWorld: .page)
         try await test.edgeLampsSettled(window, mount, web, scenario: "\(name)-\(suffix)", hullCovered: hullCovered,
                                    holdingComparison: holdingComparison, allowUnsettled: dateReset)
         if let ready { try await waitDOM(ready) }
