@@ -282,6 +282,9 @@ const STATES = {
     windows: [win('five', { left: 0, reset: HOURS_2 }), win('week')] })])))],
   'all-model-used-up': [column('all-model-used-up', d => d.open(scene([sub('claude', {
     windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' })] })])))],
+  'all-models-used-up': [column('all-models-used-up', d => d.open(scene([sub('claude', {
+    windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' }),
+      win('week', { left: 0, reset: HOURS_2, model: 'sonnet' })] })])))],
   'all-paid-use': [column('all-paid-use', d => d.open(scene([overage()])))],
   'all-just-reset': justReset('all-just-reset', subscription => scene([subscription])),
   'all-cannot-tell': [column('all-cannot-tell', d => d.open(scene([sub('codex')])))],
@@ -352,10 +355,12 @@ const STATES = {
   ],
   'today-used': [shows('today-used', () => dayRows())],
   'today-late': [shows('today-late', () => dayRows())],
+  'today-failed': [shows('today-failed', () => dayRows())],
   'today-nothing': [shows('today-nothing', () => dayRows())],
   'today-no-reading': [shows('today-no-reading', () => dayRows({ observed: '2026-12-22T23:10:00Z' }))],
   'today-incomplete': [shows('today-incomplete', () => dayRows())],
   'days-used': [shows('days-used', () => laterWeek('2026-12-30T10:40:00Z'))],
+  'days-late': [shows('days-late', () => laterWeek('2026-12-30T10:40:00Z'))],
   'days-incomplete': [shows('days-incomplete', () => dayRows())],
   'days-first': [
     check('no row of days', async d => {
