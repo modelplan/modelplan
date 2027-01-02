@@ -100,7 +100,10 @@ test("the Settings window scenario runs the pull request's capture from its harn
     "notify-ask-failed", "subs-row-notice", "subs-save-failed", "notify-save-failed",
     "subs-hidden", "diag-hidden",
     "subs-deepseek-key", "subs-deepseek-paths", "subs-deepseek-removed", "subs-zai-removed",
+    "subs-read-access-end", "sidebar-keyboard-focus",
     ...notices.map((name) => `notify-${name}`)];
+  assert.ok(source.includes("settings-subs-read-access-end-"));
+  assert.ok(source.includes("settings-sidebar-keyboard-focus-"));
   const pictures = names.flatMap((name) => ["silver", "black"].flatMap((finish) =>
     ["en-US", "zh-CN"].map((locale) => {
       const shown = name === "appearance-scroll-hint" && locale === "zh-CN" ? "appearance-no-scroll-hint" : name;

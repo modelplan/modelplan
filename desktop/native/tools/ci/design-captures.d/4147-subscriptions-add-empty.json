@@ -12,7 +12,11 @@
     "subscriptions-add-empty-light-en.png",
     "subscriptions-add-empty-light-zh-CN.png",
     "subscriptions-add-empty-dark-en.png",
-    "subscriptions-add-empty-dark-zh-CN.png"
+    "subscriptions-add-empty-dark-zh-CN.png",
+    "subscriptions-add-empty-read-access-end-light-en.png",
+    "subscriptions-add-empty-read-access-end-light-zh-CN.png",
+    "subscriptions-add-empty-read-access-end-dark-en.png",
+    "subscriptions-add-empty-read-access-end-dark-zh-CN.png"
   ],
   "verifier": null
 }

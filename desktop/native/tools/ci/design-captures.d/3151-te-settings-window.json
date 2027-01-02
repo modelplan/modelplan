@@ -171,7 +171,15 @@
     "settings-subs-sign-in-silver-en-US.png",
     "settings-subs-sign-in-silver-zh-CN.png",
     "settings-subs-sign-in-black-en-US.png",
-    "settings-subs-sign-in-black-zh-CN.png"
+    "settings-subs-sign-in-black-zh-CN.png",
+    "settings-subs-read-access-end-silver-en-US.png",
+    "settings-subs-read-access-end-silver-zh-CN.png",
+    "settings-subs-read-access-end-black-en-US.png",
+    "settings-subs-read-access-end-black-zh-CN.png",
+    "settings-sidebar-keyboard-focus-silver-en-US.png",
+    "settings-sidebar-keyboard-focus-silver-zh-CN.png",
+    "settings-sidebar-keyboard-focus-black-en-US.png",
+    "settings-sidebar-keyboard-focus-black-zh-CN.png"
   ],
   "verifier": null
 }

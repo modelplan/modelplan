@@ -1391,26 +1391,7 @@ private actor SettingsSceneEngine: EngineClient {
             let window = try XCTUnwrap(view.window)
             XCTAssertEqual(Bundle.main.object(forInfoDictionaryKey: "NSAccentColorName") as? String, "AccentColor")
             XCTAssertNotNil(NSColor(named: "AccentColor", bundle: .main))
-            window.makeKeyAndOrderFront(nil)
-            NSApp.activate(ignoringOtherApps: true)
-            // Activation and key focus arrive late: ask again while they are missing, as ModelsLaunchWindowTests does.
-            var asked = ContinuousClock.now
-            try await self.wait("the Quota Bar page is active and key") {
-                // This process runs no AppKit event loop, so activation arrives only when its events are taken.
-                for _ in 0..<32 {
-                    guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
-                                                      dequeue: true) else { break }
-                    NSApp.sendEvent(event)
-                }
-                if NSApp.isActive && window.isKeyWindow { return true }
-                if ContinuousClock.now - asked >= .milliseconds(500) {
-                    asked = .now
-                    print("Settings capture not active yet: active=\(NSApp.isActive) key=\(window.isKeyWindow)")
-                    NSApp.activate(ignoringOtherApps: true)
-                    window.makeKeyAndOrderFront(nil)
-                }
-                return false
-            }
+            try await self.activate(window, "the Quota Bar page is active and key")
         }, file: "settings-widget-active-\(suffix)", into: folder))
 
         try await editor.commit(SettingsB21Edit.autoHide(true))
@@ -1422,7 +1403,96 @@ private actor SettingsSceneEngine: EngineClient {
             XCTAssertTrue(self.says(english ? "After a pause: the bar opens" : "停一下：指针停稳片刻才展开", in: page))
             page.revealGroup("collapse")
         }, file: "settings-widget-collapse-on-\(suffix)", into: folder))
+        // Last: the sidebar keeps the keyboard focus it gets here.
+        images += try await sidebarKeyboardFocusPicture(app, scenes: scenes, file: "settings-sidebar-keyboard-focus-\(suffix)",
+                                                        into: folder)
         return images
+    }
+
+    /// This process runs no AppKit event loop, so activation and key focus arrive only when their events are taken, and
+    /// late: ask again while they are missing, as ModelsLaunchWindowTests does.
+    private func activate(_ window: NSWindow, _ what: String) async throws {
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        var asked = ContinuousClock.now
+        try await wait(what) {
+            for _ in 0..<32 {
+                guard let event = NSApp.nextEvent(matching: .any, until: .distantPast, inMode: .default,
+                                                  dequeue: true) else { break }
+                NSApp.sendEvent(event)
+            }
+            if NSApp.isActive && window.isKeyWindow { return true }
+            if ContinuousClock.now - asked >= .milliseconds(500) {
+                asked = .now
+                print("Settings capture not active yet: active=\(NSApp.isActive) key=\(window.isKeyWindow)")
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            return false
+        }
+    }
+
+    /// #4058: the sidebar moved with the arrow keys to another row. The picture is the window as the window server holds
+    /// it: nothing redraws the list for it, so a row the app did not draw again by itself keeps its old highlight.
+    private func sidebarKeyboardFocusPicture(_ app: EngineDockMenuApplication, scenes: Scenes, file: String,
+                                             into folder: URL) async throws -> [[String: Any]] {
+        await app.settingsHost.present(paneID: "general", origin: .userInitiated)
+        try await invent(app, scenes, permission: nil, nineSubscriptions: false, namesTools: true)
+        let window = try XCTUnwrap(app.settingsHost.window, file)
+        let frame = try XCTUnwrap(window.contentView as? TEWindowFrame, "\(file): the new window")
+        let table = try XCTUnwrap(frame.navigationTable, file)
+        try await activate(window, "the window is active and key before the arrow keys")
+        XCTAssertTrue(window.makeFirstResponder(table), file)
+        try await Self.settle(frame, in: window)
+        XCTAssertEqual(table.selectedRow, 0, file)
+        let down = String(UnicodeScalar(NSDownArrowFunctionKey)!)
+        for _ in 0..<2 {
+            window.sendEvent(try XCTUnwrap(NSEvent.keyEvent(with: .keyDown, location: .zero,
+                modifierFlags: [.numericPad, .function], timestamp: 0, windowNumber: window.windowNumber, context: nil,
+                characters: down, charactersIgnoringModifiers: down, isARepeat: false, keyCode: 125), file))
+            try await Self.settle(frame, in: window)
+        }
+        XCTAssertEqual(table.selectedRow, 2, file)
+        XCTAssertEqual(frame.selectedSection, "section-widget", file)
+        XCTAssertTrue(window.firstResponder === table, file)
+        try await Task.sleep(for: .milliseconds(500))
+        let image: CGImage
+        do {
+            image = try await captureSingleWindow(window, scale: window.backingScaleFactor)
+        } catch {
+            XCTFail("\(file): ScreenCaptureKit: \(error)")
+            return []
+        }
+        let png = try XCTUnwrap(NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]), file)
+        try png.write(to: folder.appendingPathComponent(file))
+        return [["file": file, "section": "section-widget",
+                 "windowSizePoints": ["width": Double(window.frame.width), "height": Double(window.frame.height)]]]
+    }
+
+    /// #4058: scroll Subscriptions to its end, where the read access card closes.
+    private func scrollToReadAccessEnd(_ view: NSView) throws {
+        let frame = try XCTUnwrap(view as? TEWindowFrame)
+        frame.layoutSubtreeIfNeeded()
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage)
+        frame.setBodyHeight(page.contentHeight, reduceMotion: true)
+        frame.layoutSubtreeIfNeeded()
+        let scroll = try XCTUnwrap(frame.bodyView.enclosingScrollView)
+        scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, frame.bodyView.frame.height - scroll.contentView.bounds.height)))
+        scroll.reflectScrolledClipView(scroll.contentView)
+    }
+
+    /// The page is at its end and the whole bottom border of the read access card is in sight. The card ends where its
+    /// pane does.
+    private func checkReadAccessEnd(_ view: NSView, _ file: String) throws {
+        let frame = try XCTUnwrap(view as? TEWindowFrame, file)
+        let page = try XCTUnwrap(frame.bodyView.subviews.first as? TESettingsPage, file)
+        let card = try XCTUnwrap(page.subviews.compactMap { $0 as? SettingsSubscriptionsPane }.first, file)
+        XCTAssertNotNil(card.permissionsHeading, file)
+        let clip = try XCTUnwrap(frame.bodyView.enclosingScrollView?.contentView, file)
+        XCTAssertGreaterThanOrEqual(clip.bounds.maxY, frame.bodyView.bounds.height - 0.5, "\(file): not at the end")
+        let box = clip.convert(card.bounds, from: card)
+        XCTAssertGreaterThan(box.maxY, clip.bounds.minY, file)
+        XCTAssertLessThanOrEqual(box.maxY, clip.bounds.maxY + 0.5, "\(file): the card's bottom border is cut off")
     }
 
     func testCaptureSettingsWindowWhenRequested() async throws {
@@ -1515,6 +1585,12 @@ private actor SettingsSceneEngine: EngineClient {
                         image["contrastRatio"] = try contrast(label, file: file)
                     }
                     images.append(image)
+                    if pane == "subscriptions" {
+                        let end = "settings-subs-read-access-end-" + suffix
+                        images.append(try await picture(app, pane: pane, key: key, scenes: scenes,
+                            prepare: { try self.scrollToReadAccessEnd($0) }, file: end, into: folder))
+                        try checkReadAccessEnd(try XCTUnwrap(app.settingsHost.window?.contentView), end)
+                    }
                     if pane == "about" {
                         // Reopen the page with its own fixed reader, independent of the host's PATH.
                         await app.settingsHost.present(paneID: "general", origin: .userInitiated)

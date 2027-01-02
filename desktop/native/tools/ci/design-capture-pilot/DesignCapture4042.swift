@@ -284,6 +284,18 @@ import ModelPlanShell
             XCTAssertTrue(field.visibleRect.contains(field.bounds), id)
         }
         try save(frame, prefix: "subscriptions-add-empty", language: language, dark: dark, out: out)
+
+        // #4058: the end of the page, where the read access card closes, with its whole bottom border in sight.
+        clip.scroll(to: NSPoint(x: 0, y: max(0, frame.bodyView.frame.height - clip.bounds.height)))
+        frame.bodyView.enclosingScrollView?.reflectScrolledClipView(clip)
+        frame.layoutSubtreeIfNeeded()
+        let card = try XCTUnwrap(views(frame).compactMap { $0 as? SettingsSubscriptionsPane }.first)
+        XCTAssertNotNil(card.permissionsHeading)
+        XCTAssertGreaterThanOrEqual(clip.bounds.maxY, frame.bodyView.bounds.height - 0.5)
+        let box = clip.convert(card.bounds, from: card)
+        XCTAssertGreaterThan(box.maxY, clip.bounds.minY)
+        XCTAssertLessThanOrEqual(box.maxY, clip.bounds.maxY + 0.5, "the card's bottom border is cut off")
+        try save(frame, prefix: "subscriptions-add-empty-read-access-end", language: language, dark: dark, out: out)
     }
 
     @MainActor func save(_ frame: TEWindowFrame, prefix: String, language: SettingsLanguage,
