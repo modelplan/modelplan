@@ -1316,12 +1316,45 @@ export function reviewedNotes(body, key, connectorOnly = false) {
     && review.filter(line => /^VERDICT: (merge|block) @ /i.test(line)).length === 1;
 }
 
+// ---- Size of a pull request ----
+// Handwritten files are the changed files without the generated ones (generated.mjs); a rename is one file, tests count.
+// Over WHY_OVER the body says why they are together; over LARGE_OVER the coordinator also applies LARGE_LABEL. Pull requests
+// opened before SIZE_SINCE are only told.
+export const SIZE_SINCE = "2027-01-02T12:00:00Z";
+export const WHY_OVER = 10, LARGE_OVER = 30, WHY_MIN = 30;
+export const LARGE_LABEL = "large-ok";
+const WHY_LINE = /^ {0,3}\*{0,2}Why together(?::\*{0,2}|\*{0,2}:)\s*(.*?)[\s*]*$/i;
+const WHY_ADD = `add the line "Why together: <reason, at least ${WHY_MIN} characters>"`;
+
+// A reason of WHY_MIN characters, outside comments and code; marks, anything in angle brackets and the words of the prompt are none.
+const whyTogether = (body) => lines(visible(body)).some((line) => {
+  const reason = (WHY_LINE.exec(line)?.[1] ?? "").replace(/[`*]/g, "").replace(/<[^>]*>|&lt;.*?&gt;/gi, "").trim();
+  return [...reason].length >= WHY_MIN && !/at least \d+ characters/i.test(reason);
+});
+
+// What the body or labels still lack for the size of this file list, else null. complete: false when the list is cut off,
+// which counts as over LARGE_OVER whatever it shows. A rename is generated only when both of its paths are.
+export function sizeProblem(pr, files, { isGenerated = () => false, complete = true } = {}) {
+  const cut = !complete || files.length >= FILE_LIST_LIMIT;
+  const count = files.filter((f) => !(isGenerated(f.filename) && (!f.previous_filename || isGenerated(f.previous_filename)))).length;
+  if (!cut && count <= WHY_OVER) return null;
+  const why = whyTogether(pr.body);
+  const large = cut || count > LARGE_OVER;
+  const allowed = !large || (pr.labels ?? []).some((l) => (typeof l === "string" ? l : l?.name) === LARGE_LABEL);
+  if (why && allowed) return null;
+  const what = cut ? "cut-off list of handwritten files counts as" : `${count} handwritten files,`;
+  const over = `${what} over ${large ? LARGE_OVER : WHY_OVER}:`;
+  if (allowed) return `${over} ${WHY_ADD}`;
+  return why ? `${over} the coordinator adds the label ${LARGE_LABEL}` : `${over} add label ${LARGE_LABEL}; ${WHY_ADD}`;
+}
+
 // The part of the gate that reads the PR body, labels and pin approvals against the changed files. evaluatePr and scripts/check-pr-body.mjs both call
 // it, so the local check and modelplan-gates cannot disagree. Returns {fail, fails, pending, advisory}: fail (the first of the port
-// gate, then D493) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
+// gate, D493, release notes, then the size) is what the gate stops on; fails lists every independent failure so the local checker can print them all; and
 // pending (unverified citations or Mac pin approval) is what the gate acts on; advisory lists what it only reports in "info:" (Reference outside the
-// port gate, a Scenarios line it cannot read). files: the PR files with their patch; dataSync as evaluatePr.
-export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], notesMode, generated = false } = {}) {
+// port gate, a Scenarios line it cannot read, the size of an older pull request). files: the PR files with their patch;
+// dataSync as evaluatePr; isGenerated and filesComplete as sizeProblem reads them.
+export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, items = [], notesMode, generated = false, isGenerated, filesComplete = true } = {}) {
   const paths = prPaths(files);
   const port = portProblem(pr, paths, portRefs);
   const decision = dataSync ? null : decisionTestProblem(pr, files);
@@ -1331,7 +1364,11 @@ export function bodyVerdict(pr, files, { portRefs = null, dataSync = false, item
   const scen = parseScenarios(pr.body ?? "");
   if (scen.malformed) advisory.push(scen.malformed);
   const notes = notesMode === "on" ? releaseNotes(pr, { generated: generated || dataSync }) : null;
-  const fails = [port?.fail, decision, notes?.problem].filter(Boolean);
+  const size = dataSync ? null : sizeProblem(pr, files, { isGenerated, complete: filesComplete });
+  // A pull request without a creation time (a branch that has none yet) is a new one.
+  const older = Date.parse(pr.created_at) < Date.parse(SIZE_SINCE);
+  if (size && older) advisory.push(size);
+  const fails = [port?.fail, decision, notes?.problem, older ? null : size].filter(Boolean);
   return { fail: fails[0] ?? null, fails, pending: macPinPending(pr, files, items) ?? port?.pending ?? null, advisory };
 }
 
@@ -1567,6 +1604,7 @@ export const highRiskLabel = (labels = []) =>
 // pr: REST pull request; items: feed(); files: REST PR files; runs/statuses: CI at the head;
 // verifiedEdge(old, new): carry proof; proveMainMerges(old, new): auto-carry proof (autoCarry); conf: parsed design-paths.conf; members: a train's member PRs;
 // tiers: parseTiers(); sync: dataSyncRunId's run and head commit, and the mirror comparison (see DATA_SYNC).
+// isGenerated: generatedFiles() of main's .gitattributes.
 // glmFallbackUntil/now: the GLM-out fallback window (parseFallbackUntil); null keeps it closed.
 // glmTiers: parseGlmTiers(vars.REVIEW_GLM_TIERS), the tiers on which (ghglm) decides.
 // guiMaps: the parsed GUI test maps (gui-map.mjs; evaluate.mjs passes main's, plus the head's when the PR changes it). A
@@ -1604,7 +1642,7 @@ export function prPolicyRuns(runs, paths, { dataSync = false, base = "main", str
     || (strictVisual && run.path === VISUAL_WORKFLOW) || !Object.hasOwn(resultNames, run.path));
 }
 
-export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", designSource, filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false }) {
+export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, proveMainMerges, conf, members = [], tiers = new Map(), sync = null, glmFallbackUntil = null, now = Date.now(), glmTiers = DEFAULT_GLM_TIERS, guiMaps = null, guiMapError = null, ownerGui = null, visual = null, portRefs = null, codex = null, codexAutoReview = false, localScope = null, codexDecides = !!codex, admission = null, designMode = "shadow", designSource, filesComplete = true, claudeWait = null, reviews = [], macBuild = null, macBase, notesMode, generated = false, isGenerated }) {
   const head = pr.head.sha;
   const labelled = codexAutoReview && highRiskLabel(pr.labels);
   // A labelled mirror needs both reviews even where the connector would decide alone.
@@ -1706,7 +1744,7 @@ export function evaluatePr({ pr, items, files, runs, statuses, verifiedEdge, pro
   if (evidence.state !== SUCCESS) notes.push(evidence.why);
   const gap = trainScenarioGap(pr, members);
   if (gap) notes.push(gap);
-  const body = bodyVerdict(pr, files, { portRefs, dataSync, items, notesMode, generated });
+  const body = bodyVerdict(pr, files, { portRefs, dataSync, items, notesMode, generated, isGenerated, filesComplete });
   for (const a of body.advisory) if (!notes.includes(a)) notes.push(a);   // the shared advisory output; the unreadable-Scenarios text may already be there
   const extra = { designMode, designDecision, picture: pictureChanged(visual, head), tier, review: route.cls, design: design.touching ? design.surfaces : [], carried, ...(auto ? { autoCarried: auto.from } : {}), glmFallback: fb.used, notes };
   const say = (why) => [why, ...(auto ? [auto.why] : []), ...(notes.length ? [`info: ${notes.join("; ")}`] : [])].join("; ");

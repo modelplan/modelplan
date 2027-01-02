@@ -29,6 +29,7 @@ import { DRAIN_MS, NOTHING_TO_DO, PICKS_TITLE, PROGRESS_TITLE, SERVE_TRIES, head
 import { groupRuns, headRuns, unfinishedRequired } from "./unfinished.mjs";
 import { VISUAL_JOB, VISUAL_WORKFLOW, queueBase, skinSplit } from "./visual.mjs";
 import { resolveCitations } from "./port-refs.mjs";
+import { generatedFiles } from "./generated.mjs";
 import { readCodexForLoop, readDataSyncEvidence } from "./codex.mjs";
 import { readMirror } from "./open-data.mjs";
 import { designPictureReport } from "./design-pictures.mjs";
@@ -61,6 +62,8 @@ let gh = batchGh;
 let invalidateEvidence;
 const issuesGh = client(issuesOptions);
 const conf = parseDesignConf(readFileSync(new URL("./design-paths.conf", import.meta.url), "utf8"));
+// From the gate's own checkout of the default branch, so no pull request names its own files generated.
+const isGenerated = generatedFiles(readFileSync(new URL("../../.gitattributes", import.meta.url), "utf8"));
 const tiers = tiersFrom(() => readFileSync(new URL(`../../${TIER_TABLE}`, import.meta.url), "utf8"));
 // D587 WP1: repository variable QUEUE_MAC_MODE (merge-gates.yml passes it; unset, unknown or "legacy" = today's contract).
 const queueMac = queueMacMode(env.QUEUE_MAC_MODE);
@@ -624,7 +627,7 @@ async function prResult(number, { strictGui = false, expectedHead, pulls, parent
   }
   const generated = env.RELEASE_NOTES_MODE === "on" && await generatedRevert(pr, (n) => gh.get(`/issues/${n}`));
   const source = await currentDesign(pr, files, comments, parent);
-  let result = evaluatePr({ designSource: source.digest, generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission });
+  let result = evaluatePr({ designSource: source.digest, generated, notesMode: env.RELEASE_NOTES_MODE, designMode, codex, claudeWait: claudeSelected(env.AUTO_REVIEW_PROVIDER) ? claudeWait(comments, head) : null, codexAutoReview, localScope, codexDecides, pr, items: feed(comments, reviews), files, runs, statuses: combined.statuses ?? [], verifiedEdge: (oldSha, newSha) => explicitCarry(oldSha, newSha).ok, reviews, macBuild, macBase, proveMainMerges: trackProof(proveMainMerges), conf, members, tiers, sync, glmFallbackUntil, now, glmTiers: parseGlmTiers(env.REVIEW_GLM_TIERS), guiMaps: maps, guiMapError, ownerGui, visual, portRefs: portTouch(prPaths(files)) ? await resolveCitations(portCitations(pr.body), (u) => gh.get(u)) : null, admission, isGenerated });
   if (source.problem) result = { ...result, state: FAILURE, why: source.problem };
   if (carryUnreadable) {
     invalidateEvidence?.();
