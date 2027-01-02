@@ -41,7 +41,11 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   const c = { root: { dataset: {}, hasAttribute: () => false }, active: true, top: glass, lower: glass, alerts: false,
     appearance, legends: new Map(), text: () => 'Alerts', get: () => key, rows: [], pages: { models: {} },
     screenPage: 0, model: { data }, redBelow: 25, actions: { acknowledgeUnread: ids => batches.push(ids) },
-    refresh: () => paintReminderKey(c, now) };
+    refresh: () => {
+      const view = paintReminderKey(c, now);
+      if (c.alerts) remindersHTML(c, view, now, []);
+      return view;
+    } };
   Object.assign(c, { range: '7d', models: [], tapeOffset: 0, showUsed: false, page: 0,
     local: value => value.en, shortTime: at => new Date(at).toISOString().slice(11, 16),
     text: key => teCopy.en[key], since: minutes => teCountdown('en', minutes) });
@@ -157,6 +161,55 @@ test('#4632 the capture fixtures carry the retained reminder and the running ses
   }
 });
 
+test('#4224 a format failure offers one check only when the updater has no known offer', () => {
+  const clock = after(5, SEEN_0920);
+  const now = Date.parse(clock);
+  const tool = sub('codex', { windows: [win('week', { left: 70 })], observed: SEEN_0920, failure: 'schema_changed' });
+  const data = withQuotaDisplay(scene([tool], { now: clock }).data);
+  for (const locale of LOCALES) {
+    const key = { dataset: {}, setAttribute() {}, querySelector: () => null };
+    const c = { root: { dataset: {} }, active: true, alerts: true, appearance: { ...appearance, locale, teCanUpdate: true },
+      text: name => teCopy[locale][name], get: () => key, legends: new Map(), rows: quotaRows(data, now), model: { data },
+      redBelow: 25, shortTime: at => new Date(at).toISOString().slice(11, 16) };
+    const render = () => remindersHTML(c, paintReminderKey(c, now), now, []);
+    const check = render();
+    assert.ok(check.includes(wordsOf(readTable('alerts'), 'alerts-format-failed', locale)[0]));
+    assert.match(check, /data-act="update"/);
+    assert.doesNotMatch(check, /data-act="reminder-settings"/);
+    c.updateAvailable = true;
+    assert.match(render(), /data-act="reminder-settings"/);
+    assert.doesNotMatch(render(), /data-act="update"/);
+    c.updateAvailable = false;
+    c.appearance.teCanUpdate = false;
+    assert.match(render(), /data-act="reminder-settings"/);
+    assert.doesNotMatch(render(), /data-act="update"/);
+  }
+});
+
+test('#4224 the closing hint follows the unread count in both languages', () => {
+  const table = readTable('alerts');
+  for (const locale of LOCALES) {
+    const words = name => wordsOf(table, name, locale);
+    const c = { alerts: true, appearance: { ...appearance, locale }, text: key => teCopy[locale][key] };
+    const id = 'a'.repeat(32);
+    const row = { sentence: 'Weekly', unreadID: id, level: 'red', linkEnd: 0, forecast: false };
+    const view = { reminders: [row], unreadCount: 1, unreadLabel: '1' };
+    const html = remindersHTML(c, view, 0, []);
+    for (const word of words('alerts-open')) assert.ok(html.includes(word), word);
+    assert.deepEqual(c.openedAlertIDs, [id]);
+    row.unreadID = undefined;
+    const read = remindersHTML(c, { ...view, unreadCount: 0 }, 0, []);
+    assert.ok(read.includes(locale === 'en' ? 'All read' : '全部已读'));
+    assert.ok(read.includes(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起'));
+    assert.doesNotMatch(read, /te-alert-note/);
+    assert.ok(!read.includes(words('alerts-open')[0]));
+    const empty = remindersHTML(c, { ...view, reminders: [], unreadCount: 0 }, 0, []);
+    assert.ok(empty.includes(words('alerts-empty')[0]));
+    assert.ok(empty.includes(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起'));
+    assert.doesNotMatch(empty, /te-alert-note/);
+  }
+});
+
 test('TE uses the opening engine IDs and waits for the engine to change the lamp', () => {
   const now = Date.parse('2026-11-04T12:30:00Z');
   const data = sampleWithDetails();
@@ -172,6 +225,7 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   const first = { id: 'a'.repeat(32), source: row.id, subscriptionRef: account.subscriptionRef,
     windowId: weekly.id, severity: 'warning', expiresAt };
   const next = { ...first, id: 'b'.repeat(32), windowId: daily.id };
+  const undrawn = { ...first, id: 'c'.repeat(32), windowId: 'not-on-the-list' };
 
   const batches = [];
   const key = { dataset: {}, setAttribute() {}, querySelector: () => null, focus() {} };
@@ -181,7 +235,11 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
     screenPage: 0, model: { data }, redBelow: 15,
     reminderMemory: createCautionMemory(() => assert.fail('TE sent local caution identities')),
     actions: { acknowledgeUnread: ids => batches.push(ids) },
-    refresh: () => paintReminderKey(c, now) };
+    refresh: () => {
+      const view = paintReminderKey(c, now);
+      if (c.alerts) remindersHTML(c, view, now, []);
+      return view;
+    } };
 
   assert.equal(c.refresh().unreadCount, 0, 'a display without the negotiated feed has no unread state');
   data.projection.unread = { records: [first] };
@@ -189,12 +247,15 @@ test('TE uses the opening engine IDs and waits for the engine to change the lamp
   act(c, 'alerts');
   assert.deepEqual(batches, []);
   account.windows.push(daily);
-  data.projection.unread.records.push(next);
-  assert.equal(c.refresh().unreadCount, 2);
+  data.projection.unread.records.push(next, undrawn);
+  const updated = c.refresh();
+  assert.equal(updated.unreadCount, 2);
+  assert.ok(!remindersHTML(c, updated, now, []).includes(undrawn.id));
+  assert.deepEqual(c.openedAlertIDs, [first.id]);
   act(c, 'alerts');
   assert.deepEqual(batches, [[first.id]]);
   assert.equal(c.refresh().unreadCount, 2, 'sending a request leaves the lamp lit');
-  data.projection.unread.records = [next];
+  data.projection.unread.records = [next, undrawn];
   assert.equal(c.refresh().unreadCount, 1);
   act(c, 'alerts');
   act(c, 'alerts');
@@ -226,7 +287,7 @@ test('#4347 a quota between 25 and 50 % is listed as read beside an unread one',
   assert.equal(unreadCount, 1);
   assert.deepEqual(reminders.filter(item => item.member === account.subscriptionRef)
     .map(item => [item.sentence, item.unreadID]), [
-    ['Codex 5-hour quota down to 20% · back in 30m', id],
-    ['Codex 5-hour quota down to 41% · back in 30m', undefined],
+    ['Codex 5-hour quota down to 20% · resets in 30m', id],
+    ['Codex 5-hour quota down to 41% · resets in 30m', undefined],
   ]);
 });

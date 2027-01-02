@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 quota.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/quota-view.mjs -->
 
-# 额度页状态表（85 个状态）
+# 额度页状态表（90 个状态）
 
 ## 1. current-all
 
@@ -913,3 +913,58 @@
 - 不能出现：Any other lower view during comparison
 - 出处：#4218; #4646; presses.json P20, P21; docs/design/4241-beta8-pages.md
 - 代码与设计不同处：The key lights the model without opening the comparison. The title lacks the link to Models.
+
+## 86. all-early-announced-reset
+
+- 中文字样：提前约 2 天用完；周额度 · 预计；官方预告 周五 16:00 前重置（如果包含你的账号）
+- 英文字样：May run out; ~2d early · weekly; announced reset by Fri 16:00 (if it covers your account)
+- 情形：All view; a window runs out about two days before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到：Column 4 keeps the two lines of all-early, and "!" stays beside the window. The column has no room for a third line, so the announced time and its condition are in the hover and in speech. An announcement never removes the warning; hours read as all-early-hours
+- 操作：Subscription › P10
+- 不能出现：the announcement in place of the warning
+- 出处：#4668
+- 代码与设计不同处：The page says no such statement and names no announced time with it. [differs: engine]
+
+## 87. one-early-announced-reset
+
+- 中文字样：预计提前约 2 天用完；官方预告 周五 16:00 前重置
+- 英文字样：May run out ~2d early; announced reset by Fri 16:00
+- 情形：One subscription; a window runs out about two days before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" beside the window; under its statement one line with the announced time, in the short form. "(if it covers your account)" does not fit there and is in the hover and in speech. Hours read as one-early-hours
+- 操作：none
+- 不能出现：the announcement in place of the warning, the statement that it lasts
+- 出处：#4668
+- 代码与设计不同处：The window shows its run-out time, not this statement, and no announced time. [differs: engine]
+
+## 88. conclusion-run-out-announced-reset
+
+- 中文字样：{名称} › 约 周五 15:30 用完；官方预告 周四 16:00 前重置
+- 英文字样：{name} › runs out ~Fri 15:30; announced reset by Thu 16:00
+- 情形：A fresh window will run out before its regular reset; All view; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" on the window; over the time strip one line with both times. The window name, the basis and "(if it covers your account)" move to the hover (row run-out-announced-reset-hover). Neither time is cut: a line still too wide takes the smaller caption size
+- 操作：Subscription › P10
+- 不能出现：calm sentence, the announcement in place of the warning
+- 出处：#4668
+- 代码与设计不同处：The line names the earlier of the announcement and the run-out alone. [differs: engine]
+
+## 89. run-out-one-announced-reset
+
+- 中文字样：约 周六 11:30 用完；官方预告 周四 16:00 前重置
+- 英文字样：Runs out ~Sat 11:30; announced reset by Thu 16:00
+- 情形：One subscription; a fresh window will run out before its regular reset; an announced reset of this plan is ahead: its time is before the regular reset and this account's own reading says it has not arrived
+- 要看到："!" beside the window; over the time strip the line of conclusion-run-out-announced-reset without a name
+- 操作：none
+- 不能出现：the subscription name, the calm sentence
+- 出处：#4668
+- 代码与设计不同处：The line names the earlier of the announcement and the run-out alone. [differs: engine]
+
+## 90. run-out-announced-reset-hover
+
+- 中文字样：{名称} › 周额度约 周五 15:30 用完（按当前速度）；官方预告 周四 16:00 前重置（如果包含你的账号）
+- 英文字样：{name} › weekly quota runs out ~Fri 15:30 (at this pace); announced reset by Thu 16:00 (if it covers your account)
+- 情形：Hover or speech of the line of conclusion-run-out-announced-reset
+- 要看到：The full sentence: the window, the estimated run-out and its basis, the announced time and the condition. A date without a clock time names the day alone; no time the source did not give
+- 操作：none
+- 不能出现：an invented clock time
+- 出处：#4668
+- 代码与设计不同处：No hover holds this sentence. [differs: engine]

@@ -110,9 +110,9 @@ import XCTest
     for (screen, expected) in [(a, placeOnA), (b, try underMark(b).origin)] {
       desk.target = screen.frame
       let next = try deck(desk, session)
+      defer { next.discard() }
       next.open()
       XCTAssertEqual(try XCTUnwrap(next.placement()).frame.origin, expected, "the next open on \(screen.frame)")
-      next.discard()
     }
   }
 
