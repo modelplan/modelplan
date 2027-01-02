@@ -452,7 +452,7 @@ struct WidgetTableRow: Decodable {
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
             // The monthly amount and unfinished removal have no shared scenes yet.
-            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
+            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit", "card-monthly-amount-old",
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
             // A line of the menu bar icon's menu is not a picture of a tile or a card.
             "menu-find-quota-bar",

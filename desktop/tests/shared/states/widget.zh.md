@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（78 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（79 个状态）
 
 ## 1. tile-current-s-m
 
@@ -949,6 +949,18 @@
 - 放不下时：Card 240 pt; line 212 pt (197 with a badge). The announced time and the links are never cut.
 - 出处：#4668
 - 代码与设计不同处：no scene yet; the card has the old headline and the old announcement words. [differs: engine, native]
+
+## 79. card-monthly-amount-old
+
+- 中文字样：本月上次已用 12.5 点数；25 分钟前读到
+- 英文字样：Monthly use was 12.5 credits; read 25 min ago
+- 情形：The month's credit use without a reported limit is past its own freshness deadline and before its reset; the weekly quota of the same account is read now
+- 要看到：The week stays as it is read now: headline, bar, legend and reset. The month's line stays below the windows, grey, with the amount last read and when it was read. Under an hour use read 25 min ago / 25 分钟前读到. From an hour on use Last read 18:35 / 上次读数 18:35, Last read yesterday / 上次读数 昨天 or Last read 12/18 / 上次读数 12/18. Use 1 credit in English for 1.
+- 操作：none
+- 不能出现：The current wording "credits used this month" / "本月已用", "!" and "?" for the month, and any grey bar, old age or state word on the week
+- 放不下时：Card 240 pt; line 212 pt. The amount and the read time are never cut; when they do not fit on one line, the read time takes the next line.
+- 出处：#4697
+- 代码与设计不同处：no scene yet; the card shows the old amount as the current one, without a read time. [differs: engine, native]
 
 ## 动效（movements）
 
