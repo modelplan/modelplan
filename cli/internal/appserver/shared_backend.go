@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -155,7 +156,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityLiveSpeedV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitDisplayCoverageV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1, CapabilityKeySaveUnconfirmedV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityLiveSpeedV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitDisplayCoverageV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1, CapabilityKeySaveUnconfirmedV1, CapabilityKeyRemovalUnfinishedV1}
 	caps = append(caps, CapabilityCauseFactsV1, CapabilityDisplayMessagesV1, CapabilityDisplayEventsV1, CapabilityQuotaConclusionV1, CapabilityCockpitQuotaDaysV1)
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1)
@@ -444,6 +445,22 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	if !changed && admission.Mode() != consent.Off {
 		quota.AddReadBefore(&in, p.Cache)
+		for i, tool := range in.Catalogue {
+			if b.config.ManualKeyPresent == nil || !quota.ManualKeyProvider(tool.ToolID) || !slices.ContainsFunc(in.Consents, func(record rows.ConsentRecord) bool {
+				return record.ToolID == tool.ToolID && record.State == rows.ConsentAllowed
+			}) {
+				continue
+			}
+			// Only an unfinished removal can need a place before the first successful read.
+			unfinished := slices.ContainsFunc(in.Profiles, func(profile rows.ProfileState) bool {
+				return profile.ToolID == tool.ToolID && profile.LastFailure != nil && profile.LastFailure.Code == string(rows.CodeKeyRemovalUnfinished)
+			}) || slices.ContainsFunc(in.Sources, func(source rows.SourceState) bool {
+				return source.ToolID == tool.ToolID && source.ErrorCode == string(rows.CodeKeyRemovalUnfinished)
+			})
+			if unfinished {
+				in.Catalogue[i].SavedKey = b.config.ManualKeyPresent(tool.ToolID)
+			}
+		}
 	}
 	// Implicit local permission becomes a candidate only when a real tool/source
 	// establishes it. A blank home must not acquire phantom Claude/Codex cards.

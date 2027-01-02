@@ -4,14 +4,15 @@ import XCTest
 import ModelPlanDock
 import ModelPlanCore
 import ModelPlanSettings
+import ModelPlanWire
 @testable import ModelPlanAppIntegration
 
 @MainActor final class HostVerifiedWindowAdapterTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_800_000_000)
-    private func fixture(source: SubscriptionSourceState = .stale) -> DockContent {
+    private func fixture(source: SubscriptionSourceState = .stale, state: DockDataState = .unavailable) -> DockContent {
         let session = DockQuotaWindowInput(id: "session", period: .fiveHour, label: "5h", remainingPercent: nil, resetsAt: nil, durationSeconds: 100)
         let weekly = DockQuotaWindowInput(id: "weekly", period: .week, label: "Weekly", remainingPercent: nil, resetsAt: nil, durationSeconds: 1_000)
-        var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [session, weekly]); input.dataState = .unavailable
+        var input = DockInstrumentInput(id: "member", name: "Synthetic", windows: [session, weekly]); input.dataState = state
         let sub = SettingsSubscription(id: "member", name: .init("Synthetic", "合成"), source: source)
         let row = DockContentRow(input: input, reason: "Some readings are stale", nextStep: "Check Settings")
         return .init(snapshot: .init(inputs: [input], subscriptions: [sub], presentationRows: [input.id: row]))
@@ -33,7 +34,7 @@ import ModelPlanSettings
         XCTAssertEqual(card.rows.first { $0.id == "quota:weekly" }?.value, "75%")
         XCTAssertEqual(candidate.value.snapshot.presentationRows["member"]?.input.dataState, .stale)
         XCTAssertEqual(candidate.value.snapshot.subscriptions.first?.source, .stale)
-        XCTAssertTrue(candidate.value.menuStatusLines?.first?.contains("Some readings are stale") == true)
+        XCTAssertTrue(candidate.value.menuStatusLines?.isEmpty == true, "No engine menu line was supplied")
         XCTAssertNil(try DockInstrumentProjection.evaluate(input, now: now.addingTimeInterval(200)).remainingPercent,
                      "The value remains time-fenced even before a new row is delivered")
     }
@@ -120,9 +121,81 @@ import ModelPlanSettings
         let checked = try HostVerifiedWindowAdapter.apply(raw, proofs: [], now: now, sourceToken: 1, sourceIsCurrent: { $0 == 1 })
         let result = try XCTUnwrap(checked.snapshot.inputs.first)
         XCTAssertNil(try DockInstrumentProjection.evaluate(result, now: now).remainingPercent)
-        XCTAssertEqual(checked.menuStatusLines, ["Synthetic · -- · Reading unavailable"])
+        XCTAssertTrue(checked.menuStatusLines?.isEmpty == true)
         XCTAssertEqual(checked.signals.first?.dataState, .unavailable)
         XCTAssertTrue(try XCTUnwrap(checked.snapshot.presentationRows["member"]).resetTimes.isEmpty)
+    }
+
+    func testFinishedCardAndMenuShareTheWindowProof() throws {
+        let base = fixture(source: .fresh, state: .fresh)
+        var row = try XCTUnwrap(base.snapshot.presentationRows["member"])
+        let empty = try RowsText(en: "", zh: "")
+        let menu = try RowsText(en: "Synthetic · Remaining 75% · Reading available", zh: "合成 · 剩余 75% · 已读到用量")
+        let hover = try WireSurfaceHoverLine(name: empty, value: menu, detail: empty)
+        let weekly = try WireSurfaceWindow(hover: hover, remainingFraction: 0.75, windowId: "weekly", name: empty, value: empty,
+            unit: empty, detail: empty, period: empty, pace: empty, paceBasis: empty, mark: .none, emphasis: .value)
+        row.surfaceCard = try WireSurfaceCard(headerAge: empty, heldNote: empty, readingState: "ok", reason: empty, guidance: empty, actionLabel: empty,
+            keptReason: empty, legendQuota: empty, legendTime: empty, stateLabel: empty, dimmed: false,
+            dimmedHeadline: false, wrapBasis: false, heldMenuLine: empty, usedMenuLine: menu, heldUsedMenuLine: empty, conclusion: menu, basis: empty,
+            menuLine: menu, mainWindowId: "weekly", name: empty, plan: empty, windows: [weekly], lastOk: empty,
+            cause: empty, nextStep: empty, today: empty, sevenDays: empty, balance: empty, resetEvent: empty)
+        let input = DockContent(snapshot: .init(inputs: [row.input], subscriptions: base.snapshot.subscriptions,
+                                                presentationRows: [row.input.id: row]))
+        let admitted = try HostVerifiedWindowAdapter.apply(input, proofs: [proof()], now: now, sourceToken: 1,
+                                                           language: "zh-CN", sourceIsCurrent: { $0 == 1 })
+        // The engine's words, with the share labelled as the counting setting says (#4375).
+        XCTAssertEqual(admitted.menuStatusLines, ["合成 · 剩余 75% · 已读到用量"])
+        XCTAssertEqual(admitted.snapshot.presentationRows["member"]?.surfaceCard?.conclusion.zh, menu.zh)
+        let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        let verified = try XCTUnwrap(admitted.snapshot.presentationRows["member"])
+        let card = try XCTUnwrap(host.teCardContent(for: verified, previewing: false, now: now, language: .chinese,
+                                                    revision: 1, links: { [] }))
+        XCTAssertEqual(card.rows.first?.value, menu.zh)
+        XCTAssertNil(try host.teCardContent(for: verified, previewing: false, now: now.addingTimeInterval(200),
+                                            language: .chinese, revision: 1, links: { [] }))
+        let denied = try HostVerifiedWindowAdapter.apply(input, proofs: [], now: now, sourceToken: 1,
+                                                         sourceIsCurrent: { $0 == 1 })
+        XCTAssertTrue(denied.menuStatusLines?.isEmpty == true)
+        XCTAssertNil(denied.snapshot.presentationRows["member"]?.surfaceCard)
+        let unavailable = fixture(source: .fresh)
+        let raw = DockContent(snapshot: .init(inputs: unavailable.snapshot.inputs, subscriptions: base.snapshot.subscriptions,
+                                              presentationRows: [row.input.id: row]))
+        let withheld = try HostVerifiedWindowAdapter.apply(raw, proofs: [proof()], now: now, sourceToken: 1,
+                                                          sourceIsCurrent: { $0 == 1 })
+        XCTAssertTrue(withheld.menuStatusLines?.isEmpty == true)
+        XCTAssertNil(withheld.snapshot.presentationRows["member"]?.surfaceCard)
+    }
+
+    /// card-spend-no-balance and card-confirmed-reset: the public event belongs to
+    /// the member even when a spend answer cannot belong to its subscription.
+    func testPublicResetSurvivesRejectedSpendUntilItsOwnDeadline() throws {
+        let base = fixture(source: .fresh, state: .fresh)
+        let input = try XCTUnwrap(base.snapshot.inputs.first)
+        let notice = DockCardRow(id: "reset-event:one:confirmed", kind: .notice, label: "Reset", value: "Confirmed")
+        var row = DockContentRow(input: input, reason: "", nextStep: "", additionalRows: [notice])
+        row.surfaceCard = try teHoverCard("spent_today")
+        row.resetNoticeUntil = now.addingTimeInterval(60)
+        let content = DockContent(snapshot: .init(inputs: [input], subscriptions: base.snapshot.subscriptions,
+                                                  presentationRows: [input.id: row]))
+        let checked = try HostVerifiedWindowAdapter.apply(content, proofs: [proof()], now: now, sourceToken: 1,
+                                                           sourceIsCurrent: { $0 == 1 })
+        let safe = try XCTUnwrap(checked.snapshot.presentationRows[input.id])
+        XCTAssertNil(safe.surfaceCard)
+        XCTAssertNil(safe.admittedMenuLine)
+        let host = StaticDockPreviewHost(currentDate: { self.now }, createsNativePanels: false, usesTEWidget: true)
+        defer { host.close() }
+        for preview in [false, true] {
+            let card = try host.teCardContent(for: safe, previewing: preview, now: now, language: .english,
+                                              revision: 1, links: { [] })
+            XCTAssertEqual(card?.rows, [notice])
+            XCTAssertEqual(card?.name, input.name)
+        }
+        let expired = try host.teCardContent(for: safe, previewing: false, now: now.addingTimeInterval(60),
+                                             language: .english, revision: 1, links: { [] })
+        XCTAssertEqual(expired?.rows.map(\.id), ["te.conclusion"])
+        XCTAssertNil(expired?.teLegend)
+        XCTAssertTrue(expired?.rows.allSatisfy { $0.remainingFraction == nil } == true)
     }
 
     // The proof is supplied by the producer; malformed versus genuinely absent reset
@@ -232,22 +305,22 @@ import ModelPlanSettings
         XCTAssertEqual(result.menuStatusLines, ["refreshed"])
     }
 
-    func testUnprovedFreshReadingIsUnavailableAndHasLocalizedNextStep() throws {
+    func testUnprovedFreshReadingWithdrawsTheReasonAndStepWithTheNumber() throws {
         let base = fixture(source: .fresh)
         var input = try XCTUnwrap(base.snapshot.inputs.first)
         input.dataState = .fresh; input.windows[0].remainingPercent = 30
         let row = DockContentRow(input: input, reason: "Reading available", nextStep: "No action")
         let content = DockContent(snapshot: .init(inputs: [input], subscriptions: base.snapshot.subscriptions,
                                                   presentationRows: [input.id: row]))
-        for (language, reason, step) in [("en", "Reading unavailable", "Check Settings"),
-                                         ("zh", "读数不可用", "请检查设置")] {
+        for language in ["en", "zh"] {
             let result = try HostVerifiedWindowAdapter.apply(content, proofs: [], now: now,
                 sourceToken: 1, language: language, sourceIsCurrent: { $0 == 1 })
             let safe = try XCTUnwrap(result.snapshot.inputs.first)
             XCTAssertEqual(safe.dataState, .unavailable)
             XCTAssertNil(try DockInstrumentProjection.evaluate(safe, now: now).remainingPercent)
-            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.reason, reason)
-            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.nextStep, step)
+            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.reason, "")
+            XCTAssertEqual(result.snapshot.presentationRows[input.id]?.nextStep, "")
+            XCTAssertNil(result.snapshot.presentationRows[input.id]?.surfaceCard)
         }
     }
 

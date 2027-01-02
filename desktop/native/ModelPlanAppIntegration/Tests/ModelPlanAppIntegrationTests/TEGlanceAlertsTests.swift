@@ -125,6 +125,12 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(full.count, 7)
         XCTAssertEqual(full.ids, records.map(\.id), "all of them are marked as read")
         XCTAssertEqual(full.update, offer)
-        XCTAssertNil(list([], update: TEUpdateAlert(id: offer, read: true)).update, "an offer that was read is no alert")
+        let read = list([], update: TEUpdateAlert(id: offer, read: true, version: "1.0 Beta 9"))
+        XCTAssertNil(read.update, "an offer that was read is no unread alert")
+        XCTAssertEqual(read.count, 0)
+        XCTAssertEqual(read.rows.first?.message, "ModelPlan｜update available 1.0 Beta 9 ›")
+        XCTAssertEqual(read.listedUpdate, offer)
+        let crowded = list(records, update: TEUpdateAlert(id: offer, read: true), names: [a: "First"])
+        XCTAssertEqual(crowded.more, "+4 more")
     }
 }

@@ -3,3 +3,114 @@ cli/THIRD-PARTY-NOTICES.md -whitespace
 desktop/third-party/NOTICES.md -whitespace
 desktop/third-party/licenses/pulse/THIRD_PARTY_NOTICES.md -whitespace
 desktop/third-party/licenses/go/modernc.org/memory/LICENSE-MMAP-GO -whitespace
+
+# Generated files, each below the generator that writes it. One definition, read from main: the size rule of modelplan-gates
+# does not count them, and GitHub folds them in a diff. Handwritten files, tests and migrations never belong here.
+
+# Lock files: npm, Go modules, SwiftPM.
+package-lock.json linguist-generated=true
+go.sum linguist-generated=true
+Package.resolved linguist-generated=true
+
+# scripts/catalogue/generate.mjs (the Swift copy of the text catalogue)
+clients/swift/ModelPlanWire/Sources/ModelPlanWire/messages/** linguist-generated=true
+
+# cli/internal/swiftwire/cmd --write
+clients/swift/ModelPlanWire/Sources/ModelPlanWire/Generated.swift linguist-generated=true
+clients/swift/ModelPlanWire/Sources/ModelPlanWire/GeneratedProviders.swift linguist-generated=true
+clients/swift/ModelPlanWire/Sources/ModelPlanWire/OfflineSurfaces.swift linguist-generated=true
+clients/swift/ModelPlanWire/Tests/ModelPlanWireTests/CaptureTypes.swift linguist-generated=true
+cli/internal/providerdesc/generated.go linguist-generated=true
+schema/app-cli/provider-descriptors.json linguist-generated=true
+schema/app-cli/display-messages.json linguist-generated=true
+schema/app-cli/child-environment.json linguist-generated=true
+# Captures; rows-model-scope.json comes from cli/internal/rows/model_scope_test.go (UPDATE_MODEL_SCOPE_FIXTURE=1),
+# rows-subscribe-busy.json is kept by hand.
+schema/app-cli/captures/*.json linguist-generated=true
+schema/app-cli/captures/rows-subscribe-busy.json -linguist-generated
+
+# cli/internal/appserver/wire/cmd/schema and cli/internal/appcontract/cmd --write
+schema/app-cli/app-server.json linguist-generated=true
+schema/app-cli/fixtures/*.json linguist-generated=true
+
+# cli/internal/desktopcontract/contract_test.go -update-contract
+schema/desktop-v1.json linguist-generated=true
+schema/publication-v1.json linguist-generated=true
+testdata/contract-v1/cases.json linguist-generated=true
+testdata/contract-v1/F*-desktop.json linguist-generated=true
+testdata/contract-v1/F*-publication.json linguist-generated=true
+
+# cli/internal/appserver/wireschema/announced_reset_proposal_test.go (UPDATE_RESET_PROPOSAL=1)
+schema/app-cli/proposals/fixtures/app-journey-plan-scoped.json linguist-generated=true
+schema/app-cli/proposals/fixtures/confirmed.json linguist-generated=true
+schema/app-cli/proposals/fixtures/known-empty.json linguist-generated=true
+schema/app-cli/proposals/fixtures/legacy-omitted.json linguist-generated=true
+schema/app-cli/proposals/fixtures/scheduled-announcement.json linguist-generated=true
+schema/app-cli/proposals/fixtures/unscheduled-announcement.json linguist-generated=true
+
+# Golden answers: cli/internal/snapshot/golden_test.go -update, cli/internal/quota/quota_test.go -update,
+# cli/internal/quota/lifecycle_harness_test.go (MODELPLAN_UPDATE_LIFECYCLE=1), cli/internal/rows tests
+# -update-rows-fixtures, scripts/zcode-reference-fixtures.mjs
+cli/internal/snapshot/testdata/snapshot.json linguist-generated=true
+cli/internal/quota/testdata/expected.json linguist-generated=true
+cli/internal/quota/testdata/expected-threads.json linguist-generated=true
+cli/internal/quota/testdata/claude-code-snapshot.json linguist-generated=true
+cli/internal/quota/testdata/lifecycle-coverage.md linguist-generated=true
+cli/internal/rows/testdata/allowed-missing-no-reader.json linguist-generated=true
+cli/internal/rows/testdata/allowed-retired-no-reader.json linguist-generated=true
+cli/internal/rows/testdata/quota-display.json linguist-generated=true
+cli/internal/quota/testdata/zcode-differential/reference.json linguist-generated=true
+
+# Scene outputs: cli/internal/surfaces tests (-update-surfaces, -update-surface-figures, -update-causes, -update-places),
+# cli/internal/appserver/saved_key_scenes_test.go -update-saved-key-scenes, cli/cmd/modelplan and cli/internal/quota
+# provider surface tests (MODELPLAN_UPDATE_PROVIDER_SURFACES=1), b8_owner_61_zcode_vanish_test.go (MODELPLAN_UPDATE_B861=1)
+schema/app-cli/surfaces/scenes/*.json linguist-generated=true
+desktop/tests/shared/surface-figures.generated.json linguist-generated=true
+desktop/tests/shared/cause-words.json linguist-generated=true
+desktop/tests/shared/reading-places.json linguist-generated=true
+desktop/tests/shared/saved-key-scenes.json linguist-generated=true
+desktop/tests/shared/provider-surfaces.json linguist-generated=true
+desktop/tests/shared/provider-reader-quotas.json linguist-generated=true
+desktop/tests/shared/provider-zcode-login.json linguist-generated=true
+desktop/tests/shared/b8-owner-61-zcode-vanish.json linguist-generated=true
+
+# desktop/tests/shared/states/quota-view.mjs and glance-widget-view.mjs
+desktop/tests/shared/states/quota.zh.md linguist-generated=true
+desktop/tests/shared/states/glance.zh.md linguist-generated=true
+desktop/tests/shared/states/widget.zh.md linguist-generated=true
+
+# desktop/cockpit/generate-wire.mjs
+desktop/cockpit/generated/wire.ts linguist-generated=true
+desktop/cockpit/generated/providers.ts linguist-generated=true
+# scripts/generate-te-hardware.mjs
+desktop/cockpit/generated/hardware.ts linguist-generated=true
+desktop/native/ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareV1.generated.swift linguist-generated=true
+# desktop/cockpit/generate-fixed-keys.mjs
+desktop/native/ModelPlanTEShell/Sources/ModelPlanShellInterface/HardwareFixedLegends.generated.swift linguist-generated=true
+# desktop/shared/te/params/generate.mjs (with scripts/generate-te-shell-scenes.mjs)
+desktop/cockpit/generated/te-params.ts linguist-generated=true
+desktop/native/ModelPlanTEShell/Sources/ModelPlanTEShell/Generated/TEDesignParams.swift linguist-generated=true
+desktop/shared/te/params/generated/scene-params.json linguist-generated=true
+desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/TEAluminium.generated.swift linguist-generated=true
+desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/Scenes/silver.scene.json linguist-generated=true
+desktop/official-visuals/te-shell/Sources/ModelPlanTEShellVisuals/Scenes/black.scene.json linguist-generated=true
+# scripts/quota-colour.mjs
+desktop/native/ModelPlanDock/Logic/QuotaColour.generated.swift linguist-generated=true
+desktop/cockpit/src/threshold.ts linguist-generated=true
+desktop/cockpit/shared/runtime/quota-colour.js linguist-generated=true
+cli/internal/render/quota_colour_generated.go linguist-generated=true
+# desktop/scripts/gen-ui-tokens.mjs
+desktop/cockpit/web/tokens.css linguist-generated=true
+desktop/cockpit/src/ui-tokens.ts linguist-generated=true
+desktop/native/ModelPlanInstruments/Sources/ModelPlanInstruments/UIToken.swift linguist-generated=true
+desktop/native/ModelPlanDock/Native/UIToken.swift linguist-generated=true
+desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/UIToken.swift linguist-generated=true
+desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/UIToken.swift linguist-generated=true
+desktop/native/Sources/ModelPlanPrimitives/UIToken.swift linguist-generated=true
+# desktop/cockpit/sync-livery.mjs
+desktop/cockpit/src/livery-table.ts linguist-generated=true
+# desktop/native/tools/generate-consent-cli-identity.py
+desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/CommunityConsentCLIIdentity.generated.swift linguist-generated=true
+# scripts/third-party-notices.py --write
+cli/THIRD-PARTY-NOTICES.md linguist-generated=true
+desktop/third-party/NOTICES.md linguist-generated=true

@@ -253,6 +253,18 @@ func checkSurfaces(t *testing.T, c figureCase, basis wire.SurfaceBasis, s wire.S
 			emphasis := rows.Text{EN: string(r.Emphasis), ZH: string(r.Emphasis)}
 			checkDrawn(t, c, name, lang, basis, drawnFigure{r.Value, r.Unit, r.Detail, emphasis, r.Spoken, surface.Sentence})
 		}
+		if c.Expect.Missing != "" {
+			card := s.Widget.Rows[0].Card
+			if card == nil || len(card.Windows) != 2 || card.Windows[0].RemainingFraction == nil ||
+				*card.Windows[0].RemainingFraction != 0.8 || card.MainWindowID != card.Windows[0].WindowID {
+				t.Fatalf("%s: the measured week must still lead the card: %+v", c.ID, card)
+			}
+			line := card.Windows[1]
+			if line.WindowID != "session:18000:main:main" || line.Hover == nil || line.Hover.Value != same("--") ||
+				line.RemainingFraction != nil || line.Bar != nil || line.Hover.Detail != (rows.Text{}) {
+				t.Errorf("%s: a window without a figure must have only a label and a placeholder: %+v", c.ID, line)
+			}
+		}
 		// With one subscription the Glance draws one row per window instead of the row above.
 		if single := s.Glance.Single; single != nil {
 			if len(single.Windows) != 1 {

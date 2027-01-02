@@ -234,7 +234,7 @@ import ModelPlanTEWindowLayout
                 return TEAuxiliaryPanel(bundle: bundle, surface: surface)
             }
         }
-        owner.checkTEUpdates = { [weak application] in application?.updateService?.checkNow() }
+        owner.checkTEUpdates = { [weak application] in application?.checkForUpdates() }
         owner.canCheckTEUpdates = { [weak application] in application?.updateService != nil }
         owner.hasSubscriptions = { [weak application] in
             guard let application else { return false }
@@ -633,7 +633,8 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     }
     func applySettingsAppearance(_ value: SettingsApplication) {
         appearance = cockpitAppearance(value)
-        coordinator?.updateAppearance(appearance)
+        // The version and summary are localized by the app. Send them with the new Deck locale.
+        publishTEUpdateReminder()
     }
     func cockpitAppearance(_ value: SettingsApplication) -> CockpitAppearance {
         let e=value.effective

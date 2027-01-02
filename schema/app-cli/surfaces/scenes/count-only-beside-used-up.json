@@ -493,6 +493,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000002",
           "rowId": "codex",
@@ -589,6 +593,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "zai",
@@ -740,7 +748,76 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 0%",
+              "zh": "额度剩 0%"
+            },
+            "legendTime": {
+              "en": "time left 43%",
+              "zh": "本周期时间剩 43%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 0%",
+              "zh": "Codex · 上次读数 · 剩余 0%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 100% · Reading available",
+              "zh": "Codex · 已用 100% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 100%",
+              "zh": "Codex · 上次读数 · 已用 100%"
+            },
+            "conclusion": {
+              "en": "Weekly used up, back in 3d",
+              "zh": "周额度已用完，3天后恢复"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 0% · Reading available",
+              "zh": "Codex · 剩余 0% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -751,6 +828,29 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "used",
+                    "zh": "用完"
+                  },
+                  "detail": {
+                    "en": "in 3d",
+                    "zh": "3天后"
+                  }
+                },
+                "second": {
+                  "kind": "usedUp",
+                  "text": {
+                    "en": "used up",
+                    "zh": "已用完"
+                  }
+                },
+                "remainingFraction": 0,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -909,7 +1009,75 @@
           }
         },
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Reading available",
+              "zh": "ZCode / GLM · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "conclusion": {
+              "en": "No quota reading",
+              "zh": "还没有额度读数"
+            },
+            "basis": {
+              "en": "read 1 min ago",
+              "zh": "1 分钟前读到"
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Reading available",
+              "zh": "ZCode / GLM · 已读到用量"
+            },
             "name": {
               "en": "ZCode / GLM",
               "zh": "ZCode / GLM"
@@ -918,7 +1086,65 @@
               "en": "Pro",
               "zh": "Pro"
             },
-            "windows": [],
+            "windows": [
+              {
+                "hover": {
+                  "name": {
+                    "en": "MCP",
+                    "zh": "MCP"
+                  },
+                  "value": {
+                    "en": "3",
+                    "zh": "3"
+                  },
+                  "detail": {
+                    "en": "in 9d",
+                    "zh": "9天后"
+                  }
+                },
+                "remainingFraction": 0.05,
+                "detailOnly": true,
+                "windowId": "monthly:2592000:mcp:main",
+                "name": {
+                  "en": "MCP",
+                  "zh": "MCP"
+                },
+                "value": {
+                  "en": "5",
+                  "zh": "5"
+                },
+                "unit": {
+                  "en": "%",
+                  "zh": "%"
+                },
+                "detail": {
+                  "en": "in 9d",
+                  "zh": "9天后"
+                },
+                "period": {
+                  "en": "every 30d",
+                  "zh": "每 30 天"
+                },
+                "pace": {
+                  "en": "over pace",
+                  "zh": "用得比时间快"
+                },
+                "paceBasis": {
+                  "en": "",
+                  "zh": ""
+                },
+                "mark": "none",
+                "emphasis": "none",
+                "bar": {
+                  "lit": 1,
+                  "needle": 0.3
+                },
+                "tooltip": {
+                  "en": "last ok 10:29",
+                  "zh": "上次成功 10:29"
+                }
+              }
+            ],
             "lastOk": {
               "en": "last ok 10:29",
               "zh": "上次成功 10:29"

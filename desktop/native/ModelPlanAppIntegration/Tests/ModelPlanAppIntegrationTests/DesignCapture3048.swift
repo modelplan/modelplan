@@ -217,6 +217,12 @@ enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             makeSettingsSurface: { _ in CardSlideNoWindowSurface() },
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in CardSlideNoWindowSurface() }
+        // The second card has a five-hour line beside its week.
+        try teAnswerMenus(app.composition, [
+            "codex": teHoverCard("slide-codex"),
+            "claude-code": teHoverCard("slide-claude"),
+            "zcode": teHoverCard("slide-zcode")
+        ])
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         app.allowDockPresentation()
@@ -230,6 +236,24 @@ enum CardSlidePlace: String, CaseIterable { case right, left, floating }
             let ids = view.interactionTargets(edge: .right).map(\.id)
             XCTAssertEqual(ids.count, 3, "three cells")
             guard ids.count == 3 else { throw CancellationError() }
+            for row in snapshot.projection.rows {
+                let account = try XCTUnwrap(row.accounts.first)
+                let id = try XCTUnwrap(account.subscriptionRef)
+                let card = try XCTUnwrap(dock.cardContent(for: id, at: clock.wall), row.id)
+                XCTAssertEqual(card.name, row.name.en, row.id)
+                let quotas = card.rows.filter { $0.kind == .quota || $0.kind == .extraQuota }
+                XCTAssertEqual(quotas.count, account.windows.count, row.id)
+                for window in account.windows {
+                    let line = try XCTUnwrap(quotas.first { $0.id == "quota:" + window.id }, row.id)
+                    let percent = try XCTUnwrap(window.remainingPercent)
+                    XCTAssertEqual(line.remainingFraction, percent / 100, row.id)
+                    XCTAssertEqual(line.value, "\(Int(percent))%", row.id)
+                }
+                let main = try XCTUnwrap(quotas.first { $0.id == card.teMainRowID }, row.id)
+                let tile = try XCTUnwrap(view.teTileWordsForChecks(id), row.id)
+                XCTAssertEqual(tile.filter { $0.hasSuffix("%") }, [main.value], row.id)
+                XCTAssertTrue(try XCTUnwrap(card.teLegend).quota.hasSuffix(main.value), row.id)
+            }
             dock.cardMoveNow = { [clock] in clock.move }
             try await point(at: ids[0], dock, view, pointer, clock)
             result = try await capture(dock, view, ids, pointer, clock)

@@ -192,6 +192,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "deepseek",
@@ -310,14 +314,82 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Can't reach the service",
+              "zh": "连不上服务"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Last good reading 1h ago · cause: Can't reach the service",
+              "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": true,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "DeepSeek API · Last reading",
+              "zh": "DeepSeek API · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "DeepSeek API · $18.46 · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "DeepSeek API · $18.46 · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "heldUsedMenuLine": {
+              "en": "DeepSeek API · Last reading",
+              "zh": "DeepSeek API · 上次读数"
+            },
+            "conclusion": {
+              "en": "$18.46 Wallet balance",
+              "zh": "$18.46 钱包余额"
+            },
+            "basis": {
+              "en": "Last read 09:10",
+              "zh": "上次读数 09:10"
+            },
+            "menuLine": {
+              "en": "DeepSeek API · $18.46 · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "DeepSeek API · $18.46 · 连不上服务 · 请检查网络，会自动重试"
+            },
             "name": {
               "en": "DeepSeek API",
               "zh": "DeepSeek API"
             },
             "plan": {
-              "en": "Pay as you go",
-              "zh": "按量付费"
+              "en": "API",
+              "zh": "API"
             },
             "windows": [],
             "lastOk": {
@@ -436,6 +508,6 @@
       "restRows": [],
       "days": []
     },
-    "nextChangeAt": "2026-12-15T04:00:00Z"
+    "nextChangeAt": "2026-12-15T03:10:00Z"
   }
 }

@@ -534,6 +534,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000002",
           "rowId": "claude",
@@ -642,6 +646,10 @@
           }
         },
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -862,7 +870,76 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "stale",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 62%",
+              "zh": "额度剩 62%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Claude Code · Last reading · Remaining 62%",
+              "zh": "Claude Code · 上次读数 · 剩余 62%"
+            },
+            "usedMenuLine": {
+              "en": "Claude Code · Used 38% · Reading available",
+              "zh": "Claude Code · 已用 38% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Claude Code · Last reading · Used 38%",
+              "zh": "Claude Code · 上次读数 · 已用 38%"
+            },
+            "conclusion": {
+              "en": "5-hour was 62%",
+              "zh": "5时额上次剩 62%"
+            },
+            "basis": {
+              "en": "read 12 min ago",
+              "zh": "12 分钟前读到"
+            },
+            "menuLine": {
+              "en": "Claude Code · Remaining 62% · Reading available",
+              "zh": "Claude Code · 剩余 62% · 已读到用量"
+            },
+            "mainWindowId": "session:18000:main:main",
             "name": {
               "en": "Claude Code",
               "zh": "Claude Code"
@@ -873,13 +950,33 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "read 12 min ago",
+                    "zh": "12 分钟前读到"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "71%",
+                    "zh": "71%"
+                  },
+                  "detail": {
+                    "en": "in 4d 2h",
+                    "zh": "4天2时后"
+                  }
+                },
+                "remainingFraction": 0.71,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
                 },
                 "value": {
-                  "en": "29",
-                  "zh": "29"
+                  "en": "71",
+                  "zh": "71"
                 },
                 "unit": {
                   "en": "%",
@@ -912,13 +1009,33 @@
                 }
               },
               {
+                "hover": {
+                  "age": {
+                    "en": "read 12 min ago",
+                    "zh": "12 分钟前读到"
+                  },
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "62%",
+                    "zh": "62%"
+                  },
+                  "detail": {
+                    "en": "in 2h 10m",
+                    "zh": "2时10分后"
+                  }
+                },
+                "remainingFraction": 0.62,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
                 },
                 "value": {
-                  "en": "38",
-                  "zh": "38"
+                  "en": "62",
+                  "zh": "62"
                 },
                 "unit": {
                   "en": "%",
@@ -1073,7 +1190,76 @@
           }
         },
         {
+          "reason": {
+            "en": "Sign-in expired",
+            "zh": "登录过期"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Sign-in expired",
+              "zh": "登录过期"
+            },
+            "guidance": {
+              "en": "Sign in to Codex again",
+              "zh": "重新登录 Codex 后再读"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 1h ago · cause: Sign-in expired",
+              "zh": "上次成功读取：1 小时前 · 原因：登录过期"
+            },
+            "legendQuota": {
+              "en": "quota left 64%",
+              "zh": "额度剩 64%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 64%",
+              "zh": "Codex · 上次读数 · 剩余 64%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 36% · Sign-in expired · Sign in to Codex again",
+              "zh": "Codex · 已用 36% · 登录过期 · 重新登录 Codex 后再读"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 36%",
+              "zh": "Codex · 上次读数 · 已用 36%"
+            },
+            "conclusion": {
+              "en": "? Sign-in expired · last ok 09:20",
+              "zh": "? 登录过期 · 上次成功 09:20"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 64% · Sign-in expired · Sign in to Codex again",
+              "zh": "Codex · 剩余 64% · 登录过期 · 重新登录 Codex 后再读"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -1084,13 +1270,33 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "64%",
+                    "zh": "64%"
+                  },
+                  "detail": {
+                    "en": "in 4d 3h",
+                    "zh": "4天3时后"
+                  }
+                },
+                "remainingFraction": 0.64,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
                 },
                 "value": {
-                  "en": "36",
-                  "zh": "36"
+                  "en": "64",
+                  "zh": "64"
                 },
                 "unit": {
                   "en": "%",
@@ -1123,13 +1329,33 @@
                 }
               },
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "5h",
+                    "zh": "5时额"
+                  },
+                  "value": {
+                    "en": "82%",
+                    "zh": "82%"
+                  },
+                  "detail": {
+                    "en": "in 3h",
+                    "zh": "3时后"
+                  }
+                },
+                "remainingFraction": 0.82,
+                "windowId": "session:18000:main:main",
                 "name": {
                   "en": "5h",
                   "zh": "5时"
                 },
                 "value": {
-                  "en": "18",
-                  "zh": "18"
+                  "en": "82",
+                  "zh": "82"
                 },
                 "unit": {
                   "en": "%",

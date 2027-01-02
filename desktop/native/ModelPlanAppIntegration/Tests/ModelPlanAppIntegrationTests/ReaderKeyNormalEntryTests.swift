@@ -30,6 +30,8 @@ private let zaiScope = "zai.account_usage.api_key"
     func leavesKeyToSignedApp(_ provider: ReaderKeyProvider) -> Bool { signedAppKeeps }
     var unconfirmed = false
     func leavesSaveUnconfirmed(_ provider: ReaderKeyProvider) -> Bool { unconfirmed }
+    var unfinished = false
+    func leavesRemovalUnfinished(_ provider: ReaderKeyProvider) -> Bool { unfinished }
     var refused = false
     func savedKeyRefused(_ provider: ReaderKeyProvider) -> Bool { refused }
     func allowReading(_ provider: ReaderKeyProvider) async -> Bool { false }
@@ -422,6 +424,29 @@ private actor KeyEngine: EngineClient {
     }
 
     /// #2986: the Deck's list names a refused saved key and offers the key step, not a retry, also while another source reads.
+    func testTESubscriptionsReplacesThePreviousCauseAfterPartialRemoval() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for code in ["key_save_unconfirmed", "keychain_not_found", "key_removal_unfinished"] {
+            var context = SettingsPageContext()
+            context.subscriptions = [.init(id: "zai", name: .init("GLM", "GLM"), source: .unavailable,
+                                           cause: .words(code, tool: "zai"), tool: "zai")]
+            let (manager, entry, _) = try teSubscriptions(facts: zcodeFacts(key: .allowed, history: .allowed), root: root, context: context)
+            let keys = ComparedKeys()
+            entry.readerKeys = keys
+            await manager.editor.reload()
+            keys.unfinished = true
+            let row = try zcodeRow(manager)
+            XCTAssertEqual(row["reason"] as? String, "key_removal_unfinished")
+            XCTAssertNil(row["keyUnconfirmed"])
+            XCTAssertFalse(try XCTUnwrap(row["actions"] as? [String]).contains("retry"))
+            XCTAssertTrue([ReaderKeyStatus.removalCause.reason.english, ReaderKeyStatus.removalCause.reason.chinese]
+                .contains(try XCTUnwrap(row["reasonLabel"] as? String)))
+            XCTAssertTrue([ReaderKeyStatus.removalStep.english, ReaderKeyStatus.removalStep.chinese]
+                .contains(try XCTUnwrap(row["reasonStep"] as? String)))
+        }
+    }
+
     func testTESubscriptionsNamesARefusedSavedKey() async throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent("te-refused-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

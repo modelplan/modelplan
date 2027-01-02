@@ -181,6 +181,7 @@
           "SurfaceFiguresTests",
           "SurfaceRecoveryTests",
           "WP15WidgetRingCardGUITests",
+          "WidgetStateTableTests",
           "ZaiMarkSwitchTests"
         ]
       }
@@ -215,6 +216,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "CockpitPlacementMenuTests",
           "CockpitSavedOrderTests",
           "CommunityCockpitEntryTests",
@@ -417,6 +419,7 @@
           "FixedCalendarTests",
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
+          "HostVerifiedWindowAdapterTests",
           "IgnitionEntryTests",
           "NativeDeckMountTests",
           "NormalEntryActivityTests",
@@ -506,6 +509,7 @@
           "G1CardThemeAndGlowTests",
           "H33DockPresenterTests",
           "HeldDockDropTests",
+          "HostVerifiedWindowAdapterTests",
           "IgnitionEntryTests",
           "IgnitionHoldEntryTests",
           "NativeDeckMountTests",
@@ -546,6 +550,7 @@
           "FirstRunWindowTests",
           "FixedCalendarTests",
           "H33DockPresenterTests",
+          "NativeDeckDefaultTests",
           "NormalEntryActivityTests",
           "ProductionApplicationFactoryTests",
           "ProductionDockFactoryTests",
@@ -675,6 +680,7 @@
       ],
       "classes": {
         "app-integration": [
+          "AppUpdateEntryTests",
           "DesignCapture3048",
           "PressTableTests",
           "SettingsEntryJourneyTests",

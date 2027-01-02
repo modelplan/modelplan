@@ -145,16 +145,15 @@ product.test("#4467: the hover card without a forecast uses card-cannot-tell in 
   const row = rows.find(row => row.id === "card-cannot-tell");
   assert.ok(row, "missing card-cannot-tell");
 
-  const swift = fs.readFileSync(path.join(root,
-    "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/TEHoverCard.swift"), "utf8");
-  // Read only the else of the lasting forecast, between the remaining-quota check and the reset line.
-  const quota = swift.match(/else if reading\.remainingPercent != nil \{([\s\S]*?)reason = TEWidgetCardWords\.reset\(/);
-  assert.ok(quota, "missing remaining-quota branch");
-  const fallback = quota[1].match(/if lasts \{[^{}]*\}\s*else \{([^{}]*)\}/);
+  const engine = fs.readFileSync(path.join(root, "cli/internal/surfaces/hover.go"), "utf8");
+  // Read only the default of the quota sentence, after the case that says it lasts. The engine requests the bilingual catalogue message.
+  const fallback = engine.match(/case m\.lasts\(\):[\s\S]*?\n\tdefault:\n([\s\S]*?)\n\t\}/);
   assert.ok(fallback, "missing no-forecast branch");
-  const headline = fallback[1].match(new RegExp('conclusion\\s*=\\s*english\\s*\\?\\s*' + quoted + '\\s*:\\s*' + quoted));
-  assert.ok(headline, "expected a shared English and Chinese fallback headline");
-  assert.deepEqual({ en: headline[1], zh: headline[2] }, { en: row.en, zh: row.zh });
+  assert.match(fallback[1], /c\.Conclusion = message\(catalogue\.Message\{Key: "hover\.cannotTell"\}\)/);
+  for (const [locale, expected] of [['en', row.en], ['zh-CN', row.zh]]) {
+    const words = JSON.parse(fs.readFileSync(path.join(root, 'cli/internal/catalogue/i18n/messages/hover/hover.cannotTell.json'), 'utf8'));
+    assert.equal(words[locale], expected);
+  }
 });
 
 // Budgets need each string's surface, which the code does not record.
