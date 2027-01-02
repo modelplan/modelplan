@@ -290,6 +290,15 @@ func scenes() []scene {
 		scene{Name: "monthly-credits-large", input: []sub{monthlyCredits(19614.375, 0)}},
 		scene{Name: "monthly-credits-one", input: []sub{monthlyCredits(1, 0)}},
 	)
+	// #4697: the week is read now; the month's amount keeps the time of its own reading.
+	oldMonth := sub{tool: "codex", plan: "pro", windows: []rows.WindowInput{week(70, 4*day), {
+		Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(12 * day), ObservedAt: in(-25 * time.Minute),
+	}}}
+	out = append(out, scene{Name: "monthly_credits_old_week", input: []sub{oldMonth}})
+	// The same month once the week has reset: no quota stands above its line, and it is still no headline.
+	pastWeek := oldMonth
+	pastWeek.windows = []rows.WindowInput{week(70, -10*time.Minute), oldMonth.windows[1]}
+	out = append(out, scene{Name: "monthly_credits_old_alone", input: []sub{pastWeek}})
 	// Keep the Deck and hover card on the same engine readings.
 	count := func(left float64, calls int64) rows.WindowInput {
 		w := mcp(left, 9*day)

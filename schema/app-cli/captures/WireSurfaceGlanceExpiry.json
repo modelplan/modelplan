@@ -73,6 +73,16 @@
               "zh": "周"
             }
           },
+          "oldMonthly": {
+            "text": {
+              "en": "Weekly",
+              "zh": "周"
+            },
+            "read": {
+              "en": "Weekly",
+              "zh": "周"
+            }
+          },
           "heldNote": {
             "en": "Weekly",
             "zh": "周"

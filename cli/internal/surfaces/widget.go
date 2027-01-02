@@ -529,6 +529,7 @@ func (b *builder) card(m member) *wire.SurfaceCard {
 		_, c.ResetEvent = b.confirmedReset([]member{m})
 	}
 	b.hover(m, c)
+	c.OldMonthly = b.oldMonthly(m, c)
 	return c
 }
 

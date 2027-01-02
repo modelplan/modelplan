@@ -3,6 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { linkCompiledStudy } from '../compiled-study-link.mjs';
 import { quotaTimeline } from '../quota-display-fixture.mjs';
+import { loadScenes } from '../../../../scripts/surfaces/load.mjs';
 
 linkCompiledStudy();
 const { displayedWindow, longColumn, monthlyOnly, monthlyQuota, quotaCells, quotaRows } = await import('../../../cockpit/.tmp/compiled/src/skins/te/quota.js');
@@ -359,5 +360,22 @@ test('a preview that projects another allowance leaves the MCP count out (#3028)
       assert.doesNotMatch(projected, /30<sup>%<\/sup>/);
       assert.ok(projected.includes('<b>MCP</b>'), `${locale} ${ahead}`);
     }
+  }
+});
+
+test('the Deck greys the month that the hover card says is old, beside a week read now (#4697)', () => {
+  const golden = loadScenes();
+  const { projection, surfaces } = golden.scenes.find(scene => scene.name === 'monthly_credits_old_week');
+  const drawnAt = Date.parse(golden.now);
+  const [row] = quotaRows({ projection, subscriptions: [] }, drawnAt);
+  const month = row.windows.find(window => window.wire.usedCredits != null);
+  const week = row.windows.find(window => window !== month);
+  assert.ok(surfaces.widget.rows.find(tile => tile.card).card.oldMonthly);
+  assert.deepEqual([month.stale, week.stale], [true, false]);
+  for (const locale of ['en', 'zh-CN']) {
+    const c = { ...deck([row], locale), model: undefined, range: '7d', readingOffset: 0 };
+    assert.equal(projectWindow(c, month, row, drawnAt, false).muted, true);
+    assert.equal(projectWindow(c, week, row, drawnAt, false).muted, false);
+    assert.match(quotaRowsHTML(c, undefined, [row], drawnAt, true), /te-monthly-credits te-muted/);
   }
 });

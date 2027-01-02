@@ -280,24 +280,34 @@ type SurfaceRow struct {
 }
 
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
+// SurfaceOldAmount is the month's credit use once its own reading is old (#4697): Text is the whole line, and Read the
+// read time that ends it, which may take the next line.
+type SurfaceOldAmount struct {
+	Text rows.Text `json:"text"`
+	Read rows.Text `json:"read"`
+}
+
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
 	HeaderAge rows.Text `json:"headerAge"`
 	// The native hover reserve uses a duration, unlike the Glance clock.
-	HoverReserve     *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
-	HeldNote         rows.Text       `json:"heldNote"`
-	ReadingState     string          `json:"readingState"`
-	Reason           rows.Text       `json:"reason"`
-	Guidance         rows.Text       `json:"guidance"`
-	CooldownGuidance *rows.Text      `json:"cooldownGuidance,omitempty" null:"forbidden"`
-	ActionLabel      rows.Text       `json:"actionLabel"`
-	KeptReason       rows.Text       `json:"keptReason"`
-	LegendQuota      rows.Text       `json:"legendQuota"`
-	LegendTime       rows.Text       `json:"legendTime"`
-	StateLabel       rows.Text       `json:"stateLabel"`
-	Dimmed           bool            `json:"dimmed"`
-	DimmedHeadline   bool            `json:"dimmedHeadline"`
-	WrapBasis        bool            `json:"wrapBasis"`
+	HoverReserve *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
+	// OldMonthly stands in place of the client's own line for the month's credit use. Absent while that amount is
+	// current, and from an older engine.
+	OldMonthly       *SurfaceOldAmount `json:"oldMonthly,omitempty" null:"forbidden"`
+	HeldNote         rows.Text         `json:"heldNote"`
+	ReadingState     string            `json:"readingState"`
+	Reason           rows.Text         `json:"reason"`
+	Guidance         rows.Text         `json:"guidance"`
+	CooldownGuidance *rows.Text        `json:"cooldownGuidance,omitempty" null:"forbidden"`
+	ActionLabel      rows.Text         `json:"actionLabel"`
+	KeptReason       rows.Text         `json:"keptReason"`
+	LegendQuota      rows.Text         `json:"legendQuota"`
+	LegendTime       rows.Text         `json:"legendTime"`
+	StateLabel       rows.Text         `json:"stateLabel"`
+	Dimmed           bool              `json:"dimmed"`
+	DimmedHeadline   bool              `json:"dimmedHeadline"`
+	WrapBasis        bool              `json:"wrapBasis"`
 	// The menu can keep this line while the host holds a reading across a restart.
 	HeldMenuLine rows.Text `json:"heldMenuLine"`
 	// The preference can change even while the engine is restarting.

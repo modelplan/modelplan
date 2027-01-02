@@ -974,25 +974,41 @@ import CryptoKit
                 group.setAccessibilityElement(true)
                 group.setAccessibilityRole(.group)
                 group.setAccessibilityLabel([row.label, row.value, row.detail].filter { !$0.isEmpty }.joined(separator: " · "))
-                let titleWidth = min(56, width(row.label, small))
-                _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
-                let start = left + titleWidth + 4
-                let firstWidth = min(116, right - start - width(row.value, small) - 12)
-                let details = reserveLines(row.detail, firstWidth: firstWidth)
-                let firstDetail = details.first ?? ""
-                let valueEnd = firstDetail.isEmpty ? right : right - width(firstDetail, small) - 12
-                _ = field(rowID + ".value", row.value, x: start, baseline: y, width: valueEnd - start,
-                          colour: style.muted, align: .right)
-                if !firstDetail.isEmpty {
-                    _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
-                }
-                if !details.isEmpty {
-                    let detailWidth = details.map { width($0, small) }.max() ?? 0
-                    _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
-                              width: detailWidth, colour: style.muted, align: .right, detailLines: details)
-                    let extra = CGFloat(details.count - 1) * 18
+                let valueID = rowID + ".value"
+                if let read = row.teReadTime {
+                    // #4697: neither the amount nor its read time is ever cut: when both do not fit on one line, the
+                    // time takes the next.
+                    var lines = [row.value]
+                    if width(row.value, small) > right - left, row.value.hasSuffix(read) {
+                        let amount = String(row.value.dropLast(read.count)).trimmingCharacters(in: .whitespaces)
+                        lines = (reserveLines(amount, firstWidth: right - left) + [read]).filter { !$0.isEmpty }
+                    }
+                    _ = field(valueID, row.value, x: left, baseline: y, width: right - left,
+                              colour: style.muted, align: .right, detailLines: lines)
+                    let extra = CGFloat(lines.count - 1) * 18
                     group.frame.size.height += extra
                     y += extra
+                } else {
+                    let titleWidth = min(56, width(row.label, small))
+                    _ = field(rowID + ".label", row.label, x: left, baseline: y, width: titleWidth, colour: style.muted)
+                    let start = left + titleWidth + 4
+                    let firstWidth = min(116, right - start - width(row.value, small) - 12)
+                    let details = reserveLines(row.detail, firstWidth: firstWidth)
+                    let firstDetail = details.first ?? ""
+                    let valueEnd = firstDetail.isEmpty ? right : right - width(firstDetail, small) - 12
+                    _ = field(valueID, row.value, x: start, baseline: y, width: valueEnd - start,
+                              colour: style.muted, align: .right)
+                    if !firstDetail.isEmpty {
+                        _ = field(rowID + ".separator", "·", x: valueEnd, baseline: y, width: 12, colour: style.muted, align: .center)
+                    }
+                    if !details.isEmpty {
+                        let detailWidth = details.map { width($0, small) }.max() ?? 0
+                        _ = field(rowID + ".detail", row.detail, x: right - detailWidth, baseline: y,
+                                  width: detailWidth, colour: style.muted, align: .right, detailLines: details)
+                        let extra = CGFloat(details.count - 1) * 18
+                        group.frame.size.height += extra
+                        y += extra
+                    }
                 }
                 for (key, label) in labels where key.hasPrefix(rowID + ".") {
                     label.frame = group.convert(label.frame, from: self)

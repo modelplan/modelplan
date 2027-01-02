@@ -459,6 +459,9 @@ func widgetFacts(t *testing.T) map[string][]widgetFact {
 		"card-monthly-only": {card("a monthly window alone", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return len(c.Windows) == 1 && c.Windows[0].Name.EN == "Month" && c.Windows[0].Detail == text("12天后", "in 12d")
 		})},
+		"card-monthly-amount-old": {card("an old month below a week read now", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
+			return len(c.Windows) == 1 && !c.Dimmed && c.OldMonthly != nil && c.OldMonthly.Text == said("card-monthly-amount-old")
+		})},
 		"card-announced-reset": {card("an announced reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool { return c.ResetEvent == said("card-announced-reset") })},
 		"card-confirmed-reset": {card("a confirmed reset", func(r wire.SurfaceRow, c wire.SurfaceCard) bool {
 			return reads(c.ResetEvent, said("card-confirmed-reset"))

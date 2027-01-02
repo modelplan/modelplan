@@ -54,11 +54,16 @@ extension StaticDockPreviewHost {
         let lastOK = words(card.lastOk)
         // Usage without a cap is not a quota, so the engine's card carries no figure for it. The amount is the
         // admitted row's, and it ends at the window's own reset.
-        let monthly = state != .loading && state != .error && (at ?? now) < (row.monthlyCreditsUntil ?? .distantFuture)
+        var monthly = state != .loading && state != .error && (at ?? now) < (row.monthlyCreditsUntil ?? .distantFuture)
             ? row.additionalRows.first { $0.id == "monthly-credits" } : nil
+        // The engine words an old amount, with the time it was read. It is a line below, never the headline.
+        if let shown = monthly, let old = card.oldMonthly {
+            monthly = DockCardRow(id: shown.id, kind: shown.kind, label: shown.label, value: words(old.text), hint: shown.hint)
+            monthly?.teReadTime = words(old.read)
+        }
         var conclusion = words(card.conclusion), reason = words(basis)
         // A "?" line asks the user to act and keeps its place; the amount then stands below it.
-        if let monthly, card.windows.isEmpty, !conclusion.hasPrefix("? ") {
+        if let monthly, card.oldMonthly == nil, card.windows.isEmpty, !conclusion.hasPrefix("? ") {
             if state == .errorLastGood { reason = conclusion }
             conclusion = monthly.value
         }

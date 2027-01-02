@@ -697,3 +697,33 @@ func TestHoverAndMenuUseTheSameSubscriptionAsTheTileGlanceAndDeck(t *testing.T) 
 		})
 	}
 }
+
+// #4697: an old month keeps its own reading time also where no quota is left above it. A card that is old as a whole
+// greys and dates the amount in its headline instead.
+func TestOldMonthlyAmountWithoutAQuotaAboveIt(t *testing.T) {
+	month := rows.WindowInput{Kind: "monthly", Limit: "credits", UsedCredits: ptr(12.5), ResetsAt: in(12 * day), ObservedAt: in(-25 * time.Minute)}
+	card := func(s sub) wire.SurfaceCard {
+		t.Helper()
+		return *cardOf(t, at(project(s), now))
+	}
+	// The account is read now, and its week has reset since: nothing dates the month but its own line.
+	read := card(sub{tool: "codex", windows: []rows.WindowInput{week(70, -10*time.Minute), month}})
+	if len(read.Windows) != 0 || read.Dimmed || read.OldMonthly == nil || read.OldMonthly.Text.EN != "Monthly use was 12.5 credits; read 25 min ago" {
+		t.Fatalf("a month below no quota: %+v %+v", read, read.OldMonthly)
+	}
+	old := card(sub{tool: "codex", age: 25 * time.Minute, windows: []rows.WindowInput{week(70, -10*time.Minute), month}})
+	if !old.Dimmed || old.OldMonthly != nil {
+		t.Fatalf("a card old as a whole: %+v %+v", old, old.OldMonthly)
+	}
+}
+
+func cardOf(t *testing.T, s wire.Surfaces) *wire.SurfaceCard {
+	t.Helper()
+	for _, row := range s.Widget.Rows {
+		if row.Card != nil {
+			return row.Card
+		}
+	}
+	t.Fatalf("no card: %+v", s.Widget.Rows)
+	return nil
+}

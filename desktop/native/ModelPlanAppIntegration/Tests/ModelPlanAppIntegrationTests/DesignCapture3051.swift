@@ -452,7 +452,7 @@ struct WidgetTableRow: Decodable {
             // No scene shows these states yet (#4257).
             "card-reset-within-a-day", "card-model-used-up", "card-speed", "card-just-reset",
             // The monthly amount and unfinished removal have no shared scenes yet.
-            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit", "card-monthly-amount-old",
+            "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
             // A line of the menu bar icon's menu is not a picture of a tile or a card.
             "menu-find-quota-bar",
@@ -747,6 +747,15 @@ struct WidgetTableRow: Decodable {
                                 let headline = host.card.teLinesForChecks("te.conclusion")
                                 XCTAssertEqual(headline.map(\.text), [expected])
                                 XCTAssertLessThanOrEqual(try XCTUnwrap(headline.first).width, 212)
+                            } else if scene.name == "monthly-old" {
+                                let row = try WidgetTableRow.row("card-monthly-amount-old")
+                                let words = english ? row.en : row.zh
+                                // The month's line is a row of its own, under the card's rows.
+                                let grouped = host.card.subviews.flatMap(\.subviews).compactMap { ($0 as? NSTextField)?.stringValue }
+                                XCTAssertTrue(grouped.contains(words), grouped.joined(separator: "\n"))
+                                let drawn = host.card.teLinesForChecks("row.monthly-credits.value")
+                                XCTAssertFalse(drawn.isEmpty)
+                                XCTAssertTrue(drawn.allSatisfy { $0.width <= 212 })
                             } else if scene.name == "long-names" {
                                 let name = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.name" })
                                 let plan = try XCTUnwrap(fields.first { $0.accessibilityIdentifier() == "dock.card.text.plan" })
@@ -928,6 +937,7 @@ struct WidgetTableRow: Decodable {
             ("kept-balance-dated", .subs([keptBalance(age: 3 * 86_400)])),
             ("monthly-only", .table("card-monthly-only")),
             ("monthly-lasts", .table("card-monthly-only")),
+            ("monthly-old", .table("card-monthly-amount-old")),
             ("long-names", .table("card-long-names")),
             ("peak", .table("card-peak")),
             ("reset-on-account", .subs([Sub(provider: "codex", windows: [week(80)], resetArrived: true)])),

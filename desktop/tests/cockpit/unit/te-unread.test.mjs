@@ -113,6 +113,25 @@ test('#4632 a failed refresh and a pending retry keep the weekly reminder until 
   assert.equal(c.refresh().unreadCount, 0, 'a retained reminder expires at the engine deadline');
 });
 
+test('a kept weekly reminder keeps the time of its own reading, not of a later partial refresh (#4635)', () => {
+  const observedAt = '2027-01-01T12:00:00Z', refreshedAt = '2027-01-01T12:05:00Z', expiresAt = '2027-01-01T13:00:00Z';
+  for (const valueState of ['current', 'retained']) {
+    const data = sampleWithDetails();
+    const [row] = data.projection.rows;
+    const [account] = row.accounts;
+    const weekly = { ...account.windows[0], id: 'weekly', role: 'weekly', current: true, full: false,
+      remainingPercent: 15, observedAt, validUntil: expiresAt, resetsAt: expiresAt, displayUntil: expiresAt };
+    Object.assign(row, { state: 'fresh', consent: 'allowed', expiresAt: null });
+    // The reply five minutes later brought the account up to date without this window.
+    Object.assign(account, { valueState, observedAt: refreshedAt, freshUntil: expiresAt, windows: [weekly] });
+    const id = 'a'.repeat(32);
+    data.projection.unread = { records: [{ id, source: row.id, subscriptionRef: account.subscriptionRef,
+      windowId: weekly.id, severity: 'critical', expiresAt }] };
+    const item = cautionItems(data, Date.parse(refreshedAt), 25, undefined, true).find(item => item.unreadID === id);
+    assert.equal(item.at, Date.parse(observedAt), valueState);
+  }
+});
+
 test('#4632 the retained forecast shows the weekly reading and last successful time in both languages', () => {
   const clock = after(5, SEEN_0920);
   const now = Date.parse(clock);
