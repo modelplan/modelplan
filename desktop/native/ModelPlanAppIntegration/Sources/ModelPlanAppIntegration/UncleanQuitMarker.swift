@@ -7,8 +7,8 @@ import ModelPlanSettings
 /// launch, in the same boot session, the last run ended without a normal quit. The new launch replaces it, so one
 /// crash asks at most once. Nothing about the crash is read or stored here.
 /// A normal quit also leaves its time, and the next launch writes down for its engine that the app was closed from then
-/// until the launch (#4574). The engine cannot tell this itself: the app stops it for a locked or sleeping screen and can quit before it starts
-/// another one.
+/// until the launch (#4574). The engine cannot tell this itself: the app stops it for a locked or sleeping screen and
+/// can quit before it starts another one.
 public struct UncleanQuitMarker {
     struct Record: Codable, Equatable { var launched: Double; var boot: Double? }
     public let url: URL
