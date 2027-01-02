@@ -118,7 +118,7 @@ func TestQuotaShowsUncappedMonthlyCredits(t *testing.T) {
 	} {
 		var out bytes.Buffer
 		Style{T: tc.lang}.Quota(&out, quota.Report{Accounts: []quota.Account{{
-			Source: "codex", Windows: []quota.Window{{Kind: "monthly", Limit: "credits", UsedUSD: &amount}},
+			Source: "codex", Windows: []quota.Window{{Kind: "monthly", Limit: "credits", UsedCredits: &amount}},
 		}}})
 		if !strings.Contains(out.String(), "\n"+tc.want+"\n") {
 			t.Errorf("want standalone line %q, got %q", tc.want, out.String())

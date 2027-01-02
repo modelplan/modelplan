@@ -1,19 +1,16 @@
 // SPDX-License-Identifier: MIT
-import { alertsClose, alertsCloseEmpty, alertsEmpty, alertsNewUnread, alertsNone, alertsUnread,
-  alertsUpdateAvailable, alertsViewUpdate } from '../../../generated/catalogue.js';
+import { alertsClose, alertsCloseEmpty, alertsEmpty, alertsNewUnread, alertsNone } from '../../../generated/catalogue.js';
 
 function alerts(locale: 'en' | 'zh-CN') {
   return {
     none: alertsNone(locale), close: alertsClose(locale), hide: alertsCloseEmpty(locale),
-    newUnread: alertsNewUnread(locale), noReminders: alertsEmpty(locale), unreadStatus: alertsUnread(locale),
-    updateAvailable: alertsUpdateAvailable(locale), viewUpdate: alertsViewUpdate(locale),
+    newUnread: alertsNewUnread(locale), noReminders: alertsEmpty(locale),
   };
 }
 
 export const teReminderWords = {
   en: {
-    ...alerts('en'), unread: "{n} unread", allRead: "All read",
-    retry: 'Retry',
+    ...alerts('en'), unread: "{n} unread", allRead: "All read", retry: 'Retry',
     yesterday: "Yesterday", remaining: "{window} quota down to {pct}%",
     runOut: "{window} runs out ~{time}", runOutLead: "At this pace, ", runOutGap: "", usedUp: "{window} used up",
     cantRead: "{name} can't be read", lastOk: " · last ok {time}",
@@ -26,8 +23,7 @@ export const teReminderWords = {
     tentative: " (tentative)", separator: " · ", spokenSeparator: ", ",
   },
   "zh-CN": {
-    ...alerts('zh-CN'), unread: "{n} 条未读", allRead: "全部已读",
-    retry: '重试',
+    ...alerts('zh-CN'), unread: "{n} 条未读", allRead: "全部已读", retry: '重试',
     yesterday: "昨天", remaining: "{window}只剩 {pct}%",
     runOut: "{window}约 {time} 用完", runOutLead: "按当前速度，", runOutGap: " ", usedUp: "{window}已用完",
     cantRead: "{name} 读不到", lastOk: " · 上次成功 {time}",

@@ -5,6 +5,7 @@ import { HOUR, effectiveReset, noticesFor, tapeFacts, tapeSpan, unavailable, typ
 import { sharedKeySuffix } from './quota-events.js';
 import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
+import { calendarToday } from '../../generated/catalogue.js';
 import { providerCatalogue } from '../../generated/providers.js';
 import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
@@ -27,7 +28,8 @@ export function tapeEventTime(locale: 'en' | 'zh-CN', at: number, now: number, e
   const clock = date.toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const days = dayOffset(now, at);
   if (days === 0 && !dateOnly) return { text: clock, dated: false };
-  const day = Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
+  // #4288: the seventh day ahead bears today's weekday too.
+  const day = days === 0 ? calendarToday(locale) : Math.abs(days) <= 6 ? date.toLocaleDateString(locale, { weekday }) :
     teEventMonthDay[locale](date);
   // #2702: a date-only announcement has a day and no clock (its midnight is only a place on the band).
   if (dateOnly) return { text: day, dated: true };
@@ -226,11 +228,11 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
   const readFailed = (row: QuotaRow) => row.failed || row.stale && lastReadFailed(row.account);
   // #2988: a window with no value draws no strip beside ones that have one. After a failed read its lane says why.
   const valued = selected && readFailed(selected) ? [] : selected?.windows.filter(window => window.remaining !== null) ?? [];
-  const drawable = valued.length ? valued : selected?.windows;
+  const drawable = valued.length ? valued : selected?.windows.filter(window => window.wire.usedCredits == null);
   const selectedWindows = drawable?.filter(window => !month || (window.wire.durationSeconds ?? Infinity) >= DAY / 1000);
   // `name` stays language-free for a held note (CKP-10).
   const lanes = (selected && selectedWindows ? selectedWindows.map(window => ({ row: selected, name: window.wire.label, windows: [window] })) :
-    rows.map(row => ({ row, name: row.row.name, windows: row.windows.filter(planWide) })));
+    rows.map(row => ({ row, name: row.row.name, windows: row.windows.filter(window => planWide(window) && window.wire.usedCredits == null) })));
   if (month && selected && !selectedWindows?.length) lanes.push({ row: selected, name: selected.row.name, windows: [] });
   // #2710: what the strip says in text: rows whose peak rules are missing, and the hours of the hatching drawn.
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
@@ -307,10 +309,14 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
     // #2837: a failed read keeps the lane of the value its row still shows. With no such value the lane says so.
     // Thirty days of a subscription with only shorter windows has one lane for all of them, so all of them count there.
     const shown = month && selected && !selectedWindows?.length ? row.windows : laneWindows;
-    const lastValue = shown.some(window => window.remaining !== null) ||
+    const hasAmount = row.windows.some(window => window.wire.usedCredits != null);
+    const lastValue = hasAmount || shown.some(window => window.remaining !== null) ||
       (row.account?.kind === 'api' && typeof row.account.credits?.balance === 'number');
     const failedRead = readFailed(row), unread = failedRead && !row.consent && !lastValue;
-    const retained = !row.consent && (failedRead ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
+    // An amount keeps the reading and its age, but supplies no availability to shade.
+    const amountOnly = hasAmount && !shown.some(window => window.remaining !== null || window.wire.mcpRemaining != null);
+    const retained = !row.consent && !amountOnly &&
+      (failedRead ? lastValue : row.stale || (!windows.length && laneWindows.some(window => window.stale)));
     // The approved design hatches today and seven days only: on thirty days a peak window is too narrow to read.
     // A peak is published, not read: the lane keeps it while it draws availability and on the grey band of an old or failed reading.
     const hatched = range !== '30d' && row.account && (retained || row.display.readingUsable && row.windows.some(window => window.remaining !== null));

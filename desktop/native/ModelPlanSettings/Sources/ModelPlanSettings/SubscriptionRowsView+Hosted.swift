@@ -100,8 +100,14 @@ extension SubscriptionRowsView {
             || (row.section == .notInstalled && offered != nil)
         // Only added subscriptions have a visibility switch. Dismissing a tool alone need not pause reading.
         let hidden = row.position != nil && !row.visible
-        let line = hidden ? SettingsText.hiddenReadingPaused : capability?.line ?? (showStatus ? row.status : nil)
-        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) } : line
+        var line = hidden ? SettingsText.hiddenReadingPaused : capability?.line ?? (showStatus ? row.status : nil)
+        // When the field replaces the action button, keep the recovery step beside the cause.
+        if !hidden, row.causeCode == "key_removal_unfinished", offered == nil, let cause = line {
+            let step = ReaderKeyStatus.removalStep
+            line = .init(cause.english + " · " + step.english, cause.chinese + " · " + step.chinese)
+        }
+        let reason = item?.needsInspection == true ? item?.notice.map { SettingsText($0, $0) }
+            : line.map { hidden ? $0 : statusLine($0, for: row) }
         // A paused row says what stopped its last try, so that step stands first on the closed row, before the retry.
         var causeFix: ConnectionButton?
         if row.isNeverRead, item?.needsInspection != true, item?.pending != true, item?.actions.contains("restore") != true,

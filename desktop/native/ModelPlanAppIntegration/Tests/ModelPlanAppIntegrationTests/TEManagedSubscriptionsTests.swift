@@ -27,8 +27,12 @@ import ModelPlanWire
     }
 
     func close() {
-        if let sheet = window.attachedSheet { window.endSheet(sheet, returnCode: .cancel) }
+        if let sheet = window.attachedSheet {
+            window.endSheet(sheet, returnCode: .cancel)
+            sheet.orderOut(nil)
+        }
         preview.hide()
+        window.close()
     }
 
     func views(_ view: NSView) -> [NSView] { [view] + view.subviews.flatMap(views) }
@@ -533,15 +537,16 @@ final class TEManagedSubscriptionsTests: XCTestCase {
             let page = try SubscriptionPage(manager, entry: entry, update: { updates += 1 })
             defer { page.close() }
             let id = "0000000000000011"
-            func fail(_ code: String, updater: Bool = true) {
+            func fail(_ code: String, updater: Bool = true, tool: String = "codex") {
                 var context = manager.editor.context
                 context.capabilities.updateServiceAvailable = updater
                 // The engine reports this detection block outside the reader failure table.
                 let cause: ReaderCause = code == "update_required"
                     ? .init(code: code, kind: .notApplicable, reason: .init("Update ModelPlan to read this", "更新 ModelPlan 后才能读取"))
-                    : .words(code, tool: "codex")
-                context.subscriptions = [.init(id: id, name: .init("Codex", "Codex"), source: .unavailable,
-                                               cause: cause, tool: "codex", readRoute: .runtimeRpc)]
+                    : .words(code, tool: tool)
+                let name = tool == "kiro" ? "Kiro" : "Codex"
+                context.subscriptions = [.init(id: id, name: .init(name, name), source: .unavailable,
+                                               cause: cause, tool: tool, readRoute: .runtimeRpc)]
                 manager.editor.update(context: context)
             }
             fail("file_unreadable")
@@ -556,6 +561,17 @@ final class TEManagedSubscriptionsTests: XCTestCase {
                 try page.press("update." + id)
             }
             XCTAssertEqual(updates, 3)
+            for (tool, code) in [("kiro", "schema_changed"), ("codex", "parse_error")] {
+                fail(code, updater: false, tool: tool)
+                let step = language == .english ? "Update ModelPlan" : "更新 ModelPlan"
+                let status = try XCTUnwrap(page.find("subscriptions.status." + id) as? NSTextField)
+                XCTAssertTrue(status.stringValue.hasSuffix(step), status.stringValue)
+                XCTAssertFalse(status.stringValue.contains(SubscriptionCapabilities.checkUpdate.value(language)))
+                XCTAssertNil(page.find("subscriptions.update." + id))
+                XCTAssertNil(page.find("subscriptions.fix." + id))
+                fail(code, tool: tool)
+                XCTAssertNotNil(page.find("subscriptions.update." + id))
+            }
             for cause in ["network", "timeout", "not_signed_in", "login_expired"] {
                 fail(cause)
                 // A fix that is itself Retry is the one button; a named fix keeps Retry beside it.

@@ -161,31 +161,52 @@ test('#4632 the capture fixtures carry the retained reminder and the running ses
   }
 });
 
-test('#4224 the opening list and the update button use the table in both languages', () => {
+test('#4224 a format failure offers one check only when the updater has no known offer', () => {
+  const clock = after(5, SEEN_0920);
+  const now = Date.parse(clock);
+  const tool = sub('codex', { windows: [win('week', { left: 70 })], observed: SEEN_0920, failure: 'schema_changed' });
+  const data = withQuotaDisplay(scene([tool], { now: clock }).data);
+  for (const locale of LOCALES) {
+    const key = { dataset: {}, setAttribute() {}, querySelector: () => null };
+    const c = { root: { dataset: {} }, active: true, alerts: true, appearance: { ...appearance, locale, teCanUpdate: true },
+      text: name => teCopy[locale][name], get: () => key, legends: new Map(), rows: quotaRows(data, now), model: { data },
+      redBelow: 25, shortTime: at => new Date(at).toISOString().slice(11, 16) };
+    const render = () => remindersHTML(c, paintReminderKey(c, now), now, []);
+    const check = render();
+    assert.ok(check.includes(wordsOf(readTable('alerts'), 'alerts-format-failed', locale)[0]));
+    assert.match(check, /data-act="update"/);
+    assert.doesNotMatch(check, /data-act="reminder-settings"/);
+    c.updateAvailable = true;
+    assert.match(render(), /data-act="reminder-settings"/);
+    assert.doesNotMatch(render(), /data-act="update"/);
+    c.updateAvailable = false;
+    c.appearance.teCanUpdate = false;
+    assert.match(render(), /data-act="reminder-settings"/);
+    assert.doesNotMatch(render(), /data-act="update"/);
+  }
+});
+
+test('#4224 the closing hint follows the unread count in both languages', () => {
   const table = readTable('alerts');
-  const id = '00000000-0000-4000-8000-000000000123';
   for (const locale of LOCALES) {
     const words = name => wordsOf(table, name, locale);
-    const [title, button] = words('alerts-update-available');
-    const c = { alerts: true, appearance: { ...appearance, locale, teUpdateReminder: id, teUpdateVersion: '1.0',
-      teUpdateSummary: 'A & B', teCanUpdate: true }, text: key => teCopy[locale][key] };
-    const view = { reminders: [], unreadCount: 1, unreadLabel: '1' };
+    const c = { alerts: true, appearance: { ...appearance, locale }, text: key => teCopy[locale][key] };
+    const id = 'a'.repeat(32);
+    const row = { sentence: 'Weekly', unreadID: id, level: 'red', linkEnd: 0, forecast: false };
+    const view = { reminders: [row], unreadCount: 1, unreadLabel: '1' };
     const html = remindersHTML(c, view, 0, []);
-    for (const word of [...words('alerts-open'), title, button]) assert.ok(html.includes(word), word);
-    assert.match(html, /1\.0 · A &amp; B/);
-    assert.equal(html.match(/<button/g).length, 1);
+    for (const word of words('alerts-open')) assert.ok(html.includes(word), word);
     assert.deepEqual(c.openedAlertIDs, [id]);
-    c.appearance.teUpdateRead = true;
+    row.unreadID = undefined;
     const read = remindersHTML(c, { ...view, unreadCount: 0 }, 0, []);
     assert.ok(read.includes(locale === 'en' ? 'All read' : '全部已读'));
     assert.ok(read.includes(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起'));
     assert.doesNotMatch(read, /te-alert-note/);
     assert.ok(!read.includes(words('alerts-open')[0]));
-    c.appearance.teUpdateRead = false;
-    c.appearance.teCanUpdate = false;
-    assert.doesNotMatch(remindersHTML(c, view, 0, []), /<button/);
-    c.appearance.teUpdateReminder = undefined;
-    assert.ok(remindersHTML(c, { ...view, unreadCount: 0 }, 0, []).includes(words('alerts-empty')[0]));
+    const empty = remindersHTML(c, { ...view, reminders: [], unreadCount: 0 }, 0, []);
+    assert.ok(empty.includes(words('alerts-empty')[0]));
+    assert.ok(empty.includes(locale === 'en' ? 'Press Alerts again to close' : '再按「提醒」收起'));
+    assert.doesNotMatch(empty, /te-alert-note/);
   }
 });
 

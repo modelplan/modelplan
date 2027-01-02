@@ -162,6 +162,7 @@ public struct RequestUsage: Decodable, Sendable {
 
 public struct QuotaWindow: Decodable, Sendable {
     public let usedUsd: Double?
+    public let usedCredits: Double?
     public let limitUsd: Double?
     public let requests: RequestUsage?
     public let unknownReason: String?

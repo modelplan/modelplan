@@ -195,6 +195,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -372,7 +376,80 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Can't reach the service",
+            "zh": "连不上服务"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "errorLastGood",
+            "reason": {
+              "en": "Can't reach the service",
+              "zh": "连不上服务"
+            },
+            "guidance": {
+              "en": "Check the connection; it retries on its own",
+              "zh": "请检查网络，会自动重试"
+            },
+            "cooldownGuidance": {
+              "en": "Check the connection",
+              "zh": "请检查网络"
+            },
+            "actionLabel": {
+              "en": "Read again",
+              "zh": "重新读取"
+            },
+            "keptReason": {
+              "en": "Last good reading 1h ago · cause: Can't reach the service",
+              "zh": "上次成功读取：1 小时前 · 原因：连不上服务"
+            },
+            "legendQuota": {
+              "en": "quota left 34%",
+              "zh": "额度剩 34%"
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 34%",
+              "zh": "Codex · 上次读数 · 剩余 34%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 66% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Codex · 已用 66% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 66%",
+              "zh": "Codex · 上次读数 · 已用 66%"
+            },
+            "conclusion": {
+              "en": "Weekly was 34%",
+              "zh": "周额度上次剩 34%"
+            },
+            "basis": {
+              "en": "Can't reach the service · last ok 09:20",
+              "zh": "连不上服务 · 上次成功 09:20"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 34% · Can't reach the service · Check the connection; it retries on its own",
+              "zh": "Codex · 剩余 34% · 连不上服务 · 请检查网络，会自动重试"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -383,6 +460,26 @@
             },
             "windows": [
               {
+                "hover": {
+                  "age": {
+                    "en": "last 09:20",
+                    "zh": "上次 09:20"
+                  },
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "34%",
+                    "zh": "34%"
+                  },
+                  "detail": {
+                    "en": "in 4d",
+                    "zh": "4天后"
+                  }
+                },
+                "remainingFraction": 0.34,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"

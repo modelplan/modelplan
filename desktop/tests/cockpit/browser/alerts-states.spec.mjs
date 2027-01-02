@@ -196,10 +196,13 @@ const STATES = {
       for (const options of [update(true), { appearance: { teCanUpdate: false } }]) {
         await openList(d, formatFailed(), options);
         await expect(item(d, 'Codex').locator('[data-act=update]')).toHaveCount(0);
+        await expect(item(d, 'Codex').locator('[data-act=reminder-settings]')).toHaveCount(1);
       }
     }),
     check('the check for updates', async d => {
       await openList(d, formatFailed(), { appearance: { teCanUpdate: true } });
+      await expect(item(d, 'Codex').locator('button')).toHaveCount(1);
+      await expect(item(d, 'Codex').locator('[data-act=reminder-settings]')).toHaveCount(0);
       await expect(item(d, 'Codex').locator('button').filter({ hasText: words('alerts-format-failed', d.locale)[0] }))
         .toHaveCount(1, { timeout: 1000 });
     }),

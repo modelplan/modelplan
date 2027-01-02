@@ -103,7 +103,7 @@ public struct MainScreenPresentation: Equatable, Sendable {
                 }
                 slots[0]=option("destinations.mode",nav.location.destinationsMode == .projects ? "proj":"time")
                 slots[1]=nav.location.destinationsMode == .projects ? option("destinations.days",nav.location.projectPeriod == .days7 ? "7":"30"):
-                    option("destinations.time",nav.location.timelineRange == .today ? "today":"7d")
+                    option("destinations.time",nav.location.timelineRange.optionValue)
                 slots[2] = .blank
             } else{destinations=nil}
             if payload == nil,let content=nav.sourced?.content,case .session(let id)=content,let data=controller.pages.first(where:{$0.page == .destinations})?.destinations,

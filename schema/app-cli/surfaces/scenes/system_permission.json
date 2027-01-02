@@ -138,6 +138,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -257,7 +261,75 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "No permission to read",
+            "zh": "没有读取权限"
+          },
           "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "guidance": {
+              "en": "System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "No permission to read",
+              "zh": "没有读取权限"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading",
+              "zh": "Codex · 上次读数"
+            },
+            "conclusion": {
+              "en": "? No permission to read · last ok 12/12",
+              "zh": "? 没有读取权限 · 上次成功 12/12"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "Codex · No permission to read · System Settings › Privacy \u0026 Security › Full Disk Access › ModelPlan",
+              "zh": "Codex · 没有读取权限 · 系统设置 › 隐私与安全性 › 完全磁盘访问 › 打开 ModelPlan"
+            },
             "name": {
               "en": "Codex",
               "zh": "Codex"

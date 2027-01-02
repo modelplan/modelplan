@@ -407,8 +407,26 @@ extension G1SettingsJourneys {
                                      "text": ["en": "Showing the last reading", "zh": "显示的是上次读到的数"]]
                 rows[0]["nextStep"] = ["action": "refresh", "text": ["en": "Refresh", "zh": "刷新"],
                                        "availableAt": NSNull(), "disabledReason": NSNull()]
+                // The Deck reads Go's verdict and nothing else (#4164). The -kept states keep a reading through a
+                // failed read that asks nothing of the user: Go calls it old and not one to count on.
+                if area.contains("-kept") {
+                    var accounts = try XCTUnwrap(rows[0]["accounts"] as? [[String: Any]])
+                    let window = try XCTUnwrap((accounts.first?["windows"] as? [[String: Any]])?.first?["id"] as? String)
+                    accounts[0]["quotaDisplay"] = [[
+                        "state": "stale", "available": false, "payAsYouGo": false, "readingUsable": false,
+                        "order": "000000000000000066.00", "limitingWindowId": window, "tightestWindowId": window,
+                        "cells": [[String: String](), ["windowId": window]], "windows": [["id": window, "state": "stale"]],
+                        "availabilityNotice": ["priority": 2, "heading": ["en": "Quota availability is unknown",
+                                                                          "zh": "暂不清楚哪些订阅可用"]]
+                    ] as [String: Any]]
+                    rows[0]["accounts"] = accounts
+                }
             }
-            if !kept {
+            // A supplied snapshot can have a live or retained reading on any of the unread routes.
+            let hasReading = given?.projection.rows.contains { row in
+                row.accounts.contains { $0.valueState == .current || $0.valueState == .retained }
+            } == true
+            if !kept && !hasReading {
                 // A previously known subscription with no surviving reading still owns a key on the Deck.
                 let row = try XCTUnwrap(rows.first)
                 var failure = try XCTUnwrap(row["reason"] as? [String: Any])
@@ -512,19 +530,28 @@ extension G1SettingsJourneys {
         data.removeValue(forKey: "details")
         data.removeValue(forKey: "history")
         var subscriptions: [[String: Any]] = []
+        var cardDetails: [[String: Any]] = []
         for row in rows {
             for account in try XCTUnwrap(row["accounts"] as? [[String: Any]]) {
                 if let ref = account["subscriptionRef"] as? String {
                     let tool = try XCTUnwrap(row["id"] as? String)
                     let member: [String: Any] = ["tool": tool, "account": account]
                     subscriptions.append(["subscriptionRef": ref, "accounts": [member]])
+                    // The Deck reads banked resets from the verified subscription details.
+                    if given != nil, let cards = account["resetCards"] as? [String: Any] {
+                        cardDetails.append(["subscriptionRef": ref, "resetCards": cards, "today": [], "resetCounts": []])
+                    }
                 }
             }
         }
         data["subscriptions"] = subscriptions
+        if !cardDetails.isEmpty {
+            data["details"] = ["version": 1, "sources": [], "subscriptions": cardDetails, "sessions": [],
+                               "sessionCoverage": "synthetic", "resetEvents": [], "alerts": []] as [String: Any]
+        }
         let result = try WireDecoder.decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: data))
         XCTAssertEqual(result.projection.invalidRowCount, 0)
-        XCTAssertEqual(result.projection.rows.count, quotaRows == nil ? 1 : rows.count)
+        XCTAssertEqual(result.projection.rows.count, given?.projection.rows.count ?? (quotaRows == nil ? 1 : rows.count))
         if area.hasPrefix("mcp-") {
             XCTAssertEqual(result.projection.rows.first?.accounts.first?.windows.count, 3)
         }
@@ -1010,11 +1037,15 @@ extension G1SettingsJourneys {
                 check('mark lane', lane);
                 const heading = document.querySelector('.te-quota-conclusion');
                 const announced = heading?.querySelector('[data-announced]');
-                const expected = '\(locale == "en-US" ? "announced reset Wed (unconfirmed)" : "官方公告 周三 重置（待确认）")';
+                const expected = '\(locale == "en-US" ? "announced reset today (unconfirmed)" : "官方公告 今天 重置（待确认）")';
                 check('announced text: ' + announced?.textContent, announced?.textContent === expected);
                 check('lane name in heading', label && heading?.textContent.includes(label.textContent.trim()));
                 check('heading width ' + heading?.scrollWidth + '/' + heading?.clientWidth,
                       heading && heading.scrollWidth <= heading.clientWidth);
+                const keys = document.querySelector('.te-tape-event-controls');
+                check('one line clear of the keys', heading && keys && announced &&
+                      heading.getBoundingClientRect().right <= keys.getBoundingClientRect().left &&
+                      announced.getClientRects().length === 1);
                 check('reset tick (.te-tape-reset)', tape?.querySelector('.te-tape-reset'));
                 check('mark day 30', new Date(Number(mark?.dataset.tapeEvent)).getDate() === 30);
                 const line = tape?.querySelector('.te-tape-now');
@@ -1178,11 +1209,14 @@ extension G1SettingsJourneys {
             case "option-rejected-kept": action = "retry"
             default: action = area.hasSuffix("-no-updater") ? "subscriptions" : "update"
             }
+            let stepShown = true
+            let manualStep = locale == "en-US" ? "Update ModelPlan" : "更新 ModelPlan"
             try await waitDOM("""
                 (() => {
                     const panel = document.querySelector('.te-lower');
-                    if (!panel?.querySelector('h2') || !panel.querySelector('p') || panel.querySelector('.te-badge, .te-muted')) return false;
+                    if (!panel?.querySelector('h2') || !!panel.querySelector('p') !== \(stepShown) || panel.querySelector('.te-badge, .te-muted')) return false;
                     const buttons = panel.querySelectorAll('button');
+                    if ('\(action)' === 'subscriptions' && panel.querySelector('p')?.textContent !== '\(manualStep)') return false;
                     if ('\(action)' === 'retry' && buttons[0]?.textContent !== '\(locale == "en-US" ? "Retry now" : "现在重试")') return false;
                     return '\(action)' ? buttons.length === 1 && buttons[0].dataset.act === '\(action)' : buttons.length === 0;
                 })()
@@ -1193,9 +1227,14 @@ extension G1SettingsJourneys {
             try await press("key-sub-1")
             // The empty-state page also has a heading and a button, so Kiro waits for its own cause.
             let heading = area.hasPrefix("kiro-") ? "h2.te-update-cause" : "h2"
-            let control = area.hasPrefix("unread-retired")
+            var control = area.hasPrefix("unread-retired")
                 ? "!!document.querySelector('.te-lower p') && !document.querySelector('.te-lower [data-act=retry]')"
                 : "!!document.querySelector('[data-primary]')"
+            if area == "kiro-format-no-updater" {
+                let step = locale == "en-US" ? "Update ModelPlan" : "更新 ModelPlan"
+                control += " && document.querySelector('.te-lower p:not(.te-muted)')?.textContent === '\(step)'"
+                control += " && document.querySelectorAll('.te-lower button').length === 1 && !!document.querySelector('.te-lower [data-act=subscriptions]')"
+            }
             try await waitDOM("!!document.querySelector('[data-role=te-screen] \(heading)') && \(control)")
             images.append(try await image("deck-" + area))
         case let name where name.hasPrefix("mcp-"):

@@ -1,0 +1,462 @@
+{
+  "name": "key_removal_lost",
+  "projection": {
+    "rowsVersion": 1,
+    "consentGeneration": 0,
+    "rows": [
+      {
+        "id": "zai",
+        "kind": "tool",
+        "order": 7,
+        "name": {
+          "en": "ZCode / GLM",
+          "zh": "ZCode / GLM"
+        },
+        "vendorKey": "glm",
+        "surfaces": [
+          "dock",
+          "menu",
+          "settings"
+        ],
+        "consent": "allowed",
+        "state": "needs_action",
+        "reason": {
+          "code": "key_removal_unfinished",
+          "class": "user_must_act",
+          "text": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          }
+        },
+        "nextStep": {
+          "action": "open_settings_consent",
+          "text": {
+            "en": "Paste it again, or remove it",
+            "zh": "重新粘贴或移除"
+          }
+        },
+        "accounts": [
+          {
+            "route": "unknown",
+            "subscriptionRef": null,
+            "accountLocator": null,
+            "plan": {
+              "id": "unknown"
+            },
+            "beta": false,
+            "credits": null,
+            "valueState": "none",
+            "observedAt": null,
+            "freshUntil": null,
+            "lastFailure": {
+              "code": "key_removal_unfinished",
+              "at": "2026-12-15T02:29:00Z",
+              "class": "user_must_act",
+              "text": {
+                "en": "Key removal did not finish",
+                "zh": "密钥移除未完成"
+              },
+              "action": "open_settings_consent",
+              "nextStep": {
+                "en": "Paste it again, or remove it",
+                "zh": "重新粘贴或移除"
+              }
+            },
+            "windows": [],
+            "quotaDisplay": [
+              {
+                "state": "failed",
+                "available": false,
+                "payAsYouGo": false,
+                "readingUsable": false,
+                "order": "000000000000000000.00",
+                "cells": [
+                  {},
+                  {}
+                ],
+                "windows": [],
+                "availabilityNotice": {
+                  "priority": 2,
+                  "heading": {
+                    "en": "Quota availability is unknown",
+                    "zh": "暂不清楚哪些订阅可用"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "expiresAt": null,
+        "stateAfterExpiry": null
+      }
+    ],
+    "rowsSummary": {
+      "state": "ok",
+      "reason": {
+        "code": "ok",
+        "text": {
+          "en": "Readings and actions are available",
+          "zh": "读数或操作可用"
+        }
+      },
+      "text": {
+        "en": "Readings and actions are available",
+        "zh": "读数或操作可用"
+      },
+      "nextStep": null
+    }
+  },
+  "surfaces": {
+    "glance": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota · All",
+        "zh": "额度 · 全部"
+      },
+      "range": {
+        "en": "7d",
+        "zh": "7天"
+      },
+      "rangeDays": 7,
+      "columns": {
+        "short": {
+          "en": "",
+          "zh": ""
+        },
+        "long": {
+          "en": "",
+          "zh": ""
+        }
+      },
+      "sentence": {
+        "en": "Nothing can be read now",
+        "zh": "现在都读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
+          "kind": "subscription",
+          "memberId": "zai#unknown",
+          "rowId": "zai",
+          "vendorKey": "glm",
+          "markDimmed": false,
+          "name": {
+            "en": "ZCode / GLM",
+            "zh": "ZCode / GLM"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "",
+            "zh": ""
+          },
+          "labelLong": {
+            "en": "",
+            "zh": ""
+          },
+          "value": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "recovery": {
+            "en": "Paste it again, or remove it",
+            "zh": "重新粘贴或移除"
+          },
+          "mark": "question",
+          "emphasis": "value",
+          "peak": false,
+          "spoken": {
+            "en": "ZCode / GLM, Key removal did not finish · Paste it again, or remove it, Return opens the Deck on it",
+            "zh": "ZCode / GLM，密钥移除未完成 · 重新粘贴或移除，按回车打开完整面板并选中"
+          },
+          "tooltip": {
+            "en": "Key removal did not finish · Paste it again, or remove it",
+            "zh": "密钥移除未完成 · 重新粘贴或移除"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": [
+        {
+          "label": {
+            "en": "now",
+            "zh": "今"
+          }
+        },
+        {
+          "at": "2026-12-16T04:00:00Z",
+          "label": {
+            "en": "Wed",
+            "zh": "三"
+          }
+        },
+        {
+          "at": "2026-12-17T04:00:00Z",
+          "label": {
+            "en": "Thu",
+            "zh": "四"
+          }
+        },
+        {
+          "at": "2026-12-18T04:00:00Z",
+          "label": {
+            "en": "Fri",
+            "zh": "五"
+          }
+        },
+        {
+          "at": "2026-12-19T04:00:00Z",
+          "label": {
+            "en": "Sat",
+            "zh": "六"
+          }
+        },
+        {
+          "at": "2026-12-20T04:00:00Z",
+          "label": {
+            "en": "Sun",
+            "zh": "日"
+          }
+        },
+        {
+          "at": "2026-12-21T04:00:00Z",
+          "label": {
+            "en": "Mon",
+            "zh": "一"
+          }
+        }
+      ],
+      "lanes": []
+    },
+    "widget": {
+      "state": "unreadable",
+      "title": {
+        "en": "Quota Bar",
+        "zh": "额度条"
+      },
+      "range": {
+        "en": "",
+        "zh": ""
+      },
+      "sentence": {
+        "en": "ZCode / GLM unreadable",
+        "zh": "ZCode / GLM 读不到"
+      },
+      "note": {
+        "en": "",
+        "zh": ""
+      },
+      "rows": [
+        {
+          "reason": {
+            "en": "Key removal did not finish",
+            "zh": "密钥移除未完成"
+          },
+          "card": {
+            "headerAge": {
+              "en": "",
+              "zh": ""
+            },
+            "heldNote": {
+              "en": "Last known reading",
+              "zh": "上次读数"
+            },
+            "readingState": "error",
+            "reason": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "guidance": {
+              "en": "Paste it again, or remove it",
+              "zh": "重新粘贴或移除"
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "legendQuota": {
+              "en": "",
+              "zh": ""
+            },
+            "legendTime": {
+              "en": "",
+              "zh": ""
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": true,
+            "dimmedHeadline": false,
+            "wrapBasis": true,
+            "heldMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "usedMenuLine": {
+              "en": "ZCode / GLM · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 密钥移除未完成 · 重新粘贴或移除"
+            },
+            "heldUsedMenuLine": {
+              "en": "ZCode / GLM · Last reading",
+              "zh": "ZCode / GLM · 上次读数"
+            },
+            "conclusion": {
+              "en": "? Key removal did not finish",
+              "zh": "? 密钥移除未完成"
+            },
+            "basis": {
+              "en": "",
+              "zh": ""
+            },
+            "menuLine": {
+              "en": "ZCode / GLM · Key removal did not finish · Paste it again, or remove it",
+              "zh": "ZCode / GLM · 密钥移除未完成 · 重新粘贴或移除"
+            },
+            "name": {
+              "en": "ZCode / GLM",
+              "zh": "ZCode / GLM"
+            },
+            "plan": {
+              "en": "",
+              "zh": ""
+            },
+            "windows": [],
+            "lastOk": {
+              "en": "",
+              "zh": ""
+            },
+            "cause": {
+              "en": "Key removal did not finish",
+              "zh": "密钥移除未完成"
+            },
+            "nextStep": {
+              "en": "Paste it again, or remove it",
+              "zh": "重新粘贴或移除"
+            },
+            "today": {
+              "en": "",
+              "zh": ""
+            },
+            "sevenDays": {
+              "en": "",
+              "zh": ""
+            },
+            "balance": {
+              "en": "",
+              "zh": ""
+            },
+            "resetEvent": {
+              "en": "",
+              "zh": ""
+            }
+          },
+          "speech": {
+            "name": {
+              "en": "ZCode / GLM",
+              "zh": "ZCode / GLM"
+            },
+            "tag": {
+              "en": "",
+              "zh": ""
+            },
+            "window": {
+              "en": "",
+              "zh": ""
+            },
+            "value": {
+              "en": "",
+              "zh": ""
+            },
+            "state": {
+              "en": "quota can't be read",
+              "zh": "读不到额度"
+            },
+            "timing": {
+              "en": "",
+              "zh": ""
+            },
+            "running": {
+              "en": "",
+              "zh": ""
+            },
+            "lastRead": {
+              "en": "can't read",
+              "zh": "读不到"
+            },
+            "nextStep": {
+              "en": "Paste it again, or remove it",
+              "zh": "重新粘贴或移除"
+            }
+          },
+          "kind": "subscription",
+          "memberId": "zai#unknown",
+          "rowId": "zai",
+          "vendorKey": "glm",
+          "markDimmed": true,
+          "name": {
+            "en": "ZCode / GLM",
+            "zh": "ZCode / GLM"
+          },
+          "plan": {
+            "en": "",
+            "zh": ""
+          },
+          "label": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "labelLong": {
+            "en": "No data",
+            "zh": "读不到"
+          },
+          "value": {
+            "en": "—",
+            "zh": "—"
+          },
+          "unit": {
+            "en": "",
+            "zh": ""
+          },
+          "detail": {
+            "en": "",
+            "zh": ""
+          },
+          "mark": "question",
+          "emphasis": "none",
+          "tile": "unreadable",
+          "needsUser": true,
+          "peak": false,
+          "spoken": {
+            "en": "ZCode / GLM, quota can't be read. Paste it again, or remove it. Key removal did not finish",
+            "zh": "ZCode / GLM，读不到额度。重新粘贴或移除。密钥移除未完成"
+          }
+        }
+      ],
+      "restRows": [],
+      "days": []
+    },
+    "nextChangeAt": "2026-12-15T04:00:00Z"
+  }
+}

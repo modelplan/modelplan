@@ -187,9 +187,55 @@ class LogTests(unittest.TestCase):
         self.assertEqual(perf.engine_start_ms(self.LINES), 1250)
         self.assertIsNone(perf.engine_start_ms(self.LINES[:3]))
 
+    def test_startup_trace_separates_the_request_from_delivery(self):
+        lines = [
+            self.LINES[0],
+            "2026-12-23T10:00:00.300Z notice [engine] timing launch stage=engine-handshake uptimeMs=5200",
+            "2026-12-23T10:00:00.400Z notice [engine] timing launch stage=engine-first-rows uptimeMs=5300",
+            self.LINES[-1],
+        ]
+        spawn = perf.datetime.fromisoformat("2026-12-23T10:00:00.100+00:00").timestamp()
+        self.assertEqual(perf.startup_trace(lines, [spawn - 1, spawn + 0.7]), {
+            "engine-handshake": 200, "engine-first-rows": 300, "first-fresh.codex": 1250,
+            "codexRequestWallMs": 700,
+        })
+        self.assertEqual(perf.startup_trace(self.LINES, [spawn - 1]), {"first-fresh.codex": 1250})
+        self.assertEqual(perf.engine_start_ms(lines), 1250)
+
     def test_fresh_line_time(self):
         self.assertIsNone(perf.fresh_at(self.LINES[:2]))
         self.assertAlmostEqual(perf.fresh_at(self.LINES) % 60, 1.25, places=3)
+
+    def test_startup_trace_keeps_the_drawn_row_but_drops_probe_stages(self):
+        lines = [self.LINES[0], self.LINES[-1]]
+        for stage in ("compact-plate-wait-end", "sink.2.1-start", "codex-widget-drawn", "private-account"):
+            lines.append(f"timing launch stage={stage} uptimeMs=6500 sinceStartMs=100")
+        trace = perf.startup_trace(lines, [])
+        self.assertEqual(trace, {"first-fresh.codex": 1250, "codex-widget-drawn": 1500})
+
+    def test_drawn_rows_are_reported_separately_from_the_verdict(self):
+        def launch(rig, home):
+            return 1200, {"first-fresh.codex": 1200, "codex-widget-drawn": 2500}
+
+        with patch.object(perf, "startup_launch", launch), patch.dict(os.environ, GITHUB_SHA="workflow"), \
+                redirect_stdout(io.StringIO()):
+            result = perf.new_result("subject")
+            perf.merge(result, perf.measure_engine_start(None, None))
+        self.assertEqual(result["workflowSHA"], "workflow")
+        self.assertEqual(result["subjectSHA"], "subject")
+        self.assertEqual(result["samples"]["firstCodexReadingMs"], [1200] * 10)
+        self.assertEqual(len(result["samples"]["startupTraceMs"]), 10)
+        self.assertEqual(result["firstCodexReadingMs"], 1200)
+        self.assertEqual(result["samples"]["codexWidgetDrawnMs"], [2500] * 10)
+        self.assertEqual(result["codexWidgetDrawnMs"], 2500)
+        self.assertNotIn("startupComparisons", result)
+        self.assertFalse(perf.failed_keys(result))
+
+    def test_missing_draw_is_not_counted_as_a_fast_draw(self):
+        with patch.object(perf, "startup_launch", return_value=(1200, {})), redirect_stdout(io.StringIO()):
+            result = perf.measure_engine_start(None, None)
+        self.assertEqual(result["samples"]["codexWidgetDrawnMs"], [None] * 10)
+        self.assertNotIn("codexWidgetDrawnMs", result)
 
     def test_a_press_without_a_reading_says_what_followed(self):
         self.assertEqual(perf.after_press(0, []), "0 readings asked after the press, row then: unchanged; Retry: no action logged")

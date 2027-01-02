@@ -118,24 +118,6 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertNil(list(Array(seven.prefix(4)), names: [a: "First"]).more, "four have a line each")
     }
 
-    func testUpdateUsesAboutVersionOnlyAndDoesNotOfferAnUnavailableUpdater() throws {
-        var reminder = AppUpdateReminder()
-        reminder.automaticChecks = true
-        reminder.observe(.available, offer: .init(buildVersion: "9", displayVersion: "1.0.0-beta.9",
-                                                  summary: "New charts", chineseSummary: "新增图表"))
-        let offer = try XCTUnwrap(reminder.alert)
-        XCTAssertEqual(offer.version, "1.0 Beta 9")
-        XCTAssertEqual(offer.chineseVersion, "1.0 测试版 9")
-        XCTAssertEqual(offer.summary, "New charts")
-        XCTAssertEqual(offer.chineseSummary, "新增图表")
-        for chinese in [false, true] {
-            let shown = list([], update: offer, chinese: chinese)
-            XCTAssertFalse(shown.canUpdate)
-            XCTAssertEqual(shown.rows.first?.message, chinese ? "ModelPlan 有新版本 1.0 测试版 9" :
-                "ModelPlan update available 1.0 Beta 9")
-        }
-    }
-
     func testFourLinesAtMostAndTheUpdateFirst() throws {
         let records = try "123456".map { try record($0, a, "weekly", .warning) }
         let offer = UUID()
@@ -147,6 +129,15 @@ final class TEGlanceAlertsTests: XCTestCase {
         XCTAssertEqual(full.ids, records.map(\.id))
         XCTAssertEqual(full.shownIDs, records.prefix(2).map(\.id))
         XCTAssertEqual(full.update, offer)
-        XCTAssertNil(list([], update: TEUpdateAlert(id: offer, read: true)).update, "an offer that was read is no alert")
+        let read = list([], update: TEUpdateAlert(id: offer, read: true, version: "1.0 Beta 9"))
+        XCTAssertNil(read.update, "an offer that was read is no unread alert")
+        XCTAssertEqual(read.count, 0)
+        XCTAssertEqual(read.hint, "Press Alerts again to close")
+        XCTAssertEqual(read.note, "")
+        XCTAssertEqual(read.rows.first?.message, "ModelPlan｜update available 1.0 Beta 9 ›")
+        XCTAssertEqual(read.listedUpdate, offer)
+        let crowded = list(records, update: TEUpdateAlert(id: offer, read: true), names: [a: "First"])
+        XCTAssertEqual(crowded.more, "+4 more")
+        XCTAssertEqual(crowded.shownIDs, records.prefix(2).map(\.id))
     }
 }

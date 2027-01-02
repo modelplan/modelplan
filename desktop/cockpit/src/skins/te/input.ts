@@ -129,7 +129,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'member' || action === 'read-update' || action === 'update' ||
+    (action === 'member' || action === 'update' && !!c.appearance.teCanUpdate && (!!c.appearance.teUpdateReminder || !c.updateAvailable) ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
@@ -305,15 +305,6 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     if (!c.hardware || c.screenPage !== 0) c.preview = null;
     c.more = false;
   }
-  else if (action === 'read-update' && c.alerts && c.appearance.teCanUpdate && c.appearance.teUpdateReminder) {
-    const offer = c.appearance.teUpdateReminder;
-    if (!c.appearance.teUpdateRead) {
-      c.actions.action('teAcknowledgeUpdate', offer);
-      c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== offer) ?? null;
-    }
-    c.actions.action('openSettingsUpdate');
-    return;
-  }
   else if (action === 'dial') c.preview = null;
   else if (c.alerts && (action === 'reminder-retry' || action === 'reminder-settings')) {
     const intent = action === 'reminder-retry' ? 'retryReadings' : 'openSettingsSubscriptions';
@@ -381,7 +372,12 @@ export function act(c: TE, action: string, button?: HTMLElement) {
     closeAlerts(c); c.preview = null; c.more = false;
   }
   else if (action === 'update' && c.appearance.teCanUpdate) {
-    if (!c.alerts || (!c.appearance.teUpdateReminder && !c.updateAvailable)) c.actions.action('teCheckUpdates');
+    const offer = c.appearance.teUpdateReminder;
+    if (c.alerts && offer && !c.appearance.teUpdateRead) {
+      c.actions.action('teAcknowledgeUpdate', offer);
+      c.openedAlertIDs = c.openedAlertIDs?.filter(id => id !== offer) ?? null;
+    }
+    c.actions.action('teCheckUpdates');
   }
   else if (action === 'retry' && selected) c.actions.action('refreshMember', selected.id);
   else if (action === 'chart-more' && c.screenPage === 3) {
@@ -504,10 +500,8 @@ export function keyInput(c: TE, event: TEKey, target: Element) {
     else if (!event.metaKey && !event.altKey && !event.repeat && key === 'l') c.act('alerts');
     else if (event.metaKey || key !== 'enter' && key !== ' ') return;
     else if (!(target instanceof HTMLButtonElement) && !event.repeat && key === 'enter') {
-      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminder-action:not([data-act="read-update"])');
-      const update = c.lower.querySelector<HTMLButtonElement>('[data-act="read-update"]');
-      if (update && !c.appearance.teUpdateRead) c.act('read-update');
-      else if (primary?.dataset.act) c.act(primary.dataset.act);
+      const primary = c.lower.querySelector<HTMLButtonElement>('.te-reminders li:not([data-update-offer][data-unread=false]) .te-reminder-action');
+      if (primary?.dataset.act) c.act(primary.dataset.act);
     } else return; // The focused reminder button handles its own activation.
     event.preventDefault();
     return;
@@ -831,6 +825,10 @@ export function wireInput(c: TE) {
   }, { signal });
   c.root.addEventListener('click', event => {
     if (!event.isTrusted || !(event.target instanceof Element)) return;
+    if (event.target.closest('[data-update-offer]') && !event.target.closest('button')) {
+      if (allowsAction(c, 'update')) c.act('update');
+      return;
+    }
     const button = event.target.closest<HTMLButtonElement>('[data-act]:not([data-lead])') ?? lcdRowKey(c, event.target);
     if (button?.disabled || !button?.dataset.act || !allowsAction(c, button.dataset.act, button)) return;
     // D24 handles pointer selection on down. Keep the button's keyboard and AT click path.

@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"sync"
 	"sync/atomic"
@@ -155,7 +156,7 @@ func NewSharedBackend(config SharedConfig) (*SharedBackend, error) {
 	return b, nil
 }
 func (b *SharedBackend) Capabilities() []string {
-	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityLiveSpeedV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitDisplayCoverageV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1, CapabilityKeySaveUnconfirmedV1}
+	caps := []string{"rows", "consent", "credentials", "diagnostics", "refreshDecisionsV1", CapabilityWindowSources, CapabilityCockpitDetailsV1, CapabilityAccountTodayV1, CapabilityLiveSpeedV1, CapabilityCockpitForecastV1, CapabilityForecastProducerV1, CapabilityCockpitHistoryV1, CapabilityCockpitDisplayCoverageV1, CapabilityCockpitLocalCountsV1, CapabilityCockpitModelsV1, CapabilityCockpitSessionsV1, CapabilityCockpitPeaksV1, CapabilityCockpitPeakCalendarV1, CapabilityCockpitPublicationStateV1, CapabilityCockpitVisibleScopeV1, CapabilityAPIAccountsV1, CapabilityWindowDeadlinesV1, CapabilityQuotaDisplayV1, CapabilityWidgetRefillV1, CapabilityWindowExpiryV1, CapabilityLocalUsageV1, CapabilityLastCauseV1, CapabilityCredentialRecoveryV1, CapabilityPartialGrantV1, CapabilityKeySaveUnconfirmedV1, CapabilityKeyRemovalUnfinishedV1}
 	caps = append(caps, CapabilityCauseFactsV1, CapabilityDisplayMessagesV1, CapabilityDisplayEventsV1, CapabilityQuotaConclusionV1, CapabilityCockpitQuotaDaysV1)
 	if b.config.ResetPublication != nil {
 		caps = append(caps, CapabilityResetEvents, CapabilityResetEventLinksV1, CapabilityResetArrivalsV1)
@@ -224,9 +225,20 @@ func (b *SharedBackend) Get(ctx context.Context) (View, error) {
 	if err := ctx.Err(); err != nil {
 		return View{}, err
 	}
-	b.allowLaterLocalLogs(ctx)
+	// The migration must finish before the view takes its ticket and admission.
+	// Reuse its detection only for this Get and only under the same fence.
+	before := consent.Capture().Fence()
+	seq := b.changeSeq.Load()
+	checked := b.allowLaterLocalLogs(ctx)
 	ticket := takeTicket(b.config.Ticket) // before BuildStable captures the admission
-	result := consent.BuildStable(func(admission consent.Admission) View { return b.buildView(admission, ticket, false) }, func(admission consent.Admission) View { return b.buildView(admission, ticket, true) })
+	result := consent.BuildStable(func(admission consent.Admission) View {
+		if admission.Fence() != before || b.changeSeq.Load() != seq {
+			checked = nil
+		}
+		return b.buildView(admission, ticket, false, checked)
+	}, func(admission consent.Admission) View {
+		return b.buildView(admission, ticket, true, nil)
+	})
 	if ctx.Err() != nil {
 		return View{}, ctx.Err()
 	}
@@ -252,21 +264,23 @@ func (b *SharedBackend) settleDisplay(view *View) {
 // (#924), because the local-log grant's tool record would admit their readers.
 // A failed or stale attempt is retried on the next view; until then buildView keeps the
 // scopes it would close out of the refreshable list.
-func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
+func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) *detect.Report {
 	if b.config.LaterInstalled == nil || b.config.ReadOnly {
-		return
+		return nil
 	}
-	later := b.config.LaterInstalled(b.config.Detect())
+	report := b.config.Detect()
+	later := b.config.LaterInstalled(report)
 	if len(later) == 0 {
-		return
+		return &report
 	}
+	// A later install can result in a grant. Recheck detection after it.
 	admission := consent.Capture()
 	if admission.Mode() == consent.Off {
-		return
+		return nil
 	}
 	state := admission.State()
 	if state.StoreEpoch == "" {
-		return
+		return nil
 	}
 	scopes := consent.AutoLocalLogScopes(state, later)
 	// Upgrade repair (sampling P1 on #955): CLI v0.5.60 allowed the local logs without the
@@ -277,7 +291,7 @@ func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
 	// recorded, the list is empty, so a second run writes nothing.
 	deny := consent.AutoLaterClosedScopes(state, append(append([]string{}, scopes...), consent.LaterLocalLogScopes(state, later)...))
 	if len(scopes) == 0 && len(deny) == 0 {
-		return
+		return nil
 	}
 	request := "d240-local-logs-%d"
 	if len(scopes) == 0 {
@@ -287,6 +301,7 @@ func (b *SharedBackend) allowLaterLocalLogs(ctx context.Context) {
 	// picked up by the watch loop, alongside cleanup owed from earlier launches.
 	_, _ = b.grant(ctx, wire.ConsentGrantParams{RequestID: fmt.Sprintf(request, state.Generation), ExpectStoreEpoch: state.StoreEpoch,
 		ExpectGeneration: state.Generation, TextVersion: consent.TextVersion, Allow: scopes, Deny: deny}, nil)
+	return nil
 }
 
 // withSavedKeys adds what an older key file without an index says (#4291): a tool with a saved key, or with one
@@ -302,16 +317,21 @@ func withSavedKeys(report detect.Report, p quota.Paths, admission consent.Admiss
 	return report, waiting
 }
 
-func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.Ticket, changed bool) View {
+func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.Ticket, changed bool, checked *detect.Report) View {
 	idlework.View()
 	p := withTicket(b.paths(admission), ticket)
-	installed := b.config.Detect()
+	var installed detect.Report
+	later := map[string]bool{}
+	if checked != nil {
+		installed = *checked
+	} else {
+		installed = b.config.Detect()
+		if b.config.LaterInstalled != nil {
+			later = b.config.LaterInstalled(installed)
+		}
+	}
 	detection, waiting := withSavedKeys(installed, p, admission)
 	detected := map[string]bool{}
-	later := map[string]bool{}
-	if b.config.LaterInstalled != nil {
-		later = b.config.LaterInstalled(installed)
-	}
 	in := admission.RowsInput(b.now())
 	in.ReadOnly = b.config.ReadOnly
 	in.Offline = b.config.Offline
@@ -425,6 +445,22 @@ func (b *SharedBackend) buildView(admission consent.Admission, ticket logindex.T
 	}
 	if !changed && admission.Mode() != consent.Off {
 		quota.AddReadBefore(&in, p.Cache)
+		for i, tool := range in.Catalogue {
+			if b.config.ManualKeyPresent == nil || !quota.ManualKeyProvider(tool.ToolID) || !slices.ContainsFunc(in.Consents, func(record rows.ConsentRecord) bool {
+				return record.ToolID == tool.ToolID && record.State == rows.ConsentAllowed
+			}) {
+				continue
+			}
+			// Only an unfinished removal can need a place before the first successful read.
+			unfinished := slices.ContainsFunc(in.Profiles, func(profile rows.ProfileState) bool {
+				return profile.ToolID == tool.ToolID && profile.LastFailure != nil && profile.LastFailure.Code == string(rows.CodeKeyRemovalUnfinished)
+			}) || slices.ContainsFunc(in.Sources, func(source rows.SourceState) bool {
+				return source.ToolID == tool.ToolID && source.ErrorCode == string(rows.CodeKeyRemovalUnfinished)
+			})
+			if unfinished {
+				in.Catalogue[i].SavedKey = b.config.ManualKeyPresent(tool.ToolID)
+			}
+		}
 	}
 	// Implicit local permission becomes a candidate only when a real tool/source
 	// establishes it. A blank home must not acquire phantom Claude/Codex cards.

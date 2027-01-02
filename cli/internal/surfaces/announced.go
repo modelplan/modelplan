@@ -139,8 +139,12 @@ func (b *builder) announcedTime(a announcement) rows.Text {
 	if !a.dateOnly {
 		return b.glanceTime(a.at, false)
 	}
-	local := a.at.In(b.in.Zone)
-	if days := -b.daysSince(a.at); days >= -6 && days <= 6 {
+	local, days := a.at.In(b.in.Zone), -b.daysSince(a.at)
+	switch {
+	case days == 0:
+		// #4288: by its weekday today would read as the same day next week, which the seven days ahead end on.
+		return todayText
+	case days >= -6 && days <= 6:
 		return text("周"+weekdaysZH[local.Weekday()], local.Format("Mon"))
 	}
 	return text(local.Format("1月2日"), local.Format("Jan 2"))

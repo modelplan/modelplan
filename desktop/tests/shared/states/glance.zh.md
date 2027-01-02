@@ -479,7 +479,6 @@
 - 不能出现：A diamond partly covered by the now line or the bar edge
 - 放不下时：Keep all four points visible.
 - 出处：#4288; #4203 #issuecomment-8221256878
-- 代码与设计不同处：no scene yet; the now line and bar edge cover part of the diamond. [differs: native]
 
 ## 39. confirmed-reset
 

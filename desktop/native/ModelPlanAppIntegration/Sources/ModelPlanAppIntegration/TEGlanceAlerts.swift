@@ -24,17 +24,16 @@ struct TEGlanceAlerts: Equatable {
     /// The unread records behind the list, also those that `more` counts.
     let ids: [String]
     let update: UUID?
+    let listedUpdate: UUID?
     let chinese: Bool
-    var canUpdate = false
-
-    /// A count in the last line gives no permission to acknowledge the omitted records.
+    /// A count in the last line does not identify the records behind it.
     var shownIDs: [String] { rows.filter { !$0.memberID.isEmpty }.map(\.id) }
     private var locale: String { chinese ? "zh-CN" : "en" }
 
     var count: Int { ids.count + (update == nil ? 0 : 1) }
     /// The alerts without a line of their own; with the rows they add up to the heading.
     var more: String? {
-        let left = count - rows.count
+        let left = count - rows.count + (listedUpdate != nil && update == nil ? 1 : 0)
         return left <= 0 ? nil : chinese ? "另外 \(left) 条" : "+\(left) more"
     }
     var heading: String {
@@ -53,10 +52,11 @@ struct TEGlanceAlerts: Equatable {
     /// What a row says of a window without a current reading: no old number.
     static func unreadable(chinese: Bool) -> String { chinese ? "现在读不到" : "can't read now" }
 
-    init(rows: [Row], ids: [String], update: UUID?, chinese: Bool) {
+    init(rows: [Row], ids: [String], update: UUID?, listedUpdate: UUID? = nil, chinese: Bool) {
         self.rows = rows
         self.ids = ids
         self.update = update
+        self.listedUpdate = listedUpdate ?? update
         self.chinese = chinese
     }
 
@@ -64,21 +64,17 @@ struct TEGlanceAlerts: Equatable {
     ///   - runOuts: the estimated run-outs by subscription and window.
     ///   - names: what the rows above call each subscription.
     init(records: [WireUnreadRecord], hidden: Set<String>, update: TEUpdateAlert?, inputs: [DockInstrumentInput],
-         runOuts: [String: [String: Date]], names: [String: String], now: Date, chinese: Bool, countsUsed: Bool = false,
-         canUpdate: Bool = false) {
+         runOuts: [String: [String: Date]], names: [String: String], now: Date, chinese: Bool, countsUsed: Bool = false) {
         // A hidden subscription has no row, so it has no alert here either (as in the menu bar).
         let unread = records.filter { !hidden.contains($0.subscriptionRef) }
         let sorted = unread.filter { $0.severity == .critical } + unread.filter { $0.severity != .critical }
         let offer = update.flatMap { $0.read ? nil : $0.id }
         var rows: [Row] = []
-        if let offer, let update {
-            let locale = chinese ? "zh-CN" : "en"
-            let version = chinese ? update.chineseVersion : update.version
-            let message = canUpdate && !version.isEmpty
-                ? WireCatalogue.sentence("alerts.glanceUpdate", locale: locale, params: ["version": version])!
-                : [WireCatalogue.sentence("alerts.updateAvailable", locale: locale)!, version]
-                    .filter { !$0.isEmpty }.joined(separator: " ")
-            rows.append(Row(id: offer.uuidString, memberID: "", name: "", message: message, time: ""))
+        if let update {
+            let language: SettingsLanguage = chinese ? .chinese : .english
+            let line = WireCatalogue.sentence("glance.updateAvailable", locale: language.rawValue,
+                                              params: ["version": update.version]) ?? update.version
+            rows.append(Row(id: update.id.uuidString, memberID: "", name: "", message: line, time: ""))
         }
         for record in sorted {
             let input = inputs.first { $0.id == record.subscriptionRef }
@@ -88,10 +84,10 @@ struct TEGlanceAlerts: Equatable {
             rows.append(Row(id: record.id, memberID: record.subscriptionRef, name: name, message: said.message, time: said.time))
         }
         // One that nobody can name is among the rest.
-        let all = unread.count + (offer == nil ? 0 : 1)
+        let all = unread.count + (update == nil ? 0 : 1)
         let fits = rows.count == all && all <= Self.most
-        self.init(rows: Array(rows.prefix(fits ? Self.most : Self.most - 1)), ids: unread.map(\.id), update: offer, chinese: chinese)
-        self.canUpdate = canUpdate
+        self.init(rows: Array(rows.prefix(fits ? Self.most : Self.most - 1)), ids: unread.map(\.id),
+                  update: offer, listedUpdate: update?.id, chinese: chinese)
     }
 
     private static func say(_ record: WireUnreadRecord, input: DockInstrumentInput?, runOut: Date?, now: Date,

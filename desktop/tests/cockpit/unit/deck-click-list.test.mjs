@@ -39,16 +39,6 @@ test('every action of the TE page has a click-list row or a stated exemption', (
   assert.deepEqual(Object.keys(exempt).filter(action => !actions.has(action)), [], 'an exemption for an action that is gone');
 });
 
-test('#4224 View update acknowledges the offer and opens About with Alerts still open', () => {
-  const scene = list.scenes.find(scene => scene.id === 'alerts/all/update');
-  const row = list.rows.find(row => matches(row, scene) && row.element === 'read-update');
-  assert.deepEqual(row.expect, {
-    host: 'teAcknowledgeUpdate 00000000-0000-4000-8000-000000000123, openSettingsUpdate',
-    panel: 'alerts',
-    'lamp:key-alert': 'orange',
-  });
-});
-
 test('the click list is consistent', () => {
   assert.equal(new Set(list.scenes.map(scene => scene.id)).size, list.scenes.length, 'scene ids are unique');
   for (const row of list.rows) {

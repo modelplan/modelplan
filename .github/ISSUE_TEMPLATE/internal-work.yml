@@ -12,6 +12,12 @@ body:
       label: Done when
     validations: { required: true }
   - type: textarea
+    id: alone
+    attributes:
+      label: Lands alone
+      description: What this part achieves by itself, if no other part follows.
+    validations: { required: true }
+  - type: textarea
     id: design
     attributes:
       label: Design

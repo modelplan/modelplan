@@ -293,6 +293,10 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "kind": "subscription",
           "memberId": "0000000000000001",
           "rowId": "codex",
@@ -567,7 +571,76 @@
       },
       "rows": [
         {
+          "reason": {
+            "en": "Reading available",
+            "zh": "已读到用量"
+          },
           "card": {
+            "headerAge": {
+              "en": "Updated 1 min ago",
+              "zh": "1 分钟前更新"
+            },
+            "heldNote": {
+              "en": "",
+              "zh": ""
+            },
+            "readingState": "ok",
+            "reason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "guidance": {
+              "en": "",
+              "zh": ""
+            },
+            "actionLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "keptReason": {
+              "en": "Reading available",
+              "zh": "已读到用量"
+            },
+            "legendQuota": {
+              "en": "quota left 30%",
+              "zh": "额度剩 30%"
+            },
+            "legendTime": {
+              "en": "time left 61%",
+              "zh": "本周期时间剩 61%"
+            },
+            "stateLabel": {
+              "en": "",
+              "zh": ""
+            },
+            "dimmed": false,
+            "dimmedHeadline": false,
+            "wrapBasis": false,
+            "heldMenuLine": {
+              "en": "Codex · Last reading · Remaining 30%",
+              "zh": "Codex · 上次读数 · 剩余 30%"
+            },
+            "usedMenuLine": {
+              "en": "Codex · Used 70% · Reading available",
+              "zh": "Codex · 已用 70% · 已读到用量"
+            },
+            "heldUsedMenuLine": {
+              "en": "Codex · Last reading · Used 70%",
+              "zh": "Codex · 上次读数 · 已用 70%"
+            },
+            "conclusion": {
+              "en": "! Weekly out ~2 days early",
+              "zh": "! 周额度预计早用完约 2 天"
+            },
+            "basis": {
+              "en": "Back in 4d 7h",
+              "zh": "4天7时后恢复"
+            },
+            "menuLine": {
+              "en": "Codex · Remaining 30% · Reading available",
+              "zh": "Codex · 剩余 30% · 已读到用量"
+            },
+            "mainWindowId": "weekly:604800:main:main",
             "name": {
               "en": "Codex",
               "zh": "Codex"
@@ -578,6 +651,29 @@
             },
             "windows": [
               {
+                "hover": {
+                  "name": {
+                    "en": "Week",
+                    "zh": "周额"
+                  },
+                  "value": {
+                    "en": "30%",
+                    "zh": "30%"
+                  },
+                  "detail": {
+                    "en": "in 4d 7h",
+                    "zh": "4天7时后"
+                  }
+                },
+                "second": {
+                  "kind": "estimate",
+                  "text": {
+                    "en": "est. out in 2d4h",
+                    "zh": "预计 2d4h 后用完"
+                  }
+                },
+                "remainingFraction": 0.3,
+                "windowId": "weekly:604800:main:main",
                 "name": {
                   "en": "Week",
                   "zh": "周"
@@ -743,6 +839,6 @@
       "restRows": [],
       "days": []
     },
-    "nextChangeAt": "2026-12-15T02:39:00Z"
+    "nextChangeAt": "2026-12-15T02:31:00Z"
   }
 }

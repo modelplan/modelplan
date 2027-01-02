@@ -167,7 +167,7 @@ function nameActions(c: TE) {
     name.setAttribute('aria-label', full + ' · ' + pages[page]);
   }
   for (const row of c.screen.querySelectorAll<HTMLElement>(':is([role=row], .te-reminders li, .te-quota-conclusion):not([data-lead])')) {
-    if (!row.querySelector('button, [data-act], [role=group]')) row.setAttribute('aria-label', row.textContent!.trim() + ' · ' + c.text('readOnly'));
+    if (!row.querySelector('button, [data-act]')) row.setAttribute('aria-label', row.textContent!.trim() + ' · ' + c.text('readOnly'));
   }
 }
 

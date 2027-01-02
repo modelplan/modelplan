@@ -1582,14 +1582,14 @@ export function runnerInventoryProblems(text, path) {
 
 // Pin the dispatch, monitor and notification jobs, including their inputs and dependencies.
 const DAILY_WRITERS = {
-  ".github/workflows/daily-candidate.yml": { plan: "41241de2829101b2", request: "4f52278a132646c0", dispatch: "389993e76ca12ce4", verify: "5f414c8e431a8c7d", delivery: "e8c7f910a632bbb5", record: "b2cee4e5e70c0c55" },
+  ".github/workflows/daily-candidate.yml": { plan: "be9229dc1e11dc92", request: "4f52278a132646c0", dispatch: "389993e76ca12ce4", verify: "5f414c8e431a8c7d", delivery: "e8c7f910a632bbb5", record: "20864a0cc5ab3519" },
   ".github/workflows/candidate-alarm.yml": { monitor: "6fa2d3d776bb5d59" },
   ".github/workflows/candidate-watchdog.yml": { watchdog: "58555e53206d7cba" },
 };
 // U10 contracts runs without PyYAML. Accept only the reviewed workflow text there,
 // including the schedule gate, permissions and job bodies. Parse errors still fail.
 const DAILY_WORKFLOW_HASHES = {
-  ".github/workflows/daily-candidate.yml": "31e7e4e52332adfd",
+  ".github/workflows/daily-candidate.yml": "3a6ec510cc491cf0",
   ".github/workflows/candidate-alarm.yml": "53bcead534bb1ee1",
   ".github/workflows/candidate-watchdog.yml": "f6a4132ac5753ac7",
 };
@@ -1598,14 +1598,15 @@ function dailyProblems(text, path) {
   if (unavailable) return stepRunHash(text) === DAILY_WORKFLOW_HASHES[path] ? [] :
     [path + ": changed the reviewed workflow without PyYAML"];
   const writers = DAILY_WRITERS[path];
-  const gate = "${{ github.repository == 'modelplan/modelplan' && github.event_name == 'schedule' && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}";
-  if (!doc || Object.keys(doc.on ?? {}).join() !== "schedule" || !doc.permissions || Object.keys(doc.permissions).length ||
+  const gate = "${{ github.repository == 'modelplan/modelplan' && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && github.ref == 'refs/heads/main' && github.ref_protected && vars.DAILY_CANDIDATE == 'enabled' && github.run_attempt == 1 }}";
+  const triggers = writers.delivery ? "schedule,workflow_dispatch" : "schedule";
+  if (!doc || Object.keys(doc.on ?? {}).join() !== triggers || !doc.permissions || Object.keys(doc.permissions).length ||
     secretUses(doc).length || (writers.delivery && doc.jobs?.plan?.if !== gate))
     return ["daily candidate workflows require a gated schedule, empty default permissions and no secrets"];
   const problems = [];
   if (writers.delivery && stepRunHash(text) !== DAILY_WORKFLOW_HASHES[path])
     problems.push(path + ": changed the reviewed daily workflow");
-  if (!writers.delivery && doc["run-name"] !== doc.name + " ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}")
+  if (doc["run-name"] !== doc.name + " ${{ vars.DAILY_CANDIDATE == 'enabled' && 'enabled' || 'disabled' }}")
     problems.push(path + ": record whether the alarm was enabled");
   for (const [id, job] of Object.entries(doc.jobs ?? {})) {
     if (job.environment || job.uses || job["runs-on"] !== "ubuntu-latest" ||

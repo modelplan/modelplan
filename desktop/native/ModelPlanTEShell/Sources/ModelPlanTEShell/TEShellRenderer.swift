@@ -44,7 +44,9 @@ public final class TEShellRenderer {
     options.fastMathEnabled = false
     options.preserveInvariance = true
     let library: MTLLibrary
-    do { library = try device.makeLibrary(source: source, options: options) } catch {
+    do {
+      library = try device.makeLibrary(source: source, options: options)
+    } catch {
       throw TEShellError.shader(String(describing: error))
     }
     let d = MTLRenderPipelineDescriptor()
@@ -197,6 +199,33 @@ public final class TEShellRenderer {
 
   func render(_ scene: TEShellScene, dpr: Double? = nil, frame: TEShellAnimator.Frame = .rest,
               layout: TELayout.Surface? = nil, lamp: TEDeckLight.Lamp = .rest, compact: [Float]?) throws -> TEShellImage {
+    let (cb, readback) = try encodeImage(scene, dpr: dpr, frame: frame, layout: layout, lamp: lamp, compact: compact)
+    cb.commit()
+    cb.waitUntilCompleted()
+    return try readback.image(cb)
+  }
+
+  /// Live compact surfaces read the shared buffer only after the GPU finishes the blit.
+  func submit(_ scene: TEShellScene, compact: [Float]?, completion: @escaping @Sendable (TEShellImage?) -> Void) throws {
+    let (cb, readback) = try encodeImage(scene, dpr: nil, frame: .rest, layout: nil, lamp: .rest, compact: compact)
+    cb.addCompletedHandler { buffer in completion(try? readback.image(buffer)) }
+    cb.commit()
+  }
+
+  private struct Readback: @unchecked Sendable {
+    let buffer: MTLBuffer
+    let width: Int
+    let height: Int
+
+    func image(_ cb: MTLCommandBuffer) throws -> TEShellImage {
+      if let error = cb.error { throw TEShellError.encode(String(describing: error)) }
+      let pixels = UnsafeBufferPointer(start: buffer.contents().assumingMemoryBound(to: UInt8.self), count: width * height * 4)
+      return TEShellImage(width: width, height: height, rgba: Array(pixels))
+    }
+  }
+
+  private func encodeImage(_ scene: TEShellScene, dpr: Double?, frame: TEShellAnimator.Frame,
+                           layout: TELayout.Surface?, lamp: TEDeckLight.Lamp, compact: [Float]?) throws -> (MTLCommandBuffer, Readback) {
     let r = dpr ?? scene.dpr
     let c = scene.canvasPoints
     let w = Int((c.width * r).rounded()), h = Int((c.height * r).rounded())
@@ -214,11 +243,7 @@ public final class TEShellRenderer {
               sourceSize: MTLSize(width: w, height: h, depth: 1), to: out, destinationOffset: 0,
               destinationBytesPerRow: w * 4, destinationBytesPerImage: w * h * 4)
     blit.endEncoding()
-    cb.commit()
-    cb.waitUntilCompleted()
-    if let e = cb.error { throw TEShellError.encode(String(describing: e)) }
-    let bytes = [UInt8](UnsafeBufferPointer(start: out.contents().assumingMemoryBound(to: UInt8.self), count: w * h * 4))
-    return TEShellImage(width: w, height: h, rgba: bytes)
+    return (cb, Readback(buffer: out, width: w, height: h))
   }
 }
 

@@ -7,6 +7,7 @@
 // runs everywhere and checks both picture lists and the synthetic rows. It lives with the tests so that the hosted
 // compile of a pull request type-checks it.
 import AppKit
+import ModelPlanTEShell
 import ImageIO
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
@@ -17,6 +18,119 @@ import ModelPlanWire
 @_spi(DockResourceChecks) @testable import ModelPlanAppIntegration
 
 /// The same table lookup for the tile, card, strip and VoiceOver tests and their captures.
+/// Read the Go answer even for a synthetic subscription without a live query.
+func teHoverCard(_ name: String) throws -> WireSurfaceCard {
+    struct Cards: Decodable { let hoverCards: [String: WireSurfaceCard] }
+    let cards = try JSONDecoder().decode(Cards.self, from: SurfaceScenes.data())
+    return try XCTUnwrap(cards.hoverCards[name], name)
+}
+
+/// The same cause can have different instructions for another tool or sign-in route.
+func causeCardKey(_ code: String, _ words: String, _ step: String) -> String {
+    "cause:" + code + ":" + words + ":" + step
+}
+
+/// A shared card with some of its fields replaced.
+func teEdited(_ card: WireSurfaceCard, _ edit: (inout [String: Any]) throws -> Void) throws -> WireSurfaceCard {
+    var value = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(card)) as? [String: Any])
+    try edit(&value)
+    return try JSONDecoder().decode(WireSurfaceCard.self, from: JSONSerialization.data(withJSONObject: value))
+}
+
+/// A shared card's own figures under the engine's words for a quota without a forecast (card-cannot-tell).
+func teCannotTell(_ card: WireSurfaceCard) throws -> WireSurfaceCard {
+    let words = try teHoverCard("reset-on-account").conclusion
+    return try teEdited(card) {
+        $0["conclusion"] = ["en": words.en, "zh": words.zh]
+        $0["wrapBasis"] = true
+    }
+}
+
+/// An engine card for figures a test states itself: one window at `left` percent with the engine's menu words. A balance
+/// has no window, so its line has no share.
+func teMenuCard(window: String?, left: Int = 0, line: (en: String, zh: String),
+                held: (en: String, zh: String) = ("", "")) throws -> WireSurfaceCard {
+    try teEdited(teHoverCard("tableWeekly")) { card in
+        for (key, value) in [("menuLine", line), ("heldMenuLine", held)] {
+            let share = "\(left)%"
+            card[key] = ["en": value.en.replacingOccurrences(of: share, with: "Remaining " + share),
+                         "zh": value.zh.replacingOccurrences(of: share, with: "剩余 " + share)]
+            let used = "\(100 - left)%"
+            card[key == "menuLine" ? "usedMenuLine" : "heldUsedMenuLine"] = [
+                "en": value.en.replacingOccurrences(of: share, with: "Used " + used),
+                "zh": value.zh.replacingOccurrences(of: share, with: "已用 " + used)]
+        }
+        var only = try XCTUnwrap((card["windows"] as? [[String: Any]])?.first)
+        if let window {
+            only["windowId"] = window; only["remainingFraction"] = Double(left) / 100
+            card["windows"] = [only]; card["mainWindowId"] = window
+        } else {
+            card["windows"] = [[String: Any]](); card["mainWindowId"] = nil
+            card["balance"] = ["en": "$18.46", "zh": "$18.46"]
+        }
+    }
+}
+
+/// Answer each member with its card, found by the member's own id or else by its tool's.
+@MainActor func teAnswerMenus(_ composition: EngineDockMenuComposition, _ cards: [String: WireSurfaceCard]) {
+    composition.contentProvider.surfaceRows = { [weak composition] in
+        (composition?.accountMembers.members ?? []).compactMap { member in
+            (cards[member.id] ?? cards[member.rowID]).flatMap { try? teCardRow($0, id: member.id, tool: member.rowID) }
+        }
+    }
+}
+
+/// The engine's row once the account's observation is gone: its card dates no reading.
+func teUndated(_ row: WireSurfaceRow) throws -> WireSurfaceRow {
+    var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(row)) as? [String: Any])
+    var card = try XCTUnwrap(root["card"] as? [String: Any])
+    let dated = try XCTUnwrap(card["lastOk"] as? [String: String])
+    for key in ["conclusion", "basis"] {
+        var words = try XCTUnwrap(card[key] as? [String: String])
+        for (language, date) in dated where !date.isEmpty {
+            words[language] = words[language]?.replacingOccurrences(of: " · " + date, with: "")
+        }
+        card[key] = words
+    }
+    card["lastOk"] = ["en": "", "zh": ""]
+    root["card"] = card
+    return try JSONDecoder().decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: root))
+}
+
+func teCardRow(_ card: WireSurfaceCard, id: String, tool: String) throws -> WireSurfaceRow {
+    let empty = try RowsText(en: "", zh: "")
+    return try WireSurfaceRow(reason: card.reason, card: card, kind: .subscription, memberId: id, rowId: tool,
+        markDimmed: false, name: card.name, plan: card.plan, label: empty, labelLong: empty,
+        value: empty, unit: empty, detail: empty, mark: .none, emphasis: .value, peak: false, spoken: empty)
+}
+
+/// An engine card for every subscription of a synthetic client that answers no `surfaces/query`, for tests of the card's
+/// window, notices and actions. A card with quota lines stands only while the host proves or keeps those windows.
+@MainActor func teAnswerCards(_ composition: EngineDockMenuComposition, _ names: [String] = ["spent_today"]) throws {
+    let cards = try names.map { try teHoverCard($0) }
+    composition.contentProvider.surfaceRows = { [weak composition] in
+        let members = composition?.accountMembers.members ?? []
+        return members.enumerated().compactMap { index, member in
+            try? teCardRow(cards[index % cards.count], id: member.id, tool: member.rowID)
+        }
+    }
+}
+
+/// The engine's next answer for the same rows, at a later or a previewed instant. The app reads an answer again without new
+/// rows through the pass that a language change also takes, so this takes that pass and ends in the language it began with.
+@MainActor func teAnswerAgain(_ composition: EngineDockMenuComposition, _ names: [String], previews: [String] = []) throws {
+    try teAnswerCards(composition, names)
+    let cards = try previews.map { try teHoverCard($0) }
+    composition.contentProvider.previewRows = { [weak composition] in
+        zip(composition?.accountMembers.members ?? [], cards).compactMap { member, card in
+            try? teCardRow(card, id: member.id, tool: member.rowID)
+        }
+    }
+    let language = composition.language
+    composition.setLanguage(language == "en" ? "zh" : "en")
+    composition.setLanguage(language)
+}
+
 struct WidgetTableRow: Decodable {
     let id: String, zh: String, en: String, code_differs: String?
     let scenes: [String]
@@ -141,12 +255,19 @@ struct WidgetTableRow: Decodable {
         if later { snapshot["sequence"] = try XCTUnwrap(snapshot["sequence"] as? Int) + 1 }
         let rows = try WireDecoder.decode(WireRowsSnapshot.self, from: JSONSerialization.data(withJSONObject: snapshot))
         XCTAssertEqual(rows.projection.forecasts?.count, (projection["forecasts"] as? [Any])?.count, name)
+        XCTAssertEqual(rows.projection.resetEvents?.count, (projection["resetEvents"] as? [Any])?.count, name)
         return (rows,
                 try WireDecoder.decode(WireSurfaces.self, from: JSONSerialization.data(withJSONObject: try XCTUnwrap(scene["surfaces"]))))
     }
 }
 
 @MainActor final class DesignCapture3051: XCTestCase {
+    /// The kept balance at the other ages. TestTheHoverCardGivesAKeptBalanceOneReadingTime holds the engine to these words.
+    private static let keptBalanceAges = [
+        "kept-balance-recent": ["en": "read 25 min ago", "zh": "25 分钟前读到"],
+        "kept-balance-yesterday": ["en": "Last read yesterday", "zh": "上次读数 昨天"],
+        "kept-balance-dated": ["en": "Last read 12/18", "zh": "上次读数 12/18"],
+    ]
     private static let finishes: [(name: String, appearance: SettingsTheme)] = [("silver", .day), ("black", .night)]
     private static let sizes: [(name: String, size: SettingsSize)] = [("small", .small), ("medium", .medium), ("large", .large)]
     private static let locales: [(name: String, language: SettingsLanguage)] = [("en-US", .english), ("zh-CN", .chinese)]
@@ -245,8 +366,8 @@ struct WidgetTableRow: Decodable {
 
     func testTheOldCountOnlyCardIsDatedAsTheLastReading() async throws {
         try await assertCountCard("count-only-old") { english in
-            let clock = TEWidgetTime.lastRead(self.wall.addingTimeInterval(-7_200), now: self.wall, chinese: !english)
-            return (english ? "Last reading" : "上次读数", (english ? "last " : "上次 ") + clock)
+            // The engine's finished words keep the scene's 10:30 Shanghai clock.
+            return (english ? "Last reading" : "上次读数", english ? "last 08:30" : "上次 08:30")
         }
     }
 
@@ -264,7 +385,7 @@ struct WidgetTableRow: Decodable {
         }
     }
 
-    /// The card with spend amounts says them as estimates and draws each line whole; no output directory is needed.
+    /// The card with spend amounts says them as estimates and draws each line whole.
     func testThePaidSpendCardSaysItsEstimatesOnOneLineEach() async throws {
         let scene = try XCTUnwrap(suppliedScenes().first { $0.name == "paid-spend" })
         for (_, language) in Self.locales {
@@ -331,6 +452,8 @@ struct WidgetTableRow: Decodable {
             // The monthly amount and unfinished removal have no shared scenes yet.
             "tile-monthly-amount-no-limit", "card-monthly-amount-no-limit",
             "tile-key-removal-unfinished", "card-key-removal-unfinished",
+            // A line of the menu bar icon's menu is not a picture of a tile or a card.
+            "menu-find-quota-bar",
         ]
         pictured.insert("card-spend-no-balance")
         pictured.insert("strip-refill")
@@ -448,12 +571,20 @@ struct WidgetTableRow: Decodable {
         // Supplied rows and the empty widget's card: each is what the host builds, drawn by the card view.
         for finish in Self.finishes {
             for (locale, language) in Self.locales {
-                for scene in try suppliedScenes() {
+                for scene in try suppliedScenes(language: language) {
                     let name = "card-states-\(scene.name)-\(finish.name)-\(locale).png"
                     shots.append(Shot(file: name, take: { out in
                         try await self.withSuppliedCard(scene, appearance: finish.appearance, language: language) { card in
                             if scene.name == "reading" { XCTAssertEqual(card.bounds.height, 60) }
                             if scene.name == "paid-spend" { try self.assertPaidSpend(card, language: language) }
+                            if scene.name.hasPrefix("date-reset-today") {
+                                let badge = scene.name.hasSuffix("-badge")
+                                XCTAssertEqual(card.teLinesForChecks("sign").map(\.text), badge ? ["?"] : [])
+                                let id = "row.reset-event:announced-codex:announced.value"
+                                let line = language == .english ? "announced reset today (unconfirmed)" : "官宣 今天 重置（待确认）"
+                                try self.assertOneLineEach(card, [(id, line)])
+                                XCTAssertLessThanOrEqual(try XCTUnwrap(card.teLinesForChecks(id).first).width, 197)
+                            }
                             if scene.name.hasPrefix("fallback-") {
                                 try self.assertCannotTell(card, language: language)
                             }
@@ -541,9 +672,8 @@ struct WidgetTableRow: Decodable {
                                         XCTAssertEqual(count.value, "3")
                                     } else {
                                         let english = language == .english
-                                        let readAt = self.wall.addingTimeInterval(-900)
-                                        let clock = TEWidgetTime.lastRead(readAt, now: self.wall, chinese: !english)
-                                        let lastOK = (english ? "last ok " : "上次成功 ") + clock
+                                        // live() shifts timestamps, but the engine's finished words keep the scene's 10:30 Shanghai clock.
+                                        let lastOK = english ? "last ok 10:15" : "上次成功 10:15"
                                         XCTAssertEqual(count.value, "3")
                                         XCTAssertTrue(card.teDimmed)
                                         XCTAssertEqual(card.teLastOK, lastOK)
@@ -575,7 +705,7 @@ struct WidgetTableRow: Decodable {
                                 let prefix = english ? "last ok " : "上次成功 "
                                 XCTAssertTrue(fields.contains { $0.stringValue.contains(prefix) })
                             }
-                            if ["current", "deck-overlap", "monthly-only", "all-windows", "long-names", "peak", "reserve",
+                            if ["current", "deck-overlap", "monthly-only", "all-windows", "reserve",
                                 "reset-on-account"].contains(scene.name) {
                                 try self.assertCannotTell(host.card, language: language)
                             }
@@ -583,8 +713,9 @@ struct WidgetTableRow: Decodable {
                                 let painted = host.card.subviews.flatMap { [$0] + $0.subviews }
                                     .compactMap { $0 as? NSTextField }.filter { !$0.isHidden }
                                     .map(\.stringValue).joined(separator: "\n")
-                                let words = english ? ["?", "Sign-in expired", "last ok 12/18", "Sign in to Gemini again"]
-                                    : ["?", "登录过期", "上次成功 12/18", "重新登录 Gemini 后再读"]
+                                // The engine dates the scene's own last read, 12/12. 12/18 in the state row is an example.
+                                let words = english ? ["?", "Sign-in expired", "last ok 12/12", "Sign in to Gemini again"]
+                                    : ["?", "登录过期", "上次成功 12/12", "重新登录 Gemini 后再读"]
                                 for word in words { XCTAssertTrue(painted.contains(word), word + "\n" + painted) }
                                 XCTAssertFalse(painted.contains("%"), "no quota value without a reading\n" + painted)
                             }
@@ -593,8 +724,11 @@ struct WidgetTableRow: Decodable {
                                 let reading = try XCTUnwrap(host.dockView.presentedReadingsForChecks[member])
                                 let window = monthly ? "monthly:2592000:main:main" : "weekly:604800:main:main"
                                 XCTAssertEqual(reading.selectedWindowID, window)
-                                let reset = try XCTUnwrap(reading.selectedResetAt)
-                                let basis = TEWidgetCardWords.reset(reset, now: self.wall, chinese: !english)
+                                XCTAssertNotNil(reading.selectedResetAt)
+                                // The engine's finished words keep the scene's clock, not this run's.
+                                let answer = try XCTUnwrap(app.composition.contentProvider.surfaceRows()
+                                    .first { $0.memberId == member }?.card)
+                                let basis = english ? answer.basis.en : answer.basis.zh
                                 try self.assertOneLineEach(host.card, [("te.basis", basis)])
                                 let bar = try XCTUnwrap(host.card.subviews.first {
                                     $0.accessibilityIdentifier() == "dock.card.quota.quota:" + window
@@ -866,6 +1000,37 @@ struct WidgetTableRow: Decodable {
                 return WP15Engine(store: store, rows: rows, finished: finished)
             }, activateSettings: {})
         app.composition.dock.teStatedRowsForChecks = nil
+        if case .table(let id) = scene.rows, let surface = finished?.widget,
+           ["lasts", "long-names"].contains(scene.name) {
+            let member = try scene.cardMember()
+            let source = try XCTUnwrap(surface.rows.first { $0.memberId == member }, id)
+            let fixture = scene.name == "lasts" ? "lastsCapture" : scene.name
+            let card = try teCardRow(teHoverCard(fixture), id: member, tool: source.rowId)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        } else if scene.name == "monthly-only", let surface = finished?.widget {
+            let member = try scene.cardMember()
+            let source = try XCTUnwrap(surface.rows.first { $0.memberId == member })
+            let card = try teCardRow(teCannotTell(XCTUnwrap(source.card)), id: member, tool: source.rowId)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        } else if scene.name == "spend-no-balance", let surface = finished?.widget {
+            let source = try XCTUnwrap(surface.rows.first { $0.tile == .nothing })
+            let card = try teCardRow(teHoverCard("spent_capture"), id: source.memberId, tool: source.rowId)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        } else if case .subs = scene.rows, scene.empty == nil, let first = subs.first {
+            let key: String
+            if let failure = first.failure, !scene.name.hasPrefix("kept-balance") {
+                let words = try engineWords(failure, tool: first.provider, keyRoute: first.keyRoute)
+                let cause = try XCTUnwrap(words["text"] as? [String: String])
+                let step = try XCTUnwrap(words["nextStep"] as? [String: String])
+                key = try causeCardKey(failure, XCTUnwrap(cause["en"]), XCTUnwrap(step["en"]))
+            } else {
+                key = scene.name.hasPrefix("kept-balance") ? "kept-balance" : scene.name
+            }
+            var answer = try teHoverCard(key)
+            if let basis = Self.keptBalanceAges[scene.name] { answer = try teEdited(answer) { $0["basis"] = basis } }
+            let card = try teCardRow(answer, id: Self.ref(0), tool: first.provider)
+            app.composition.contentProvider.surfaceRows = { [card] }
+        }
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
         var failure: Error?
         do {
@@ -909,6 +1074,15 @@ struct WidgetTableRow: Decodable {
     /// peak that ends when the finished card says, then the same rows once more, and wait for the card's row.
     private func deliverPeak(to app: EngineDockMenuApplication) async throws {
         let row = try peakCardRow()
+        // Establish the first answer before the cockpit and the next sequence
+        // arrive. The synthetic engine returns the same card for both queries.
+        let host = app.composition.dock
+        for _ in 0..<500 {
+            if try host.cardContent(for: row.memberId, at: wall) != nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        let first = try XCTUnwrap(host.cardContent(for: row.memberId, at: wall))
+        XCTAssertFalse(first.rows.contains { $0.id == "te.peak" })
         let stamp = ISO8601DateFormatter()
         var value = try XCTUnwrap(json("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(value["details"] as? [String: Any])
@@ -922,9 +1096,13 @@ struct WidgetTableRow: Decodable {
         try await Self.deliver(cockpit, rows: rows, to: app)
         for _ in 0..<500 {
             let card = try app.composition.dock.cardContent(for: row.memberId, at: wall)
-            if card?.rows.contains(where: { $0.id == "te.peak" }) == true { break }
+            if let card, card.rows.contains(where: { $0.id == "te.peak" }) {
+                XCTAssertEqual(card.rows.filter { $0.id != "te.peak" }, first.rows)
+                return
+            }
             try await Task.sleep(for: .milliseconds(10))
         }
+        XCTFail("The next rows delivery did not rebind the card with its confirmed peak")
     }
 
     private static func deliver(_ cockpit: WireCockpitData, rows: WireRowsSnapshot, to app: EngineDockMenuApplication) async throws {
@@ -1045,7 +1223,7 @@ struct WidgetTableRow: Decodable {
         switch code {
         case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused", "key_save_unconfirmed": return "zai"
+        case "keychain_denied", "keychain_not_found", "saved_key_refused", "key_save_unconfirmed": return "zai"
         case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
@@ -1055,7 +1233,7 @@ struct WidgetTableRow: Decodable {
     /// The same engine rows feed the Deck, the Settings window and the hover cards.
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let provider = try Self.providerID(for: code)
-        let state = code == "keychain_denied" ? "needs_keychain" :
+        let state = ["keychain_denied", "keychain_not_found"].contains(code) ? "needs_keychain" :
             ["unsupported_client", "saved_key_refused", "key_save_unconfirmed"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
@@ -1087,6 +1265,21 @@ struct WidgetTableRow: Decodable {
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { now },
             makeClient: { _, engine in WP15Engine(store: engine, rows: rows) }, activateSettings: {})
         tearDownOnMain { await app.prepareForTermination() }
+        let weekly = "weekly:604800:main:main"
+        let step = (en: "Check the connection; it retries on its own", zh: "请检查网络，会自动重试")
+        teAnswerMenus(app.composition, [
+            "cursor": try teMenuCard(window: weekly, left: 43,
+                line: ("Cursor · 43% · Reading available", "Cursor · 43% · 已读到用量")),
+            "codex": try teMenuCard(window: weekly, left: 72, line: (
+                "North Atlantic Research and Engineering Team · 72% · Reading available",
+                "北大西洋研究与工程团队的共享订阅 · 72% · 已读到用量")),
+            "claude": try teMenuCard(window: weekly, left: 64, line: (
+                "Claude Code · 64% · Can't reach the service · " + step.en,
+                "Claude Code · 64% · 连不上服务 · " + step.zh)),
+            ReaderKeyProvider.deepseek.rawValue: try teMenuCard(window: nil, line: (
+                "DeepSeek API · This plan reports no usage percentage; only the balance is shown",
+                "DeepSeek API · 该订阅不提供用量百分比，只显示余额")),
+        ])
         await app.prepare()
         app.allowDockPresentation()
         await app.composition.start()
@@ -1109,14 +1302,14 @@ struct WidgetTableRow: Decodable {
                 XCTAssertEqual(button.accessibilityHelp(), button.toolTip)
                 XCTAssertTrue(lines.contains { $0.contains(basis + " " + title) })
                 XCTAssertTrue(lines.contains { $0.contains(language == .english ? "North Atlantic" : "北大西洋") })
-                let balance = try XCTUnwrap(lines.first { $0.contains("18.46") })
+                // The engine's line for a current balance states no amount.
+                let balance = try XCTUnwrap(lines.first { $0.contains("DeepSeek API") })
                 XCTAssertFalse(balance.contains("%"))
                 for label in ["Used", "Remaining", "已用", "剩余"] {
                     XCTAssertFalse(balance.contains(label), balance)
                 }
                 let kept = try XCTUnwrap(lines.first { $0.contains(language == .english ? "Can't reach the service" : "连不上服务") })
                 XCTAssertTrue(kept.contains(basis + (mode == .used ? " 36%" : " 64%")))
-                XCTAssertTrue(kept.contains(language == .english ? "1h ago" : "1 小时前"))
                 XCTAssertTrue(kept.contains(language == .english ? "retries on its own" : "会自动重试"))
             }
         }
@@ -1291,6 +1484,19 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    func drawRemovalWidget(_ scene: String, name: String, into folder: URL, dark: Bool, locale: String) async throws {
+        let theme: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(name)-\(dark ? "black" : "silver")-\(locale).png"
+        let widget = WidgetScene(name: name, rows: .engine(scene))
+        try await withApp(widget, appearance: theme, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("tile-" + suffix))
+            try presentSyntheticHostCard(host, id: widget.cardMember())
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("card-" + suffix))
+        }
+    }
+
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -1369,7 +1575,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
-    private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
+    func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
                                 check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -1379,7 +1585,9 @@ struct WidgetTableRow: Decodable {
         input.dataState = .unavailable
         var card = DockContentRow(input: input, reason: cause.reason.value(language),
                                   nextStep: cause.stepBesideReason?.value(language) ?? "", cardReadingState: .error)
-        card.failureCause = cause
+        let step = try XCTUnwrap(row.nextStep?.text)
+        let key = "bare:" + causeCardKey(row.reason.code.rawValue, row.reason.text.en, step.en)
+        card.surfaceCard = try teHoverCard(key)
         try await withSuppliedCard(SuppliedScene(name: name, row: card), appearance: finish, language: language) { view in
             check?(view)
             try write(try draw(card: view), to: folder.appendingPathComponent("\(name)-\(dark ? "black" : "silver")-\(locale).png"))
@@ -1470,12 +1678,12 @@ struct WidgetTableRow: Decodable {
         let lines = words.components(separatedBy: CharacterSet(charactersIn: ";；"))
         guard lines.count == 2 else { return XCTFail("Expected two spend lines") }
         try assertOneLineEach(card, [
-            ("te.conclusion", lines[0].replacingOccurrences(of: "$3.40", with: "$3.4")),
+            ("te.conclusion", lines[0]),
             ("te.basis", lines[1].trimmingCharacters(in: .whitespaces)),
         ])
     }
 
-    // MARK: - Cards with supplied presentation rows
+    // MARK: - Cards supplied by synthetic scenes
 
     private struct SuppliedScene {
         let name: String
@@ -1483,47 +1691,103 @@ struct WidgetTableRow: Decodable {
         var subscription: SettingsSubscription? = nil
     }
 
-    /// Supply the single window to the host so the card picks it and draws the large bar.
-    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, duration: TimeInterval,
-                                 name: String = "Codex", running: Bool = false) -> DockContentRow {
+    /// The engine's one-window card without a forecast, under the name, window and times of a supplied row.
+    private func singleWindowRow(id: String, period: DockQuotaPeriod, label: String, chinese: String? = nil,
+                                 duration: TimeInterval, name: String = "Codex",
+                                 running: Bool = false) throws -> DockContentRow {
+        let reset = wall.addingTimeInterval(duration / 2)
         let window = DockQuotaWindowInput(id: id, period: period, label: label, remainingPercent: 34,
-                                          resetsAt: wall.addingTimeInterval(duration / 2), durationSeconds: duration)
+                                          resetsAt: reset, durationSeconds: duration)
         var input = DockInstrumentInput(id: id, name: name, windows: [window])
         input.dataState = .fresh
         if running {
             input.working = .init(subscriptionID: input.id, bindingVerified: true, fresh: true,
                                   observedOutput: true, expiresAt: wall.addingTimeInterval(240))
         }
-        return DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall, plan: "Pro")
+        row.surfaceCard = try teEdited(teCannotTell(teHoverCard("tableWeekly"))) { card in
+            card["name"] = ["en": name, "zh": name]
+            card["plan"] = ["en": "Pro", "zh": "Pro"]
+            card["mainWindowId"] = id
+            card["stateLabel"] = running ? ["en": "running", "zh": "运行中"] : ["en": "", "zh": ""]
+            card["basis"] = ["en": TEWidgetCardWords.reset(reset, now: wall, chinese: false),
+                             "zh": TEWidgetCardWords.reset(reset, now: wall, chinese: true)]
+            card["legendTime"] = ["en": "time left 50%", "zh": "本周期时间剩 50%"]
+            var line = try XCTUnwrap((card["windows"] as? [[String: Any]])?.first)
+            var hover = try XCTUnwrap(line["hover"] as? [String: Any])
+            hover["name"] = ["en": label, "zh": chinese ?? label]
+            hover["detail"] = ["en": TEWidgetTime.after(until: reset, now: wall, chinese: false) ?? "",
+                               "zh": TEWidgetTime.after(until: reset, now: wall, chinese: true) ?? ""]
+            line["hover"] = hover
+            line["windowId"] = id
+            line["bar"] = ["lit": 4, "needle": 0.5]
+            card["windows"] = [line]
+        }
+        return row
     }
 
-    private func suppliedScenes() throws -> [SuppliedScene] {
+    /// Consent and reading in progress have no subscription to hover.
+    private func suppliedScenes(language: SettingsLanguage = .english) throws -> [SuppliedScene] {
         let asks = DockInstrumentInput(id: "asks", name: "Codex", windows: [])
         let loadingInput = DockInstrumentInput(id: "loading", name: "Codex", windows: [
             DockQuotaWindowInput(id: "week", period: .week, label: "Week", remainingPercent: nil, resetsAt: nil,
                                  durationSeconds: 604_800)])
-        let loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        var loadingRow = DockContentRow(input: loadingInput, reason: "", nextStep: "", plan: "Pro", cardReadingState: .loading)
+        loadingRow.surfaceCard = try teHoverCard("loading")
+        var consent = DockContentRow(input: asks, reason: "Reading permission required", nextStep: "")
+        consent.surfaceCard = try teHoverCard("waiting")
+        var paid = DockInstrumentInput(id: Self.ref(0), name: "DeepSeek API", windows: [])
+        paid.vendorResourceKey = "deepseek"
+        paid.dataState = .fresh
+        var spend = DockContentRow(input: paid, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
+        spend.surfaceCard = try teHoverCard("spent_capture")
 
         return [
-            SuppliedScene(name: "consent", row: DockContentRow(input: asks, reason: "Reading permission required", nextStep: ""),
+            SuppliedScene(name: "consent", row: consent,
                           subscription: SettingsSubscription(id: "asks", name: .init("Codex", "Codex"), source: .denied)),
             SuppliedScene(name: "reading", row: loadingRow),
-            SuppliedScene(name: "paid-spend", row: try paidSpendRow()),
-            SuppliedScene(name: "fallback-five-hour", row: singleWindowRow(id: "fallback", period: .fiveHour, label: "5h",
-                                                                           duration: 18_000, name: "Pro")),
-            SuppliedScene(name: "fallback-daily", row: singleWindowRow(id: "fallback", period: .day, label: "Daily",
-                                                                       duration: 86_400, name: "Pro")),
+            SuppliedScene(name: "paid-spend", row: spend),
+            SuppliedScene(name: "date-reset-today", row: try dateResetRow(language, badge: false)),
+            SuppliedScene(name: "date-reset-today-badge", row: try dateResetRow(language, badge: true)),
+            SuppliedScene(name: "fallback-five-hour", row: try singleWindowRow(id: "fallback", period: .fiveHour,
+                label: "5h", chinese: "5时额", duration: 18_000, name: "Pro")),
+            SuppliedScene(name: "fallback-daily", row: try singleWindowRow(id: "fallback", period: .day,
+                label: "Daily", chinese: "日额", duration: 86_400, name: "Pro")),
             // The Claude pool fills the six-character window name budget in both languages.
-            SuppliedScene(name: "fallback-named", row: singleWindowRow(id: "fallback", period: .other, label: "Claude",
-                                                                       duration: 43_200, name: "Pro", running: true)),
-            SuppliedScene(name: "daily-only", row: singleWindowRow(id: "day", period: .day, label: "Day", duration: 86_400)),
-            SuppliedScene(name: "named-window", row: singleWindowRow(id: "mcp", period: .other, label: "MCP", duration: 259_200)),
+            SuppliedScene(name: "fallback-named", row: try singleWindowRow(id: "fallback", period: .other,
+                label: "Claude", duration: 43_200, name: "Pro", running: true)),
+            SuppliedScene(name: "daily-only", row: try singleWindowRow(id: "day", period: .day,
+                label: "Day", chinese: "日额", duration: 86_400)),
+            SuppliedScene(name: "named-window", row: try singleWindowRow(id: "mcp", period: .other,
+                label: "MCP", duration: 259_200)),
         ]
+    }
+
+    /// Use the engine's finished date-only notice with a reading and with a failed sign-in.
+    private func dateResetRow(_ language: SettingsLanguage, badge: Bool) throws -> DockContentRow {
+        let (snapshot, _) = try WidgetTableRow.live("glance_date_reset_today", at: wall)
+        let event = try XCTUnwrap(snapshot.projection.resetEvents?.first)
+        let card = try teHoverCard(badge ? "date-reset-today-badge" : "date-reset-today")
+        var notice = DockCardRow(id: "reset-event:" + event.id + ":" + event.status.rawValue,
+                                 kind: .notice, label: "", value: "")
+        notice.teNotice = language == .english ? card.resetEvent.en : card.resetEvent.zh
+        var input = DockInstrumentInput(id: Self.ref(0), name: card.name.en, windows: [])
+        input.dataState = badge ? .unavailable : .fresh
+        if !badge {
+            let id = try XCTUnwrap(card.mainWindowId)
+            input.windows = [DockQuotaWindowInput(id: id, period: .week, label: "Week", remainingPercent: 80,
+                resetsAt: wall.addingTimeInterval(360_000), durationSeconds: 604_800)]
+        }
+        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: badge ? nil : wall,
+                                 plan: language == .english ? card.plan.en : card.plan.zh, additionalRows: [notice])
+        row.surfaceCard = card
+        row.resetNoticeUntil = try XCTUnwrap(EngineResetTimestampContract.date(event.schedule?.through))
+        return row
     }
 
     /// Deliver the priced history and any confirmed peak before the next rows, as for the peak card.
     static func deliverSpend(to app: EngineDockMenuApplication, at wall: Date, peakUntil: Date?) async throws {
-        let data = try spendData(at: wall, peakUntil: peakUntil)
+        let data = try spendData(at: wall, peakUntil: peakUntil, week: 21)
         let rows = try WidgetTableRow.live("spent_today", at: wall, later: true).0
         try await deliver(data, rows: rows, to: app)
         for _ in 0..<500 {
@@ -1536,7 +1800,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The same cost days for both the engine scene and the supplied row.
-    private static func spendData(at wall: Date, peakUntil: Date? = nil) throws -> WireCockpitData {
+    private static func spendData(at wall: Date, peakUntil: Date? = nil, week: Double = 1200) throws -> WireCockpitData {
         let ref = Self.ref(0)
         var root = try XCTUnwrap(fixture("schema/app-cli/captures/WireCockpitData.json") as? [String: Any])
         var details = try XCTUnwrap(root["details"] as? [String: Any])
@@ -1563,27 +1827,12 @@ struct WidgetTableRow: Decodable {
         }
         cost["basis"] = "api-list-price"
         cost["currency"] = "USD"
-        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), 1_196.6)]
+        cost["daily"] = [bucket(wall, 3.4), bucket(wall.addingTimeInterval(-2 * 86_400), week - 3.4)]
         history["coverage"] = "local-history"
         history["cost"] = cost
         history["subscriptions"] = subscriptions
         root["history"] = history
         return try JSONDecoder().decode(WireCockpitData.self, from: JSONSerialization.data(withJSONObject: root))
-    }
-
-    private func paidSpendRow() throws -> DockContentRow {
-        let ref = Self.ref(0)
-        let data = try Self.spendData(at: wall)
-        let spend = EngineDockMenuComposition.cardSpend(data, ref: ref, now: wall)
-
-        var input = DockInstrumentInput(id: ref, name: "DeepSeek API", windows: [])
-        input.vendorResourceKey = "deepseek"
-        input.dataState = .fresh
-        var row = DockContentRow(input: input, reason: "", nextStep: "", originalObservedAt: wall.addingTimeInterval(-120))
-        row.payAsYouGo = true
-        row.paidToday = spend.today
-        row.paidWeek = spend.week
-        return row
     }
 
     private func withSuppliedCard(_ scene: SuppliedScene, appearance: SettingsTheme, language: SettingsLanguage,
@@ -1623,14 +1872,14 @@ struct WidgetTableRow: Decodable {
     }
 
     /// The widget at 2x, as DesignCaptureWidget draws it.
-    private func draw(_ view: NSView, scale: CGFloat = 2) throws -> CGImage {
+    func draw(_ view: NSView, scale: CGFloat = 2) throws -> CGImage {
         let context = try Self.bitmap(view.bounds.size, scale: scale)
         context.translateBy(x: 0, y: view.bounds.height * scale)
         context.scaleBy(x: scale, y: -scale)
         NSGraphicsContext.saveGraphicsState()
         defer { NSGraphicsContext.restoreGraphicsState() }
         NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: true)
-        view.draw(view.bounds)
+        TECompactPlate.withFinishedPictures { view.draw(view.bounds) }
         return try XCTUnwrap(context.makeImage())
     }
 
@@ -1661,7 +1910,7 @@ struct WidgetTableRow: Decodable {
             pixelsHigh: Int(size.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false,
             colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0))
         pixels.size = size
-        card.cacheDisplay(in: card.bounds, to: pixels)
+        TECompactPlate.withFinishedPictures { card.cacheDisplay(in: card.bounds, to: pixels) }
         let context = try bitmap(size, scale: 2)
         context.draw(try XCTUnwrap(pixels.cgImage), in: CGRect(x: 0, y: 0, width: size.width * 2, height: size.height * 2))
         context.scaleBy(x: 2, y: 2)
@@ -1809,8 +2058,7 @@ extension DesignCapture3051 {
     /// saved on this Mac; `body` gets the hovered card and the engine's step. A fixed day makes the card say 12/18.
     func withLostCard(_ lost: LostCard, appearance: SettingsTheme, language: SettingsLanguage,
                       _ body: @MainActor (DockCardView, RowsText) throws -> Void) async throws {
-        let wall = try XCTUnwrap(Calendar(identifier: .gregorian).date(from: DateComponents(
-            year: 2039, month: 12, day: 21, hour: 10, minute: 40)))
+        let wall = try XCTUnwrap(ISO8601DateFormatter().date(from: "2039-12-21T10:40:00Z"))
         let (delivered, finished) = try WidgetTableRow.live(lost.scene, at: wall)
         var root = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(delivered)) as? [String: Any])
         var projection = try XCTUnwrap(root["projection"] as? [String: Any])
@@ -1826,7 +2074,17 @@ extension DesignCapture3051 {
         XCTAssertEqual(rows.projection.invalidRowCount, 0, lost.name)
         let step = try XCTUnwrap(rows.projection.rows.first { $0.id == lost.tool }?.nextStep?.text, lost.name)
         let saved = DockSeenSubscriptionsStore()
-        saved.keepLastReads([ref: wall.addingTimeInterval(-3 * 86_400)])
+        let lastRead = wall.addingTimeInterval(-3 * 86_400)
+        saved.adopt(.init(storeEpoch: "wp15", generation: 1))
+        saved.record([(key: ref, durable: true)])
+        saved.keepLastReads([ref: lastRead], tools: [ref: lost.tool])
+        let tile = try XCTUnwrap((finished.widget.rows + finished.widget.restRows).first { $0.memberId == ref })
+        let undated = try teUndated(tile)
+        var fields = try XCTUnwrap(JSONSerialization.jsonObject(with: JSONEncoder().encode(undated)) as? [String: Any])
+        let card = try teHoverCard("saved:" + lost.tool)
+        fields["card"] = try JSONSerialization.jsonObject(with: JSONEncoder().encode(card))
+        let dated = try WireDecoder.decode(WireSurfaceRow.self, from: JSONSerialization.data(withJSONObject: fields))
+        let withDate = try engineWidget([dated]), withoutDate = try engineWidget([undated])
 
         let profile = FileManager.default.temporaryDirectory.appendingPathComponent("design-3820-" + UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: profile) }
@@ -1839,8 +2097,12 @@ extension DesignCapture3051 {
         let app = EngineRowsEntry.make(configuration: .init(executableURL: URL(fileURLWithPath: "/synthetic/modelplan"),
             applicationVersion: "synthetic", allowedEnvironment: [:]), settingsStore: settings, createsNativePanels: false,
             dockEnvironment: normalEntryTestEnvironment, deadlineNow: { wall },
-            makeClient: { _, store -> any EngineClient in WP15Engine(store: store, rows: rows, finished: finished) },
-            activateSettings: {})
+            makeClient: { _, store -> any EngineClient in
+                WP15Engine(store: store, rows: rows, answer: { query in
+                    let read = query.lastReads?.first { $0.memberId == ref }
+                    return EngineResetTimestampContract.date(read?.at) == lastRead ? withDate : withoutDate
+                })
+            }, activateSettings: {})
         app.composition.contentProvider.seenSubscriptions = saved
         app.composition.dock.teStatedRowsForChecks = nil
         await app.prepare(); app.allowDockPresentation(); await app.composition.start()
@@ -1848,7 +2110,7 @@ extension DesignCapture3051 {
         do {
             let dock = app.composition.dock
             for _ in 0..<500 {
-                if try dock.cardContent(for: ref) != nil { break }
+                if try dock.cardContent(for: ref)?.teLastOK != nil { break }
                 try await Task.sleep(for: .milliseconds(10))
             }
             try presentSyntheticHostCard(dock, id: ref)

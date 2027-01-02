@@ -101,6 +101,7 @@ private actor D65Engine: EngineClient {
             isolatedResetNotificationLedger: profile.appendingPathComponent("reset-notifications.json"), activateSettings: {})
         app.makeFirstRunSurface = { _ in D65NoWindowSurface() }
         tearDownOnMain { await app.stopLifecycle(); app.composition.dock.close() }
+        try teAnswerCards(app.composition, ["native-empty", "native-one"])
         await app.prepare()
         app.startLifecycle(workspace: NotificationCenter(), local: NotificationCenter(), lockEvents: NotificationCenter(), displayIDs: { [1] }, onConsole: { true }, displaysAsleep: { _ in false })
         let view = app.composition.dock.dockView

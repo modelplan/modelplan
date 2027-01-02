@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: MIT
+import { alertsUpdateAvailable, alertsUpdateUnread, alertsViewUpdate } from '../../../../generated/catalogue.js';
 import { pagesFor } from '../../../display/pages.js';
 import { pendingReminder, type DisplayReminder } from '../../../display/reminders.js';
 import { reminderUnreadIDs } from '../../../caution-ack.js';
@@ -33,7 +34,7 @@ export function paintReminderKey(c: TE, now: number) {
   }
   reminderKey.dataset.unread = String(unreadCount);
   reminderKey.setAttribute('aria-pressed', String(c.alerts));
-  reminderKey.title = c.alerts ? unreadCount ? reminderWords.close : reminderWords.hide : unreadLabel;
+  reminderKey.title = c.alerts ? (unreadCount ? reminderWords.close : reminderWords.hide) : unreadLabel;
   return { reminders, unreadCount, unreadLabel };
 }
 
@@ -45,14 +46,12 @@ function reminderAction(c: TE, action: 'reminder-settings' | 'reminder-retry') {
 }
 
 function reminderRows(c: TE, items: DisplayReminder[]) {
-  const firstUnread = c.appearance.teUpdateReminder && !c.appearance.teUpdateRead ? undefined :
-    items.find(item => item.unreadID);
+  const firstUnread = items.find(item => item.unreadID);
   return items.map(item => {
     const { sentence, linkEnd, forecast } = item;
     const unread = item.unreadID !== undefined;
     const last = item.last ? `<small>${html(item.last)}</small>` : '';
-    const check = item.formatFailed && c.appearance.teCanUpdate && !c.appearance.teUpdateReminder &&
-      !c.updateAvailable;
+    const check = item.formatFailed && c.appearance.teCanUpdate && !c.appearance.teUpdateReminder && !c.updateAvailable;
     const followup = check ?
       `<button type="button" class="te-reminder-action" data-act="update">${html(c.text('checkUpdates'))}</button>` :
       item.action ? reminderAction(c, item.action) : '';
@@ -75,16 +74,17 @@ export function remindersHTML(c: TE, { reminders, unreadCount, unreadLabel }: Re
   const reminderWords = teReminderWords[c.appearance.locale];
   const pendingRows = pending.map(tool =>
     `<li data-level="grey"><i aria-hidden="true"></i><span>${html(pendingReminder(c.appearance.locale, tool.name))}${reminderAction(c, 'reminder-settings')}</span></li>`).join('');
-  const { teUpdateReminder, teUpdateRead, teCanUpdate, teUpdateVersion, teUpdateSummary } = c.appearance;
-  const detail = teUpdateVersion ? [teUpdateVersion, teUpdateSummary].filter(Boolean).join(' · ') : '';
-  const spoken = [reminderWords.updateAvailable, teUpdateVersion, teUpdateSummary,
-    teUpdateRead ? undefined : reminderWords.unreadStatus].filter(Boolean).join(reminderWords.spokenSeparator);
+  const { locale, teUpdateReminder, teUpdateRead, teUpdateVersion, teUpdateSummary, teCanUpdate } = c.appearance;
+  const detail = [teUpdateVersion, teUpdateSummary].filter(Boolean).join(' · ');
+  const title = alertsUpdateAvailable(locale);
+  const spoken = [title, teUpdateVersion, teUpdateSummary, teUpdateRead ? '' : alertsUpdateUnread(locale)]
+    .filter(Boolean).join(reminderWords.spokenSeparator);
   const button = teCanUpdate ?
-    `<button class="te-reminder-action" data-act="read-update" type="button">${html(reminderWords.viewUpdate)}</button>` : '';
-  const update = teUpdateReminder ? `<li data-level="blue" data-update data-unread="${!teUpdateRead}">
-    <i aria-hidden="true"></i><span role="group" aria-label="${html(spoken)}">${html(reminderWords.updateAvailable)}${detail ?
-      `<small>${html(detail)}</small>` : ''}</span>${button}</li>` : '';
-  // Capture the opening list only. A repaint can change the lamp without extending the batch.
+    `<button class="te-reminder-action" data-act="update" type="button">${html(alertsViewUpdate(locale))}</button>` : '';
+  const update = teUpdateReminder ? `<li data-update-offer data-level="blue" data-unread="${!teUpdateRead}">
+    <i aria-hidden="true"></i><span role="group" aria-label="${html(spoken)}">${html(title)}${detail ? `<small>${html(detail)}</small>` : ''}</span>
+    ${button}</li>` : '';
+  // The opening batch belongs to the list, even if the lamp changes on a later repaint.
   c.openedAlertIDs ??= reminderUnreadIDs(reminders.flatMap(item => item.unreadID ? [item.unreadID] : []),
     teUpdateRead ? undefined : teUpdateReminder);
   const hint = unreadCount ? reminderWords.close : reminderWords.hide;

@@ -1699,6 +1699,10 @@
             }
           ]
         },
+        "usedCredits": {
+          "type": "number",
+          "minimum": 0
+        },
         "usedUsd": {
           "anyOf": [
             {

@@ -44,7 +44,10 @@ const NATIVE = 'ModelPlanDock/Native/';
 // the same rows, and StaticDockPreviewHost hosts the widget and also writes the headline of its hover card.
 export const SURFACES = {
   widget: [
-    APP + 'StaticDockPreviewHost.swift', APP + 'TEWidgetTileFace.swift', APP + 'WidgetEmptyReason.swift',
+    APP + 'StaticDockPreviewHost.swift',
+    APP + 'StaticDockPreviewHost+CardArtwork.swift',
+    APP + 'StaticDockHostViews.swift',
+    APP + 'StaticDockGeometry.swift', APP + 'TEWidgetTileFace.swift', APP + 'WidgetEmptyReason.swift',
     NATIVE + 'DockInstrumentView.swift', NATIVE + 'DockTEStrip.swift', NATIVE + 'TEWidgetFace.swift',
     LOGIC + 'DockBindingWindow.swift', APP + 'CommunityReaderFactsBinding.swift',
   ],
@@ -56,7 +59,11 @@ export const SURFACES = {
     LOGIC + 'TEWidgetCardWords.swift',
   ],
   menus: [
-    APP + 'EngineDockMenuApplication.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
+    APP + 'EngineDockMenuApplication.swift',
+    APP + 'EngineDockMenuApplication+Feedback.swift',
+    APP + 'EngineDockMenuApplication+WidgetSettings.swift',
+    APP + 'EngineDockMenuApplication+Help.swift',
+    APP + 'EngineDockMenuApplication+StatusPlacement.swift', APP + 'EngineDockMenuComposition.swift', APP + 'CommunityMenuBar.swift',
     APP + 'EngineMenuBarTitle.swift', APP + 'MenuAlertLine.swift', APP + 'ProviderDiagnosticSummary.swift',
     SETTINGS + 'AlertSentence.swift',
   ],

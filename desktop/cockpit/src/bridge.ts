@@ -150,15 +150,10 @@ function message(raw:string,quarantined?:(data:unknown)=>boolean,refused?:(data:
   let m:unknown; try {m=parseMessage(raw);} catch {return no('msg.parse');}
   if(!record(m)||m.version!==2||!uuid(m.pageId)||!uuid(m.requestId)||!uint(m.sequence)||!uuid(m.sessionId)||!identity(m.storeEpoch)||['unavailable','legacy'].includes(m.storeEpoch)||!uint(m.generation)||!uint(m.viewRevision)) return no('msg.header');
   const keys=(extra:string[]=[],optional:string[]=[])=>exact(m,[...header,'type',...extra,...optional.filter(key=>Object.hasOwn(m,key))]);
-  const validUpdateText = (value: unknown, limit: number) => value === undefined ||
-    typeof value === 'string' && value.trim().length > 0 && value.length <= limit && !/[\u0000-\u001f\u007f]/.test(value);
-  const validTEAppearance = (v: Record<string, unknown>) =>
-    teAppearanceKeys.every(key => v[key] === undefined || typeof v[key] === 'boolean') &&
-    (v.teUpdateReminder === undefined || uuid(v.teUpdateReminder)) &&
-    (v.teUpdateRead === undefined || typeof v.teUpdateRead === 'boolean') &&
-    validUpdateText(v.teUpdateVersion, 80) && validUpdateText(v.teUpdateSummary, 240) &&
-    (v.teUpdateVersion === undefined || v.teUpdateReminder !== undefined) &&
-    (v.teUpdateSummary === undefined || v.teUpdateVersion !== undefined);
+  const validTEAppearance=(v:Record<string,unknown>)=>teAppearanceKeys.every(key=>v[key]===undefined||typeof v[key]==='boolean') &&
+    (v.teUpdateReminder===undefined || uuid(v.teUpdateReminder)) && (v.teUpdateRead===undefined || typeof v.teUpdateRead==='boolean') &&
+    ['teUpdateVersion','teUpdateSummary'].every(key=>v[key]===undefined ||
+      (typeof v[key]==='string' && v[key].length<=240 && !/[\r\n]/.test(v[key])));
   const validAppearance=(v:unknown):boolean=>record(v)&&exact(v,['theme','locale','reduceMotion','reduceTransparency','showProjectNames',...tePresentationKeys.filter(key=>Object.hasOwn(v,key))])&&validTEAppearance(v)&&typeof v.showProjectNames==='boolean'&&['day','night'].includes(v.theme as string)&&['en','zh-CN'].includes(v.locale as string)&&typeof v.reduceMotion==='boolean'&&typeof v.reduceTransparency==='boolean';
   const validScope=(v:unknown):boolean=>{if(typeof v!=='string')return false;if(v==='all'||/^[a-f0-9]{16}$/.test(v))return true;const parts=v.split('#');let last=parts.pop()??'';if(/^\d+$/.test(last)){if(!/^[1-9]\d*$/.test(last)||Number(last)>1024)return false;last=parts.pop()??'';}return identity(parts.join('#'))&&['saved_login_api','runtime_rpc','local_log','api_key_api','local_sqlite','status_line','browser_session','manual','unknown'].includes(last);};
   // D244: the saved member order is member keys only, at most 256, no repeats.

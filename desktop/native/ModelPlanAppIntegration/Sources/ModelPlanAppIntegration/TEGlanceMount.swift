@@ -5,6 +5,13 @@ import ModelPlanEngineClient
 import ModelPlanWire
 
 extension EngineDockMenuApplication {
+    func viewGlanceUpdate(_ id: UUID) {
+        guard teUpdateAlert?.id == id, updateService != nil, let glance = teGlance else { return }
+        glance.surfaceFollows()
+        glance.closeAtOnce()
+        checkForUpdates()
+    }
+
     /// Management links go straight to Settings even when another tool awaits consent.
     func openGlanceSubscriptions() {
         Task { await settingsHost.present(paneID: "subscriptions", origin: .userInitiated) }
@@ -48,12 +55,8 @@ extension EngineDockMenuApplication {
                 self?.teGlance?.surfaceFollows()
                 self?.openGlanceSubscriptions()
             },
-            viewUpdate: { [weak self] in
-                guard let self, self.updateService != nil else { return }
-                self.teGlance?.surfaceFollows()
-                Task { await self.presentSettings(paneID: "about") }
-            },
             reviewConsent: reviewConsent,
+            viewUpdate: { [weak self] id in self?.viewGlanceUpdate(id) },
             deckPlace: { [weak self] in
                 guard let frame = (self?.teGlance as? TEGlanceWindow)?.placement?.frame else { return nil }
                 return deckPlace(frame)
@@ -75,8 +78,7 @@ extension EngineDockMenuApplication {
                               hidden: composition.latestSettings?.snapshot.preferences.subscriptions.hiddenIDs ?? [],
                               update: teUpdateAlert, inputs: content?.inputs ?? [],
                               runOuts: content?.presentationRows.mapValues(\.runOutTimes) ?? [:],
-                              names: names, now: now, chinese: chinese, countsUsed: countsUsed,
-                              canUpdate: updateService != nil)
+                              names: names, now: now, chinese: chinese, countsUsed: countsUsed)
     }
 
     private func acknowledgeTEAlerts(_ ids: [String], update: UUID?) {

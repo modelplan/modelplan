@@ -16,9 +16,10 @@ type SurfacesQueryParams struct {
 	Order  []string `json:"order" schema:"maxItems=256"`
 	Hidden []string `json:"hidden" schema:"maxItems=256"`
 	// Seen (D474) are the members that had a good reading on this Mac. Absent means the host keeps no such memory.
-	Seen    *[]string      `json:"seen,omitempty" null:"forbidden"`
-	Aliases []SurfaceAlias `json:"aliases" schema:"maxItems=256"`
-	Basis   SurfaceBasis   `json:"basis"`
+	Seen      *[]string         `json:"seen,omitempty" null:"forbidden"`
+	LastReads []SurfaceLastRead `json:"lastReads,omitempty" null:"forbidden" schema:"maxItems=256"`
+	Aliases   []SurfaceAlias    `json:"aliases" schema:"maxItems=256"`
+	Basis     SurfaceBasis      `json:"basis"`
 	// TimeZone is the IANA name the clock times are written in.
 	TimeZone string `json:"timeZone" schema:"minLength=1,maxLength=64"`
 	// GlanceSlots is how many rows the client draws, from 4 to 8 (D880). The 368 x 424 Glance (D925) draws eight.
@@ -28,6 +29,12 @@ type SurfacesQueryParams struct {
 	// At is the later instant the Deck's time strip previews (#2850): the widget's numbers, bars and return times are those
 	// of that instant (#3272). An old reading keeps showing now.
 	At *time.Time `json:"at,omitempty" null:"forbidden"`
+}
+
+// SurfaceLastRead dates a previously successful reading on this Mac (#3820).
+type SurfaceLastRead struct {
+	MemberID string    `json:"memberId" schema:"minLength=1,maxLength=256"`
+	At       time.Time `json:"at"`
 }
 
 type SurfaceAlias struct {
@@ -75,10 +82,10 @@ type Surface struct {
 	NoteDrops bool `json:"noteDrops,omitempty" null:"forbidden"`
 	// Subject is the one subscription the Glance's sentence is about. Absent when the sentence names none, or several.
 	Subject *SurfaceSubject `json:"subject,omitempty" null:"forbidden"`
-	// Rows is all there is to draw. The Glance has no page turning (D925), so RestRows is always empty; it stays for clients
-	// of surfacesV1 that expect it.
+	// Rows is all there is to draw. RestRows is empty on the Glance (D925).
+	// On the widget it carries the individual cards and menu lines behind +N.
 	Rows     []SurfaceRow `json:"rows" schema:"maxItems=8"`
-	RestRows []SurfaceRow `json:"restRows" schema:"maxItems=8"`
+	RestRows []SurfaceRow `json:"restRows"`
 	// Days label the Glance's time strip, left to right. The strip runs from now to RangeDays later; every instant on it
 	// is at (at - now) / RangeDays of its width. Empty on the widget.
 	Days []SurfaceDay `json:"days" schema:"maxItems=8"`
@@ -125,7 +132,15 @@ type SurfaceSingle struct {
 
 // SurfaceWindow is one window's row: its share and bar, the time until something happens to it, its period and pace.
 type SurfaceWindow struct {
-	Name rows.Text `json:"name"`
+	Hover *SurfaceHoverLine `json:"hover,omitempty" null:"forbidden"`
+	// The compact card's second line and its typography travel together.
+	Second *SurfaceSecondLine `json:"second,omitempty" null:"forbidden"`
+	// The continuous fill on a card, independent of the percentage basis.
+	RemainingFraction *float64 `json:"remainingFraction,omitempty" null:"forbidden" schema:"minimum=0,maximum=1"`
+	// DetailOnly marks a count that is listed on the hover card and is never the main quota: ZCode's MCP calls.
+	DetailOnly bool      `json:"detailOnly,omitempty" null:"forbidden"`
+	WindowID   string    `json:"windowId,omitempty" null:"forbidden"`
+	Name       rows.Text `json:"name"`
 	// Value with a unit is a number; without one it is "used up". Detail is the time.
 	Value  rows.Text `json:"value"`
 	Unit   rows.Text `json:"unit"`
@@ -143,7 +158,8 @@ type SurfaceWindow struct {
 	Tooltip *rows.Text `json:"tooltip,omitempty" null:"forbidden"`
 }
 
-// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown).
+// SurfaceReserve is the banked resets: "Reserve", how many, and when the first one lapses (empty when unknown). On a hover
+// card it holds the credits too, and Expiry also says what limits the figures.
 type SurfaceReserve struct {
 	Name   rows.Text `json:"name"`
 	Value  rows.Text `json:"value"`
@@ -183,8 +199,23 @@ type SurfaceCell struct {
 	Bar      *SurfaceBar     `json:"bar,omitempty" null:"forbidden"`
 }
 
+type SurfaceHoverLine struct {
+	Age    *rows.Text `json:"age,omitempty" null:"forbidden"`
+	Name   rows.Text  `json:"name"`
+	Value  rows.Text  `json:"value"`
+	Detail rows.Text  `json:"detail"`
+}
+
+type SurfaceSecondLine struct {
+	Kind string    `json:"kind"`
+	Text rows.Text `json:"text"`
+}
+
 // SurfaceRow is one Glance row or one widget tile.
 type SurfaceRow struct {
+	// The same underlying reason as the card and the Deck, even when the
+	// compact layout uses a number in its place.
+	Reason *rows.Text `json:"reason,omitempty" null:"forbidden"`
 	// Card and Speech belong to the widget's subscription tiles. Neither is needed to read older rows.
 	Card   *SurfaceCard       `json:"card,omitempty" null:"forbidden"`
 	Speech *SurfaceSpeech     `json:"speech,omitempty" null:"forbidden"`
@@ -201,8 +232,7 @@ type SurfaceRow struct {
 	Name       rows.Text `json:"name"`
 	// Plan on the widget is the word that tells two subscriptions of one provider apart, and empty without a second one.
 	Plan rows.Text `json:"plan"`
-	// PlanIsAge says that Plan is a kept reading's time, even when another window is current. Dense Glance rows put it beside
-	// the name.
+	// PlanIsAge puts the kept reading's time beside the name in dense Glance rows, even when another window is current.
 	PlanIsAge bool `json:"planIsAge,omitempty" null:"forbidden"`
 	// Label is the window column of the Glance and the word of a widget tile. LabelLong is the one-line caption of a large
 	// tile in clients before Reset; no present client draws it.
@@ -217,6 +247,8 @@ type SurfaceRow struct {
 	Unit  rows.Text `json:"unit"`
 	// Detail on a tile in paid use and on one with an amount of money is the word under the figure.
 	Detail rows.Text   `json:"detail"`
+	// Recovery is the action beside a withheld key on the Glance.
+	Recovery *rows.Text `json:"recovery,omitempty" null:"forbidden"`
 	Mark   SurfaceMark `json:"mark"`
 	// Emphasis is the one part drawn white; the others are grey. "none" greys the whole reading (an old value).
 	Emphasis SurfaceEmphasis `json:"emphasis"`
@@ -250,18 +282,54 @@ type SurfaceRow struct {
 // SurfaceDay is one day label. Without At it stands at the left edge, the moment now.
 // SurfaceCard holds the facts of one subscription, including a failure even when its last figures are still valid.
 type SurfaceCard struct {
-	Name       rows.Text       `json:"name"`
-	Plan       rows.Text       `json:"plan"`
-	Windows    []SurfaceWindow `json:"windows"`
-	Reserve    *SurfaceReserve `json:"reserve,omitempty" null:"forbidden"`
-	PeakUntil  *time.Time      `json:"peakUntil,omitempty" null:"forbidden"`
-	LastOK     rows.Text       `json:"lastOk"`
-	Cause      rows.Text       `json:"cause"`
-	NextStep   rows.Text       `json:"nextStep"`
-	Today      rows.Text       `json:"today"`
-	SevenDays  rows.Text       `json:"sevenDays"`
-	Balance    rows.Text       `json:"balance"`
-	ResetEvent rows.Text       `json:"resetEvent"`
+	HeaderAge rows.Text `json:"headerAge"`
+	// The native hover reserve uses a duration, unlike the Glance clock.
+	HoverReserve     *SurfaceReserve `json:"hoverReserve,omitempty" null:"forbidden"`
+	HeldNote         rows.Text       `json:"heldNote"`
+	ReadingState     string          `json:"readingState"`
+	Reason           rows.Text       `json:"reason"`
+	Guidance         rows.Text       `json:"guidance"`
+	CooldownGuidance *rows.Text      `json:"cooldownGuidance,omitempty" null:"forbidden"`
+	ActionLabel      rows.Text       `json:"actionLabel"`
+	KeptReason       rows.Text       `json:"keptReason"`
+	LegendQuota      rows.Text       `json:"legendQuota"`
+	LegendTime       rows.Text       `json:"legendTime"`
+	StateLabel       rows.Text       `json:"stateLabel"`
+	Dimmed           bool            `json:"dimmed"`
+	DimmedHeadline   bool            `json:"dimmedHeadline"`
+	WrapBasis        bool            `json:"wrapBasis"`
+	// The menu can keep this line while the host holds a reading across a restart.
+	HeldMenuLine rows.Text `json:"heldMenuLine"`
+	// The preference can change even while the engine is restarting.
+	UsedMenuLine     rows.Text `json:"usedMenuLine"`
+	HeldUsedMenuLine rows.Text `json:"heldUsedMenuLine"`
+	// The hover card and menu use the same admitted reading as the tile.
+	Conclusion rows.Text `json:"conclusion"`
+	Basis      rows.Text `json:"basis"`
+	MenuLine   rows.Text `json:"menuLine"`
+	// The host selects this alternative only for the admitted starting-balance ring.
+	WalletMenu   *SurfaceWalletMenu `json:"walletMenu,omitempty" null:"forbidden"`
+	MainWindowID string             `json:"mainWindowId,omitempty" null:"forbidden"`
+	Name         rows.Text          `json:"name"`
+	Plan         rows.Text          `json:"plan"`
+	Windows      []SurfaceWindow    `json:"windows"`
+	Reserve      *SurfaceReserve    `json:"reserve,omitempty" null:"forbidden"`
+	PeakUntil    *time.Time         `json:"peakUntil,omitempty" null:"forbidden"`
+	LastOK       rows.Text          `json:"lastOk"`
+	Cause        rows.Text          `json:"cause"`
+	NextStep     rows.Text          `json:"nextStep"`
+	Today        rows.Text          `json:"today"`
+	SevenDays    rows.Text          `json:"sevenDays"`
+	Balance      rows.Text          `json:"balance"`
+	ResetEvent   rows.Text          `json:"resetEvent"`
+}
+
+// SurfaceWalletMenu carries the two finished descriptions and the figures they require.
+type SurfaceWalletMenu struct {
+	StartingBalance string    `json:"startingBalance"`
+	Percent         int       `json:"percent" schema:"minimum=0,maximum=100"`
+	Remaining       rows.Text `json:"remaining"`
+	Used            rows.Text `json:"used"`
 }
 
 // SurfaceSpeech gives the parts in reading order. A hidden percentage can be omitted independently of the state.
