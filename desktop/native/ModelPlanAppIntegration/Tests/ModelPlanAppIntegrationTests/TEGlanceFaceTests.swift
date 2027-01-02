@@ -355,6 +355,7 @@ import XCTest
         "dense-kept": "kept-dense-old", "no-reading": "failed-cause-texts",
         "causes": "failed-no-valid-reading-must-act", "long-name": "long-name",
         "monthly": "monthly-column-only", "announced": "announced-reset", "all-kept": "all-failed-kept",
+        "run-out-announced": "run-out-announced-reset", "tight-announced": "tight-announced-reset",
         "peak-one": "peak-known-one", "peak-many": "peak-known-many", "peak-tentative": "peak-tentative",
         "peak-unavailable": "peak-unavailable", "empty": "no-tool", "reading": "reading", "consent": "consent-first-run",
     ]
@@ -771,7 +772,7 @@ import XCTest
             "failed-reading-earlier-day", "failed-without-last-reading", "failed-no-information-no-action",
             "some-unreadable-rest-last", "one-readable-rest-last",
             "conclusion-calm", "conclusion-run-out", "used-up-unknown-return", "everything-used-up",
-            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "tight-announced-reset", "confirmed-reset", "strip",
+            "everything-used-up-unknown", "paid-use-api", "paid-use-overage", "confirmed-reset", "strip",
             "running", "hidden-one", "all-hidden", "some-hidden-rest-empty", "nothing-readable-none-has-information",
             "readers-off", "consent-later",
         ]
