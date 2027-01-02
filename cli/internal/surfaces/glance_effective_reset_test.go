@@ -192,3 +192,20 @@ func TestGlanceTightAnnouncedResetOfEveryProvider(t *testing.T) {
 		t.Errorf("used up: %+v", got)
 	}
 }
+
+func TestEarlyByNamesDaysHoursOrMinutes(t *testing.T) {
+	for _, c := range []struct {
+		gap    time.Duration
+		zh, en string
+	}{
+		{2*day + 11*hour, "约 2 天", "~2d"},
+		{23 * hour, "约 23 小时", "~23h"},
+		{18*hour + 10*time.Minute, "约 18 小时", "~18h"},
+		{20 * time.Minute, "约 20 分钟", "~20m"},
+		{10 * time.Second, "约 1 分钟", "~1m"},
+	} {
+		if got := earlyBy(c.gap); got != text(c.zh, c.en) {
+			t.Errorf("%v: %+v", c.gap, got)
+		}
+	}
+}

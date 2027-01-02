@@ -930,8 +930,12 @@ func (b *builder) conclusion(list []member, state wire.SurfaceState, expired, up
 	case announcedBy != nil:
 		// No ResetEventID: the warning is the quota's own, and stays when the news of the announcement retires.
 		gap := earlyBy(runOut.forecast.ResetsAt.Sub(*runOut.runsOutAt))
-		return about(runOut, wire.SurfaceMarkWarning, wordf(" 预计提前%s用完", " may run out %s early", gap),
-			wordf("官方预告 %s 前重置（如果包含你的账号）", "announced reset by %s (if it covers your account)", b.latestTime(*announced, announcedBy)))
+		by := b.latestTime(*announced, announcedBy)
+		rest := localized(catalogue.Message{Key: "glance.runOutEarly", Params: map[string]any{"gap": gap.ZH}},
+			catalogue.Message{Key: "glance.runOutEarly", Params: map[string]any{"gap": gap.EN}})
+		note = localized(catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.ZH}},
+			catalogue.Message{Key: "glance.announcedBy", Params: map[string]any{"time": by.EN}})
+		return about(runOut, wire.SurfaceMarkWarning, rest, note)
 	case dueBy != nil:
 		by := b.latestTime(*due, dueBy)
 		rest := wordf(" 官方预告 %s 前重置", " announced reset by %s", by)
@@ -1003,17 +1007,16 @@ var (
 	readingNote = text("ModelPlan 会自动重试", "ModelPlan retries on its own")
 )
 
-// earlyBy is how long before its reset a window runs out: ~2d, ~18h, ~20m, rounded as rows.EarlyGap.
+// earlyBy is how long before its reset a window runs out: ~2d, ~18h or ~20m, rounded as rows.EarlyGap.
 func earlyBy(gap time.Duration) rows.Text {
 	minutes, hours := max(1, int(math.Round(gap.Minutes()))), int(math.Round(gap.Hours()))
-	n, zh, en := int(math.Round(gap.Hours()/24)), "天", "d"
 	switch {
 	case minutes < 60:
-		n, zh, en = minutes, "分钟", "m"
+		return message(catalogue.Message{Key: "glance.earlyMinutes", Params: map[string]any{"count": strconv.Itoa(minutes)}})
 	case hours < 24:
-		n, zh, en = hours, "小时", "h"
+		return message(catalogue.Message{Key: "glance.earlyHours", Params: map[string]any{"count": strconv.Itoa(hours)}})
 	}
-	return text("约 "+strconv.Itoa(n)+" "+zh, "~"+strconv.Itoa(n)+en)
+	return message(catalogue.Message{Key: "glance.earlyDays", Params: map[string]any{"count": strconv.Itoa(int(math.Round(gap.Hours() / 24)))}})
 }
 
 // returns says when a used-up subscription is back.
