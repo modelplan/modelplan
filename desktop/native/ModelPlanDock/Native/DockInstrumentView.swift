@@ -31,6 +31,7 @@ enum DockGripInk {
     private var teFace: TEWidgetFace?
     @_spi(DockResourceChecks) public var tePlate = TECompactPlate()
     public var isWaitingForTEPlate: Bool { tePlate.hasPendingPicture }
+    public var hasTEWidgetRows: Bool { !failed && teFace?.tiles.subscriptionIDs.isEmpty == false }
     public var onFirstTERowsDrawn: (() -> Void)?
     /// The screen edge the TE body touches; nil while it floats.
     @_spi(DockResourceChecks) public private(set) var teDockedEdge: DockEdge?

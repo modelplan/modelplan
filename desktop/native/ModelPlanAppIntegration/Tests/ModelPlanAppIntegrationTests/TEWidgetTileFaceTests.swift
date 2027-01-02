@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import Metal
+import ModelPlanEngineClient
+import ModelPlanEngineStore
 import ModelPlanSettings
 import ModelPlanShellInterface
 @_spi(DockResourceChecks) import ModelPlanTEShell
 import ModelPlanWire
 import XCTest
 @_spi(DockResourceChecks) import ModelPlanDock
+@testable import ModelPlanCockpitWeb
 @testable import ModelPlanAppIntegration
 
 /// #2971, #3272: the widget at small, medium and large, drawn from the scenes Go wrote for it
@@ -660,6 +663,86 @@ import XCTest
         if waitForPlate { TECompactPlate.withFinishedPictures { view.draw(view.bounds) } }
         else { view.draw(view.bounds) }
         return NSBitmapImageRep(cgImage: try XCTUnwrap(context.makeImage()))
+    }
+
+    func testDeckPrewarmFollowsDeliveryOrFirstDrawAndKeepsAnEarlyClick() async throws {
+        _ = NSApplication.shared
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let package = root.appendingPathComponent("ModelPlan.app")
+        let contents = package.appendingPathComponent("Contents")
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        try PropertyListSerialization.data(fromPropertyList: [CommunityConsentBundleIdentity.ownerTestKey: true],
+                                           format: .xml, options: 0).write(to: contents.appendingPathComponent("Info.plist"))
+        let bundle = root.appendingPathComponent("page")
+        try FileManager.default.createDirectory(at: bundle, withIntermediateDirectories: true)
+        let html = Data("<!doctype html><title>deck</title>".utf8)
+        try html.write(to: bundle.appendingPathComponent("index.html"))
+        let manifest = try JSONSerialization.data(withJSONObject: [
+            "schemaVersion": 1, "edition": "community", "interfaceOnly": true,
+            "files": ["index.html": VerifiedCockpitBundle.digest(html)]])
+        try manifest.write(to: bundle.appendingPathComponent("bundle-manifest.json"))
+        let verified = try VerifiedCockpitBundle(root: bundle, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        let settings = try SettingsStore(url: root.appendingPathComponent("settings.json"))
+
+        for (scene, shown, click, missingDelivery) in [
+            ("tile-current-s-m", false, false, false), ("widget-none", true, false, false),
+            ("tile-current-s-m", true, false, false), ("tile-current-s-m", true, true, false),
+            ("tile-current-s-m", true, false, true)
+        ] {
+            let (surface, now) = try Self.widget(scene)
+            let (rows, _) = try WidgetTableRow.live(WidgetTableRow.scene(scene))
+            let view = DockInstrumentView(frame: .zero)
+            let owner = CockpitConsoleOwner(bundle: package, settingsStore: settings)
+            XCTAssertTrue(owner.usesTE)
+            owner.hasVisibleWidgetRows = { shown && view.hasTEWidgetRows }
+            view.onFirstTERowsDrawn = { [weak owner] in owner?.widgetRowsDrawn() }
+            let coordinator = EngineCockpitCoordinator { [weak owner] context in
+                guard let owner else { throw CockpitBridgeError.unavailable }
+                return owner.makePage(context: context, verified: verified)
+            }
+            owner.coordinator = coordinator
+            let store = EngineStore()
+            let client = WP15Engine(store: store, rows: rows)
+            coordinator.bind(client: client)
+            defer { coordinator.close(); view.dispose(); withExtendedLifetime(client) {} }
+            let fanout = CockpitStoreFanout(store: store, cockpit: coordinator, owner: owner)
+            let context = EngineDeliveryContext(sessionID: "s-" + UUID().uuidString.lowercased(),
+                                                floor: .init(storeEpoch: "synthetic", generation: 1), revision: 1)
+            await fanout.consume(.context(context))
+            if click {
+                coordinator.open()
+                XCTAssertTrue(coordinator.presented)
+                XCTAssertNotNil(owner.currentPage)
+            }
+            owner.startPrewarm(applied: { nil })
+            owner.releasePrewarm()
+            let end = ContinuousClock.now + .seconds(2)
+            while !owner.bundleReadyForPrewarm && ContinuousClock.now < end { await Task.yield() }
+            XCTAssertTrue(owner.bundleReadyForPrewarm)
+            XCTAssertFalse(coordinator.prewarmEnabled)
+            if click { XCTAssertTrue(try XCTUnwrap(owner.currentPage).keepClearedPageAfterClose) }
+            if missingDelivery {
+                let deadline = ContinuousClock.now + .seconds(7)
+                while !coordinator.prewarmEnabled && ContinuousClock.now < deadline {
+                    try await Task.sleep(for: .milliseconds(10))
+                }
+                XCTAssertTrue(coordinator.prewarmEnabled)
+                continue
+            }
+            try apply(surface, to: view, now: now)
+            XCTAssertEqual(view.hasTEWidgetRows, scene != "widget-none")
+            let reply = try EngineReply(envelope: .init(sessionId: context.sessionID, storeEpoch: context.floor.storeEpoch,
+                                                       consentGeneration: 1, data: rows), delivery: context)
+            await fanout.consume(.rowsChanged(reply, invalidRowCount: rows.projection.invalidRowCount))
+            XCTAssertEqual(coordinator.prewarmEnabled, !shown || scene == "widget-none")
+            if shown && scene != "widget-none" {
+                view.tePlate = TECompactPlate { _, _ in }
+                _ = try Self.rendered(view, waitForPlate: false)
+                XCTAssertTrue(view.isWaitingForTEPlate)
+                XCTAssertTrue(coordinator.prewarmEnabled)
+            }
+        }
     }
 
     func testOnlyTheCurrentPlateCanReplaceTheLastFinishedPicture() throws {

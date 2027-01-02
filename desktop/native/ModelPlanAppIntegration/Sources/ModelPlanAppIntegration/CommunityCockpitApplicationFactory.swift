@@ -19,13 +19,20 @@ import ModelPlanTEWindowLayout
 @MainActor final class CockpitStoreFanout: EngineClientEventConsumer {
     let store: EngineStore
     let cockpit: EngineCockpitCoordinator
-    init(store: EngineStore, cockpit: EngineCockpitCoordinator) {
+    private weak var owner: CockpitConsoleOwner?
+    init(store: EngineStore, cockpit: EngineCockpitCoordinator, owner: CockpitConsoleOwner? = nil) {
         self.store = store
         self.cockpit = cockpit
+        self.owner = owner
         cockpit.deliveryTrace = store.deliveryTrace
     }
     func consume(_ event: EngineClientEvent) async {
         await store.consume(event)
+        // The store has finished applying the first accepted rows to the Dock, including an empty snapshot.
+        if store.snapshot.rows != nil {
+            owner?.rowsApplied()
+            owner = nil
+        }
         // A readers-off query may be refused before it supplies a display. Use the accepted rows summary.
         cockpit.readersOff = store.snapshot.rows?.projection.rowsSummary.state == .readersOff
         await cockpit.consume(event)
@@ -96,7 +103,8 @@ import ModelPlanTEWindowLayout
                 #endif
                 let client = ProcessEngineClient(configuration: configuration, makeCredentialAgent: { isCurrent in
                     credentialReader.map { NativeCredentialAgent(reader: $0, isCurrent: isCurrent) }
-                }, makeReaderKeyAgent: { isCurrent in readerKeyVault?.agent(isCurrent: isCurrent) }, consumer: CockpitStoreFanout(store: store, cockpit: coordinator))
+                }, makeReaderKeyAgent: { isCurrent in readerKeyVault?.agent(isCurrent: isCurrent) },
+                   consumer: CockpitStoreFanout(store: store, cockpit: coordinator, owner: owner))
                 coordinator.bind(client:client) // borrowed; hiding cockpit must not stop Dock/Settings.
                 coordinator.currentDate = deadlineNow
                 coordinator.scopeMemory = FileCockpitScopeMemory(url: settingsStore.directory.appendingPathComponent("cockpit-scope.json"))
@@ -208,6 +216,10 @@ import ModelPlanTEWindowLayout
             #endif
             if prewarms {
                 let dock = application.composition.dock
+                owner.hasVisibleWidgetRows = { [weak dock] in
+                    guard let dock else { return false }
+                    return dock.isWidgetShown && dock.interactionView.hasTEWidgetRows
+                }
                 for view in [dock.dockView] + dock.alternateViews {
                     view.onFirstTERowsDrawn = { [weak owner, weak dock, weak view] in
                         guard let view, view.window != nil, view === dock?.interactionView else { return }
@@ -580,18 +592,28 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
     private(set) var prewarmHeld = false
     private var prewarmReleaseRequested = false
     private var prewarmApplied: (@MainActor () -> SettingsApplication?)?
+    var hasVisibleWidgetRows: () -> Bool = { false }
+    private var firstRowsApplied = false
     private var firstRowsDrawn = false
-    private var bundleReadyForPrewarm = false
+    private(set) var bundleReadyForPrewarm = false
+    private var prewarmDeadline: Task<Void, Never>?
+
+    func rowsApplied() {
+        firstRowsApplied = true
+        enablePrewarmIfReady()
+    }
 
     func widgetRowsDrawn() {
         firstRowsDrawn = true
         enablePrewarmIfReady()
     }
 
-    private func enablePrewarmIfReady() {
-        guard bundleReadyForPrewarm, !usesTE || firstRowsDrawn else { return }
+    private func enablePrewarmIfReady(deadlineReached: Bool = false) {
+        guard bundleReadyForPrewarm else { return }
+        guard !usesTE || firstRowsDrawn || deadlineReached || (firstRowsApplied && !hasVisibleWidgetRows()) else { return }
+        prewarmDeadline?.cancel()
+        prewarmDeadline = nil
         coordinator?.prewarmEnabled = true
-        currentPage?.keepClearedPageAfterClose = true
     }
     func startPrewarm(applied: @escaping @MainActor () -> SettingsApplication?) {
         prewarmApplied = applied
@@ -616,8 +638,15 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         // never hashes the bundle on the main thread.
         Task { @MainActor [weak self] in
             await self?.awaitPreparedBundle()
-            self?.bundleReadyForPrewarm = true
-            self?.enablePrewarmIfReady()
+            guard let self else { return }
+            bundleReadyForPrewarm = true
+            currentPage?.keepClearedPageAfterClose = true
+            enablePrewarmIfReady()
+            guard usesTE, coordinator?.prewarmEnabled == false else { return }
+            prewarmDeadline = Task { @MainActor [weak self] in
+                do { try await Task.sleep(for: .seconds(5)) } catch { return }
+                self?.enablePrewarmIfReady(deadlineReached: true)
+            }
         }
     }
     /// What the page treats as hidden: Settings visibility and, in a TE build, what Hide in Settings › Subscriptions
@@ -698,7 +727,7 @@ enum CockpitBuildPins: CockpitBuildPinSource {}
         page.hasSubscriptions = hasSubscriptions
         page.makeNativeDeck = { [weak self] in self?.nativeDeck($0, bundle: verified) }
         page.deckLightFollows = { UserDefaults.standard.bool(forKey: Self.deckLightFollowsKey) }
-        page.keepClearedPageAfterClose = coordinator?.prewarmEnabled == true
+        page.keepClearedPageAfterClose = bundleReadyForPrewarm || coordinator?.prewarmEnabled == true
         page.ignitionFrame = { [weak self] in self?.ignitionFrame?() }
         page.widgetFrame = { [weak self] in self?.widgetFrame?() }
         page.onDisplayTaken = { [weak self] in self?.takesDisplay?($0) }
