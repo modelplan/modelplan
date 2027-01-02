@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: MIT
 import AppKit
 import XCTest
+import WindowTestObserver
 @testable import ModelPlanSettings
 
 /// #2997: a dialog started from a window is a sheet on that window; one with no window opens on the clicked display.
@@ -23,6 +24,39 @@ import XCTest
             return
         }
         addTeardownBlock { @MainActor in panel.close() }
+    }
+
+    func testClosedWindowDisappearsFromWindowServerAfterAppKitLetsGo() {
+        _ = NSApplication.shared
+        let panel = NSPanel(contentRect: .init(x: 80, y: 80, width: 200, height: 100),
+                            styleMask: [.titled, .nonactivatingPanel], backing: .buffered, defer: false)
+        panel.isReleasedWhenClosed = false
+        panel.orderFrontRegardless()
+        let number = NSNumber(value: panel.windowNumber)
+        panel.close()
+        XCTAssertFalse(panel.isVisible)
+
+        var reads = 0
+        let failure = WindowTestObserverFailure("closed", [], { reads == 0 ? [panel] : [] }, {
+            reads += 1
+            return reads < 3 ? [number] : []
+        })
+        XCTAssertNil(failure)
+        XCTAssertEqual(reads, 3, "the server still listed the number after AppKit dropped the panel")
+    }
+
+    func testVisibleWindowFailsOnFirstReadingEvenWithoutAWindowServerEntry() {
+        _ = NSApplication.shared
+        let open = window()
+        defer { open.close() }
+        XCTAssertTrue(open.isVisible)
+        var reads = 0
+        let failure = WindowTestObserverFailure("open", [], { [open] }, {
+            reads += 1
+            return []
+        })
+        XCTAssertEqual(reads, 1)
+        XCTAssertEqual(failure, "open left windows: class=NSWindow level=\(open.level.rawValue) number=\(open.windowNumber)")
     }
 
     private func window() -> NSWindow {
