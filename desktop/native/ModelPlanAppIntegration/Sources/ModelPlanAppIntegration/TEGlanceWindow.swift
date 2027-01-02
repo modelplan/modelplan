@@ -33,6 +33,7 @@ import QuartzCore
 @MainActor final class TEGlanceBodyView: NSView {
     var finish: TEGlanceFinish = .silver { didSet { if finish != oldValue { needsDisplay = true } } }
     private let plate = TECompactPlate()
+    var isWaitingForTEPlate: Bool { plate.hasPendingPicture }
     /// False stands in for a Mac where the Deck material cannot be drawn (no Metal, or a failed render).
     var usesMaterial = true
     override var isFlipped: Bool { false }
@@ -48,7 +49,7 @@ import QuartzCore
         let glass = CGRect(x: 10, y: 50, width: bounds.width - 20, height: bounds.height - 60)
         if usesMaterial, let image = plate.image(.glance, size: bounds.size, radius: TEGlanceGeometry.cornerRadius, dark: finish == .black,
                                                  scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1,
-                                                 keys: keys, glass: glass) {
+                                                 keys: keys, glass: glass, redraw: self) {
             image.draw(in: bounds, from: .zero, operation: .copy, fraction: 1, respectFlipped: true, hints: nil)
         } else if let context = NSGraphicsContext.current?.cgContext {
             TEGlancePlate.draw(in: context, size: bounds.size, finish: finish, keys: keys)

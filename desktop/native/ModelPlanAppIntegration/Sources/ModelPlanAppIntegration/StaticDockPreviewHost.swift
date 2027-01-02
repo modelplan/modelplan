@@ -612,7 +612,7 @@ struct DockHelpInteraction: Equatable {
     private var lastDisplayChoices: [SettingsDisplayChoice] = []
     private var edgeGeometries: [DockEdge: StaticDockGeometry] = [:]
     private var edgeViews: [DockEdge: DockInstrumentView] = [:]
-    private let alternateViews = [DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero)]
+    let alternateViews = [DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero), DockInstrumentView(frame: .zero)]
     func ownsDockMenu(_ menu: NSMenu) -> Bool {
         if menu.delegate === self { return true }
         return (menu.delegate as? DockSliverMenu)?.owner === self
@@ -636,7 +636,7 @@ struct DockHelpInteraction: Equatable {
     var detachedOverflowForChecks: DockOverflowTrayView? { createsNativePanels ? nil : overflowTray }
     private let overflowScroll = NSScrollView(frame: .zero)
     private var overflowPanel: NSPanel?
-    private var interactionView: DockInstrumentView {
+    var interactionView: DockInstrumentView {
         let orientation = edge.presentation?.placement?.edge ?? nativeEdge(preferences.dockEdge)
         return edgeViews[orientation] ?? dockView
     }

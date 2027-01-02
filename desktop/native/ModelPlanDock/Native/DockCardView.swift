@@ -346,6 +346,7 @@ import CryptoKit
     public override init(frame:NSRect){super.init(frame:frame)}
     required init?(coder:NSCoder){fatalError()}
     private let plate = TECompactPlate()
+    public var isWaitingForTEPlate: Bool { plate.hasPendingPicture }
     public override var isFlipped:Bool{true}
     public override func hitTest(_ point:NSPoint)->NSView?{
         guard let hit=super.hitTest(point) else{return nil}
@@ -1079,7 +1080,7 @@ import CryptoKit
         NSColor.clear.setFill();bounds.fill(using:.copy)
         if let dark = style.aluminiumDark,
            let image = plate.image(.card, size: bounds.size, radius: style.plateRadius, dark: dark,
-                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: []) {
+                                   scale: window?.backingScaleFactor ?? NSGraphicsContext.current?.cgContext.ctm.a ?? 1, keys: [], redraw: self) {
             image.draw(in: bounds, from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
         } else {
             style.background.setFill()
