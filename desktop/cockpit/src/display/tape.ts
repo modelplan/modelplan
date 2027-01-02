@@ -7,7 +7,7 @@ import { dayOffset } from '../calendar-time.js';
 import type { CockpitRange } from '../range.js';
 import { calendarToday } from '../../generated/catalogue.js';
 import { providerCatalogue } from '../../generated/providers.js';
-import { lapsesAt, lastReadFailed, planWide, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
+import { lapsesAt, lastReadFailed, planWide, quotaWindowName, returnsWithinQuota, type QuotaRow, type QuotaWindow } from './quota.js';
 
 export { HOUR, nextUnblockedReset, projectedRemaining, tapeSpan } from './events.js';
 const DAY = 24 * HOUR;
@@ -50,7 +50,7 @@ const peakLineWidth = (text: string) => [...text].reduce((width, char) => width 
 /** #4237: what a lane's band holds at one moment. */
 export interface MomentFact { kind: 'used' | 'expected' | 'peak'; row: QuotaRow; window?: QuotaWindow; hours?: string; tentative?: boolean }
 /** A chosen moment. The strip writes down its facts as it builds the bands, so the line under the time and the strip agree. */
-export interface Moment { at: number; facts: MomentFact[] }
+export interface Moment { at: number; facts: MomentFact[]; available?: boolean }
 /** The time the band shows, and the range whose labels are leaving while the scale changes. */
 export interface TapeView { span: number; before?: CockpitRange; strip?: boolean; plate?: string; more?: boolean; moment?: Moment; members?: readonly QuotaRow[] }
 
@@ -238,7 +238,8 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
   // A fourth lane takes the free line under the lanes. The line above the strip says both on pointing, whatever the number.
   const roomBelow = lanes.length < 4;
   const unknownPeaks = new Set<string>(), hatchedHours = new Set<string>();
-  const laneNames = lanes.map(lane => local(lane.name));
+  const laneNames = lanes.map(lane => selected && selectedWindows && lane.windows.length
+    ? quotaWindowName(lane.windows[0], locale) : local(lane.name));
   const hatchedStatus = new Set<boolean>();
   const clockTime = (at: string) => new Date(at).toLocaleTimeString(locale, { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' });
   const sameDay = (from: string, to: string) => new Date(from).toDateString() === new Date(to).toDateString();
@@ -260,6 +261,8 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
     teTapeLegend[locale].peakFrom(view.moment && sameDay(peak.startsAt, new Date(view.moment.at).toISOString()) ?
       clockTime(peak.startsAt) : onItsDay(peak.startsAt)) : Date.parse(peak.endsAt) - Date.parse(peak.startsAt) < DAY ?
     clockHours(peak) : onItsDay(peak.startsAt) + '–' + onItsDay(peak.endsAt);
+  // A selected subscription has one lane per window. An available week cannot cover a billed five-hour window.
+  const included = new Set<QuotaRow>(), billed = new Set<QuotaRow>();
   const tracks = lanes.map(({ row, name, windows: laneWindows }, index) => {
     // #2988: one pool's two periods share its name in the rows; their strips say the period too.
     const plain = laneNames[index]!, seconds = selected && selectedWindows ? laneWindows[0]?.wire.durationSeconds : null;
@@ -286,8 +289,12 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       if (row.failed || row.consent || (!usable && !metered && typeof apiBalance !== 'number')) return [];
       if (row.stale || windows.some(window => start >= lapsesAt(window))) return [];
       const kind = bandKind(windows, start, now, metered, row.account?.kind === 'api');
-      if (view.moment && (kind === 'empty-rail' || kind === 'forecast') && holds(view.moment.at, start, stop, end)) {
-        const fact = blockedFact(row, windows, view.moment.at, now);
+      if (view.moment && holds(view.moment.at, start, stop, end)) {
+        if (windows.some(window => planWide(window) && window.remaining !== null)) {
+          if (kind === 'available') included.add(row);
+          if (kind === 'metered') billed.add(row);
+        }
+        const fact = kind === 'empty-rail' || kind === 'forecast' ? blockedFact(row, windows, view.moment.at, now) : undefined;
         if (fact) view.moment.facts.push(fact);
       }
       return item(kind, label + ' · ' + teTapeLegend[locale][kind] + unknown, start, stop);
@@ -367,6 +374,11 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
       [...bands, ...peaks, ...gapBand, ...resets];
     if (view.moment && monthBands && !unread && !retained) {
       // #4237: a drawn stretch can join two windows' run-outs, so the window is the one that holds at the moment itself.
+      const band = monthBands.bands.find(({ from, to }) => holds(view.moment!.at, from, to, end));
+      if (windows.some(window => planWide(window) && window.remaining !== null)) {
+        if (band?.kind === 'available') included.add(row);
+        if (band?.kind === 'metered') billed.add(row);
+      }
       const blocked = monthBands.unavailableSpans.some(({ from, to }) => holds(view.moment!.at, from, to, end));
       const fact = blocked ? blockedFact(row, windows, view.moment.at, now, earlyReset) : undefined;
       if (fact) view.moment.facts.push(fact);
@@ -375,6 +387,7 @@ export function projectTape(source: TapeInputs, rows: QuotaRow[], selected: Quot
     return { label, plain, tag, spoken, missingRules, failure, items,
       monthly: unread || retained ? undefined : monthBands, marks: unread || retained && !failedRead ? [] : marks };
   });
+  if (view.moment) view.moment.available = [...included].some(row => !billed.has(row));
   // One line, on the Deck's strip only. The hatching is explained where one subscription is shown.
   const peakNote = () => {
     const { peakHatch, peakHatchTentative, peakHoursDiffer, peakList } = teTapeLegend[locale];

@@ -20,8 +20,8 @@ const input = read('surface-figures.json'), written = read('surface-figures.gene
 const now = Date.parse(input.now);
 
 const words = {
-  en: { usedUp: 'Used', basis: 'used', overage: /PAYG|Overage/, old: /Last read/, noReading: 'No current reading' },
-  'zh-CN': { usedUp: '用完', basis: '已用', overage: /按量/, old: /上次/, noReading: '没有当前读数' },
+  en: { usedUp: 'Used', basis: 'used', left: 'left', overage: /PAYG|Overage|pay as you go/i, old: /Last read/, noReading: 'No current reading' },
+  'zh-CN': { usedUp: '用完', basis: '已用', left: '剩', overage: /按量/, old: /上次/, noReading: '没有当前读数' },
 };
 
 /** The Quota page's list and the opened row of its one subscription, as the Deck writes them. */
@@ -33,7 +33,7 @@ function deck(entry, locale, showUsed) {
   const page = { model: { data, now }, appearance: { locale }, glance: false, rows, range: '7d', models: [], tapeOffset: 0, page: 0,
     showUsed, local: text => text[locale === 'en' ? 'en' : 'zh'], text: key => teCopy[locale][key],
     shortTime: at => new Date(at).toISOString().slice(11, 16), since: minutes => `${Math.round(minutes / 60)}h` };
-  return { list: quotaRowsHTML(page, undefined, rows, now, true), opened: quotaRowsHTML(page, rows[0], rows, now, true) };
+  return { list: quotaRowsHTML(page, undefined, rows, now, true), opened: quotaRowsHTML({ ...page, scope: rows[0].id }, rows[0], rows, now, true) };
 }
 
 const plain = html => html.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ');
@@ -87,7 +87,9 @@ for (const [index, entry] of input.cases.entries()) {
             assert.deepEqual([expect.state, showUsed, unit], ['used_up', false, ''], where);
           } else {
             assert.deepEqual([number, unit], [want, '%'], where);
-            assert.equal(html.includes(`<span class="te-used-percent">${said.basis}</span>`), showUsed, `${where}: the basis`);
+            const basis = [...html.matchAll(/<span class="te-used-percent">([^<]*)<\/span>/g)].map(match => match[1].trim());
+            const expected = showUsed ? [said.basis] : view === 'opened' ? [said.left] : [];
+            assert.deepEqual(basis, expected, `${where}: the basis`);
           }
           // Left of a used-up quota is written as a word, never as 0 %.
           if (expect.state === 'used_up' && !showUsed) assert.equal(number, said.usedUp, where);

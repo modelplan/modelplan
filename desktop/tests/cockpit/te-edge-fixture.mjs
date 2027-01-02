@@ -6,6 +6,7 @@ import { scenes, mutators } from '../../cockpit/tools/te-proto-diff-scenes.mjs';
 import { fallbackLadder, withEffortComparisons, withoutCurrentEfforts } from './te-comparison-fixture.mjs';
 import { failed, withQuotaDisplay } from './quota-display-fixture.mjs';
 import { resetEvent, scene, sub, win } from './quota-states-fixture.mjs';
+import { quotaCapture, quotaPicture, quotaPictureLabels } from './te-quota-capture-fixture.mjs';
 
 export const edgeClock = '2026-11-04T12:00:00Z';
 export const unpublishedNames = ['Nova', 'Aurora Frontier Research Preview Extended 2026'];
@@ -286,6 +287,8 @@ function refill(restarted, clock, tool) {
 }
 
 export function teEdgeFixture(scenario, clock = edgeClock, tool = null) {
+  if (scenario === 'quota-verdict') return quotaCapture(clock);
+  if (scenario.startsWith('quota-4205-')) return quotaPicture(scenario.slice('quota-4205-'.length), clock);
   if (scenario.startsWith('refill')) return refill(scenario.startsWith('refilled'), clock, tool);
   const captureDate = scenario.startsWith('capture-date-reset-');
   const confirmed = scenario === 'capture-date-reset-confirmed-today';
@@ -1133,6 +1136,8 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     process.stdout.write('return await (' + modelsScoreScene + ')({ data, state, locale, now, threeD });');
   } else if (process.argv[2] === 'quota-comparison-verifier') {
     process.stdout.write('(' + verifyQuotaComparison + ')()');
+  } else if (process.argv[2] === 'quota-4205-labels') {
+    process.stdout.write(JSON.stringify(quotaPictureLabels(process.argv[3])));
   } else {
     process.stdout.write(JSON.stringify(process.argv[2] === 'deck-tools' ? deckTools : process.argv[2] === 'count-tools' ? countTools :
       process.argv[2] === 'consent-tools' ? consentTools :

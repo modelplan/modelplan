@@ -169,9 +169,9 @@ for (const [locale, name, time] of [['en', 'Other limit', 'Time unknown'], ['zh-
     const cell = page.locator('.te-quota-home-row .te-home-quota-cell').nth(1), line = cell.locator('small.te-label-reset');
     await expect(line).toHaveText(`${name} · ${time}`);
     expect(await whole(line.locator('.te-label-name'))).toBe(true);
-    const [own, column, usage] = await Promise.all([line, cell, page.locator('.te-quota-home-row .te-home-usage-value')]
+    const [own, column, verdict] = await Promise.all([line, cell, page.locator('.te-quota-home-row .te-home-usage-value')]
       .map(locator => locator.boundingBox()));
     expect(own.x + own.width).toBeLessThanOrEqual(column.x + column.width);
-    expect(column.x + column.width).toBeLessThanOrEqual(usage.x);
+    expect(column.x + column.width).toBeLessThanOrEqual(verdict.x);
   });
 }

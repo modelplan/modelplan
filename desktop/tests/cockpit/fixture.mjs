@@ -35,11 +35,15 @@ export function sample() {
   for(const window of Object.values(value.history?.usage??{}))if(window && typeof window==='object')delete window.bindings;
   withoutDeadlines(value);
   // The scenarios below rewrite windows and clocks. Keep engine verdicts in capture() for tests using the original facts.
+  const clearVerdicts=account=>{
+    delete account.quotaDisplay;
+    delete account.quotaConclusionPreview;
+  };
   for(const row of value.projection.rows){
     delete row.quotaDisplay;
-    for(const account of row.accounts)delete account.quotaDisplay;
+    for(const account of row.accounts)clearVerdicts(account);
   }
-  for(const group of value.subscriptions)for(const {account} of group.accounts)delete account.quotaDisplay;
+  for(const group of value.subscriptions)for(const {account} of group.accounts)clearVerdicts(account);
   // The local day the engine counted on: the browser specs' clock is on this day unless a test moves it.
   value.calculatedOn='2026-11-04';
   const seed=value.projection.rows[0];

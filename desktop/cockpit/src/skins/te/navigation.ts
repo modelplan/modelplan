@@ -206,7 +206,7 @@ export function wireRows(c: TE) {
     const row = event.target.closest<HTMLElement>('[data-lead]');
     if (!row || !visibleRows(c).includes(row)) return;
     // The Usage link and the rest of its row share one press, cancellation and destination.
-    if (row.dataset.role !== 'quota-home-single-usage' && event.target.closest('button, [data-act]:not([data-lead])')) return;
+    if (event.target.closest('button, [data-act]:not([data-lead])')) return;
     cancel();
     press = { row, pointer: event.pointerId };
     row.dataset.pressed = '';
