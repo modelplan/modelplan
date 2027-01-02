@@ -425,6 +425,13 @@ const STATES = {
       await d.open(what);
       await d.count(historyRow('today'), 0);
     })],
+  'today-late-failed': [shows('today-late-failed', undefined, () => {
+    const kept = failed('network', { observed: '2026-12-23T14:00:00Z' });
+    const what = scene([kept], { scope: 'codex', history: true, now: '2026-12-23T14:05:00Z' });
+    what.data.history.quotaDays = [{ subscriptionRef: kept.ref, windowId: 'week', kind: 'weekly', usedPercent: 25,
+      days: [{ day: what.data.calculatedOn, today: true, state: 'since', usedPercent: 12, since: '2026-12-23T09:10:00Z' }] }];
+    return what;
+  })],
   'today-nothing': [shows('today-nothing', { today: { state: 'nothing_used', usedPercent: 0 } })],
   'today-no-reading': [shows('today-no-reading', { today: { state: 'no_reading' } })],
   'today-incomplete': [shows('today-incomplete', { today: { state: 'not_enough_readings' } })],

@@ -41,6 +41,7 @@ import ModelPlanWire
         "card-monthly-only", "card-prepaid", "card-spend-no-balance", "card-suppressed", "strip-keyboard-focus", "strip-run-out",
         "strip-used-up", "strip-failed", "strip-old", "strip-unread", "strip-label", "a11y-cell", "a11y-cell-states",
         "card-reset-within-a-day", "card-cannot-tell", "card-model-used-up", "card-speed",
+        "card-monthly-amount-old",
     ]
 
     private static let leftOut: [String: String] = [
@@ -771,6 +772,42 @@ import ModelPlanWire
         let time = "last ok " + TEWidgetTime.lastRead(read, now: now, chinese: false)
         XCTAssertEqual(content.teLastOK, time, message)
         XCTAssertTrue(view.subviews.compactMap { $0 as? NSTextField }.contains { $0.stringValue.hasSuffix(time) }, message)
+    }
+
+    /// #4697: a week read now beside a month's credit use that is past its own deadline and not yet reset.
+    func testCardOfAnOldMonthlyAmountBesideAFreshWeek() async throws {
+        let id = "card-monthly-amount-old"
+        let formatter = ISO8601DateFormatter()
+        func stamp(_ offset: TimeInterval) -> String { formatter.string(from: now.addingTimeInterval(offset)) }
+        let month: [String: Any] = [
+            "id": "monthly", "role": "monthly", "limitKey": "credits", "poolKey": "main",
+            "label": ["en": "Monthly", "zh": "每月"], "resetMode": "fixed", "usedCredits": 12.5,
+            "observedAt": stamp(-1_500), "current": false, "validUntil": stamp(-900),
+            "resetsAt": stamp(1_036_800), "displayUntil": stamp(1_036_800), "displayEnds": "reset",
+            "durationSeconds": NSNull(), "remainingPercent": NSNull()
+        ]
+        let week = Sub(name: "Codex", windows: [.init(.week, left: 34, resetIn: 367_200)], lasting: true)
+        let base = try snapshot([week])
+        let rows = try edited(base, sequence: base.sequence) { _, account in
+            account["windows"] = (account["windows"] as? [[String: Any]] ?? []) + [month]
+        }
+        XCTAssertEqual(rows.projection.invalidRowCount, 0)
+        let tool = try XCTUnwrap(rows.projection.rows.first).id
+        let answer = try teCardRow(teHoverCard("tableWeekly"), id: ref(0), tool: tool)
+        for language in languages {
+            let scene = try await launch("example", rows: rows, finished: nil, language: language, autoHide: false,
+                                         supplied: answer)
+            let content = try XCTUnwrap(scene.app.composition.dock.cardContent(for: ref(0), at: now))
+            let view = try render(content)
+            let message = view.paintedLinesForChecks
+            // The fixture reaches the state: the month's amount is on the card and the week is the one read now.
+            XCTAssertTrue(content.rows.contains { $0.value.contains("12.5") }, message)
+            XCTAssertEqual(content.rows.first { $0.id == content.teMainRowID }?.value, "34%", message)
+            XCTAssertFalse(content.teDimmed, message)
+            XCTAssertFalse(content.teDimmedHeadline, message)
+            XCTAssertNil(content.teLastOK, message)
+            check(id, language, try contains(text(content), id, language), card: view)
+        }
     }
 
     private func render(_ content: DockCardContent) throws -> DockCardView {

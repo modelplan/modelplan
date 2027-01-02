@@ -129,7 +129,7 @@ export function allowsAction(c: TE, action: string | undefined, button?: HTMLEle
     return !!target && c.tour.allows(target);
   }
   return !owner || owner === 'alerts' &&
-    (action === 'member' || action === 'update' && !!c.appearance.teUpdateReminder && !!c.appearance.teCanUpdate ||
+    (action === 'member' || action === 'update' && !!c.appearance.teCanUpdate && (!!c.appearance.teUpdateReminder || !c.updateAvailable) ||
       action === 'alerts' || action === 'close' || action === 'reminder-retry' || action === 'reminder-settings' ||
       action !== undefined &&
         (/^(?:[0-3]|all|next|page[0-3]|model3|quota-gap|chart-more|chart-model:\d+)$/.test(action) ||
@@ -166,6 +166,7 @@ export function applyShellSelection(c: TE, value: ShellState, resetDial: () => v
     if (chosen) pickRange(c, nextRange);
     c.scope = nextScope;
   }
+  c.updateAvailable = value.updateAvailable;
   c.hostScope = value.scope;
   c.hostScopeRevision = revision;
 }

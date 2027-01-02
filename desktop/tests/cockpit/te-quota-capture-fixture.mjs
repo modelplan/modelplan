@@ -16,8 +16,7 @@ export function quotaPictureLabels(locale) {
     used: first('all-used-up'), model, models: first('all-models-used-up'),
     modelReturn: words('all-models-used-up')[1], unknownModel: english ? 'Model quota used up' : model,
     failedToday: first('today-failed'), lateDay: first('days-late'),
-    // The state table's own row for these words lands with #4703.
-    failedLate: english ? 'Used 12% of the weekly quota, 09:10 to 14:00' : '09:10 至 14:00 用了周额度的 12%',
+    failedLate: first('today-late-failed'),
     allLate: ['12/27', '12/28', '12/29'].map((date, index) => english ?
       `Dec ${date.slice(3)} ${[6, 9, 21][index]}% since 14:00` : `${date} 14:00 起 ${[6, 9, 21][index]}%`),
     reset: first('all-just-reset').split(' / ')[0], wait: words('used-up')[2],

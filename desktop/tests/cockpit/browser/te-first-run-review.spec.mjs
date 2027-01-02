@@ -347,7 +347,7 @@ for (const [locale, pages, off] of [['zh-CN', ['用量', '去向'], '读取已�
       await page.keyboard.press(`Meta+${index + 2}`);
       await expect(title).toHaveText(name);
       await page.keyboard.press('l');
-      await expect(lower).toContainText(locale === 'en' ? 'No reminders' : '没有提醒');
+      await expect(lower).toContainText(locale === 'en' ? 'No alerts' : '没有提醒');
       await expect(title).toHaveText(name);
       await page.keyboard.press('l');
       expect(await receive('shell', { ...shell, busy: true })).toBe(true);
