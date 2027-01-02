@@ -10,6 +10,8 @@ function launchWords(locale: string) {
     counting: catalogue.launchCounting(locale),
     skip: catalogue.launchSkip(locale),
     back: catalogue.launchBack(locale),
+    modelsShown: (shown: number, total: number) =>
+      catalogue.launchModelsShown(locale, { shown: String(shown), total: String(total) }),
     label: {
       preparing: catalogue.launchPreparingLabel(locale),
       waiting: catalogue.launchWaitingLabel(locale),

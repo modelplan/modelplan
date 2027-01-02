@@ -30,6 +30,9 @@ extension DeckLaunchDelegate {
     private var isSuspended = false
     private(set) var controller: ModelsLaunchController?
     private(set) var flight: ModelsFlight?
+    #if MODELPLAN_TEST_ONLY_SPI
+    var verificationFlightClock: WKUserScript?
+    #endif
     private var preparation: Task<Void, Never>?
     private var flightDisplay: HardwareLaunchDisplayState?
     private weak var hiddenDeck: NativeDeckMount?

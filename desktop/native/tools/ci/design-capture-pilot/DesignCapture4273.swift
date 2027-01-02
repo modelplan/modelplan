@@ -12,13 +12,132 @@ import XCTest
 @testable import ModelPlanAppIntegration
 @testable import ModelPlanCockpitWeb
 
+@MainActor private final class DialBridge: NSObject, WKScriptMessageHandler {
+    let state: CockpitBridgeState
+
+    init(context: CockpitEngineContext) {
+        state = CockpitBridgeState(context: context)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, let raw = message.body as? String else { return }
+        _ = try? state.accept(raw, source: .init(mainFrame: true, origin: "modelplan-cockpit://bundle"))
+    }
+}
+
 extension G1SettingsJourneys {
+    func testHostedDesignCapture4126CommunityDial() async throws {
+        let capture = try XCTUnwrap(try HostedDesignCapture())
+        let root = CommunityCockpitEntryTests.repoRoot()
+        let community = root.appendingPathComponent("desktop/cockpit/.tmp/community")
+        let manifest = try Data(contentsOf: community.appendingPathComponent("bundle-manifest.json"))
+        let bundle = try VerifiedCockpitBundle(root: community, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        let fixture = try launchFixture(root, name: "models-nine")
+        let application = NSApplication.shared
+        application.setActivationPolicy(.regular)
+        let saved = application.appearance
+        defer { application.appearance = saved }
+        var images: [[String: Any]] = []
+        for (finish, dark) in [("silver", false), ("black", true)] {
+            application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+            for locale in ["en-US", "zh-CN"] {
+                images.append(try await communityDial(capture, bundle: bundle, fixture: fixture,
+                                                      finish: finish, locale: locale))
+            }
+        }
+        let environment = ProcessInfo.processInfo.environment
+        try capture.writeManifest([
+            "subjectPR": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_PR"].flatMap(Int.init)),
+            "headSHA": capture.headSHA,
+            "harnessSHA": try XCTUnwrap(environment["MODELPLAN_DESIGN_CAPTURE_HARNESS_SHA"]),
+            "runAttempt": capture.attempt, "area": "4126-te-community-dial", "captures": images
+        ])
+    }
+
+    // Exercise the community bundle's web controls, without mounting the official Metal shell.
+    private func communityDial(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle, fixture: WireCockpitData,
+                               finish: String, locale: String) async throws -> [String: Any] {
+        let context = try CockpitEngineContext(sessionID: UUID(), storeEpoch: "design-capture", generation: 1)
+        let bridge = DialBridge(context: context)
+        let configuration = WKWebViewConfiguration()
+        configuration.websiteDataStore = .nonPersistent()
+        bundle.installResources(in: configuration)
+        configuration.userContentController.add(bridge, name: "cockpit")
+        let rect = NSRect(x: 0, y: 0, width: 580, height: 528)
+        let web = WKWebView(frame: rect, configuration: configuration)
+        let window = NSWindow(contentRect: rect, styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = web
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApplication.shared.activate(ignoringOtherApps: true)
+        defer {
+            configuration.userContentController.removeScriptMessageHandler(forName: "cockpit")
+            window.close()
+        }
+        let url = try XCTUnwrap(URL(string: "modelplan-cockpit://bundle/index.html?pageId=\(bridge.state.pageID)&skin=te&form=deck"))
+        web.load(URLRequest(url: url))
+        try await g1Wait("the community Deck script", seconds: 20) {
+            (try? await web.evaluateJavaScript("!!window.modelPlanCockpit")) as? Bool == true
+        }
+        func send(_ raw: String) async throws {
+            let accepted = try await web.callAsyncJavaScript("return window.modelPlanCockpit.receive(raw)",
+                                                            arguments: ["raw": raw], in: nil, contentWorld: .page)
+            XCTAssertEqual(accepted as? Bool, true)
+        }
+        let dark = finish == "black"
+        let appearance = CockpitAppearance(theme: dark ? .night : .day, locale: locale == "en-US" ? .en : .zhCN,
+                                           profile: .full, reduceMotion: true, size: .percent100,
+                                           skin: dark ? .teBlack : .teSilver)
+        try await send(bridge.state.load(appearance, shell: .init(closed: false, attached: true,
+                                                                  forcedClosed: false, tier: .tall)))
+        try await g1Wait("the community bridge") { bridge.state.queryTicket != nil }
+        try await send(bridge.state.setVisibility(.init(visible: true, occluded: false, key: true)))
+        try await send(bridge.state.display(fixture, ticket: XCTUnwrap(bridge.state.queryTicket)))
+        try await g1Wait("the Models key") {
+            (try? await web.evaluateJavaScript("document.querySelector('[data-act=page3]')?.disabled === false")) as? Bool == true
+        }
+        _ = try await web.evaluateJavaScript("document.querySelector('[data-act=page3]').click()")
+        let ready = """
+        (() => {
+          const deck = document.querySelector('.te-deck');
+          const dial = deck?.querySelector('.te-dial');
+          const pointer = deck?.querySelector('.te-dial-index');
+          if (!dial || dial.disabled || !pointer || deck.dataset.finish !== '\(finish)' ||
+              !deck.querySelector('[data-role=te-effort-map][data-view=ladder]')) return false;
+          const box = dial.getBoundingClientRect();
+          const origin = getComputedStyle(pointer).transformOrigin.split(' ').map(parseFloat);
+          return Math.abs(pointer.offsetLeft + origin[0] - dial.offsetLeft - dial.offsetWidth / 2) < .1 &&
+            Math.abs(pointer.offsetTop + origin[1] - dial.offsetTop - dial.offsetHeight / 2) < .1 && box.width > 0;
+        })()
+        """
+        try await g1Wait("the centred community dial in \(finish) \(locale)", seconds: 20) {
+            (try? await web.evaluateJavaScript(ready)) as? Bool == true
+        }
+        var image = try await capture.capture(window, scenario: "community-dial-\(finish)-\(locale)", locale: locale, scale: 2)
+        image["teFinish"] = finish
+        return image
+    }
+
     func testHostedDesignCapture4273LaunchButton() async throws {
         try await launchStudy(flight: false)
     }
 
     func testHostedDesignCapture4126Flight() async throws {
         try await launchStudy(flight: true)
+    }
+
+    private func launchFixture(_ root: URL, name: String) throws -> WireCockpitData {
+        let process = Process(), pipe = Pipe()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.arguments = ["node", root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path,
+                             name, ISO8601DateFormatter().string(from: Date())]
+        process.standardOutput = pipe
+        try process.run()
+        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        XCTAssertEqual(process.terminationStatus, 0)
+        return try WireDecoder.decode(WireCockpitData.self, from: bytes)
     }
 
     private func launchStudy(flight: Bool) async throws {
@@ -32,16 +151,8 @@ extension G1SettingsJourneys {
         let manifest = try Data(contentsOf: official.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: official, manifestSHA256: VerifiedCockpitBundle.digest(manifest),
                                                allowOfficial: true)
-        let process = Process(), pipe = Pipe()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
-        process.arguments = ["node", root.appendingPathComponent("desktop/tests/cockpit/te-edge-fixture.mjs").path,
-                             "models-nine", ISO8601DateFormatter().string(from: Date())]
-        process.standardOutput = pipe
-        try process.run()
-        let bytes = pipe.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-        XCTAssertEqual(process.terminationStatus, 0)
-        let fixture = try WireDecoder.decode(WireCockpitData.self, from: bytes)
+        let fixture = try launchFixture(root, name: "models-nine")
+        let partial = flight ? try launchFixture(root, name: "models-flight") : nil
         var images: [[String: Any]] = []
         for (finish, dark) in [("silver", false), ("black", true)] {
             application.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
@@ -49,6 +160,11 @@ extension G1SettingsJourneys {
                 for reduced in (flight ? [false] : [false, true]) {
                     images += try await launchPictures(capture, bundle: bundle, official: official, fixture: fixture,
                                                        finish: finish, locale: locale, reduced: reduced, flight: flight)
+                    if let partial {
+                        images += try await launchPictures(capture, bundle: bundle, official: official, fixture: partial,
+                                                           finish: finish, locale: locale, reduced: false, flight: true,
+                                                           partial: true)
+                    }
                 }
             }
         }
@@ -61,9 +177,95 @@ extension G1SettingsJourneys {
         ])
     }
 
+    // Installed before the adapter saves requestAnimationFrame. Advance the module and its
+    // countdown together, then let WebKit present the result without advancing the film.
+    private var flightClock: String {
+        """
+        (() => {
+          const present = window.requestAnimationFrame.bind(window);
+          const pending = new Map();
+          let id = 0;
+          window.requestAnimationFrame = callback => {
+            pending.set(++id, callback);
+            return id;
+          };
+          window.cancelAnimationFrame = id => pending.delete(id);
+          window.flightPending = () => pending.size > 0;
+          window.flightStep = async time => {
+            const callbacks = [...pending.values()];
+            pending.clear();
+            if (!callbacks.length) throw Error('No flight frame');
+            for (const callback of callbacks) callback(time);
+            await new Promise(resolve => present(() => present(resolve)));
+            return true;
+          };
+        })();
+        """
+    }
+
+    private func flightPictures(_ capture: HostedDesignCapture, mount: NativeDeckMount, finish: String,
+                                locale: String, partial: Bool) async throws -> [[String: Any]] {
+        let suffix = "\(finish)-\(locale)"
+        let overlay = try XCTUnwrap(mount.launch.flight?.window)
+        let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
+        XCTAssertFalse(overlay.isKeyWindow)
+        func step(_ ms: Int) async throws {
+            try await g1Wait("the next flight frame at \(ms) in \(suffix)", seconds: 45) {
+                (try? await renderer.evaluateJavaScript("window.flightPending()")) as? Bool == true
+            }
+            let drawn = try await renderer.callAsyncJavaScript("return await window.flightStep(time)",
+                                                              arguments: ["time": ms], in: nil, contentWorld: .page)
+            XCTAssertEqual(drawn as? Bool, true)
+        }
+        func photograph(_ name: String) async throws -> [String: Any] {
+            var result = try await capture.capture(overlay, scenario: "flight-\(name)-\(suffix)",
+                                                   locale: locale, scale: 2, activate: false)
+            result["teFinish"] = finish
+            return result
+        }
+
+        for ms in [0, 1_000, 2_000, 3_000] { try await step(ms) }
+        try await g1Wait("ignition in \(suffix)") { mount.launch.controller?.state == .launched }
+        var images: [[String: Any]] = []
+        // The module starts at -3 seconds. Its flame peaks at .06, the lift begins
+        // at .48 and the camera crosses the plane before the 3.2 second landing.
+        if partial {
+            try await step(4_650)
+            images.append(try await photograph("makers"))
+        } else {
+            try await step(3_060)
+            images.append(try await photograph("ignition"))
+            try await step(3_950)
+            images.append(try await photograph("climb"))
+            try await step(5_550)
+            images.append(try await photograph("over"))
+        }
+        try await step(6_200)
+        try await g1Wait("the module to settle in \(suffix)", seconds: 45) {
+            mount.launch.controller?.state == .settled
+        }
+        let notice = try await renderer.evaluateJavaScript("document.querySelector('output').textContent") as? String
+        let expected = partial ? WireCatalogue.sentence("launch.modelsShown", locale: locale,
+                                                       params: ["shown": "9", "total": "11"]) : ""
+        XCTAssertEqual(notice, expected)
+        images.append(try await photograph(partial ? "partial" : "rest"))
+        _ = try await renderer.evaluateJavaScript("document.querySelector('button').click()")
+        try await g1Wait("the return to begin in \(suffix)") { mount.launch.controller?.state == .returning }
+        try await step(7_000)
+        if !partial {
+            try await step(7_550)
+            images.append(try await photograph("return"))
+        }
+        // The last callback disposes the web view, so it has no next presentation to await.
+        _ = try await renderer.evaluateJavaScript("window.flightStep(8300); true")
+        try await g1Wait("the Deck to return") { mount.launch.flight == nil }
+        XCTAssertFalse(overlay.isVisible)
+        return images
+    }
+
     private func launchPictures(_ capture: HostedDesignCapture, bundle: VerifiedCockpitBundle, official: URL,
                                 fixture: WireCockpitData, finish: String, locale: String,
-                                reduced: Bool, flight: Bool) async throws -> [[String: Any]] {
+                                reduced: Bool, flight: Bool, partial: Bool = false) async throws -> [[String: Any]] {
         let dark = finish == "black", suffix = "\(finish)-\(locale)"
         let rows = try WireRowsSnapshot(sequence: 1, projection: fixture.projection)
         let app = try await entry(locale: locale, captureSkin: dark ? .teBlack : .teSilver, captureRows: rows)
@@ -91,6 +293,10 @@ extension G1SettingsJourneys {
         let mount = try XCTUnwrap(window.contentView?.subviews.compactMap { $0 as? NativeDeckMount }.first)
         if flight {
             mount.launch.enableFlight()
+            #if MODELPLAN_TEST_ONLY_SPI
+            mount.launch.verificationFlightClock = WKUserScript(source: flightClock, injectionTime: .atDocumentStart,
+                                                                forMainFrameOnly: true)
+            #endif
         } else {
             mount.launch.canLaunch = true
             mount.launch.pictureReady = true
@@ -173,19 +379,7 @@ extension G1SettingsJourneys {
             try await display(words)
             try await press(knob)
             try await advance(1_000)
-            try await g1Wait("the module to settle in \(suffix)", seconds: 45) {
-                mount.launch.controller?.state == .settled
-            }
-            let overlay = try XCTUnwrap(mount.launch.flight?.window)
-            XCTAssertFalse(overlay.isKeyWindow)
-            var result = try await capture.capture(overlay, scenario: "flight-rest-\(suffix)",
-                                                   locale: locale, scale: 2, activate: false)
-            result["teFinish"] = finish
-            let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
-            _ = try await renderer.evaluateJavaScript("document.querySelector('button').click()")
-            try await g1Wait("the Deck to return") { mount.launch.flight == nil }
-            XCTAssertFalse(overlay.isVisible)
-            return [result]
+            return try await flightPictures(capture, mount: mount, finish: finish, locale: locale, partial: partial)
         }
         // Without Reduce Motion: the knob partway down, then just after the faces changed, everything at its lowest. With
         // it: the button half faded in.

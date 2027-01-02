@@ -24,6 +24,11 @@ import ModelPlanCockpitWeb
         configuration.websiteDataStore = .nonPersistent()
         bundle.installResources(in: configuration)
         configuration.userContentController.add(self, name: "flight")
+        #if MODELPLAN_TEST_ONLY_SPI
+        if let clock = deck.launch.verificationFlightClock {
+            configuration.userContentController.addUserScript(clock)
+        }
+        #endif
         let view = WKWebView(frame: bounds, configuration: configuration)
         renderer = view
         view.autoresizingMask = [.width, .height]
@@ -33,8 +38,9 @@ import ModelPlanCockpitWeb
         view.load(URLRequest(url: Self.page))
 
         let pictures = try await flightPictures(deck: deck, web: web)
-        let models = try await web.evaluateJavaScript("window.flightData()")
-        guard let models = models as? [[String: Any]], !models.isEmpty else { throw CancellationError() }
+        let data = try await web.evaluateJavaScript("window.flightData()")
+        guard let data = data as? [String: Any], let models = data["models"] as? [[String: Any]],
+              !models.isEmpty, let total = data["total"] as? Int else { throw CancellationError() }
         let rect = host.convertToScreen(deck.convert(deck.bounds, to: nil))
         let options: [String: Any] = [
             "deckPicture": pictures,
@@ -43,7 +49,7 @@ import ModelPlanCockpitWeb
             "theme": deck.presentation.theme == .night ? "black" : "silver",
             "language": deck.presentation.locale == .en ? "en" : "zh",
             "reducedMotion": deck.presentation.reduceMotion,
-            "models": models
+            "models": models, "total": total
         ]
         // A missing module never posts loaded. Bound the wait and let the host close on error.
         for _ in 0..<250 where !loaded && !disposed {

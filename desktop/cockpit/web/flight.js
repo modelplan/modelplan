@@ -4,6 +4,8 @@ import { teLaunchWords } from './src/strings/te/launch.js';
 
 const post = value => window.webkit.messageHandlers.flight.postMessage(value);
 const button = document.querySelector('button');
+const notice = document.querySelector('output');
+let words, total;
 const canvas = document.querySelector('canvas');
 let flight, phase = 'loading', start, count, press, chart;
 const frame = window.requestAnimationFrame.bind(window);
@@ -39,6 +41,10 @@ function settled() {
   button.hidden = false;
   button.style.left = Math.min(innerWidth - button.offsetWidth - 16, chart.right - button.offsetWidth) + 'px';
   button.style.top = Math.max(16, chart.top) + 'px';
+  if (boxes.length < total) {
+    notice.textContent = words.modelsShown(boxes.length, total);
+    notice.hidden = false;
+  }
   post('settled');
 }
 
@@ -70,7 +76,9 @@ window.addEventListener('pointerup', event => {
 window.launch = {
   async prepare(options) {
     document.documentElement.lang = options.language;
-    button.textContent = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'].back;
+    words = teLaunchWords[options.language === 'en' ? 'en' : 'zh-CN'];
+    total = options.total;
+    button.textContent = words.back;
     await document.fonts.ready;
     if (phase === 'gone') return;
     flight = createLaunchFlight({ ...options, canvas, size: { w: innerWidth, h: innerHeight },
@@ -90,6 +98,7 @@ window.launch = {
   back() {
     phase = 'returning';
     button.hidden = true;
+    notice.hidden = true;
     flight.back();
   },
   dispose() {
