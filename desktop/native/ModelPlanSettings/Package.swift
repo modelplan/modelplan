@@ -18,6 +18,9 @@ let package = Package(
             .product(name: "ModelPlanWire", package: "ModelPlanWire"),
             .product(name: "ModelPlanEngineClient", package: "ModelPlanEngineClient"),
         ]),
-        .testTarget(name: "ModelPlanSettingsTests", dependencies: ["ModelPlanSettings"]),
+        .testTarget(name: "ModelPlanSettingsTests", dependencies: [
+            "ModelPlanSettings",
+            .product(name: "WindowTestObserver", package: "ModelPlanNative"),
+        ]),
     ]
 )

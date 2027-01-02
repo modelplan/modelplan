@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT -->
 <!-- 由 widget.json 和 movements.json 生成，请勿手改。重新生成：node desktop/tests/shared/states/glance-widget-view.mjs -->
 
-# 小组件、悬停卡和自动隐藏条状态表（77 个状态）
+# 小组件、悬停卡和自动隐藏条状态表（78 个状态）
 
 ## 1. tile-current-s-m
 
@@ -927,7 +927,18 @@
 - 出处：#4633; #4640; #4645
 - 代码与设计不同处：no scene yet; the card lacks the unfinished removal cause and step. [differs: engine, native]
 
-## 77. card-run-out-announced-reset
+## 77. menu-find-quota-bar
+
+- 中文字样：找到额度条
+- 英文字样：Find Quota Bar
+- 情形：The menu bar icon's menu is open and the Quota Bar is switched on
+- 要看到：One line directly below "Show Quota Bar" / "显示额度条"
+- 操作：The existing Find (findQuotaWidget() and its spotlight): the Quota Bar is brought to view (a collapsed bar slides out, a floating bar stays where it is) and the rest of its display dims for a moment. Any click or key ends the dimming. Nothing is moved or saved.
+- 不能出现：The line while the Quota Bar is off; this line in the Deck, in Glance and in the Quota Bar's own menu
+- 出处：#4671; #3303
+- 代码与设计不同处：no scene yet; the menu bar icon's menu has no such line. [differs: native]
+
+## 78. card-run-out-announced-reset
 
 - 中文字样：! 周额度预计提前约 2 天用完；4天7时后重置；官方预告 周五 16:00 前重置
 - 英文字样：! May run out ~2d early; resets in 4d 7h; Announced reset by Fri 16:00
