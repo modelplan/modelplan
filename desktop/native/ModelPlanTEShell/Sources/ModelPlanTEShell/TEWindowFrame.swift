@@ -143,7 +143,6 @@ import ModelPlanShellInterface
     guard let window, height.isFinite, height >= 0 else { return }
     requestedBodyHeight = height
     needsLayout = true
-    guard !settings else { return }
     fitWindow(animate: window.isVisible && !reduceMotion)
     // A height that arrives from inside a layout pass can leave the window behind its content, which cuts the title and
     // the window buttons off at the top; look again once that pass has ended.
@@ -184,7 +183,10 @@ import ModelPlanShellInterface
     let display = (window.screen ?? NSScreen.main)?.visibleFrame
     let tallest = maximumContentHeight
       ?? display.map { window.contentRect(forFrameRect: $0).height } ?? .greatestFiniteMagnitude
-    let wholeHeight = max(minimumContentSize.height, min(requestedBodyHeight + statusRoom, tallest))
+    // The Settings window keeps one size whatever the page asks for (#4058). It is still fitted, so that content left
+    // outside it is put back.
+    let wholeHeight = settings ? window.contentMinSize.height
+      : max(minimumContentSize.height, min(requestedBodyHeight + statusRoom, tallest))
     let shown = window.contentRect(forFrameRect: window.frame).height
     // The right height in the wrong place is no fit either: the top of the page would stay cut off (#4291).
     guard abs(bounds.height - wholeHeight) > 0.5 || abs(shown - wholeHeight) > 0.5 || !startsAtWindowOrigin else { return }
