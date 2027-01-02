@@ -169,7 +169,7 @@ async function noTokenRows(d) {
 /** Moves the time strip forward by `steps` of three hours, from the keyboard. */
 async function preview(d, now, steps, forecasts, weekReset) {
   const at = sub('codex', { observed: after(-1, now), windows: [win('five', { reset: after(120, now) }),
-    win('week', { left: 12, reset: weekReset })] });
+    win('week', { left: 12, reset: weekReset }), win('week', { left: 0, reset: weekReset, model: 'opus' })] });
   const what = scene([at], { now, forecasts, scope: 'codex' });
   const runsOutAt = forecasts.codex?.week;
   if (runsOutAt) {
@@ -206,6 +206,13 @@ const someWeeks = { state: 'some_ran_out', counted: 8, ranOut: 3, lasted: 5, ave
 const late = { state: 'since', usedPercent: 12, since: '2026-12-29T09:10:00Z' };
 const recent = { state: 'complete', usedPercent: 12 };
 const historyRow = kind => `[data-role=quota-${kind}]`;
+const windowNote = id => `.te-window-row:has([data-reading$=":${id}"]) .te-home-window-note`;
+
+function registeredHistory(id) {
+  const now = id === 'today-failed' ? '2026-12-30T14:05:00Z' : '2026-12-30T10:00:00Z';
+  const data = teEdgeFixture('quota-4205-' + id, now);
+  return { data, now, range: '7d', scope: data.subscriptions[0].subscriptionRef, hiddenMembers: [] };
+}
 
 /* ---------- the states ---------- */
 
@@ -226,7 +233,7 @@ const beside = (id, make) => check('the window says it', async d => {
   await statement(d, id, WINDOW_VERDICT);
 });
 const shows = (id, options) => check('the row says it', async d => {
-  await d.open(quotaHistoryScene(options));
+  await d.open(options ? quotaHistoryScene(options) : registeredHistory(id));
   const row = historyRow(id.split('-')[0]);
   await d.count(row, 1);
   for (const clause of words(id, d.locale)) await d.says(clause, row);
@@ -290,10 +297,21 @@ const STATES = {
       await d.says(d.locale === 'en' ? '2 models used up' : words('all-model-used-up', d.locale)[0], VERDICT);
       await d.says(words('all-model-used-up', d.locale)[1], VERDICT);
     }),
+    check('an unknown count keeps the return time without inventing a number', async d => {
+      const what = scene([sub('claude', { windows: [win('week'), win('week', { left: 0, reset: HOURS_2, model: 'unknown' })] })]);
+      await d.open(withVerdict(what, { state: 'model_used_up', windowId: 'week:unknown', returnsAt: HOURS_2 }));
+      await d.says(d.locale === 'en' ? 'Model quota used up' : words('all-model-used-up', d.locale)[0], VERDICT);
+      await d.says(words('all-model-used-up', d.locale)[1], VERDICT);
+      await d.never('1 model used up');
+    }),
   ],
   'all-paid-use': [column('all-paid-use', () => withVerdict(scene([overage()]), { ...used, payAsYouGo: true }))],
   'all-just-reset': justReset('all-just-reset', overview),
   'all-cannot-tell': [column('all-cannot-tell', () => withVerdict(scene([sub('codex')]), unknown))],
+  'all-models-used-up': [column('all-models-used-up', () => withVerdict(scene([sub('claude', {
+    windows: [win('five'), win('week'), win('week', { left: 0, reset: HOURS_2, model: 'opus' }),
+      win('week', { left: 0, reset: THU_1242, model: 'sonnet' })] })]),
+    { state: 'model_used_up', modelCount: 2, windowId: 'week:sonnet', returnsAt: THU_1242 }))],
   'all-unreadable': [
     check('the row keeps its reason', async d => {
       await d.open(unreadable());
@@ -375,6 +393,16 @@ const STATES = {
       await d.count(historyRow('days'), 1);
     }),
   ],
+  'today-failed': [shows('today-failed'),
+    check('only a retained figure from today has the muted last-read time', async d => {
+      const what = registeredHistory('today-failed');
+      await d.open(what);
+      await d.reads(`${historyRow('today')} .te-muted`, words('today-failed', d.locale)[0]);
+      await d.count(historyRow('days'), 0);
+      what.data.history.quotaDays[0].days.at(-1).day = '2026-12-29';
+      await d.open(what);
+      await d.count(historyRow('today'), 0);
+    })],
   'today-nothing': [shows('today-nothing', { today: { state: 'nothing_used', usedPercent: 0 } })],
   'today-no-reading': [shows('today-no-reading', { today: { state: 'no_reading' } })],
   'today-incomplete': [shows('today-incomplete', { today: { state: 'not_enough_readings' } })],
@@ -391,6 +419,14 @@ const STATES = {
       await expect(row.locator('.te-bar')).toHaveCount(0);
     }),
   ],
+  'days-late': [shows('days-late'),
+    check('only the late day carries its starting time', async d => {
+      await d.open(registeredHistory('days-late'));
+      const items = `${historyRow('days')} [title]`;
+      const dates = d.locale === 'en' ? ['Dec 27', 'Dec 29'] : ['12/27', '12/29'];
+      expect(await d.texts(items)).toEqual([dates[0] + ' 6%', words('days-late', d.locale)[0], dates[1] + ' 21%']);
+      await expect(d.page.locator(items).nth(1)).toHaveAttribute('title', /14:00/);
+    })],
   'days-incomplete': [
     shows('days-incomplete', { today: recent, incomplete: true }),
     check('the missing share has an explanation', async d => {
@@ -493,6 +529,12 @@ const STATES = {
     }),
   ],
   'preview-used-up': [
+    check('only the covered window speaks', async d => {
+      await previewUsedUp(d);
+      await d.says(words('all-used-up', d.locale)[0], windowNote('week'));
+      await d.reads(windowNote('week:opus'), '');
+      await d.reads(windowNote('five'), '');
+    }),
     check('the preview changes the forecast but keeps the live figures', async d => {
       const what = quotaHistoryScene({ showUsed: true, today: late });
       const returnsAt = what.data.projection.rows[0].accounts[0].windows[1].resetsAt;
@@ -526,6 +568,13 @@ const STATES = {
     }),
   ],
   'preview-quota-left': [
+    check('a forecast without a window leaves all notes empty', async d => {
+      await previewQuotaLeft(d);
+      await d.count(WINDOW_VERDICT, 3);
+      expect(await d.texts(WINDOW_VERDICT)).toEqual(['', '', '']);
+      await d.page.keyboard.press('Escape');
+      await d.says(words('used-up', d.locale)[2], windowNote('week:opus'));
+    }),
     check('the strip stands at the previewed moment', async d => {
       await previewQuotaLeft(d);
       await standsAt(d, 'preview-quota-left');
@@ -1559,6 +1608,10 @@ for (const locale of LOCALES) {
     await d.says(words('line-paid-use', locale)[0].replace('07:29', '12:00'), LINE);
     await picture(page, 'models');
     await d.says(locale === 'en' ? '2 models used up' : words('all-model-used-up', locale)[0], `${ROWS}:has-text("Claude Code") ${VERDICT}`);
+    await statement(d, 'all-models-used-up', `${ROWS}:has-text("Claude Code") ${VERDICT}`);
+    await picture(page, 'model-unknown');
+    await d.says(locale === 'en' ? 'Model quota used up' : words('all-model-used-up', locale)[0], VERDICT);
+    await d.says(words('all-model-used-up', locale)[1], `${ROWS}:has-text("Claude Code") ${VERDICT}`);
   });
 
   test(`#4205 capture forecasts and monthly quota (${locale})`, async ({ page }) => {
@@ -1619,17 +1672,21 @@ for (const locale of LOCALES) {
   test(`#4205 capture preview before and after the forecast (${locale})`, async ({ page }) => {
     const d = await picture(page, 'preview');
     await page.locator('[data-role=te-subscription]').first().click();
-    await d.count(WINDOW_VERDICT, 1);
+    await d.count(WINDOW_VERDICT, 2);
+    await d.says(words('used-up', locale)[2], windowNote('week:opus'));
     await page.locator('[data-role=quota-tape]').focus();
     await page.keyboard.press('Shift+ArrowRight');
     await d.says(locale === 'en' ? 'quota left' : '有额度', LINE);
     await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
+    await d.reads(windowNote('week:opus'), '');
     for (let step = 0; step < 4; ++step) await page.keyboard.press('Shift+ArrowRight');
     await d.says(locale === 'en' ? 'likely used up until' : '预计已用完', LINE);
     await d.says(words('all-used-up', locale)[0], WINDOW_VERDICT);
+    await d.reads(windowNote('week:opus'), '');
     await d.reads('[data-role=reading-number]', '12%');
     await page.keyboard.press('Escape');
     await d.says(words('one-early-hours', locale)[0], WINDOW_VERDICT);
+    await d.says(words('used-up', locale)[2], windowNote('week:opus'));
   });
 }
 

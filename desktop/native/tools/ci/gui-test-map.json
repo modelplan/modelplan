@@ -212,7 +212,7 @@
     {
       "area": "entry-engine-dock-menu-application",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Edition,EngineDockMenuApplication+Place,EngineDockMenuApplication+SettingsActions,TEGlanceMount}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Feedback,EngineDockMenuApplication+WidgetSettings,EngineDockMenuApplication+Help,EngineDockMenuApplication+StatusPlacement,EngineDockMenuApplication+Edition,EngineDockMenuApplication+Place,EngineDockMenuApplication+SettingsActions,TEGlanceMount}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -490,7 +490,7 @@
     {
       "area": "entry-static-dock-preview-host",
       "paths": [
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,DockPlaceButton}.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{StaticDockPreviewHost,StaticDockPreviewHost+CardArtwork,StaticDockHostViews,StaticDockGeometry,DockPlaceButton}.swift"
       ],
       "classes": {
         "app-integration": [
@@ -634,7 +634,7 @@
       "paths": [
         "desktop/native/ModelPlanSettings/Sources/ModelPlanSettings/{AppDialog,CockpitPluginClose}.swift",
         "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{DiagnosticsExport,CockpitPluginBridge,SettingsRecoveryNotice,SettingsFramePreview,TEPrivacySection}.swift",
-        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/EngineDockMenuApplication.swift"
+        "desktop/native/ModelPlanAppIntegration/Sources/ModelPlanAppIntegration/{EngineDockMenuApplication,EngineDockMenuApplication+Help,EngineDockMenuApplication+Feedback}.swift"
       ],
       "classes": {
         "app-integration": [

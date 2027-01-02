@@ -9491,6 +9491,13 @@ test("size: over 30 needs the reason and the label large-ok", () => {
   assert.equal(sized(many(30), { body: SIZE_WHY }).state, R.SUCCESS);
 });
 
+test("size: the one-text files of the catalogue count as one", () => {
+  const texts = many(60, (i) => `cli/internal/catalogue/i18n/messages/quota/quota.t${i}.json`);
+  assert.equal(R.sizeProblem({ body: "" }, [...texts, ...many(9)]), null);
+  assert.match(R.sizeProblem({ body: "" }, [...texts, ...many(10)]), /^11 handwritten files, over 10/);
+  assert.match(R.sizeProblem({ body: "" }, many(11, (i) => `cli/internal/catalogue/i18n/t${i}.go`)), /^11 handwritten files/);
+});
+
 test("size: a rename is one file, and generated only when both of its paths are", () => {
   const isGenerated = generatedFiles("gen/** linguist-generated=true");
   const renamed = (previous_filename, filename) => file(filename, { status: "renamed", previous_filename });
