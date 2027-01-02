@@ -13,6 +13,7 @@ const src = '../../../cockpit/.tmp/compiled/src/';
 const { createModelsPage } = await import(src + 'skins/te/pages/models.js');
 const { quotaRows, modelKeys } = await import(src + 'skins/te/quota.js');
 const { teLaunchWords } = await import(src + 'strings/te/launch.js');
+const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture4273.swift', import.meta.url), 'utf8');
 
 function flightData(pick, change, scenario = 'models-nine') {
   const data = teEdgeFixture(scenario);
@@ -102,6 +103,20 @@ test('the hosted launch and community dial studies declare every finish and loca
   }
 });
 
+test('the dial builds its community manifest before opening it on an official-only pictures runner', () => {
+  const dial = harness.slice(harness.indexOf('func testHostedDesignCapture4126CommunityDial()'),
+    harness.indexOf('private func communityDial('));
+  assert.match(dial, /process\.arguments = \["node", root\.appendingPathComponent\("desktop\/cockpit\/build\.mjs"\)\.path\]/);
+  assert.match(dial, /try process\.run\(\)[\s\S]*process\.waitUntilExit\(\)[\s\S]*process\.terminationStatus == 0[\s\S]*\.tmp\/community[\s\S]*bundle-manifest\.json/);
+});
+
+test('both hosted flights wait for the same live renderer before stepping the film', () => {
+  const film = harness.slice(harness.indexOf('private func flightPictures('), harness.indexOf('private func launchPictures('));
+  assert.match(film, /g1Wait\("the flight renderer[^\n]*\n\s*mount\.launch\.flight === flight && flight\.renderer != nil/);
+  assert.match(film, /XCTUnwrap\(flight\.renderer\)[\s\S]*window\.flightPending\(\)[\s\S]*window\.flightStep\(time\)/);
+  assert.match(film, /try await waitForFrame\(8_300\)[\s\S]*window\.flightStep\(8300\)/);
+});
+
 // Exercise the whole page adapter with a deterministic browser clock. The mock
 // behaves like the supplied module, including its perpetual rest frame request.
 async function page(reducedMotion = false, options = {}, clock) {
@@ -142,7 +157,6 @@ async function page(reducedMotion = false, options = {}, clock) {
 }
 
 test('the hosted clock holds the film across presentation frames and stops at rest', async () => {
-  const harness = readFileSync(new URL('../../../native/tools/ci/design-capture-pilot/DesignCapture4273.swift', import.meta.url), 'utf8');
   const clock = harness.match(/private var flightClock: String \{\s*"""([\s\S]*?)"""/)[1];
   const { window, frames, events, launch } = await page(false, {}, clock);
   const step = async time => {

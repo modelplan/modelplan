@@ -29,9 +29,22 @@ extension G1SettingsJourneys {
     func testHostedDesignCapture4126CommunityDial() async throws {
         let capture = try XCTUnwrap(try HostedDesignCapture())
         let root = CommunityCockpitEntryTests.repoRoot()
+        // The pictures job installs the cockpit dependencies but builds only the official edition.
+        // Build the community edition once, before opening any of the four windows.
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/env")
+        process.currentDirectoryURL = root
+        process.arguments = ["node", root.appendingPathComponent("desktop/cockpit/build.mjs").path]
+        try process.run()
+        process.waitUntilExit()
+        guard process.terminationStatus == 0 else {
+            XCTFail("Community cockpit build exited with status \(process.terminationStatus)")
+            throw CocoaError(.fileReadUnknown)
+        }
         let community = root.appendingPathComponent("desktop/cockpit/.tmp/community")
         let manifest = try Data(contentsOf: community.appendingPathComponent("bundle-manifest.json"))
         let bundle = try VerifiedCockpitBundle(root: community, manifestSHA256: VerifiedCockpitBundle.digest(manifest))
+        XCTAssertEqual(bundle.edition, "community")
         let fixture = try launchFixture(root, name: "models-nine")
         let application = NSApplication.shared
         application.setActivationPolicy(.regular)
@@ -206,13 +219,22 @@ extension G1SettingsJourneys {
     private func flightPictures(_ capture: HostedDesignCapture, mount: NativeDeckMount, finish: String,
                                 locale: String, partial: Bool) async throws -> [[String: Any]] {
         let suffix = "\(finish)-\(locale)"
-        let overlay = try XCTUnwrap(mount.launch.flight?.window)
-        let renderer = try XCTUnwrap(mount.launch.flight?.renderer)
+        let flight = try XCTUnwrap(mount.launch.flight)
+        let overlay = try XCTUnwrap(flight.window)
+        // The press opens the overlay synchronously. DeckLaunch prepares its page in a later task.
+        try await g1Wait("the flight renderer in \(suffix)", seconds: 45) {
+            mount.launch.flight === flight && flight.renderer != nil
+        }
+        let renderer = try XCTUnwrap(flight.renderer)
         XCTAssertFalse(overlay.isKeyWindow)
-        func step(_ ms: Int) async throws {
+        func waitForFrame(_ ms: Int) async throws {
             try await g1Wait("the next flight frame at \(ms) in \(suffix)", seconds: 45) {
-                (try? await renderer.evaluateJavaScript("window.flightPending()")) as? Bool == true
+                guard mount.launch.flight === flight, flight.renderer === renderer else { return false }
+                return (try? await renderer.evaluateJavaScript("window.flightPending()")) as? Bool == true
             }
+        }
+        func step(_ ms: Int) async throws {
+            try await waitForFrame(ms)
             let drawn = try await renderer.callAsyncJavaScript("return await window.flightStep(time)",
                                                               arguments: ["time": ms], in: nil, contentWorld: .page)
             XCTAssertEqual(drawn as? Bool, true)
@@ -257,6 +279,7 @@ extension G1SettingsJourneys {
             images.append(try await photograph("return"))
         }
         // The last callback disposes the web view, so it has no next presentation to await.
+        try await waitForFrame(8_300)
         _ = try await renderer.evaluateJavaScript("window.flightStep(8300); true")
         try await g1Wait("the Deck to return") { mount.launch.flight == nil }
         XCTAssertFalse(overlay.isVisible)
