@@ -413,7 +413,7 @@
 - 中文字样：预演 周五 21:00 · Codex 预计已用完，周日 21:00 恢复（估算）
 - 英文字样：Preview Fri 21:00 · Codex likely used up until Sun 21:00
 - 情形：The time strip previews a later moment at which the subscription is used up
-- 要看到：The line gives the previewed moment, the name, that it is likely used up and until when. The window forecasts follow the preview; today's and used figures do not. A window that the previewed forecast does not cover has no statement beside it
+- 要看到：The line gives the previewed moment, the name, that it is likely used up and until when. The window forecasts follow the preview; today's and used figures do not. A window that the previewed forecast does not cover has no statement beside it. The drawn line may use the shorter form "likely out until" / "才恢复"; the full words of this row stand in the hover text
 - 操作：none
 - 不能出现：the calm sentence
 - 出处：#4205
