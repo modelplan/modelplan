@@ -1220,7 +1220,7 @@ struct WidgetTableRow: Decodable {
         switch code {
         case "schema_changed", "option_rejected": return "kiro"
         case "unsupported_client": return "gemini"
-        case "keychain_denied", "saved_key_refused", "key_save_unconfirmed": return "zai"
+        case "keychain_denied", "keychain_not_found", "saved_key_refused", "key_save_unconfirmed": return "zai"
         case "network", "file_unreadable", "parse_error": return "codex"
         case "login_expired": return "gemini"
         default: throw CocoaError(.coderInvalidValue)
@@ -1230,7 +1230,7 @@ struct WidgetTableRow: Decodable {
     /// The same engine rows feed the Deck, the Settings window and the hover cards.
     func failureRows(_ code: String, kept: Bool) throws -> WireRowsSnapshot {
         let provider = try Self.providerID(for: code)
-        let state = code == "keychain_denied" ? "needs_keychain" :
+        let state = ["keychain_denied", "keychain_not_found"].contains(code) ? "needs_keychain" :
             ["unsupported_client", "saved_key_refused", "key_save_unconfirmed"].contains(code) ? "needs_action" : "failed"
         return try snapshot([Sub(provider: provider, windows: kept ? [week(34)] : [], state: state,
                                  value: kept ? "retained" : "none", age: 4_800, failure: code)])
@@ -1481,6 +1481,19 @@ struct WidgetTableRow: Decodable {
         }
     }
 
+    func drawRemovalWidget(_ scene: String, name: String, into folder: URL, dark: Bool, locale: String) async throws {
+        let theme: SettingsTheme = dark ? .night : .day
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(name)-\(dark ? "black" : "silver")-\(locale).png"
+        let widget = WidgetScene(name: name, rows: .engine(scene))
+        try await withApp(widget, appearance: theme, size: .medium, language: language) { app in
+            let host = app.composition.dock
+            try write(try draw(host.dockView), to: folder.appendingPathComponent("tile-" + suffix))
+            try presentSyntheticHostCard(host, id: widget.cardMember())
+            try write(try draw(card: host.card), to: folder.appendingPathComponent("card-" + suffix))
+        }
+    }
+
     func drawCauseCards(into folder: URL, dark: Bool, locale: String) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
@@ -1559,7 +1572,7 @@ struct WidgetTableRow: Decodable {
     }
 
     /// With no previous reading there is no account to hover. Supply the engine's cause and step to the card host.
-    private func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
+    func drawFailedCard(_ failed: WireRowsSnapshot, named name: String, into folder: URL, dark: Bool, locale: String,
                                 check: (@MainActor (DockCardView) -> Void)? = nil) async throws {
         let finish: SettingsTheme = dark ? .night : .day
         let language: SettingsLanguage = locale == "en-US" ? .english : .chinese

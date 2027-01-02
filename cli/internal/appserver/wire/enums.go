@@ -44,6 +44,7 @@ const (
 	// OutcomeSaveUnconfirmed: the app holds two pasted keys of one provider and cannot tell which of them the
 	// engine recorded, so it gives neither. Sent only for a pasted key, after keySaveUnconfirmedV1 is negotiated.
 	OutcomeSaveUnconfirmed CredentialOutcome = "save_unconfirmed"
+	OutcomeRemovalUnfinished CredentialOutcome = "removal_unfinished"
 )
 
 type HealthState string

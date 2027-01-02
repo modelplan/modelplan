@@ -243,7 +243,9 @@ extension ProcessEngineClient {
     }
     /// Issue #4292: an engine without `keySaveUnconfirmedV1` refuses that outcome; it gets the one it always had.
     static func supported(_ result: WireCredentialResult, by capabilities: Set<String>) -> WireCredentialResult {
-        guard result.outcome == .saveUnconfirmed, !capabilities.contains(keySaveUnconfirmed) else { return result }
+        let unsupported = (result.outcome == .saveUnconfirmed && !capabilities.contains(keySaveUnconfirmed))
+            || (result.outcome == .removalUnfinished && !capabilities.contains(keyRemovalUnfinished))
+        guard unsupported else { return result }
         return try! WireCredentialResult(operationId: result.operationId, outcome: .interactionRequired) // no token: nothing to reject
     }
     func credentialCompleted(_ provider: String, operation: EngineCredentialOperation, result readResult: WireCredentialResult) async {
@@ -260,9 +262,10 @@ extension ProcessEngineClient {
         }
         result = Self.supported(result, by: capabilities)
         guard result.operationId == worker.operation,
-              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired", "temporarily_unavailable", "save_unconfirmed"].contains(result.outcome.rawValue),
+              ["ok", "canceled", "denied", "not_found", "interaction_required", "timeout", "error", "login_expired", "temporarily_unavailable", "save_unconfirmed", "removal_unfinished"].contains(result.outcome.rawValue),
               result.outcome != .loginExpired || provider == "claude",
               result.outcome != .saveUnconfirmed || Self.isOwnKey(operation.request),
+              result.outcome != .removalUnfinished || Self.isOwnKey(operation.request),
               (result.outcome.rawValue == "ok" ? validCredentialToken(result) : result.accessToken == nil && result.expiresAt == nil) else {
             sendCredentialOutcome(worker.operation, outcome: "error")
             if let waiting = credentialRequests.removeValue(forKey: provider) { waiting.timer?.cancel() }

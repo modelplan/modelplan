@@ -4053,7 +4053,8 @@
             "error",
             "login_expired",
             "temporarily_unavailable",
-            "save_unconfirmed"
+            "save_unconfirmed",
+            "removal_unfinished"
           ],
           "type": "string"
         }
@@ -4549,6 +4550,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6551,6 +6553,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -6622,6 +6625,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -8286,6 +8290,7 @@
             "http_401",
             "saved_key_refused",
             "key_save_unconfirmed",
+            "key_removal_unfinished",
             "unsupported_login",
             "not_signed_in",
             "privacy_blocked",
@@ -8969,6 +8974,9 @@
           "type": "boolean"
         },
         "reason": {
+          "$ref": "#/$defs/Text"
+        },
+        "recovery": {
           "$ref": "#/$defs/Text"
         },
         "refill": {

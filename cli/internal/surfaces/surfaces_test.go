@@ -95,7 +95,7 @@ func projectAt(clock time.Time, subs ...sub) rows.Projection {
 			consent = rows.ConsentAllowed
 		}
 		if !slices.ContainsFunc(input.Catalogue, func(e rows.CatalogueEntry) bool { return e.ToolID == s.tool }) { // two accounts of one tool
-			input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{ToolID: s.tool, Detected: true, ReaderExists: true})
+			input.Catalogue = append(input.Catalogue, rows.CatalogueEntry{ToolID: s.tool, Detected: true, ReaderExists: true, SavedKey: s.key})
 			input.Consents = append(input.Consents, rows.ConsentRecord{ToolID: s.tool, State: consent})
 		}
 		if consent != rows.ConsentAllowed {

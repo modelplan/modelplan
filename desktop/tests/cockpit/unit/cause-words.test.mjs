@@ -16,6 +16,25 @@ const {unread}=await import('../../../cockpit/.tmp/compiled/src/skins/te/overlay
 const {causes}=JSON.parse(readFileSync(new URL('../../shared/cause-words.json',import.meta.url),'utf8'));
 const quotaStates=JSON.parse(readFileSync(new URL('../../shared/states/quota.json',import.meta.url),'utf8'));
 const expired=quotaStates.find(state=>state.id==='failed-no-valid-reading-must-act');
+test('an unfinished removal gives both quota views the approved words and action',()=>{
+ const approved=quotaStates.find(state=>state.id==='key-removal-unfinished');
+ for(const [locale,language] of [['en','en'],['zh-CN','zh']]){
+  const [mark,cause,step]=approved[language].split(/; |；/);
+  for(const state of ['key_removal_lost','key_removal_kept']){
+   const row=loadScenes().scenes.find(item=>item.name===state).projection.rows[0];
+   const account=row.accounts[0],kept=state.endsWith('kept');
+   const c={appearance:{locale},local:text=>text[language],text:key=>key,shortTime:()=>'09:20',since:()=>''};
+   const selected={row,account,failed:true,stale:true,observed:kept?Date.parse(account.observedAt):NaN,
+    windows:kept?[{remaining:40}]:[],display:{state:'failed'}};
+   const html=unread(c,selected,Date.parse('2026-12-15T02:30:00Z'));
+   assert.ok(html.includes('te-badge">'+mark),html);
+   assert.ok(html.includes(cause)&&html.includes(step),html);
+   assert.match(html,/data-primary data-act="subscriptions"/);
+   assert.doesNotMatch(html,/Keychain|钥匙串|data-act="retry"/);
+   assert.equal(html.includes('<small>'),kept);
+  }
+ }
+});
 function expectedStep(cause,language){
  // #4290: a 401 that the engine words as a rejected key keeps the engine's step: no sign-in repairs a key.
  if(cause.code==='login_expired'||cause.code==='http_401'&&cause.text.en==='Sign-in expired'){

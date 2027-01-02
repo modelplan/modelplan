@@ -758,6 +758,87 @@ private actor SettingsSceneEngine: EngineClient {
         return image
     }
 
+    /// Capture the actual Remove and Test buttons, reopening Settings with a new vault in between.
+    func drawRemovalStopped(_ rows: WireRowsSnapshot, into folder: URL, dark: Bool, locale: String,
+                            before: any ReaderKeyBackend, reopened: any ReaderKeyBackend, unsigned: any ReaderKeyBackend,
+                            lost: WireRowsSnapshot, kept: WireRowsSnapshot, signed: WireRowsSnapshot) async throws -> [[String: Any]] {
+        let language: SettingsLanguage = locale == "en-US" ? .english : .chinese
+        let suffix = "\(dark ? "black" : "silver")-\(locale).png"
+        var images = [[String: Any]]()
+        let states: [(String, any ReaderKeyBackend, WireRowsSnapshot)] = [
+            ("entry-removal-stopped", before, rows), ("entry-reopened", reopened, lost),
+            ("settings-removal-stopped", reopened, lost), ("settings-removal-stopped-kept", reopened, kept),
+            ("entry-kept-by-signed-app", unsigned, signed)
+        ]
+        for (name, backend, rows) in states {
+            let scenes = Scenes(now: Date(), rows: rows, tools: [ReaderKeyProvider.zai.rawValue], notices: [])
+            let app = try await launchWithGLMKeys(rows, dark: dark, english: language == .english, readerKeys: backend)
+            defer { app.settingsHost.suspend() }
+            let first = backend === before
+            let image = try await picture(app, pane: "subscriptions", key: "section-subs", scenes: scenes, prepare: { frame in
+                let subscription = try XCTUnwrap(app.settingsHost.application.editor.context.subscriptions.first { $0.tool == ReaderKeyProvider.zai.rawValue })
+                let details = "subscriptions.details." + subscription.id
+                if self.control("readerkey.zai.field", in: frame) == nil {
+                    try await self.wait(details) { (self.control(details, in: frame) as? NSButton)?.isEnabled == true }
+                    try XCTUnwrap(self.control(details, in: frame) as? NSButton).performClick(nil)
+                }
+                @MainActor func line() -> String? { (self.control("readerkey.zai.keychain", in: frame) as? NSTextField)?.stringValue }
+                if first {
+                    try await self.wait("the unconfirmed pair") { line() == ReaderKeyStatus.unconfirmedLine.value(language) }
+                    try XCTUnwrap(self.control("readerkey.zai.remove", in: frame) as? NSButton).performClick(nil)
+                }
+                if backend === unsigned {
+                    try await self.wait("the signed app keeps the key") { line() == ReaderKeyStatus.keptBySignedAppLine.value(language) }
+                    return
+                }
+                try await self.wait("the stopped removal") {
+                    let row = self.control("subscriptions.status." + subscription.id, in: frame) as? NSTextField
+                    // GLM keeps the step on its fix button. Where the field replaces that
+                    // button, the status itself carries the step.
+                    let fix = self.control("subscriptions.fix." + subscription.id, in: frame) as? NSButton
+                    let step = ReaderKeyStatus.removalStep.value(language)
+                    let showsStep = row?.stringValue.contains(step) == true
+                        || (fix?.title == step && fix?.isHiddenOrHasHiddenAncestor == false)
+                    return line() == ReaderKeyStatus.removalStoppedLine.value(language)
+                        && row?.stringValue.contains(ReaderKeyStatus.removalCause.reason.value(language)) == true
+                        && showsStep
+                }
+                XCTAssertFalse(self.says(ReaderKeyStatus.unconfirmedReason.value(language), in: frame))
+                XCTAssertFalse(self.says(language == .english ? "Keychain access needed" : "需要钥匙串访问权限", in: frame))
+                if first {
+                    let result = self.control("readerkey.zai.result", in: frame) as? NSTextField
+                    XCTAssertEqual(result?.stringValue, ReaderKeyOutcome.oneKeyRemoved.message.value(language))
+                }
+            }, file: "\(name)-\(suffix)", into: folder)
+            images.append(image)
+            let frame = try XCTUnwrap(app.settingsHost.window?.contentView)
+            XCTAssertEqual(entryGeometry(frame, tool: ReaderKeyProvider.zai.rawValue, label: "keychain"), [])
+            if name != "entry-reopened" { continue }
+            let tested = try await Self.captureWindow(app, key: "section-subs", prepare: { frame in
+                let button = try XCTUnwrap(self.control("readerkey.zai.test", in: frame) as? NSButton)
+                XCTAssertTrue(button.isEnabled)
+                button.performClick(nil)
+                try await self.wait("Test explains the stopped removal") {
+                    (self.control("readerkey.zai.result", in: frame) as? NSTextField)?.stringValue == ReaderKeyStatus.removalStoppedLine.value(language)
+                }
+            }, file: "entry-test-removal-stopped-\(suffix)", into: folder)
+            images.append(tested)
+            let refused = try await Self.captureWindow(app, key: "section-subs", prepare: { frame in
+                let button = try XCTUnwrap(self.control("readerkey.zai.remove", in: frame) as? NSButton)
+                XCTAssertTrue(button.isEnabled)
+                button.performClick(nil)
+                try await self.wait("the refused removal result") {
+                    let result = self.control("readerkey.zai.result", in: frame) as? NSTextField
+                    return result?.isHidden == false && result?.stringValue == ReaderKeyOutcome.removeRefused.message.value(language)
+                }
+                XCTAssertEqual((self.control("readerkey.zai.keychain", in: frame) as? NSTextField)?.stringValue,
+                               ReaderKeyStatus.removalStoppedLine.value(language))
+            }, file: "entry-remove-refused-\(suffix)", into: folder)
+            images.append(refused)
+        }
+        return images
+    }
+
     /// #4292: the GLM row while a save is unconfirmed, then its open key entry, the entry after a press of Test with an
     /// empty field and with a typed key, and after a refused paste. The caller supplies the rows and the keys.
     /// With `losesReply` the backend holds one saved key, and the Save pressed here is the one that is never answered.

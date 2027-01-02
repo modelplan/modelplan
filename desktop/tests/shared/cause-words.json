@@ -387,6 +387,41 @@
     "minimax",
     "deepseek"
    ],
+   "code": "key_removal_unfinished",
+   "class": "user_must_act",
+   "action": "open_settings_consent",
+   "text": {
+    "en": "Key removal did not finish",
+    "zh": "密钥移除未完成"
+   },
+   "nextStep": {
+    "en": "Paste it again, or remove it",
+    "zh": "重新粘贴或移除"
+   },
+   "paused": {
+    "en": "Key removal did not finish",
+    "zh": "密钥移除未完成"
+   }
+  },
+  {
+   "tools": [
+    "claude",
+    "codex",
+    "cursor",
+    "copilot",
+    "gemini",
+    "grok",
+    "kimi",
+    "zai",
+    "qwen",
+    "opencodego",
+    "kiro",
+    "amp",
+    "droid",
+    "antigravity",
+    "minimax",
+    "deepseek"
+   ],
    "code": "key_save_unconfirmed",
    "class": "user_must_act",
    "action": "open_settings_consent",

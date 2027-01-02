@@ -4439,6 +4439,109 @@
       "zh": ""
     }
   },
+  "bare:cause:key_removal_unfinished:Key removal did not finish:Paste it again, or remove it": {
+    "headerAge": {
+      "en": "",
+      "zh": ""
+    },
+    "heldNote": {
+      "en": "Last known reading",
+      "zh": "上次读数"
+    },
+    "readingState": "error",
+    "reason": {
+      "en": "Key removal did not finish",
+      "zh": "密钥移除未完成"
+    },
+    "guidance": {
+      "en": "Paste it again, or remove it",
+      "zh": "重新粘贴或移除"
+    },
+    "actionLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "keptReason": {
+      "en": "Key removal did not finish",
+      "zh": "密钥移除未完成"
+    },
+    "legendQuota": {
+      "en": "",
+      "zh": ""
+    },
+    "legendTime": {
+      "en": "",
+      "zh": ""
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": true,
+    "dimmedHeadline": false,
+    "wrapBasis": true,
+    "heldMenuLine": {
+      "en": "Claude Code · Last reading",
+      "zh": "Claude Code · 上次读数"
+    },
+    "usedMenuLine": {
+      "en": "Claude Code · Key removal did not finish · Paste it again, or remove it",
+      "zh": "Claude Code · 密钥移除未完成 · 重新粘贴或移除"
+    },
+    "heldUsedMenuLine": {
+      "en": "Claude Code · Last reading",
+      "zh": "Claude Code · 上次读数"
+    },
+    "conclusion": {
+      "en": "? Key removal did not finish",
+      "zh": "? 密钥移除未完成"
+    },
+    "basis": {
+      "en": "",
+      "zh": ""
+    },
+    "menuLine": {
+      "en": "Claude Code · Key removal did not finish · Paste it again, or remove it",
+      "zh": "Claude Code · 密钥移除未完成 · 重新粘贴或移除"
+    },
+    "name": {
+      "en": "Codex",
+      "zh": "Codex"
+    },
+    "plan": {
+      "en": "",
+      "zh": ""
+    },
+    "windows": [],
+    "lastOk": {
+      "en": "",
+      "zh": ""
+    },
+    "cause": {
+      "en": "Key removal did not finish",
+      "zh": "密钥移除未完成"
+    },
+    "nextStep": {
+      "en": "Paste it again, or remove it",
+      "zh": "重新粘贴或移除"
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "",
+      "zh": ""
+    }
+  },
   "bare:cause:key_save_unconfirmed:Key save not confirmed:Remove both keys in Settings, then paste your key again": {
     "headerAge": {
       "en": "",
@@ -19157,6 +19260,170 @@
     "nextStep": {
       "en": "",
       "zh": ""
+    },
+    "today": {
+      "en": "",
+      "zh": ""
+    },
+    "sevenDays": {
+      "en": "",
+      "zh": ""
+    },
+    "balance": {
+      "en": "",
+      "zh": ""
+    },
+    "resetEvent": {
+      "en": "",
+      "zh": ""
+    }
+  },
+  "cause:key_removal_unfinished:Key removal did not finish:Paste it again, or remove it": {
+    "headerAge": {
+      "en": "",
+      "zh": ""
+    },
+    "heldNote": {
+      "en": "Last known reading",
+      "zh": "上次读数"
+    },
+    "readingState": "errorLastGood",
+    "reason": {
+      "en": "Key removal did not finish",
+      "zh": "密钥移除未完成"
+    },
+    "guidance": {
+      "en": "Paste it again, or remove it",
+      "zh": "重新粘贴或移除"
+    },
+    "actionLabel": {
+      "en": "Read again",
+      "zh": "重新读取"
+    },
+    "keptReason": {
+      "en": "Last good reading 2h ago · cause: Key removal did not finish",
+      "zh": "上次成功读取：2 小时前 · 原因：密钥移除未完成"
+    },
+    "legendQuota": {
+      "en": "quota left 34%",
+      "zh": "额度剩 34%"
+    },
+    "legendTime": {
+      "en": "",
+      "zh": ""
+    },
+    "stateLabel": {
+      "en": "",
+      "zh": ""
+    },
+    "dimmed": true,
+    "dimmedHeadline": false,
+    "wrapBasis": true,
+    "heldMenuLine": {
+      "en": "Claude Code · Last reading · Remaining 34%",
+      "zh": "Claude Code · 上次读数 · 剩余 34%"
+    },
+    "usedMenuLine": {
+      "en": "Claude Code · Used 66% · Key removal did not finish · Paste it again, or remove it",
+      "zh": "Claude Code · 已用 66% · 密钥移除未完成 · 重新粘贴或移除"
+    },
+    "heldUsedMenuLine": {
+      "en": "Claude Code · Last reading · Used 66%",
+      "zh": "Claude Code · 上次读数 · 已用 66%"
+    },
+    "conclusion": {
+      "en": "? Key removal did not finish · last ok yesterday",
+      "zh": "? 密钥移除未完成 · 上次成功 昨天"
+    },
+    "basis": {
+      "en": "",
+      "zh": ""
+    },
+    "menuLine": {
+      "en": "Claude Code · Remaining 34% · Key removal did not finish · Paste it again, or remove it",
+      "zh": "Claude Code · 剩余 34% · 密钥移除未完成 · 重新粘贴或移除"
+    },
+    "mainWindowId": "weekly:604800:main:main",
+    "name": {
+      "en": "Codex",
+      "zh": "Codex"
+    },
+    "plan": {
+      "en": "",
+      "zh": ""
+    },
+    "windows": [
+      {
+        "hover": {
+          "age": {
+            "en": "last yesterday",
+            "zh": "上次 昨天"
+          },
+          "name": {
+            "en": "Week",
+            "zh": "周额"
+          },
+          "value": {
+            "en": "34%",
+            "zh": "34%"
+          },
+          "detail": {
+            "en": "in 1d",
+            "zh": "1天后"
+          }
+        },
+        "remainingFraction": 0.34,
+        "windowId": "weekly:604800:main:main",
+        "name": {
+          "en": "Week",
+          "zh": "周"
+        },
+        "value": {
+          "en": "34",
+          "zh": "34"
+        },
+        "unit": {
+          "en": "%",
+          "zh": "%"
+        },
+        "detail": {
+          "en": "",
+          "zh": ""
+        },
+        "period": {
+          "en": "every 7d",
+          "zh": "每 7 天"
+        },
+        "pace": {
+          "en": "",
+          "zh": ""
+        },
+        "paceBasis": {
+          "en": "",
+          "zh": ""
+        },
+        "mark": "none",
+        "emphasis": "none",
+        "bar": {
+          "lit": 5
+        },
+        "tooltip": {
+          "en": "last ok 11/15 23:00",
+          "zh": "上次成功 11/15 23:00"
+        }
+      }
+    ],
+    "lastOk": {
+      "en": "last ok yesterday",
+      "zh": "上次成功 昨天"
+    },
+    "cause": {
+      "en": "Key removal did not finish",
+      "zh": "密钥移除未完成"
+    },
+    "nextStep": {
+      "en": "Paste it again, or remove it",
+      "zh": "重新粘贴或移除"
     },
     "today": {
       "en": "",

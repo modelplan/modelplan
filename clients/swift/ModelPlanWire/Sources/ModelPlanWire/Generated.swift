@@ -590,6 +590,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
     case `http401`
     case `savedKeyRefused`
     case `keySaveUnconfirmed`
+    case `keyRemovalUnfinished`
     case `unsupportedLogin`
     case `notSignedIn`
     case `privacyBlocked`
@@ -659,6 +660,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case "http_401": self = .`http401`
         case "saved_key_refused": self = .`savedKeyRefused`
         case "key_save_unconfirmed": self = .`keySaveUnconfirmed`
+        case "key_removal_unfinished": self = .`keyRemovalUnfinished`
         case "unsupported_login": self = .`unsupportedLogin`
         case "not_signed_in": self = .`notSignedIn`
         case "privacy_blocked": self = .`privacyBlocked`
@@ -730,6 +732,7 @@ public enum RowsCode: Codable, Sendable, Equatable {
         case .`http401`: return "http_401"
         case .`savedKeyRefused`: return "saved_key_refused"
         case .`keySaveUnconfirmed`: return "key_save_unconfirmed"
+        case .`keyRemovalUnfinished`: return "key_removal_unfinished"
         case .`unsupportedLogin`: return "unsupported_login"
         case .`notSignedIn`: return "not_signed_in"
         case .`privacyBlocked`: return "privacy_blocked"
@@ -7355,6 +7358,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
     case `loginExpired`
     case `temporarilyUnavailable`
     case `saveUnconfirmed`
+    case `removalUnfinished`
     case unknown(String)
     public init(rawValue: String) {
         switch rawValue {
@@ -7368,6 +7372,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case "login_expired": self = .`loginExpired`
         case "temporarily_unavailable": self = .`temporarilyUnavailable`
         case "save_unconfirmed": self = .`saveUnconfirmed`
+        case "removal_unfinished": self = .`removalUnfinished`
         default: self = .unknown(rawValue)
         }
     }
@@ -7383,6 +7388,7 @@ public enum WireCredentialOutcome: Codable, Sendable, Equatable {
         case .`loginExpired`: return "login_expired"
         case .`temporarilyUnavailable`: return "temporarily_unavailable"
         case .`saveUnconfirmed`: return "save_unconfirmed"
+        case .`removalUnfinished`: return "removal_unfinished"
         case .unknown(let value): return value
         }
     }
@@ -10805,6 +10811,7 @@ public struct WireSurfaceRow: Codable, Sendable {
     public let `value`: RowsText
     public let `unit`: RowsText
     public let `detail`: RowsText
+    public let `recovery`: RowsText?
     public let `mark`: WireSurfaceMark
     public let `emphasis`: WireSurfaceEmphasis
     public let `bar`: WireSurfaceBar?
@@ -10838,6 +10845,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `value`
         case `unit`
         case `detail`
+        case `recovery`
         case `mark`
         case `emphasis`
         case `bar`
@@ -10853,7 +10861,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         case `lane`
         case `tooltip`
     }
-    public init(`reason`: RowsText? = nil, `card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
+    public init(`reason`: RowsText? = nil, `card`: WireSurfaceCard? = nil, `speech`: WireSurfaceSpeech? = nil, `refill`: RowsWidgetRefill? = nil, `kind`: WireSurfaceRowKind, `memberId`: String, `rowId`: String, `vendorKey`: String? = nil, `markDimmed`: Bool, `name`: RowsText, `plan`: RowsText, `planIsAge`: Bool? = nil, `label`: RowsText, `labelLong`: RowsText, `counted`: RowsText? = nil, `value`: RowsText, `unit`: RowsText, `detail`: RowsText, `recovery`: RowsText? = nil, `mark`: WireSurfaceMark, `emphasis`: WireSurfaceEmphasis, `bar`: WireSurfaceBar? = nil, `short`: WireSurfaceCell? = nil, `long`: WireSurfaceCell? = nil, `tile`: WireSurfaceTile? = nil, `reset`: RowsText? = nil, `needsUser`: Bool? = nil, `spokenPlain`: RowsText? = nil, `runningUntil`: WireTimestamp? = nil, `peak`: Bool, `spoken`: RowsText, `lane`: WireSurfaceLane? = nil, `tooltip`: RowsText? = nil) throws {
         self.`reason` = `reason`
         self.`card` = `card`
         self.`speech` = `speech`
@@ -10872,6 +10880,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`value` = `value`
         self.`unit` = `unit`
         self.`detail` = `detail`
+        self.`recovery` = `recovery`
         self.`mark` = `mark`
         self.`emphasis` = `emphasis`
         self.`bar` = `bar`
@@ -10915,6 +10924,8 @@ public struct WireSurfaceRow: Codable, Sendable {
         self.`value` = try c.decode(RowsText.self, forKey: .`value`)
         self.`unit` = try c.decode(RowsText.self, forKey: .`unit`)
         self.`detail` = try c.decode(RowsText.self, forKey: .`detail`)
+        if c.contains(.`recovery`), try c.decodeNil(forKey: .`recovery`) { throw WireDecodeError.invalidIdentity }
+        self.`recovery` = try c.decodeIfPresent(RowsText.self, forKey: .`recovery`)
         self.`mark` = try c.decode(WireSurfaceMark.self, forKey: .`mark`)
         self.`emphasis` = try c.decode(WireSurfaceEmphasis.self, forKey: .`emphasis`)
         if c.contains(.`bar`), try c.decodeNil(forKey: .`bar`) { throw WireDecodeError.invalidIdentity }
@@ -10962,6 +10973,7 @@ public struct WireSurfaceRow: Codable, Sendable {
         try c.encode(`value`, forKey: .`value`)
         try c.encode(`unit`, forKey: .`unit`)
         try c.encode(`detail`, forKey: .`detail`)
+        try c.encodeIfPresent(`recovery`, forKey: .`recovery`)
         try c.encode(`mark`, forKey: .`mark`)
         try c.encode(`emphasis`, forKey: .`emphasis`)
         try c.encodeIfPresent(`bar`, forKey: .`bar`)

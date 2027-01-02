@@ -140,6 +140,8 @@ public enum ReaderRowFix {
         case "saved_key_refused":
             // #2986: the button opens this row's key field, which replaces or removes the saved key.
             return .init(action: .init("Replace key", "更换密钥"), target: keyEntryAvailable ? .addKey : .openSettings)
+        case "key_removal_unfinished":
+            return .init(action: ReaderKeyStatus.removalStep, target: keyEntryAvailable ? .addKey : .openSettings)
         case "saved_key_waits":
             return .init(action: .init(catalogue: { WireCatalogue.sentence("settings.allowKey", locale: $0)! }), target: .allowKey)
         case "key_save_unconfirmed":

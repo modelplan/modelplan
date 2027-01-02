@@ -2,9 +2,10 @@
 package rows
 
 import (
-	"github.com/modelplan/modelplan/cli/internal/catalogue"
 	"slices"
 	"strings"
+
+	"github.com/modelplan/modelplan/cli/internal/catalogue"
 )
 
 // The words of a cause (#3313): one sentence and one next step per tool and code. The outcomes table holds the sentence of
@@ -116,6 +117,7 @@ var causeSteps = map[Code]Text{
 	CodeSavedKeyRefused:                {EN: "Replace or remove the key in Settings", ZH: "在设置中更换或移除密钥"},
 	CodeSavedKeyWaits:                  deliveredText(catalogue.Message{Key: "rows.savedKeyStep"}),
 	CodeKeySaveUnconfirmed:             {EN: "Remove both keys in Settings, then paste your key again", ZH: "在设置中移除两个密钥，再重新粘贴"},
+	CodeKeyRemovalUnfinished:           deliveredText(catalogue.Message{Key: "readerKey.removalStep"}),
 	CodeKeychainUnset:                  KeychainStep,
 	CodeKeychainUnavailable:            KeychainStep,
 	CodeKeychainNotFound:               KeychainStep,

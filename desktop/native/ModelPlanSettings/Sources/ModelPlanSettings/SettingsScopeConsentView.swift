@@ -131,6 +131,7 @@ import ModelPlanWire
     private var openedRefusals: Set<String> = []
     /// What the app can do for a row: visibility, order and the two fixes that need the engine.
     public var rowActions = SubscriptionRowActions()
+    public var onReaderKeyStatusChanged: (() -> Void)?
     /// G8: the seams of the Settings `.restartTool` fix (the installed app and the quit/open operations). Production keeps the
     /// defaults; a test replaces them and still presses the row's real button (macrevb-1407-2).
     var restartAppURL: (String) -> URL? = { SubscriptionFixLauncher.appURL(for: $0) }
@@ -925,7 +926,10 @@ import ModelPlanWire
         guard let backend = readerKeys else { return nil }
         let section = keySection ?? ReaderKeySection(backend: backend, language: language)
         section.look = look
-        section.onPresenceChange = { [weak self] in self?.render() }
+        section.onPresenceChange = { [weak self] in
+            self?.onReaderKeyStatusChanged?()
+            self?.render()
+        }
         // #3404: keep the field open where allowed and follow the row if it moves.
         section.onKeyRemoved = { [weak self] provider in
             self?.keyEntryOpen.insert(provider.rawValue); self?.removedKeyTools.insert(provider.rawValue)
@@ -953,7 +957,11 @@ import ModelPlanWire
             subscriptions: context.subscriptions, orderedIDs: context.orderedIDs, hiddenIDs: context.hiddenIDs,
             tools: controller.settingsTools, facts: controller.toolRowFacts, isReading: { [controller] in controller.isToolReading($0) },
             keyEntryAvailable: readerKeys != nil, capabilityFacts: controller.capabilityFacts,
-            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools, name: { Self.toolName($0) })
+            unchecked: controller.uncheckedFailedTools, held: controller.heldRetryTools,
+            unfinishedRemoval: { tool in
+                guard let provider = ReaderKeyProvider(rawValue: tool) else { return false }
+                return self.readerKeys?.leavesRemovalUnfinished(provider) == true
+            }, name: { Self.toolName($0) })
             .includingManagement(management)
         for (id, item) in management where item.pending || item.needsInspection {
             if item.pending { expandedDetails.insert(id) }

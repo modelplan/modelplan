@@ -170,6 +170,7 @@ const (
 	CodeHTTP401                        Code = "http_401"
 	CodeSavedKeyRefused                Code = "saved_key_refused"    // #2986: the provider refused the key the user saved in Settings
 	CodeKeySaveUnconfirmed             Code = "key_save_unconfirmed" // #4292: two pasted keys and no record of which one counts
+	CodeKeyRemovalUnfinished           Code = "key_removal_unfinished"
 	CodeUnsupportedLogin               Code = "unsupported_login"
 	CodeNotSignedIn                    Code = "not_signed_in"
 	CodePrivacyBlocked                 Code = "privacy_blocked"

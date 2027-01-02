@@ -443,6 +443,9 @@ const CapabilityCredentialRecoveryV1 = "credentialRecoveryV1"
 // advertises it accepts that outcome and gives the row its own cause.
 const CapabilityKeySaveUnconfirmedV1 = "keySaveUnconfirmedV1"
 
+// A pasted key is withheld by the app after a partial removal.
+const CapabilityKeyRemovalUnfinishedV1 = "keyRemovalUnfinishedV1"
+
 // CapabilityPartialGrantV1 says that consent/grant takes `partial` (issue #2984): the choices that can be
 // admitted are saved and the receipt names each refused tool with its reason.
 const CapabilityPartialGrantV1 = "partialGrantV1"

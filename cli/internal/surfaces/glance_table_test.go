@@ -470,6 +470,28 @@ func TestGlanceTableFailedReading(t *testing.T) {
 
 // failed-cause-texts: each "?" row names its cause in the table's words, which are the engine's sentence, and the day
 // its own account was last read stands under it. Without a recorded time there is no second line.
+func TestUnfinishedRemovalShowsTheSameActionOnGlanceAndWidget(t *testing.T) {
+	for _, name := range []string{"key_removal_kept", "key_removal_lost"} {
+		scene := sceneNamed(t, name)
+		glance, widget := scene.Surfaces.Glance.Rows[0], scene.Surfaces.Widget.Rows[0]
+		cause := text("密钥移除未完成", "Key removal did not finish")
+		step := text("重新粘贴或移除", "Paste it again, or remove it")
+		if glance.Mark != wire.SurfaceMarkQuestion || glance.Recovery == nil || *glance.Recovery != step ||
+			glance.RunningUntil != nil || widget.RunningUntil != nil || widget.Mark != wire.SurfaceMarkQuestion ||
+			widget.Card == nil || widget.Card.Cause != cause || widget.Card.NextStep != step {
+			t.Fatalf("%s: glance %+v, widget %+v", name, glance, widget)
+		}
+		if name == "key_removal_kept" {
+			if glance.Plan != cause || glance.Emphasis != wire.SurfaceEmphasisNone || widget.Emphasis != wire.SurfaceEmphasisNone ||
+				widget.Card.LastOK == (rows.Text{}) || widget.Tile != wire.SurfaceTileKept {
+				t.Fatal("the kept reading needs its date and grey numbers")
+			}
+		} else if glance.Value != cause || widget.Tile != wire.SurfaceTileUnreadable {
+			t.Fatal("the unreadable key needs its cause without a number")
+		}
+	}
+}
+
 func TestGlanceTableCauses(t *testing.T) {
 	s := sceneNamed(t, "causes")
 	for tool, want := range map[string][2]rows.Text{
@@ -493,6 +515,7 @@ func TestGlanceTableCauses(t *testing.T) {
 		rows.CodeSavedKeyWaits:      text("保存的密钥需要授权", "Saved key needs permission"),
 		rows.CodeSavedKeyRefused:    text("密钥已失效", "Key no longer works"),
 		rows.CodeKeySaveUnconfirmed: text("密钥保存未确认", "Key save not confirmed"),
+		rows.CodeKeyRemovalUnfinished: text("密钥移除未完成", "Key removal did not finish"),
 	} {
 		if got := cause(failedMember("claude", code)); got != want || rows.Describe(code).Class != rows.ClassUserMustAct {
 			t.Errorf("%s: %+v, want %+v", code, got, want)
