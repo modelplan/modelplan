@@ -4,7 +4,7 @@ import ModelPlanWire
 /// What Settings and the first-run page say of the two tool plugins.
 public enum PluginWords {
     public static func name(_ tool: WirePluginTool) -> String {
-        GeneratedProviders.catalogue.provider(idOrAlias: tool.rawValue)?.en ?? "Claude Code"
+        GeneratedProviders.catalogue.provider(idOrAlias: tool.rawValue)?.en ?? tool.rawValue
     }
     public static func note(_ tool: WirePluginTool) -> SettingsText {
         tool == .codex

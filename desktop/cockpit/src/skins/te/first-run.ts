@@ -33,6 +33,8 @@ export const firstRunFound = (tools: readonly Tool[]) => tools.filter(tool => !t
 const waiting = (tool: Tool) => tool.status === 'waiting' && tool.quotaConsent !== 'none';
 const askable = (tool: Tool) => waiting(tool) && tool.actions.includes('allow');
 // #4291: the engine has yet to check whether an older saved key is there.
+/** A key's spoken name: its label without the printed Enter sign. */
+const unmarked = (label: string) => label.replace(' ⏎', '');
 const savedKeyWaits = (tool: Tool) => waiting(tool) && tool.reason === 'saved_key_waits';
 const counted = (tool: Tool) => !savedKeyWaits(tool) && (waiting(tool) || tool.quotaConsent === 'allowed' || tool.status === 'reading');
 
@@ -140,8 +142,8 @@ export function firstRunPanel(post: (message: string) => void) {
     // The end: no tool waits. With a sign-in to show, the way on is the Deck; without one, the page only closes.
     const openDeck = generalOpenDeckKey(locale);
     const way = first ? link(fill(words.review, { name: first.name }), 'ask', first.id, true, undefined, askable(first)) :
-      count ? link(openDeck, 'deck', '', true, openDeck.replace(' ⏎', '')) :
-      link(words.done, 'done', '', true, words.done.replace(' ⏎', ''));
+      count ? link(openDeck, 'deck', '', true, unmarked(openDeck)) :
+      link(words.done, 'done', '', true, unmarked(words.done));
     const lines = !first && count ? offers : [];
     confirming = lines.find(line => line.keys.some(key => key.step === 'cancel'))?.tool ?? '';
     return `<div class="te-first-list">${here.map(tool => row(words, locale, tool)).join('')}
@@ -163,7 +165,7 @@ export function firstRunPanel(post: (message: string) => void) {
       ${keychain ? line(words.keychain, words.keychainNote) : shown ? line(words.detailWhere, shown) : ''}
       ${line(words.detailKeeps, words.detailStorage)}</div>
       <div class="te-first-withdraw"><p>${words.withdraw}</p>${link(words.withdrawKey, 'connect-key', '')}</div>
-      <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, words.allow.replace(' ⏎', '') + ' ' + tool.name, askable(tool))}
+      <div class="te-first-actions">${link(words.allow, 'allow', tool.id, true, unmarked(words.allow) + ' ' + tool.name, askable(tool))}
       ${link(teCopy[locale].notNow + ' Esc', 'back', tool.id)}</div></div>`;
   }
 
